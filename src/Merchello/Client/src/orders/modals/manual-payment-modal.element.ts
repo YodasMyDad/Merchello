@@ -8,6 +8,8 @@ import type {
   ManualPaymentModalData,
   ManualPaymentModalValue,
 } from "@orders/modals/manual-payment-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
+import { localizeManualPaymentMethodLabel } from "@orders/utils/order-localization.js";
 
 interface UuiSelectOption {
   name: string;
@@ -57,6 +59,15 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     return `${year}-${month}-${day}`;
   }
 
+  private _getFallbackPaymentMethodOptions(): UuiSelectOption[] {
+    return [
+      { name: localizeTerm(this, "merchelloOrders_methodCash", "Cash"), value: "cash", selected: true },
+      { name: localizeTerm(this, "merchelloOrders_methodCheque", "Cheque"), value: "check" },
+      { name: localizeTerm(this, "merchelloOrders_methodBankTransfer", "Bank Transfer"), value: "bank_transfer" },
+      { name: localizeTerm(this, "merchelloOrders_methodOther", "Other"), value: "other" },
+    ];
+  }
+
   private async _loadPaymentMethodOptions(): Promise<void> {
     this._isLoadingOptions = true;
 
@@ -66,12 +77,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
 
     if (error || !data) {
       // Fallback to default options if API fails
-      this._paymentMethodOptions = [
-        { name: "Cash", value: "cash", selected: true },
-        { name: "Check", value: "check" },
-        { name: "Bank Transfer", value: "bank_transfer" },
-        { name: "Other", value: "other" },
-      ];
+      this._paymentMethodOptions = this._getFallbackPaymentMethodOptions();
       this._paymentMethod = "cash";
       this._isLoadingOptions = false;
       return;
@@ -81,19 +87,14 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     const paymentMethodField = data.find(f => f.key === "paymentMethod");
     if (paymentMethodField?.options?.length) {
       this._paymentMethodOptions = paymentMethodField.options.map((opt, index) => ({
-        name: opt.label,
+        name: localizeManualPaymentMethodLabel(this, opt.value, opt.label),
         value: opt.value,
         selected: index === 0, // Select first option by default
       }));
       this._paymentMethod = paymentMethodField.options[0].value;
     } else {
       // Fallback if no options
-      this._paymentMethodOptions = [
-        { name: "Cash", value: "cash", selected: true },
-        { name: "Check", value: "check" },
-        { name: "Bank Transfer", value: "bank_transfer" },
-        { name: "Other", value: "other" },
-      ];
+      this._paymentMethodOptions = this._getFallbackPaymentMethodOptions();
       this._paymentMethod = "cash";
     }
 
@@ -114,17 +115,29 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
 
     // Validate
     if (!Number.isFinite(this._amount) || this._amount <= 0) {
-      this._errorMessage = "Amount must be greater than zero.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_amountGreaterThanZeroError",
+        "Amount must be greater than zero.",
+      );
       return;
     }
 
     if (this._amount > balanceDue && !this._confirmOverpayment) {
-      this._errorMessage = "Please confirm that you intend to record an overpayment.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_confirmOverpaymentError",
+        "Please confirm that you intend to record an overpayment.",
+      );
       return;
     }
 
     if (!this._paymentMethod) {
-      this._errorMessage = "Payment method is required.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_paymentMethodRequiredError",
+        "Payment method is required.",
+      );
       return;
     }
 
@@ -186,8 +199,18 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     const overpaymentDelta = isOverpayment ? this._amount - balanceDue : 0;
     const today = this._getTodayLocalDate();
 
+    const amountLabel = currencyCode
+      ? localizeTerm(this, "merchelloOrders_amountCurrencyLabel", "Amount (%0%)", currencyCode)
+      : localizeTerm(this, "merchelloCommon_amount", "Amount");
+    const notesLabel = localizeTerm(this, "merchelloCommon_notes", "Notes");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const submitLabel = isOverpayment
+      ? localizeTerm(this, "merchelloOrders_recordOverpayment", "Record Overpayment")
+      : localizeTerm(this, "merchelloOrders_recordPayment", "Record Payment");
+    const formattedDelta = formatCurrency(overpaymentDelta, currencyCode, currencySymbol);
+
     return html`
-      <umb-body-layout headline="Record Manual Payment">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloOrders_recordManualPaymentHeadline", "Record Manual Payment")}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -199,7 +222,11 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
             : nothing}
 
           <div class="balance-info">
-            <span>Balance Due${currencyCode ? ` (${currencyCode})` : ""}:</span>
+            <span>
+              ${currencyCode
+                ? localizeTerm(this, "merchelloOrders_balanceDueCurrencyLabel", "Balance Due (%0%):", currencyCode)
+                : localizeTerm(this, "merchelloOrders_balanceDueLabel", "Balance Due:")}
+            </span>
             <div class="balance-values">
               <strong>${formatCurrency(balanceDue, currencyCode, currencySymbol)}</strong>
               ${isMultiCurrency && balanceDueInStoreCurrency != null && storeCurrencyCode
@@ -212,10 +239,10 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
             <uui-form>
               <form id=${MANUAL_PAYMENT_FORM_ID} @submit=${this._handleSubmit}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="amount" required>Amount${currencyCode ? ` (${currencyCode})` : ""}</uui-label>
+                  <uui-label slot="label" for="amount" required>${amountLabel}</uui-label>
                   <uui-input
                     id="amount"
-                    label="Amount${currencyCode ? ` (${currencyCode})` : ""}"
+                    label=${amountLabel}
                     type="number"
                     min=${currencyStep}
                     step=${currencyStep}
@@ -233,10 +260,24 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
                         <div class="amount-warning" role="status" aria-live="polite">
                           <uui-icon name="icon-alert"></uui-icon>
                           <div class="amount-warning-content">
-                            <strong>Amount exceeds balance due by ${formatCurrency(overpaymentDelta, currencyCode, currencySymbol)}.</strong>
-                            <p>Recording this payment will leave a Credit Due of ${formatCurrency(overpaymentDelta, currencyCode, currencySymbol)} on the invoice.</p>
+                            <strong>
+                              ${localizeTerm(
+                                this,
+                                "merchelloOrders_overpaymentExceedsHeading",
+                                "Amount exceeds balance due by %0%.",
+                                formattedDelta,
+                              )}
+                            </strong>
+                            <p>
+                              ${localizeTerm(
+                                this,
+                                "merchelloOrders_overpaymentCreditDueNote",
+                                "Recording this payment will leave a Credit Due of %0% on the invoice.",
+                                formattedDelta,
+                              )}
+                            </p>
                             <uui-checkbox
-                              label="Confirm recording an overpayment"
+                              label=${localizeTerm(this, "merchelloOrders_confirmOverpaymentLabel", "Confirm recording an overpayment")}
                               ?checked=${this._confirmOverpayment}
                               ?disabled=${this._isSaving}
                               @change=${(e: Event) => {
@@ -244,7 +285,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
                                 this._errorMessage = null;
                               }}
                             >
-                              I intend to record an overpayment
+                              ${localizeTerm(this, "merchelloOrders_confirmOverpaymentText", "I intend to record an overpayment")}
                             </uui-checkbox>
                           </div>
                         </div>
@@ -253,10 +294,12 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="paymentMethod" required>Payment Method</uui-label>
+                  <uui-label slot="label" for="paymentMethod" required>
+                    ${localizeTerm(this, "merchelloOrders_paymentMethodLabel", "Payment Method")}
+                  </uui-label>
                   <uui-select
                     id="paymentMethod"
-                    label="Payment method"
+                    label=${localizeTerm(this, "merchelloOrders_paymentMethodAriaLabel", "Payment method")}
                     .options=${this._paymentMethodOptions}
                     ?disabled=${this._isLoadingOptions || this._isSaving}
                     required
@@ -268,12 +311,18 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="reference">Reference Number</uui-label>
+                  <uui-label slot="label" for="reference">
+                    ${localizeTerm(this, "merchelloOrders_referenceNumberLabel", "Reference Number")}
+                  </uui-label>
                   <uui-input
                     id="reference"
-                    label="Reference number"
+                    label=${localizeTerm(this, "merchelloOrders_referenceNumberAriaLabel", "Reference number")}
                     .value=${this._reference}
-                    placeholder="Check number, bank transfer reference, etc."
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloOrders_referenceNumberPlaceholder",
+                      "Cheque number, bank transfer reference, etc.",
+                    )}
                     maxlength="200"
                     ?disabled=${this._isSaving}
                     @input=${(e: Event) => {
@@ -283,10 +332,12 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="dateReceived">Date Received</uui-label>
+                  <uui-label slot="label" for="dateReceived">
+                    ${localizeTerm(this, "merchelloOrders_dateReceivedLabel", "Date Received")}
+                  </uui-label>
                   <uui-input
                     id="dateReceived"
-                    label="Date received"
+                    label=${localizeTerm(this, "merchelloOrders_dateReceivedAriaLabel", "Date received")}
                     type="date"
                     max=${today}
                     .value=${this._dateReceived}
@@ -298,13 +349,17 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="description">Notes</uui-label>
+                  <uui-label slot="label" for="description">${notesLabel}</uui-label>
                   <uui-textarea
                     id="description"
-                    label="Notes"
+                    label=${notesLabel}
                     .value=${this._description}
                     maxlength="500"
-                    placeholder="Add any notes about this payment..."
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloOrders_paymentNotesPlaceholder",
+                      "Add any notes about this payment...",
+                    )}
                     ?disabled=${this._isSaving}
                     @input=${(e: Event) => {
                       this._description = (e.target as HTMLTextAreaElement).value;
@@ -318,24 +373,24 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
 
         <uui-button
           slot="actions"
-          label="Cancel"
+          label=${cancelLabel}
           look="secondary"
           @click=${this._handleCancel}
           ?disabled=${this._isSaving}
         >
-          Cancel
+          ${cancelLabel}
         </uui-button>
         <uui-button
           slot="actions"
           type="submit"
           form=${MANUAL_PAYMENT_FORM_ID}
-          label=${isOverpayment ? "Record Overpayment" : "Record Payment"}
+          label=${submitLabel}
           look="primary"
           color="positive"
           ?disabled=${this._isSaving || this._isLoadingOptions || !Number.isFinite(this._amount) || this._amount <= 0 || (isOverpayment && !this._confirmOverpayment)}
         >
           ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${isOverpayment ? "Record Overpayment" : "Record Payment"}
+          ${submitLabel}
         </uui-button>
       </umb-body-layout>
     `;

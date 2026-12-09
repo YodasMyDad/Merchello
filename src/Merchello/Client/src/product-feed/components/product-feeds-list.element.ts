@@ -22,6 +22,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type FeedFilterTab = "all" | "google-shopping" | "openai" | "enabled" | "disabled";
 type FeedHealthStatus = {
@@ -194,8 +195,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Rebuild failed",
-          message: error?.message ?? "Unable to rebuild feed.",
+          headline: localizeTerm(this, "merchelloFeeds_rebuildFailedHeadline", "Rebuild failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloFeeds_rebuildFailedMessage", "Unable to rebuild feed."),
         },
       });
       return;
@@ -204,19 +205,25 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     if (!data.success) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Rebuild completed with error",
-          message: data.error ?? "Feed rebuild failed.",
+          headline: localizeTerm(this, "merchelloFeeds_rebuildErrorHeadline", "Rebuild completed with error"),
+          message: data.error ?? localizeTerm(this, "merchelloFeeds_rebuildFailedDefault", "Feed rebuild failed."),
         },
       });
     } else {
-      const productLabel = data.productItemCount === 1 ? "product" : "products";
-      const promotionLabel = data.promotionCount === 1 ? "promotion" : "promotions";
       const summary = feed.supportsPromotions
-        ? `${data.productItemCount} ${productLabel} and ${data.promotionCount} ${promotionLabel} generated.`
-        : `${data.productItemCount} ${productLabel} generated.`;
+        ? localizeTerm(
+            this,
+            "merchelloFeeds_rebuildSummaryWithPromotions",
+            "%0% products and %1% promotions generated.",
+            data.productItemCount,
+            data.promotionCount,
+          )
+        : data.productItemCount === 1
+          ? localizeTerm(this, "merchelloFeeds_rebuildSummarySingular", "%0% product generated.", data.productItemCount)
+          : localizeTerm(this, "merchelloFeeds_rebuildSummaryPlural", "%0% products generated.", data.productItemCount);
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Feed rebuilt",
+          headline: localizeTerm(this, "merchelloFeeds_rebuiltHeadline", "Feed rebuilt"),
           message: summary,
         },
       });
@@ -243,7 +250,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Delete failed",
+          headline: localizeTerm(this, "merchelloFeeds_deleteFailedHeadline", "Delete failed"),
           message: error.message,
         },
       });
@@ -252,8 +259,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Feed deleted",
-        message: `"${feed.name}" was deleted.`,
+        headline: localizeTerm(this, "merchelloFeeds_deletedHeadline", "Feed deleted"),
+        message: localizeTerm(this, "merchelloFeeds_deletedMessage", '"%0%" was deleted.', feed.name),
       },
     });
 
@@ -264,8 +271,12 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     if (!this.#modalManager) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Action unavailable",
-          message: "Delete confirmation is not available right now. Refresh and try again.",
+          headline: localizeTerm(this, "merchelloFeeds_actionUnavailableHeadline", "Action unavailable"),
+          message: localizeTerm(
+            this,
+            "merchelloFeeds_deleteConfirmUnavailable",
+            "Delete confirmation is not available right now. Refresh and try again.",
+          ),
         },
       });
       return false;
@@ -273,9 +284,9 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
 
     const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Product Feed",
-        content: `Delete "${feed.name}"? This cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloFeeds_deleteFeedHeadline", "Delete product feed"),
+        content: localizeTerm(this, "merchelloFeeds_deleteFeedConfirm", 'Delete "%0%"? This cannot be undone.', feed.name),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -323,8 +334,11 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
-        <uui-button look="secondary" label="Retry loading product feeds" @click=${() => this._loadFeeds()}>
-          Retry
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloFeeds_retryLoadingFeeds", "Retry loading product feeds")}
+          @click=${() => this._loadFeeds()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -337,8 +351,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No matching feeds"
-          message="Try adjusting your search or filters.">
+          headline=${localizeTerm(this, "merchelloFeeds_noMatchingHeadline", "No matching feeds")}
+          message=${localizeTerm(this, "merchelloFeeds_noMatchingMessage", "Try adjusting your search or filters.")}>
         </merchello-empty-state>
       `;
     }
@@ -346,8 +360,12 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     return html`
       <merchello-empty-state
         icon="icon-rss"
-        headline="No product feeds created"
-        message="Create a Google Shopping (XML) or OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV) feed.">
+        headline=${localizeTerm(this, "merchelloFeeds_emptyHeadline", "No product feeds created")}
+        message=${localizeTerm(
+          this,
+          "merchelloFeeds_emptyMessage",
+          "Create a Google Shopping (XML) or OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV) feed.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -359,7 +377,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
   private _getFeedHealthStatus(feed: ProductFeedListItemDto): FeedHealthStatus {
     if (feed.lastGenerationError) {
       return {
-        label: "Error",
+        label: localizeTerm(this, "merchelloStatus_error", "Error"),
         color: "danger",
         title: feed.lastGenerationError,
       };
@@ -367,16 +385,20 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
 
     if (!feed.lastGeneratedUtc) {
       return {
-        label: "Not Generated",
+        label: localizeTerm(this, "merchelloFeeds_healthNotGenerated", "Not Generated"),
         color: "default",
-        title: "No generation run has completed yet.",
+        title: localizeTerm(this, "merchelloFeeds_healthNotGeneratedTooltip", "No generation run has completed yet."),
       };
     }
 
     return {
-      label: "Healthy",
+      label: localizeTerm(this, "merchelloStatus_healthy", "Healthy"),
       color: "positive",
-      title: "Last generation completed without recorded errors.",
+      title: localizeTerm(
+        this,
+        "merchelloFeeds_healthHealthyTooltip",
+        "Last generation completed without recorded errors.",
+      ),
     };
   }
 
@@ -418,25 +440,31 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
         <uui-table-cell>${feed.languageCode}</uui-table-cell>
         <uui-table-cell>
           <uui-tag color=${feed.isEnabled ? "positive" : "default"}>
-            ${feed.isEnabled ? "Enabled" : "Disabled"}
+            ${feed.isEnabled
+              ? localizeTerm(this, "merchelloStatus_enabled", "Enabled")
+              : localizeTerm(this, "merchelloStatus_disabled", "Disabled")}
           </uui-tag>
         </uui-table-cell>
         <uui-table-cell>
-          ${feed.lastGeneratedUtc ? formatRelativeDate(feed.lastGeneratedUtc) : "Never"}
+          ${feed.lastGeneratedUtc ? formatRelativeDate(feed.lastGeneratedUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}
         </uui-table-cell>
         <uui-table-cell>
           <div class="snapshot-tags">
             <uui-tag
               color=${feed.hasProductSnapshot ? "positive" : "default"}
-              title="Products feed snapshot">
-              ${feed.hasProductSnapshot ? "Products Ready" : "Products Missing"}
+              title=${localizeTerm(this, "merchelloFeeds_productsSnapshotTooltip", "Products feed snapshot")}>
+              ${feed.hasProductSnapshot
+                ? localizeTerm(this, "merchelloFeeds_productsReady", "Products Ready")
+                : localizeTerm(this, "merchelloFeeds_productsMissing", "Products Missing")}
             </uui-tag>
             ${feed.supportsPromotions
               ? html`
                   <uui-tag
                     color=${feed.hasPromotionsSnapshot ? "positive" : "default"}
-                    title="Promotions XML snapshot">
-                    ${feed.hasPromotionsSnapshot ? "Promotions Ready" : "Promotions Missing"}
+                    title=${localizeTerm(this, "merchelloFeeds_promotionsSnapshotTooltip", "Promotions XML snapshot")}>
+                    ${feed.hasPromotionsSnapshot
+                      ? localizeTerm(this, "merchelloFeeds_promotionsReady", "Promotions Ready")
+                      : localizeTerm(this, "merchelloFeeds_promotionsMissing", "Promotions Missing")}
                   </uui-tag>
                 `
               : nothing}
@@ -453,8 +481,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               compact
               look="secondary"
               href=${getProductFeedDetailHref(feed.id)}
-              title="Edit feed"
-              label=${`Edit ${feed.name}`}
+              title=${localizeTerm(this, "merchelloFeeds_editFeedTooltip", "Edit feed")}
+              label=${localizeTerm(this, "merchelloFeeds_editFeedAria", "Edit %0%", feed.name)}
               @click=${(event: Event) => event.stopPropagation()}>
               <uui-icon name=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite) ? "icon-edit" : "icon-eye"}></uui-icon>
             </uui-button>
@@ -465,8 +493,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                     look="secondary"
                     ?disabled=${isRebuilding}
                     @click=${(event: Event) => this._rebuildFeed(feed, event)}
-                    title="Rebuild feed"
-                    label=${`Rebuild ${feed.name}`}>
+                    title=${localizeTerm(this, "merchelloFeeds_rebuildFeedTooltip", "Rebuild feed")}
+                    label=${localizeTerm(this, "merchelloFeeds_rebuildFeedAria", "Rebuild %0%", feed.name)}>
                     <uui-icon name=${isRebuilding ? "icon-hourglass" : "icon-sync"}></uui-icon>
                   </uui-button>
                 `
@@ -475,8 +503,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               compact
               look="secondary"
               @click=${(event: Event) => this._validateFeed(feed, event)}
-              title="Validate feed"
-              label=${`Validate ${feed.name}`}>
+              title=${localizeTerm(this, "merchelloFeeds_validateFeedTooltip", "Validate feed")}
+              label=${localizeTerm(this, "merchelloFeeds_validateFeedAria", "Validate %0%", feed.name)}>
               <uui-icon name="icon-search"></uui-icon>
             </uui-button>
             ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete)
@@ -487,8 +515,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                     color="danger"
                     ?disabled=${isDeleting}
                     @click=${(event: Event) => this._deleteFeed(feed, event)}
-                    title="Delete feed"
-                    label=${`Delete ${feed.name}`}>
+                    title=${localizeTerm(this, "merchelloFeeds_deleteFeedTooltip", "Delete feed")}
+                    label=${localizeTerm(this, "merchelloFeeds_deleteFeedAria", "Delete %0%", feed.name)}>
                     <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
                   </uui-button>
                 `
@@ -510,16 +538,16 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       <div class="table-container">
         <uui-table>
           <uui-table-head>
-            <uui-table-head-cell>Name</uui-table-head-cell>
-            <uui-table-head-cell>Channel &amp; Format</uui-table-head-cell>
-            <uui-table-head-cell>Country</uui-table-head-cell>
-            <uui-table-head-cell>Currency</uui-table-head-cell>
-            <uui-table-head-cell>Lang</uui-table-head-cell>
-            <uui-table-head-cell>Status</uui-table-head-cell>
-            <uui-table-head-cell>Last Generated</uui-table-head-cell>
-            <uui-table-head-cell>Snapshots</uui-table-head-cell>
-            <uui-table-head-cell>Health</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnChannelFormat", "Channel & Format")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_country", "Country")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_currency", "Currency")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnLang", "Lang")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnLastGenerated", "Last Generated")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnSnapshots", "Snapshots")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnHealth", "Health")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${pageFeeds.map((feed) => this._renderFeedRow(feed))}
         </uui-table>
@@ -538,9 +566,13 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               <div class="search-box">
                 <uui-input
                   type="search"
-                  label="Search feeds"
+                  label=${localizeTerm(this, "merchelloFeeds_searchLabel", "Search feeds")}
                   .value=${this._search}
-                  placeholder="Search by name, slug, channel, format, country, or currency"
+                  placeholder=${localizeTerm(
+                    this,
+                    "merchelloFeeds_searchPlaceholder",
+                    "Search by name, slug, channel, format, country, or currency",
+                  )}
                   @input=${this._onSearchInput}>
                   <uui-icon slot="prepend" name="icon-search"></uui-icon>
                   ${this._search
@@ -549,7 +581,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                           slot="append"
                           compact
                           look="secondary"
-                          label="Clear search"
+                          label=${localizeTerm(this, "merchelloFeeds_clearSearch", "Clear search")}
                           @click=${this._clearSearch}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
@@ -560,8 +592,12 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
               ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
                 ? html`
                     <div class="header-actions">
-                      <uui-button look="primary" color="positive" label="Create Feed" href=${getProductFeedCreateHref()}>
-                        Create Feed
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        label=${localizeTerm(this, "merchelloFeeds_createFeed", "Create feed")}
+                        href=${getProductFeedCreateHref()}>
+                        ${localizeTerm(this, "merchelloFeeds_createFeed", "Create feed")}
                       </uui-button>
                     </div>
                   `
@@ -570,34 +606,34 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
 
             <uui-tab-group class="tabs">
               <uui-tab
-                label="All"
+                label=${localizeTerm(this, "merchelloCommon_all", "All")}
                 ?active=${this._filterTab === "all"}
                 @click=${() => this._setFilter("all")}>
-                All
+                ${localizeTerm(this, "merchelloCommon_all", "All")}
               </uui-tab>
               <uui-tab
-                label="Google Shopping"
+                label=${localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")}
                 ?active=${this._filterTab === "google-shopping"}
                 @click=${() => this._setFilter("google-shopping")}>
-                Google Shopping
+                ${localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")}
               </uui-tab>
               <uui-tab
-                label="OpenAI"
+                label=${localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")}
                 ?active=${this._filterTab === "openai"}
                 @click=${() => this._setFilter("openai")}>
-                OpenAI
+                ${localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")}
               </uui-tab>
               <uui-tab
-                label="Enabled"
+                label=${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}
                 ?active=${this._filterTab === "enabled"}
                 @click=${() => this._setFilter("enabled")}>
-                Enabled
+                ${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}
               </uui-tab>
               <uui-tab
-                label="Disabled"
+                label=${localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
                 ?active=${this._filterTab === "disabled"}
                 @click=${() => this._setFilter("disabled")}>
-                Disabled
+                ${localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
               </uui-tab>
             </uui-tab-group>
           </div>

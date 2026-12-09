@@ -6,6 +6,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface UuiSelectOption {
   name: string;
@@ -38,6 +39,35 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     this._loadPaymentMethodOptions();
   }
 
+  private _localizeMethodLabel(value: string, fallback: string): string {
+    switch (value.trim().toLowerCase()) {
+      case "cash":
+        return localizeTerm(this, "merchelloOutstanding_methodCash", "Cash");
+      case "check":
+      case "cheque":
+        return localizeTerm(this, "merchelloOutstanding_methodCheque", "Cheque");
+      case "bank_transfer":
+        return localizeTerm(this, "merchelloOutstanding_methodBankTransfer", "Bank Transfer");
+      case "other":
+        return localizeTerm(this, "merchelloOutstanding_methodOther", "Other");
+      default:
+        return fallback;
+    }
+  }
+
+  private _getFallbackPaymentMethodOptions(): UuiSelectOption[] {
+    return [
+      { name: localizeTerm(this, "merchelloOutstanding_methodCash", "Cash"), value: "cash" },
+      { name: localizeTerm(this, "merchelloOutstanding_methodCheque", "Cheque"), value: "check" },
+      {
+        name: localizeTerm(this, "merchelloOutstanding_methodBankTransfer", "Bank Transfer"),
+        value: "bank_transfer",
+        selected: true,
+      },
+      { name: localizeTerm(this, "merchelloOutstanding_methodOther", "Other"), value: "other" },
+    ];
+  }
+
   private async _loadPaymentMethodOptions(): Promise<void> {
     this._isLoadingOptions = true;
 
@@ -45,12 +75,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     if (!this.isConnected) return;
 
     if (error || !data) {
-      this._paymentMethodOptions = [
-        { name: "Cash", value: "cash" },
-        { name: "Check", value: "check" },
-        { name: "Bank Transfer", value: "bank_transfer", selected: true },
-        { name: "Other", value: "other" },
-      ];
+      this._paymentMethodOptions = this._getFallbackPaymentMethodOptions();
       this._paymentMethod = "bank_transfer";
       this._isLoadingOptions = false;
       return;
@@ -59,12 +84,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     const paymentMethodField = data.find((field) => field.key === "paymentMethod");
 
     if (!paymentMethodField?.options?.length) {
-      this._paymentMethodOptions = [
-        { name: "Cash", value: "cash" },
-        { name: "Check", value: "check" },
-        { name: "Bank Transfer", value: "bank_transfer", selected: true },
-        { name: "Other", value: "other" },
-      ];
+      this._paymentMethodOptions = this._getFallbackPaymentMethodOptions();
       this._paymentMethod = "bank_transfer";
       this._isLoadingOptions = false;
       return;
@@ -74,7 +94,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       ? "bank_transfer"
       : paymentMethodField.options[0].value;
     this._paymentMethodOptions = paymentMethodField.options.map((option) => ({
-      name: option.label,
+      name: this._localizeMethodLabel(option.value, option.label),
       value: option.value,
       selected: option.value === preferredValue,
     }));
@@ -99,7 +119,11 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     if (!this.data?.invoices.length) return;
 
     if (!this._paymentMethod.trim()) {
-      this._error = "Payment method is required.";
+      this._error = localizeTerm(
+        this,
+        "merchelloOutstanding_paymentMethodRequired",
+        "Payment method is required.",
+      );
       return;
     }
 
@@ -123,7 +147,9 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
     const successCount = data?.successCount ?? 0;
     if (successCount <= 0) {
-      this._error = data?.messages?.[0] ?? "No invoices were marked as paid.";
+      this._error =
+        data?.messages?.[0] ??
+        localizeTerm(this, "merchelloOutstanding_noInvoicesMarkedPaid", "No invoices were marked as paid.");
       return;
     }
 
@@ -132,7 +158,12 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       (msg) => !msg.startsWith("Successfully marked")
     );
     if (warnings.length === 0 && successCount < totalRequested) {
-      warnings.push(`${totalRequested - successCount} invoice(s) were skipped.`);
+      const skippedCount = totalRequested - successCount;
+      warnings.push(
+        skippedCount === 1
+          ? localizeTerm(this, "merchelloOutstanding_invoiceSkippedSingular", "%0% invoice was skipped.", skippedCount)
+          : localizeTerm(this, "merchelloOutstanding_invoiceSkippedPlural", "%0% invoices were skipped.", skippedCount),
+      );
     }
 
     this.value = {
@@ -174,8 +205,11 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     const isMixedCurrencies = totalsByCurrency.size > 1 || invoices.some((i) => i.isMultiCurrency);
     const singleCurrencyEntry = totalsByCurrency.size === 1 ? Array.from(totalsByCurrency.entries())[0] : null;
 
+    const markAsPaidLabel = localizeTerm(this, "merchelloOutstanding_markAsPaid", "Mark as paid");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+
     return html`
-      <umb-body-layout headline="Mark as paid">
+      <umb-body-layout headline=${markAsPaidLabel}>
         <div id="main">
           ${this._error
             ? html`
@@ -189,8 +223,19 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
           <uui-box>
             <div class="summary-section">
               <p>
-                You are marking <strong>${invoices.length}</strong> invoice${invoices.length === 1 ? "" : "s"}
-                as paid.
+                ${invoices.length === 1
+                  ? localizeTerm(
+                      this,
+                      "merchelloOutstanding_markingCountSingular",
+                      "You are marking %0% invoice as paid.",
+                      invoices.length,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloOutstanding_markingCountPlural",
+                      "You are marking %0% invoices as paid.",
+                      invoices.length,
+                    )}
               </p>
             </div>
 
@@ -210,7 +255,9 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                         ${invoice.isMultiCurrency
                           ? html`<span class="currency-pill">${invCurrency}</span>`
                           : nothing}
-                        ${invoice.isOverdue ? html`<span class="overdue-badge">Overdue</span>` : nothing}
+                        ${invoice.isOverdue
+                          ? html`<span class="overdue-badge">${localizeTerm(this, "merchelloStatus_overdue", "Overdue")}</span>`
+                          : nothing}
                       </div>
                       ${invoice.isMultiCurrency && invoice.balanceDueInStoreCurrency != null
                         ? html`<div class="store-equivalent">
@@ -229,7 +276,11 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                     ${Array.from(totalsByCurrency.entries()).map(
                       ([code, entry]) => html`
                         <div class="currency-total-row">
-                          <span>${totalsByCurrency.size > 1 ? `Subtotal (${code})` : `Total (${code})`}</span>
+                          <span>
+                            ${totalsByCurrency.size > 1
+                              ? localizeTerm(this, "merchelloOutstanding_subtotalCurrency", "Subtotal (%0%)", code)
+                              : localizeTerm(this, "merchelloOutstanding_totalCurrency", "Total (%0%)", code)}
+                          </span>
                           <span>${formatCurrency(entry.amount, code, entry.symbol)}</span>
                         </div>
                       `
@@ -239,7 +290,16 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
               : nothing}
 
             <div class="total-row">
-              <span>${isMixedCurrencies ? `Total (${storeCurrencyCode} equivalent)` : "Total"}</span>
+              <span>
+                ${isMixedCurrencies
+                  ? localizeTerm(
+                      this,
+                      "merchelloOutstanding_totalEquivalent",
+                      "Total (%0% equivalent)",
+                      storeCurrencyCode,
+                    )
+                  : localizeTerm(this, "merchelloCommon_total", "Total")}
+              </span>
               <strong>
                 ${singleCurrencyEntry && !isMixedCurrencies
                   ? formatCurrency(singleCurrencyEntry[1].amount, singleCurrencyEntry[0], singleCurrencyEntry[1].symbol)
@@ -252,11 +312,13 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
             <uui-form>
               <form id=${MARK_AS_PAID_FORM_ID} @submit=${this._handleSubmit}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="payment-method" required>Method</uui-label>
+                  <uui-label slot="label" for="payment-method" required>
+                    ${localizeTerm(this, "merchelloOutstanding_methodLabel", "Method")}
+                  </uui-label>
                   <uui-select
                     id="payment-method"
                     name="payment-method"
-                    label="Payment method"
+                    label=${localizeTerm(this, "merchelloOutstanding_paymentMethodLabel", "Payment method")}
                     .options=${this._paymentMethodOptions}
                     ?disabled=${this._isLoadingOptions || this._isSaving}
                     required
@@ -264,33 +326,49 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                       this._paymentMethod = (e.target as HTMLSelectElement).value;
                     }}
                   ></uui-select>
-                  <div slot="description">Used for each payment record created for this batch.</div>
+                  <div slot="description">
+                    ${localizeTerm(
+                      this,
+                      "merchelloOutstanding_methodDescription",
+                      "Used for each payment record created for this batch.",
+                    )}
+                  </div>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="reference">Reference</uui-label>
+                  <uui-label slot="label" for="reference">
+                    ${localizeTerm(this, "merchelloOutstanding_referenceLabel", "Reference")}
+                  </uui-label>
                   <uui-input
                     id="reference"
                     name="reference"
-                    label="Payment reference"
+                    label=${localizeTerm(this, "merchelloOutstanding_paymentReferenceLabel", "Payment reference")}
                     .value=${this._reference}
-                    placeholder="e.g., BAC-2026-01-07"
+                    placeholder=${localizeTerm(this, "merchelloOutstanding_referencePlaceholder", "e.g., BAC-2026-01-07")}
                     ?disabled=${this._isSaving}
                     @input=${(e: Event) => {
                       this._reference = (e.target as HTMLInputElement).value;
                     }}
                   ></uui-input>
-                  <div slot="description">Optional memo shown in payment details.</div>
+                  <div slot="description">
+                    ${localizeTerm(
+                      this,
+                      "merchelloOutstanding_referenceDescription",
+                      "Optional memo shown in payment details.",
+                    )}
+                  </div>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="date-received" required>Date received</uui-label>
+                  <uui-label slot="label" for="date-received" required>
+                    ${localizeTerm(this, "merchelloOutstanding_dateReceivedLabel", "Date received")}
+                  </uui-label>
                   <uui-input
                     id="date-received"
                     name="date-received"
                     type="date"
                     max=${this._getTodayLocalDate()}
-                    label="Date payment received"
+                    label=${localizeTerm(this, "merchelloOutstanding_datePaymentReceivedLabel", "Date payment received")}
                     .value=${this._dateReceived}
                     ?disabled=${this._isSaving}
                     required
@@ -305,29 +383,37 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
           <div class="info-note">
             <uui-icon name="icon-info"></uui-icon>
-            <span>Each invoice receives a payment record matching its outstanding balance.</span>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloOutstanding_batchInfoNote",
+                "Each invoice receives a payment record matching its outstanding balance.",
+              )}
+            </span>
           </div>
         </div>
 
         <uui-button
           slot="actions"
-          label="Cancel"
+          label=${cancelLabel}
           look="secondary"
           ?disabled=${this._isSaving}
           @click=${this._handleCancel}
         >
-          Cancel
+          ${cancelLabel}
         </uui-button>
         <uui-button
           slot="actions"
-          label="Mark as paid"
+          label=${markAsPaidLabel}
           look="primary"
           color="positive"
           form=${MARK_AS_PAID_FORM_ID}
           type="submit"
           ?disabled=${this._isSaving || invoices.length === 0 || this._isLoadingOptions}
         >
-          ${this._isSaving ? "Processing..." : "Mark as paid"}
+          ${this._isSaving
+            ? localizeTerm(this, "merchelloOutstanding_processing", "Processing...")
+            : markAsPaidLabel}
         </uui-button>
       </umb-body-layout>
     `;

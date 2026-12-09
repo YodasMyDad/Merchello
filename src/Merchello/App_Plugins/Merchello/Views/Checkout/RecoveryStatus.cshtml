@@ -1,6 +1,8 @@
 @model Merchello.Models.CheckoutRecoveryStatusViewModel
 @{
     Layout = Model.LayoutViewName;
+    string T(string key, string fallback) =>
+        Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
 }
 
 <div class="max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 shadow-sm text-center">
@@ -24,12 +26,12 @@
 
     <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
         <a href="@Model.StoreHomeUrl" class="checkout-button-primary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
-            Continue shopping
+            @T("checkout.continueShopping", "Continue shopping")
         </a>
         @if (!string.IsNullOrWhiteSpace(Model.Store.Email))
         {
             <a href="mailto:@Model.Store.Email" class="checkout-button-secondary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
-                Contact support
+                @T("checkout.contactSupport", "Contact support")
             </a>
         }
     </div>

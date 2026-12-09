@@ -17,6 +17,7 @@ import {
   isVariantBatchBulkFieldSupported,
   parseVariantBatchBulkValue,
 } from "@products/utils/variant-batch-bulk.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface BatchFieldOption {
   key: VariantBatchEditableField;
@@ -28,22 +29,6 @@ interface WarehouseOption {
   id: string;
   name: string;
 }
-
-const BATCH_FIELD_OPTIONS: BatchFieldOption[] = [
-  { key: "sku", label: "SKU", description: "Stock keeping unit." },
-  { key: "gtin", label: "GTIN/Barcode", description: "Global Trade Item Number." },
-  { key: "supplierSku", label: "Supplier SKU", description: "Supplier reference code." },
-  { key: "hsCode", label: "HS Code", description: "Harmonized customs code." },
-  { key: "price", label: "Price", description: "Customer-facing price." },
-  { key: "previousPrice", label: "Previous Price", description: "Original price shown when on sale." },
-  { key: "onSale", label: "On Sale", description: "Enable or disable sale status." },
-  { key: "costOfGoods", label: "Cost Of Goods", description: "Internal product cost." },
-  { key: "availableForPurchase", label: "Visible On Website", description: "Show product on storefront." },
-  { key: "canPurchase", label: "Allow Purchase", description: "Allow checkout for this variant." },
-  { key: "trackStock", label: "Track Stock", description: "Toggle stock tracking per warehouse." },
-  { key: "stock", label: "Stock Quantity", description: "Set on-hand stock level per warehouse." },
-  { key: "reorderPoint", label: "Reorder Point", description: "Low-stock alert threshold per warehouse." },
-];
 
 const MAX_UPDATE_RETRY_ATTEMPTS = 3;
 const UPDATE_RETRY_DELAY_MS = 120;
@@ -78,7 +63,8 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         if (!warehouses.has(warehouseStock.warehouseId)) {
           warehouses.set(
             warehouseStock.warehouseId,
-            warehouseStock.warehouseName ?? "Unnamed warehouse",
+            warehouseStock.warehouseName ??
+              localizeTerm(this, "merchelloProducts_unnamedWarehouse", "Unnamed Warehouse"),
           );
         }
       }
@@ -117,16 +103,114 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     }));
   }
 
+  private _getAllFieldOptions(): BatchFieldOption[] {
+    return [
+      {
+        key: "sku",
+        label: localizeTerm(this, "merchelloCommon_sku", "SKU"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldSkuDesc", "Stock keeping unit."),
+      },
+      {
+        key: "gtin",
+        label: localizeTerm(this, "merchelloProducts_gtinBarcode", "GTIN/Barcode"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldGtinDesc", "Global Trade Item Number."),
+      },
+      {
+        key: "supplierSku",
+        label: localizeTerm(this, "merchelloProducts_supplierSku", "Supplier SKU"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldSupplierSkuDesc", "Supplier reference code."),
+      },
+      {
+        key: "hsCode",
+        label: localizeTerm(this, "merchelloProducts_hsCode", "HS Code"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldHsCodeDesc", "Harmonised customs code."),
+      },
+      {
+        key: "price",
+        label: localizeTerm(this, "merchelloCommon_price", "Price"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldPriceDesc", "Customer-facing price."),
+      },
+      {
+        key: "previousPrice",
+        label: localizeTerm(this, "merchelloProducts_previousPrice", "Previous Price"),
+        description: localizeTerm(
+          this,
+          "merchelloProducts_batchFieldPreviousPriceDesc",
+          "Original price shown when on sale.",
+        ),
+      },
+      {
+        key: "onSale",
+        label: localizeTerm(this, "merchelloProducts_onSale", "On Sale"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldOnSaleDesc", "Enable or disable sale status."),
+      },
+      {
+        key: "costOfGoods",
+        label: localizeTerm(this, "merchelloProducts_costOfGoods", "Cost of Goods"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldCostOfGoodsDesc", "Internal product cost."),
+      },
+      {
+        key: "availableForPurchase",
+        label: localizeTerm(this, "merchelloProducts_visibleOnWebsite", "Visible on Website"),
+        description: localizeTerm(this, "merchelloProducts_batchFieldVisibleDesc", "Show product on storefront."),
+      },
+      {
+        key: "canPurchase",
+        label: localizeTerm(this, "merchelloProducts_allowPurchase", "Allow Purchase"),
+        description: localizeTerm(
+          this,
+          "merchelloProducts_batchFieldAllowPurchaseDesc",
+          "Allow checkout for this variant.",
+        ),
+      },
+      {
+        key: "trackStock",
+        label: localizeTerm(this, "merchelloProducts_trackStock", "Track Stock"),
+        description: localizeTerm(
+          this,
+          "merchelloProducts_batchFieldTrackStockDesc",
+          "Toggle stock tracking per warehouse.",
+        ),
+      },
+      {
+        key: "stock",
+        label: localizeTerm(this, "merchelloProducts_stockQuantity", "Stock Quantity"),
+        description: localizeTerm(
+          this,
+          "merchelloProducts_batchFieldStockDesc",
+          "Set on-hand stock level per warehouse.",
+        ),
+      },
+      {
+        key: "reorderPoint",
+        label: localizeTerm(this, "merchelloProducts_reorderPoint", "Reorder Point"),
+        description: localizeTerm(
+          this,
+          "merchelloProducts_batchFieldReorderPointDesc",
+          "Low-stock alert threshold per warehouse.",
+        ),
+      },
+    ];
+  }
+
   private _getAvailableFieldOptions(): BatchFieldOption[] {
+    const allOptions = this._getAllFieldOptions();
     if (!isSimpleMode()) {
-      return BATCH_FIELD_OPTIONS;
+      return allOptions;
     }
 
-    return BATCH_FIELD_OPTIONS
+    return allOptions
       .filter((opt) => opt.key !== "supplierSku")
       .map((opt) =>
         opt.key === "trackStock"
-          ? { ...opt, description: "Toggle inventory tracking." }
+          ? {
+              ...opt,
+              description: localizeTerm(
+                this,
+                "merchelloProducts_batchFieldTrackInventorySimpleDesc",
+                "Toggle inventory tracking.",
+              ),
+            }
           : opt,
       );
   }
@@ -279,8 +363,16 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   private _getBooleanBulkOptions(field: "onSale" | "availableForPurchase" | "canPurchase"): SelectOption[] {
     const selectedValue = this._getBulkFieldValue(field);
     return [
-      { name: "True", value: "true", selected: selectedValue === "true" },
-      { name: "False", value: "false", selected: selectedValue === "false" },
+      {
+        name: localizeTerm(this, "merchelloProducts_booleanTrue", "True"),
+        value: "true",
+        selected: selectedValue === "true",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_booleanFalse", "False"),
+        value: "false",
+        selected: selectedValue === "false",
+      },
     ];
   }
 
@@ -292,7 +384,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     const parseResult = parseVariantBatchBulkValue(field, this._getBulkFieldValue(field));
     if (parseResult.error || parseResult.value === undefined) {
       this._errorMessage =
-        parseResult.error ?? `Unable to apply ${this._getFieldLabel(field)} to all variants.`;
+        parseResult.error ??
+        localizeTerm(
+          this,
+          "merchelloProducts_unableToApplyToAll",
+          "Unable to apply %0% to all variants.",
+          this._getFieldLabel(field),
+        );
       return;
     }
 
@@ -308,15 +406,29 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       const variantErrors: string[] = [];
 
       if (this._selectedFields.includes("sku") && !variant.sku?.trim()) {
-        variantErrors.push("SKU is required.");
+        variantErrors.push(localizeTerm(this, "merchelloProducts_skuRequired", "SKU is required"));
       }
 
       if (this._selectedFields.includes("price") && variant.price < 0) {
-        variantErrors.push("Price must be 0 or greater.");
+        variantErrors.push(
+          localizeTerm(
+            this,
+            "merchelloProducts_fieldMustBeNonNegative",
+            "%0% must be 0 or greater.",
+            localizeTerm(this, "merchelloCommon_price", "Price"),
+          ),
+        );
       }
 
       if (this._selectedFields.includes("costOfGoods") && variant.costOfGoods < 0) {
-        variantErrors.push("Cost of goods must be 0 or greater.");
+        variantErrors.push(
+          localizeTerm(
+            this,
+            "merchelloProducts_fieldMustBeNonNegative",
+            "%0% must be 0 or greater.",
+            localizeTerm(this, "merchelloProducts_costOfGoods", "Cost of Goods"),
+          ),
+        );
       }
 
       if (
@@ -324,18 +436,39 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         variant.previousPrice != null &&
         variant.previousPrice < 0
       ) {
-        variantErrors.push("Previous price must be 0 or greater.");
+        variantErrors.push(
+          localizeTerm(
+            this,
+            "merchelloProducts_fieldMustBeNonNegative",
+            "%0% must be 0 or greater.",
+            localizeTerm(this, "merchelloProducts_previousPrice", "Previous Price"),
+          ),
+        );
       }
 
       if (this._selectedFields.includes("stock") && variant.warehouseStock.some((ws) => ws.stock < 0)) {
-        variantErrors.push("Stock must be 0 or greater.");
+        variantErrors.push(
+          localizeTerm(
+            this,
+            "merchelloProducts_fieldMustBeNonNegative",
+            "%0% must be 0 or greater.",
+            localizeTerm(this, "merchelloProducts_stock", "Stock"),
+          ),
+        );
       }
 
       if (
         this._selectedFields.includes("reorderPoint") &&
         variant.warehouseStock.some((ws) => ws.reorderPoint != null && ws.reorderPoint < 0)
       ) {
-        variantErrors.push("Reorder point must be 0 or greater.");
+        variantErrors.push(
+          localizeTerm(
+            this,
+            "merchelloProducts_fieldMustBeNonNegative",
+            "%0% must be 0 or greater.",
+            localizeTerm(this, "merchelloProducts_reorderPoint", "Reorder Point"),
+          ),
+        );
       }
 
       if (variantErrors.length > 0) {
@@ -345,7 +478,11 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
 
     this._rowErrors = rowErrors;
     if (Object.keys(rowErrors).length > 0) {
-      this._errorMessage = "Please fix the highlighted rows before saving.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProducts_fixHighlightedRows",
+        "Please fix the highlighted rows before saving.",
+      );
       return false;
     }
 
@@ -476,15 +613,37 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       if (failed.length > 0) {
         const nextRowErrors: Record<string, string> = {};
         for (const failure of failed) {
-          nextRowErrors[failure.variant.id] = failure.error?.message ?? "Failed to update variant.";
+          nextRowErrors[failure.variant.id] =
+            failure.error?.message ??
+            localizeTerm(this, "merchelloProducts_failedToUpdateVariant", "Failed to update variant.");
         }
         this._rowErrors = nextRowErrors;
 
         const successCount = this._variants.length - failed.length;
         this._errorMessage =
           successCount > 0
-            ? `${successCount} variant${successCount === 1 ? "" : "s"} updated. ${failed.length} failed.`
-            : `Failed to update ${failed.length} variant${failed.length === 1 ? "" : "s"}.`;
+            ? successCount === 1
+              ? localizeTerm(
+                  this,
+                  "merchelloProducts_batchPartialSuccessSingle",
+                  "1 variant updated. %0% failed.",
+                  failed.length,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloProducts_batchPartialSuccessPlural",
+                  "%0% variants updated. %1% failed.",
+                  successCount,
+                  failed.length,
+                )
+            : failed.length === 1
+              ? localizeTerm(this, "merchelloProducts_batchFailedSingle", "Failed to update 1 variant.")
+              : localizeTerm(
+                  this,
+                  "merchelloProducts_batchFailedPlural",
+                  "Failed to update %0% variants.",
+                  failed.length,
+                );
 
         return;
       }
@@ -496,7 +655,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       this.modalContext?.submit();
     } catch (error) {
       this._errorMessage =
-        error instanceof Error ? error.message : "An unexpected error occurred while saving variants.";
+        error instanceof Error
+          ? error.message
+          : localizeTerm(
+              this,
+              "merchelloProducts_unexpectedErrorSavingVariants",
+              "An unexpected error occurred while saving variants.",
+            );
     } finally {
       this._isSaving = false;
     }
@@ -516,16 +681,30 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   private _renderFieldSelectionStep(): unknown {
     return html`
       <div class="intro">
-        <strong>Select fields to batch update</strong>
-        <p>Choose one or more fields. Next, you will edit these values for all selected variants in a table.</p>
+        <strong>
+          ${localizeTerm(this, "merchelloProducts_selectFieldsToBatchUpdate", "Select fields to batch update")}
+        </strong>
+        <p>
+          ${localizeTerm(
+            this,
+            "merchelloProducts_selectFieldsDescription",
+            "Choose one or more fields. Next, you will edit these values for all selected variants in a table.",
+          )}
+        </p>
       </div>
 
       <div class="field-actions">
-        <uui-button look="secondary" label="Select all fields" @click=${this._selectAllFields}>
-          Select all
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloProducts_selectAllFields", "Select all fields")}
+          @click=${this._selectAllFields}>
+          ${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
         </uui-button>
-        <uui-button look="secondary" label="Clear fields" @click=${this._clearFields}>
-          Clear
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloProducts_clearFields", "Clear fields")}
+          @click=${this._clearFields}>
+          ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
         </uui-button>
       </div>
 
@@ -554,8 +733,10 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
 
     return html`
       <div class="variant-name-cell">
-        <strong>${variant.name || "Unnamed variant"}</strong>
-        <span class="variant-subtext">${variant.sku || "No SKU"} · ${formatCurrency(variant.price)}</span>
+        <strong>${variant.name || localizeTerm(this, "merchelloProducts_unnamedVariant", "Unnamed variant")}</strong>
+        <span class="variant-subtext">
+          ${variant.sku || localizeTerm(this, "merchelloProducts_noSku", "No SKU")} · ${formatCurrency(variant.price)}
+        </span>
         ${rowError ? html`<span class="row-error">${rowError}</span>` : nothing}
       </div>
     `;
@@ -566,11 +747,16 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     field: "stock" | "reorderPoint",
   ): unknown {
     if (this._warehouseOptions.length === 0) {
-      return html`<span class="no-warehouses">No warehouses assigned</span>`;
+      return html`<span class="no-warehouses">
+        ${localizeTerm(this, "merchelloProducts_noWarehousesAssignedShort", "No warehouses assigned")}
+      </span>`;
     }
 
     const isStock = field === "stock";
-    const fieldLabel = isStock ? "Stock" : "Reorder point";
+    const fieldLabel = isStock
+      ? localizeTerm(this, "merchelloProducts_stock", "Stock")
+      : localizeTerm(this, "merchelloProducts_reorderPoint", "Reorder Point");
+    const variantLabel = variant.name || variant.sku || localizeTerm(this, "merchelloProducts_variant", "Variant");
 
     return html`
       <div class="track-stock-list">
@@ -590,8 +776,15 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
                 type="number"
                 min="0"
                 step="1"
-                label=${`${fieldLabel} for ${variant.name || variant.sku || "variant"} (${warehouse.name})`}
-                placeholder=${isStock ? "0" : "Default"}
+                label=${localizeTerm(
+                  this,
+                  "merchelloProducts_fieldForVariantWarehouse",
+                  "%0% for %1% (%2%)",
+                  fieldLabel,
+                  variantLabel,
+                  warehouse.name,
+                )}
+                placeholder=${isStock ? "0" : localizeTerm(this, "merchelloCommon_default", "Default")}
                 .value=${value}
                 @input=${(event: Event) => {
                   const raw = (event.target as HTMLInputElement).value.trim();
@@ -618,7 +811,9 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
 
   private _renderTrackStockCell(variant: ProductVariantDto): unknown {
     if (this._warehouseOptions.length === 0) {
-      return html`<span class="no-warehouses">No warehouses assigned</span>`;
+      return html`<span class="no-warehouses">
+        ${localizeTerm(this, "merchelloProducts_noWarehousesAssignedShort", "No warehouses assigned")}
+      </span>`;
     }
 
     return html`
@@ -648,13 +843,19 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   }
 
   private _renderEditorCell(variant: ProductVariantDto, field: VariantBatchEditableField): unknown {
-    const variantLabel = variant.name || variant.sku || "variant";
+    const variantLabel = variant.name || variant.sku || localizeTerm(this, "merchelloProducts_variant", "Variant");
     switch (field) {
       case "sku":
         return html`
           <uui-input
             class="cell-input"
-            label=${`SKU for ${variantLabel}`}
+            label=${localizeTerm(
+              this,
+              "merchelloProducts_fieldForVariant",
+              "%0% for %1%",
+              localizeTerm(this, "merchelloCommon_sku", "SKU"),
+              variantLabel,
+            )}
             .value=${variant.sku ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "sku", (event.target as HTMLInputElement).value)}>
@@ -664,7 +865,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
-            label=${`GTIN for ${variantLabel}`}
+            label=${localizeTerm(
+              this,
+              "merchelloProducts_fieldForVariant",
+              "%0% for %1%",
+              localizeTerm(this, "merchelloProducts_gtinBarcode", "GTIN/Barcode"),
+              variantLabel,
+            )}
             .value=${variant.gtin ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "gtin", (event.target as HTMLInputElement).value)}>
@@ -674,7 +881,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
-            label=${`Supplier SKU for ${variantLabel}`}
+            label=${localizeTerm(
+              this,
+              "merchelloProducts_fieldForVariant",
+              "%0% for %1%",
+              localizeTerm(this, "merchelloProducts_supplierSku", "Supplier SKU"),
+              variantLabel,
+            )}
             .value=${variant.supplierSku ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "supplierSku", (event.target as HTMLInputElement).value)}>
@@ -684,7 +897,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
-            label=${`HS Code for ${variantLabel}`}
+            label=${localizeTerm(
+              this,
+              "merchelloProducts_fieldForVariant",
+              "%0% for %1%",
+              localizeTerm(this, "merchelloProducts_hsCode", "HS Code"),
+              variantLabel,
+            )}
             .value=${variant.hsCode ?? ""}
             @input=${(event: Event) =>
               this._updateVariantField(variant.id, "hsCode", (event.target as HTMLInputElement).value)}>
@@ -694,7 +913,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
-            label=${`Price for ${variantLabel}`}
+            label=${localizeTerm(
+              this,
+              "merchelloProducts_fieldForVariant",
+              "%0% for %1%",
+              localizeTerm(this, "merchelloCommon_price", "Price"),
+              variantLabel,
+            )}
             type="number"
             step="0.01"
             .value=${String(variant.price)}
@@ -710,7 +935,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
-            label=${`Previous price for ${variantLabel}`}
+            label=${localizeTerm(
+              this,
+              "merchelloProducts_fieldForVariant",
+              "%0% for %1%",
+              localizeTerm(this, "merchelloProducts_previousPrice", "Previous Price"),
+              variantLabel,
+            )}
             type="number"
             step="0.01"
             .value=${variant.previousPrice != null ? String(variant.previousPrice) : ""}
@@ -728,7 +959,13 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return html`
           <uui-input
             class="cell-input"
-            label=${`Cost of goods for ${variantLabel}`}
+            label=${localizeTerm(
+              this,
+              "merchelloProducts_fieldForVariant",
+              "%0% for %1%",
+              localizeTerm(this, "merchelloProducts_costOfGoods", "Cost of Goods"),
+              variantLabel,
+            )}
             type="number"
             step="0.01"
             .value=${String(variant.costOfGoods)}
@@ -747,7 +984,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       case "onSale":
         return html`
           <uui-toggle
-            label="On Sale"
+            label=${localizeTerm(this, "merchelloProducts_onSale", "On Sale")}
             .checked=${variant.onSale}
             @change=${(event: Event) =>
               this._updateVariantField(variant.id, "onSale", (event.target as HTMLInputElement).checked)}>
@@ -756,7 +993,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       case "availableForPurchase":
         return html`
           <uui-toggle
-            label="Visible On Website"
+            label=${localizeTerm(this, "merchelloProducts_visibleOnWebsite", "Visible on Website")}
             .checked=${variant.availableForPurchase}
             @change=${(event: Event) =>
               this._updateVariantField(
@@ -769,7 +1006,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       case "canPurchase":
         return html`
           <uui-toggle
-            label="Allow Purchase"
+            label=${localizeTerm(this, "merchelloProducts_allowPurchase", "Allow Purchase")}
             .checked=${variant.canPurchase}
             @change=${(event: Event) =>
               this._updateVariantField(
@@ -787,20 +1024,23 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   }
 
   private _getFieldLabel(field: VariantBatchEditableField): string {
-    return BATCH_FIELD_OPTIONS.find((option) => option.key === field)?.label ?? field;
+    return this._getAllFieldOptions().find((option) => option.key === field)?.label ?? field;
   }
 
   private _renderBulkHeaderControl(field: VariantBatchEditableField): unknown {
     if (!isVariantBatchBulkFieldSupported(field)) {
-      return html`<span class="bulk-hint">Per-row only</span>`;
+      return html`<span class="bulk-hint">${localizeTerm(this, "merchelloProducts_perRowOnly", "Per-row only")}</span>`;
     }
+
+    const setAllValuesLabel = localizeTerm(this, "merchelloProducts_setAllValues", "Set all values");
+    const applyToAllLabel = localizeTerm(this, "merchelloProducts_applyToAll", "Apply to all");
 
     if (field === "onSale" || field === "availableForPurchase" || field === "canPurchase") {
       return html`
         <div class="bulk-control">
           <uui-select
             class="bulk-select"
-            label="Set all values"
+            label=${setAllValuesLabel}
             .options=${this._getBooleanBulkOptions(field)}
             @change=${(event: Event) =>
               this._updateBulkFieldValue(field, (event.target as HTMLSelectElement).value)}
@@ -809,10 +1049,10 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
           <uui-button
             look="secondary"
             compact
-            label="Apply to all"
+            label=${applyToAllLabel}
             @click=${() => this._applyBulkFieldValue(field)}
             ?disabled=${this._isSaving}>
-            Apply to all
+            ${applyToAllLabel}
           </uui-button>
         </div>
       `;
@@ -827,8 +1067,8 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
             type="number"
             min="0"
             step=${isInteger ? "1" : "0.01"}
-            placeholder=${field === "reorderPoint" ? "Default" : ""}
-            label="Set all values"
+            placeholder=${field === "reorderPoint" ? localizeTerm(this, "merchelloCommon_default", "Default") : ""}
+            label=${setAllValuesLabel}
             .value=${this._getBulkFieldValue(field)}
             @input=${(event: Event) =>
               this._updateBulkFieldValue(field, (event.target as HTMLInputElement).value)}
@@ -837,10 +1077,10 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
           <uui-button
             look="secondary"
             compact
-            label="Apply to all"
+            label=${applyToAllLabel}
             @click=${() => this._applyBulkFieldValue(field)}
             ?disabled=${this._isSaving}>
-            Apply to all
+            ${applyToAllLabel}
           </uui-button>
         </div>
       `;
@@ -850,7 +1090,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
       <div class="bulk-control">
         <uui-input
           class="bulk-input"
-          label="Set all values"
+          label=${setAllValuesLabel}
           .value=${this._getBulkFieldValue(field)}
           @input=${(event: Event) =>
             this._updateBulkFieldValue(field, (event.target as HTMLInputElement).value)}
@@ -859,10 +1099,10 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         <uui-button
           look="secondary"
           compact
-          label="Apply to all"
+          label=${applyToAllLabel}
           @click=${() => this._applyBulkFieldValue(field)}
           ?disabled=${this._isSaving}>
-          Apply to all
+          ${applyToAllLabel}
         </uui-button>
       </div>
     `;
@@ -882,14 +1122,31 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   private _renderEditorStep(): unknown {
     return html`
       <div class="intro">
-        <strong>Edit selected fields for ${this._variants.length} variants</strong>
-        <p>Use each column header to apply values to all rows, then fine-tune individual variants if needed.</p>
+        <strong>
+          ${this._variants.length === 1
+            ? localizeTerm(this, "merchelloProducts_editSelectedFieldsSingle", "Edit selected fields for 1 variant")
+            : localizeTerm(
+                this,
+                "merchelloProducts_editSelectedFieldsPlural",
+                "Edit selected fields for %0% variants",
+                this._variants.length,
+              )}
+        </strong>
+        <p>
+          ${localizeTerm(
+            this,
+            "merchelloProducts_batchEditorInstructions",
+            "Use each column header to apply values to all rows, then fine-tune individual variants if needed.",
+          )}
+        </p>
       </div>
 
       <div class="table-container">
         <uui-table class="editor-table">
           <uui-table-head>
-            <uui-table-head-cell class="variant-column">Variant</uui-table-head-cell>
+            <uui-table-head-cell class="variant-column">
+              ${localizeTerm(this, "merchelloProducts_variant", "Variant")}
+            </uui-table-head-cell>
             ${this._selectedFields.map((field) => this._renderEditorHeaderCell(field))}
           </uui-table-head>
           ${this._variants.map(
@@ -910,8 +1167,22 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   override render() {
     const headline =
       this._step === "fields"
-        ? `Batch Update ${this._variants.length} Variants`
-        : `Edit ${this._variants.length} Variants`;
+        ? this._variants.length === 1
+          ? localizeTerm(this, "merchelloProducts_batchUpdateHeadlineSingle", "Batch Update 1 Variant")
+          : localizeTerm(
+              this,
+              "merchelloProducts_batchUpdateHeadlinePlural",
+              "Batch Update %0% Variants",
+              this._variants.length,
+            )
+        : this._variants.length === 1
+          ? localizeTerm(this, "merchelloProducts_editVariantsHeadlineSingle", "Edit 1 Variant")
+          : localizeTerm(
+              this,
+              "merchelloProducts_editVariantsHeadlinePlural",
+              "Edit %0% Variants",
+              this._variants.length,
+            );
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -925,20 +1196,20 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
             ? html`
                 <uui-button
                   look="secondary"
-                  label="Back"
+                  label=${localizeTerm(this, "merchelloCommon_back", "Back")}
                   @click=${this._goBackToFields}
                   ?disabled=${this._isSaving}>
-                  Back
+                  ${localizeTerm(this, "merchelloCommon_back", "Back")}
                 </uui-button>
               `
             : nothing}
 
           <uui-button
             look="secondary"
-            label="Cancel"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}>
-            Cancel
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
 
           ${this._step === "fields"
@@ -946,23 +1217,29 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Continue"
+                  label=${localizeTerm(this, "merchelloCommon_continue", "Continue")}
                   @click=${this._continueToEditor}
                   ?disabled=${this._selectedFields.length === 0}>
-                  Continue
+                  ${localizeTerm(this, "merchelloCommon_continue", "Continue")}
                 </uui-button>
               `
             : html`
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Save Batch Updates"
+                  label=${localizeTerm(this, "merchelloProducts_saveBatchUpdates", "Save Batch Updates")}
                   @click=${this._handleSave}
                   ?disabled=${this._isSaving}
                   .state=${this._isSaving ? "waiting" : undefined}>
                   ${this._isSaving
-                    ? `Saving ${this._savedCount} of ${this._variants.length}...`
-                    : "Save Batch Updates"}
+                    ? localizeTerm(
+                        this,
+                        "merchelloProducts_savingProgress",
+                        "Saving %0% of %1%...",
+                        this._savedCount,
+                        this._variants.length,
+                      )
+                    : localizeTerm(this, "merchelloProducts_saveBatchUpdates", "Save Batch Updates")}
                 </uui-button>
               `}
         </div>

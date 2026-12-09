@@ -9,6 +9,7 @@ import type {
   McpProposalReviewModalValue,
 } from "@mcp/modals/mcp-proposal-review-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-mcp-proposal-review-modal")
 export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
@@ -40,7 +41,11 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
   private async _loadProposal(): Promise<void> {
     const proposalId = this.data?.proposalId;
     if (!proposalId) {
-      this._errorMessage = "Proposal ID is missing.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloMcp_proposalIdMissing",
+        "Proposal ID is missing.",
+      );
       this._isLoading = false;
       return;
     }
@@ -54,7 +59,9 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
     this._isLoading = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to load proposal details.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloMcp_failedToLoadProposal", "Failed to load proposal details.");
       return;
     }
 
@@ -123,7 +130,9 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
     if (result.error || !result.data) {
       this._errorCode = result.errorCode ?? null;
-      this._errorMessage = result.error?.message || "Failed to apply proposal.";
+      this._errorMessage =
+        result.error?.message ||
+        localizeTerm(this, "merchelloMcp_failedToApplyProposal", "Failed to apply proposal.");
       return;
     }
 
@@ -143,7 +152,9 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
     if (result.error) {
       this._errorCode = result.errorCode ?? null;
-      this._errorMessage = result.error.message || "Failed to cancel proposal.";
+      this._errorMessage =
+        result.error.message ||
+        localizeTerm(this, "merchelloMcp_failedToCancelProposal", "Failed to cancel proposal.");
       return;
     }
 
@@ -166,7 +177,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
   private _renderStatusBadge(proposal: McpProposalDetailDto): unknown {
     const cssClass = proposal.statusCssClass || "default";
-    return html`<span class="status-badge status-${cssClass}">${proposal.statusLabel || proposal.status}</span>`;
+    return html`<span class="status-badge status-${cssClass}">${localizeStatusLabel(this, proposal.statusLabel || proposal.status, proposal.statusCssClass)}</span>`;
   }
 
   override render() {
@@ -174,9 +185,14 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
     const changes = proposal?.preview?.changes ?? [];
     const warnings = proposal?.preview?.warnings ?? [];
     const skipped = proposal?.preview?.skipped ?? [];
+    const closeLabel = this._applied
+      ? localizeTerm(this, "merchelloCommon_done", "Done")
+      : localizeTerm(this, "merchelloCommon_close", "Close");
+    const cancelProposalLabel = localizeTerm(this, "merchelloMcp_cancelProposalButton", "Cancel Proposal");
+    const applyChangesLabel = localizeTerm(this, "merchelloMcp_applyChangesButton", "Apply Changes");
 
     return html`
-      <umb-body-layout headline="Review AI Proposal">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloMcp_reviewProposalHeadline", "Review AI Proposal")}>
         <div id="main">
           ${this._isLoading
             ? html`<div class="loading-center"><uui-loader></uui-loader></div>`
@@ -187,8 +203,12 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                 <div class="success-banner" role="status">
                   <uui-icon name="icon-check"></uui-icon>
                   <div>
-                    <strong>Proposal applied</strong>
-                    <div>Changes have been committed and logged to the Merchello audit trail.</div>
+                    <strong>${localizeTerm(this, "merchelloMcp_proposalAppliedTitle", "Proposal applied")}</strong>
+                    <div>${localizeTerm(
+                      this,
+                      "merchelloMcp_proposalAppliedMessage",
+                      "Changes have been committed and logged to the Merchello audit trail.",
+                    )}</div>
                   </div>
                 </div>
               `
@@ -199,10 +219,13 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                 <div class="warning-callout" role="alert" data-testid="stale-proposal-banner">
                   <uui-icon name="icon-alert"></uui-icon>
                   <div>
-                    <strong>Proposal is stale</strong>
+                    <strong>${localizeTerm(this, "merchelloMcp_proposalStaleTitle", "Proposal is stale")}</strong>
                     <p>
-                      The underlying store data changed after this proposal was staged.
-                      For safety, Merchello blocked execution. Ask your AI assistant to generate a fresh proposal.
+                      ${localizeTerm(
+                        this,
+                        "merchelloMcp_proposalStaleBody",
+                        "The underlying store data changed after this proposal was staged. For safety, Merchello blocked execution. Ask your AI assistant to generate a fresh proposal.",
+                      )}
                     </p>
                   </div>
                 </div>
@@ -214,10 +237,13 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                 <div class="warning-callout" role="alert" data-testid="expired-proposal-banner">
                   <uui-icon name="icon-time"></uui-icon>
                   <div>
-                    <strong>Proposal expired</strong>
+                    <strong>${localizeTerm(this, "merchelloMcp_proposalExpiredTitle", "Proposal expired")}</strong>
                     <p>
-                      This proposal passed its expiry window and can no longer be applied.
-                      Ask your AI assistant to stage a new proposal.
+                      ${localizeTerm(
+                        this,
+                        "merchelloMcp_proposalExpiredBody",
+                        "This proposal passed its expiry window and can no longer be applied. Ask your AI assistant to stage a new proposal.",
+                      )}
                     </p>
                   </div>
                 </div>
@@ -239,11 +265,27 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                   <div class="proposal-header-meta">
                     ${this._renderStatusBadge(proposal)}
                     <span class="meta-pill">${proposal.actionKind}</span>
-                    <span class="meta-pill">Affected: ${formatNumber(proposal.affectedCount, 0)}</span>
+                    <span class="meta-pill">${localizeTerm(
+                      this,
+                      "merchelloMcp_affectedCountPill",
+                      "Affected: %0%",
+                      formatNumber(proposal.affectedCount, 0),
+                    )}</span>
                     ${proposal.createdByUserName
-                      ? html`<span class="meta-pill">Staged via ${proposal.credentialKind} (${proposal.createdByUserName})</span>`
+                      ? html`<span class="meta-pill">${localizeTerm(
+                          this,
+                          "merchelloMcp_stagedViaPill",
+                          "Staged via %0% (%1%)",
+                          proposal.credentialKind,
+                          proposal.createdByUserName,
+                        )}</span>`
                       : nothing}
-                    <span class="meta-pill">Expires ${formatDateTime(proposal.expiresAtUtc)}</span>
+                    <span class="meta-pill">${localizeTerm(
+                      this,
+                      "merchelloMcp_expiresAtPill",
+                      "Expires %0%",
+                      formatDateTime(proposal.expiresAtUtc),
+                    )}</span>
                   </div>
                   <p class="proposal-summary">${proposal.summary}</p>
                 </uui-box>
@@ -253,7 +295,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                       <div class="warning-callout" role="status">
                         <uui-icon name="icon-alert"></uui-icon>
                         <div>
-                          <strong>Warnings</strong>
+                          <strong>${localizeTerm(this, "merchelloMcp_warningsHeadline", "Warnings")}</strong>
                           <ul class="bullet-list">
                             ${warnings.map((w) => html`<li>${w}</li>`)}
                           </ul>
@@ -262,17 +304,21 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                     `
                   : nothing}
 
-                <uui-box headline="Proposed Changes">
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_proposedChangesHeadline", "Proposed Changes")}>
                   ${changes.length === 0
-                    ? html`<p class="muted-note">No field-level diff entries provided.</p>`
+                    ? html`<p class="muted-note">${localizeTerm(
+                        this,
+                        "merchelloMcp_noDiffEntries",
+                        "No field-level diff entries provided.",
+                      )}</p>`
                     : html`
                         <uui-table>
                           <uui-table-head>
-                            <uui-table-head-cell>Entity</uui-table-head-cell>
-                            <uui-table-head-cell>Field</uui-table-head-cell>
-                            <uui-table-head-cell>Action</uui-table-head-cell>
-                            <uui-table-head-cell>Before</uui-table-head-cell>
-                            <uui-table-head-cell>After</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colEntity", "Entity")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colField", "Field")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAction", "Action")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colBefore", "Before")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAfter", "After")}</uui-table-head-cell>
                           </uui-table-head>
                           ${changes.map(
                             (change) => html`
@@ -291,7 +337,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
                 ${skipped.length > 0
                   ? html`
-                      <uui-box headline="Skipped Items">
+                      <uui-box headline=${localizeTerm(this, "merchelloMcp_skippedItemsHeadline", "Skipped Items")}>
                         <ul class="bullet-list">
                           ${skipped.map((item) => html`<li>${item}</li>`)}
                         </ul>
@@ -301,14 +347,16 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
                 ${this._isPending && proposal.requiresTypedConfirm && proposal.confirmationPhrase
                   ? html`
-                      <uui-box headline="Confirmation Required">
+                      <uui-box headline=${localizeTerm(this, "merchelloMcp_confirmationRequiredHeadline", "Confirmation Required")}>
                         <div class="form-row">
                           <uui-label for="proposal-typed-confirm" required>
-                            Type <code>${proposal.confirmationPhrase}</code> to confirm
+                            ${localizeTerm(this, "merchelloMcp_typePhrasePrefix", "Type")}
+                            <code>${proposal.confirmationPhrase}</code>
+                            ${localizeTerm(this, "merchelloMcp_typePhraseSuffix", "to confirm")}
                           </uui-label>
                           <uui-input
                             id="proposal-typed-confirm"
-                            label="Typed confirmation phrase"
+                            label=${localizeTerm(this, "merchelloMcp_typedConfirmationAria", "Typed confirmation phrase")}
                             autocomplete="off"
                             placeholder=${proposal.confirmationPhrase}
                             .value=${this._typedConfirmation}
@@ -327,10 +375,10 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
         <div slot="actions">
           <uui-button
             look="secondary"
-            label=${this._applied ? "Done" : "Close"}
+            label=${closeLabel}
             ?disabled=${this._isApplying || this._isCancelling}
             @click=${this._handleClose}>
-            ${this._applied ? "Done" : "Close"}
+            ${closeLabel}
           </uui-button>
 
           ${this._isPending && !this._applied
@@ -338,21 +386,21 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                 <uui-button
                   look="secondary"
                   color="danger"
-                  label="Cancel Proposal"
+                  label=${cancelProposalLabel}
                   .state=${this._isCancelling ? "waiting" : undefined}
                   ?disabled=${this._isApplying || this._isCancelling}
                   @click=${this._handleCancelProposal}>
-                  Cancel Proposal
+                  ${cancelProposalLabel}
                 </uui-button>
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Apply Changes"
+                  label=${applyChangesLabel}
                   data-testid="apply-proposal-button"
                   .state=${this._isApplying ? "waiting" : undefined}
                   ?disabled=${!this._canApply}
                   @click=${this._handleApply}>
-                  Apply Changes
+                  ${applyChangesLabel}
                 </uui-button>
               `
             : nothing}

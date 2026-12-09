@@ -3,6 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { ActionSidebarModalData } from "@shared/modals/action-sidebar-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-action-sidebar-modal")
 export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
@@ -13,7 +14,11 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
 
   override async firstUpdated(): Promise<void> {
     if (!this.data?.elementTag) {
-      this._loadError = "No element tag specified for this action.";
+      this._loadError = localizeTerm(
+        this,
+        "merchelloShared_actionNoElementTag",
+        "No element tag specified for this action.",
+      );
       return;
     }
 
@@ -25,7 +30,12 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
       if (!this.isConnected) return;
 
       if (!customElements.get(this.data.elementTag)) {
-        this._loadError = `Action UI component "${this.data.elementTag}" was not registered.`;
+        this._loadError = localizeTerm(
+          this,
+          "merchelloShared_actionComponentNotRegistered",
+          'Action UI component "%0%" was not registered.',
+          this.data.elementTag,
+        );
         return;
       }
 
@@ -52,7 +62,12 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
       container.appendChild(element);
     } catch (error) {
       if (!this.isConnected) return;
-      this._loadError = `Failed to load action UI: ${error instanceof Error ? error.message : String(error)}`;
+      this._loadError = localizeTerm(
+        this,
+        "merchelloShared_actionLoadFailed",
+        "Failed to load action UI: %0%",
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 
@@ -61,8 +76,10 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
   }
 
   override render() {
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
+
     return html`
-      <umb-body-layout headline=${this.data?.displayName || "Action"}>
+      <umb-body-layout headline=${this.data?.displayName || localizeTerm(this, "merchelloShared_actionDefaultHeadline", "Action")}>
         <div id="main">
           ${this._loadError
             ? html`<uui-box>
@@ -71,7 +88,7 @@ export class MerchelloActionSidebarModalElement extends UmbModalBaseElement<
             : html`<div id="action-content"></div>`}
         </div>
         <div slot="actions">
-          <uui-button look="secondary" label="Close" @click=${this._handleClose}>Close</uui-button>
+          <uui-button look="secondary" label=${closeLabel} @click=${this._handleClose}>${closeLabel}</uui-button>
         </div>
       </umb-body-layout>
     `;

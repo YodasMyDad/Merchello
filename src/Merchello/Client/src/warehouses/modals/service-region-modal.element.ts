@@ -7,6 +7,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-service-region-modal")
 export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
@@ -59,7 +60,11 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
   // uui-select options
   private _getCountryOptions(): SelectOption[] {
     return [
-      { name: "Select country...", value: "", selected: !this._countryCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_selectCountry", "Select country..."),
+        value: "",
+        selected: !this._countryCode,
+      },
       ...this._countries.map((c) => ({
         name: c.name,
         value: c.code,
@@ -69,13 +74,23 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
   }
 
   private _getRegionOptions(): SelectOption[] {
-    const options: SelectOption[] = [
-      { name: "All regions (entire country)", value: "", selected: !this._regionCode },
-    ];
-
     if (this._isLoadingRegions) {
-      return [{ name: "Loading...", value: "", selected: true }];
+      return [
+        {
+          name: localizeTerm(this, "merchelloCommon_loading", "Loading..."),
+          value: "",
+          selected: true,
+        },
+      ];
     }
+
+    const options: SelectOption[] = [
+      {
+        name: localizeTerm(this, "merchelloWarehouses_allRegionsEntireCountry", "All regions (entire country)"),
+        value: "",
+        selected: !this._regionCode,
+      },
+    ];
 
     return [
       ...options,
@@ -106,7 +121,7 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
     const errors: Record<string, string> = {};
 
     if (!this._countryCode) {
-      errors.country = "Please select a country";
+      errors.country = localizeTerm(this, "merchelloWarehouses_pleaseSelectCountry", "Please select a country");
     }
 
     // Check for duplicate region
@@ -119,7 +134,11 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
     );
 
     if (isDuplicate) {
-      errors.duplicate = "This region already exists for this warehouse";
+      errors.duplicate = localizeTerm(
+        this,
+        "merchelloWarehouses_duplicateRegion",
+        "This region already exists for this warehouse",
+      );
     }
 
     this._errors = errors;
@@ -133,7 +152,9 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
 
     const warehouseId = this.data?.warehouseId;
     if (!warehouseId) {
-      this._errors = { general: "Warehouse ID is missing" };
+      this._errors = {
+        general: localizeTerm(this, "merchelloWarehouses_warehouseIdMissing", "Warehouse ID is missing"),
+      };
       this._isSaving = false;
       return;
     }
@@ -173,18 +194,23 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
 
   override render() {
     const isEditing = !!this.data?.region;
-    const headline = isEditing ? "Edit Service Region" : "Add Service Region";
+    const headline = isEditing
+      ? localizeTerm(this, "merchelloWarehouses_editServiceRegion", "Edit Service Region")
+      : localizeTerm(this, "merchelloWarehouses_addServiceRegion", "Add Service Region");
+    const saveLabel = isEditing
+      ? localizeTerm(this, "merchelloCommon_save", "Save")
+      : localizeTerm(this, "merchelloWarehouses_addRegion", "Add Region");
     const hasRegions = this._regions.length > 0 || this._isLoadingRegions;
 
     return html`
-      <umb-body-layout headline="${headline}">
+      <umb-body-layout headline=${headline}>
         <div id="main">
           <!-- Info section -->
           <div class="info-box">
             <uui-icon name="icon-globe"></uui-icon>
             <div>
-              <strong>Service Region</strong>
-              <p>Define where this warehouse can ship to. Include regions you service, or exclude specific areas from a broader region.</p>
+              <strong>${localizeTerm(this, "merchelloWarehouses_serviceRegion", "Service Region")}</strong>
+              <p>${localizeTerm(this, "merchelloWarehouses_serviceRegionInfo", "Define where this warehouse can ship to. Include regions you service, or exclude specific areas from a broader region.")}</p>
             </div>
           </div>
 
@@ -207,26 +233,26 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
 
           <uui-box>
             <umb-property-layout
-              label="Country"
-              description="Select the country this region applies to"
+              label=${localizeTerm(this, "merchelloCommon_country", "Country")}
+              description=${localizeTerm(this, "merchelloWarehouses_selectRegionCountryDescription", "Select the country this region applies to")}
               ?mandatory=${true}
               ?invalid=${!!this._errors.country}>
               <uui-select
                 slot="editor"
-                label="Country"
+                label=${localizeTerm(this, "merchelloCommon_country", "Country")}
                 .options=${this._getCountryOptions()}
                 @change=${this._handleCountryChange}>
               </uui-select>
             </umb-property-layout>
 
             <umb-property-layout
-              label="State/Province"
+              label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
               description=${this._regions.length === 0 && this._countryCode && !this._isLoadingRegions
-                ? "No subdivisions available - rule applies to entire country"
-                : "Leave as 'All regions' to apply to entire country"}>
+                ? localizeTerm(this, "merchelloWarehouses_noSubdivisionsHint", "No subdivisions available – rule applies to entire country")
+                : localizeTerm(this, "merchelloWarehouses_leaveAllRegionsHint", "Leave as 'All regions' to apply to entire country")}>
               <uui-select
                 slot="editor"
-                label="State/Province"
+                label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
                 .options=${this._getRegionOptions()}
                 ?disabled=${!this._countryCode || (!hasRegions && !this._isLoadingRegions)}
                 @change=${this._handleStateChange}>
@@ -234,7 +260,7 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
             </umb-property-layout>
           </uui-box>
 
-          <uui-box headline="Shipping Mode">
+          <uui-box headline=${localizeTerm(this, "merchelloWarehouses_shippingMode", "Shipping Mode")}>
             <div class="mode-cards">
               <button
                 type="button"
@@ -245,8 +271,8 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
                   <uui-icon name="icon-check"></uui-icon>
                 </div>
                 <div class="mode-content">
-                  <strong>Include</strong>
-                  <span>Ship to this region</span>
+                  <strong>${localizeTerm(this, "merchelloWarehouses_include", "Include")}</strong>
+                  <span>${localizeTerm(this, "merchelloWarehouses_includeDescription", "Ship to this region")}</span>
                 </div>
               </button>
               <button
@@ -258,8 +284,8 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
                   <uui-icon name="icon-block"></uui-icon>
                 </div>
                 <div class="mode-content">
-                  <strong>Exclude</strong>
-                  <span>Don't ship here</span>
+                  <strong>${localizeTerm(this, "merchelloWarehouses_exclude", "Exclude")}</strong>
+                  <span>${localizeTerm(this, "merchelloWarehouses_excludeDescription", "Don't ship here")}</span>
                 </div>
               </button>
             </div>
@@ -267,29 +293,33 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
               ? html`
                   <div class="mode-hint warning">
                     <uui-icon name="icon-alert"></uui-icon>
-                    <span>Orders to this region won't be fulfilled from this warehouse</span>
+                    <span>${localizeTerm(this, "merchelloWarehouses_excludeModeHint", "Orders to this region won't be fulfilled from this warehouse")}</span>
                   </div>
                 `
               : html`
                   <div class="mode-hint success">
                     <uui-icon name="icon-check"></uui-icon>
-                    <span>Orders to this region can be fulfilled from this warehouse</span>
+                    <span>${localizeTerm(this, "merchelloWarehouses_includeModeHint", "Orders to this region can be fulfilled from this warehouse")}</span>
                   </div>
                 `}
           </uui-box>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"
-          label="${isEditing ? "Save" : "Add Region"}"
+          label=${saveLabel}
           look="primary"
           color="positive"
           ?disabled=${this._isSaving}
           @click=${this._handleSave}>
-          ${this._isSaving ? "Saving..." : isEditing ? "Save" : "Add Region"}
+          ${this._isSaving ? localizeTerm(this, "merchelloCommon_saving", "Saving...") : saveLabel}
         </uui-button>
       </umb-body-layout>
     `;

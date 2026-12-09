@@ -16,6 +16,7 @@ import type {
   TestFulfilmentProviderModalData,
   TestFulfilmentProviderModalValue,
 } from "@fulfilment-providers/modals/test-provider-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type TabId = "connection" | "order-submission" | "webhooks" | "product-sync" | "inventory-sync";
 
@@ -101,7 +102,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
   private async _handleTestConnection(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider?.configurationId) {
-      this._connectionError = "Provider configuration not found";
+      this._connectionError = localizeTerm(
+        this,
+        "merchelloFulfilment_providerConfigNotFound",
+        "Provider configuration not found",
+      );
       return;
     }
 
@@ -126,7 +131,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
   private async _handleTestOrderSubmission(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider?.configurationId) {
-      this._orderSubmissionError = "Provider configuration not found";
+      this._orderSubmissionError = localizeTerm(
+        this,
+        "merchelloFulfilment_providerConfigNotFound",
+        "Provider configuration not found",
+      );
       return;
     }
 
@@ -174,12 +183,20 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
   private async _handleSimulateWebhook(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider?.configurationId) {
-      this._webhookSimulationError = "Provider configuration not found";
+      this._webhookSimulationError = localizeTerm(
+        this,
+        "merchelloFulfilment_providerConfigNotFound",
+        "Provider configuration not found",
+      );
       return;
     }
 
     if (!this._selectedWebhookEvent && !this._webhookCustomPayload.trim()) {
-      this._webhookSimulationError = "Select an event type or provide custom payload.";
+      this._webhookSimulationError = localizeTerm(
+        this,
+        "merchelloFulfilment_selectEventOrPayload",
+        "Select an event type or provide custom payload.",
+      );
       return;
     }
 
@@ -211,7 +228,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
   private async _handleProductSync(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider?.configurationId) {
-      this._productSyncError = "Provider configuration not found";
+      this._productSyncError = localizeTerm(
+        this,
+        "merchelloFulfilment_providerConfigNotFound",
+        "Provider configuration not found",
+      );
       return;
     }
 
@@ -236,7 +257,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
   private async _handleInventorySync(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider?.configurationId) {
-      this._inventorySyncError = "Provider configuration not found";
+      this._inventorySyncError = localizeTerm(
+        this,
+        "merchelloFulfilment_providerConfigNotFound",
+        "Provider configuration not found",
+      );
       return;
     }
 
@@ -275,24 +300,27 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     const provider = this.data?.provider;
     const supportsOrderSubmission = provider?.supportsOrderSubmission ?? false;
     const supportsWebhooks = provider?.supportsWebhooks ?? false;
+    const providerLabel = provider?.displayName ?? localizeTerm(this, "merchelloFulfilment_provider", "Provider");
 
     return html`
-      <umb-body-layout headline="Test ${provider?.displayName ?? "Provider"}">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloFulfilment_testNamedProvider", "Test %0%", providerLabel)}>
         <div id="main">
           <uui-box>
             <div class="provider-info">
               <div class="info-row">
-                <span class="info-label">Provider</span>
+                <span class="info-label">${localizeTerm(this, "merchelloFulfilment_provider", "Provider")}</span>
                 <span class="info-value">${provider?.displayName}</span>
               </div>
               <div class="info-row">
-                <span class="info-label">Provider Key</span>
+                <span class="info-label">${localizeTerm(this, "merchelloFulfilment_providerKey", "Provider Key")}</span>
                 <span class="info-value monospace">${provider?.key}</span>
               </div>
               <div class="info-row">
-                <span class="info-label">Status</span>
+                <span class="info-label">${localizeTerm(this, "merchelloCommon_status", "Status")}</span>
                 <span class="status-badge ${provider?.isEnabled ? "enabled" : "disabled"}">
-                  ${provider?.isEnabled ? "Enabled" : "Disabled"}
+                  ${provider?.isEnabled
+                    ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                    : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
                 </span>
               </div>
             </div>
@@ -300,47 +328,47 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
 
           <uui-tab-group>
             <uui-tab
-              label="Connection"
+              label=${localizeTerm(this, "merchelloFulfilment_tabConnection", "Connection")}
               ?active=${this._activeTab === "connection"}
               @click=${() => (this._activeTab = "connection")}
             >
-              Connection
+              ${localizeTerm(this, "merchelloFulfilment_tabConnection", "Connection")}
             </uui-tab>
             ${supportsOrderSubmission
               ? html`
                   <uui-tab
-                    label="Order Submission"
+                    label=${localizeTerm(this, "merchelloFulfilment_tabOrderSubmission", "Order Submission")}
                     ?active=${this._activeTab === "order-submission"}
                     @click=${() => (this._activeTab = "order-submission")}
                   >
-                    Order Submission
+                    ${localizeTerm(this, "merchelloFulfilment_tabOrderSubmission", "Order Submission")}
                   </uui-tab>
                 `
               : nothing}
             ${supportsWebhooks
               ? html`
                   <uui-tab
-                    label="Webhooks"
+                    label=${localizeTerm(this, "merchello_webhooks", "Webhooks")}
                     ?active=${this._activeTab === "webhooks"}
                     @click=${() => (this._activeTab = "webhooks")}
                   >
-                    Webhooks
+                    ${localizeTerm(this, "merchello_webhooks", "Webhooks")}
                   </uui-tab>
                 `
               : nothing}
             <uui-tab
-              label="Product Sync"
+              label=${localizeTerm(this, "merchelloFulfilment_tabProductSync", "Product Sync")}
               ?active=${this._activeTab === "product-sync"}
               @click=${() => (this._activeTab = "product-sync")}
             >
-              Product Sync
+              ${localizeTerm(this, "merchelloFulfilment_tabProductSync", "Product Sync")}
             </uui-tab>
             <uui-tab
-              label="Inventory Sync"
+              label=${localizeTerm(this, "merchelloFulfilment_tabInventorySync", "Inventory Sync")}
               ?active=${this._activeTab === "inventory-sync"}
               @click=${() => (this._activeTab = "inventory-sync")}
             >
-              Inventory Sync
+              ${localizeTerm(this, "merchelloFulfilment_tabInventorySync", "Inventory Sync")}
             </uui-tab>
           </uui-tab-group>
 
@@ -354,8 +382,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
         </div>
 
         <div slot="actions">
-          <uui-button label="Close" look="secondary" @click=${this._handleClose}>
-            Close
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            look="secondary"
+            @click=${this._handleClose}>
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -366,7 +397,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     return html`
       <div class="tab-panel">
         <p class="description">
-          Test provider connectivity and authentication using current configuration.
+          ${localizeTerm(
+            this,
+            "merchelloFulfilment_connectionTabDescription",
+            "Test provider connectivity and authentication using current configuration.",
+          )}
         </p>
 
         ${this._connectionError
@@ -380,12 +415,14 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
 
         <uui-button
           look="primary"
-          label="Test provider connection"
+          label=${localizeTerm(this, "merchelloFulfilment_testProviderConnection", "Test provider connection")}
           ?disabled=${this._isTestingConnection}
           @click=${this._handleTestConnection}
         >
           ${this._isTestingConnection ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${this._isTestingConnection ? "Testing Connection..." : "Test Connection"}
+          ${this._isTestingConnection
+            ? localizeTerm(this, "merchelloFulfilment_testingConnection", "Testing Connection...")
+            : localizeTerm(this, "merchelloFulfilment_testConnection", "Test Connection")}
         </uui-button>
 
         ${this._connectionResult ? this._renderConnectionResult() : nothing}
@@ -397,7 +434,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     return html`
       <div class="tab-panel">
         <p class="description">
-          Submit a test order payload to the provider using sample line item data.
+          ${localizeTerm(
+            this,
+            "merchelloFulfilment_orderSubmissionTabDescription",
+            "Submit a test order payload to the provider using sample line item data.",
+          )}
         </p>
 
         ${this._orderSubmissionError
@@ -411,40 +452,40 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
 
         <div class="form-grid">
           <uui-input
-            label="Order Number"
+            label=${localizeTerm(this, "merchelloFulfilment_orderNumber", "Order Number")}
             .value=${this._testOrderNumber}
             @input=${(e: Event) => (this._testOrderNumber = (e.target as HTMLInputElement).value)}
           ></uui-input>
           <uui-input
-            label="Customer Email"
+            label=${localizeTerm(this, "merchelloFulfilment_customerEmail", "Customer Email")}
             type="email"
             .value=${this._testOrderCustomerEmail}
             @input=${(e: Event) => (this._testOrderCustomerEmail = (e.target as HTMLInputElement).value)}
           ></uui-input>
           <uui-input
-            label="SKU"
+            label=${localizeTerm(this, "merchelloCommon_sku", "SKU")}
             .value=${this._testOrderSku}
             @input=${(e: Event) => (this._testOrderSku = (e.target as HTMLInputElement).value)}
           ></uui-input>
           <uui-input
-            label="Item Name"
+            label=${localizeTerm(this, "merchelloFulfilment_itemName", "Item Name")}
             .value=${this._testOrderName}
             @input=${(e: Event) => (this._testOrderName = (e.target as HTMLInputElement).value)}
           ></uui-input>
           <uui-input
-            label="Quantity"
+            label=${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}
             type="number"
             .value=${String(this._testOrderQuantity)}
             @input=${(e: Event) => (this._testOrderQuantity = parseInt((e.target as HTMLInputElement).value || "1", 10))}
           ></uui-input>
           <uui-input
-            label="Unit Price"
+            label=${localizeTerm(this, "merchelloFulfilment_unitPrice", "Unit Price")}
             type="number"
             .value=${String(this._testOrderUnitPrice)}
             @input=${(e: Event) => (this._testOrderUnitPrice = parseFloat((e.target as HTMLInputElement).value || "0"))}
           ></uui-input>
           <uui-toggle
-            label="Use Real Sandbox"
+            label=${localizeTerm(this, "merchelloFulfilment_useRealSandbox", "Use Real Sandbox")}
             .checked=${this._testOrderUseRealSandbox}
             @change=${(e: Event) => (this._testOrderUseRealSandbox = (e.target as HTMLInputElement).checked)}
           ></uui-toggle>
@@ -452,12 +493,14 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
 
         <uui-button
           look="primary"
-          label="Submit test order"
+          label=${localizeTerm(this, "merchelloFulfilment_submitTestOrder", "Submit Test Order")}
           ?disabled=${this._isSubmittingOrder}
           @click=${this._handleTestOrderSubmission}
         >
           ${this._isSubmittingOrder ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${this._isSubmittingOrder ? "Submitting Test Order..." : "Submit Test Order"}
+          ${this._isSubmittingOrder
+            ? localizeTerm(this, "merchelloFulfilment_submittingTestOrder", "Submitting Test Order...")
+            : localizeTerm(this, "merchelloFulfilment_submitTestOrder", "Submit Test Order")}
         </uui-button>
 
         ${this._orderSubmissionResult ? this._renderOrderSubmissionResult() : nothing}
@@ -469,7 +512,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     return html`
       <div class="tab-panel">
         <p class="description">
-          Generate and process a simulated webhook payload through provider parser and fulfilment service handlers.
+          ${localizeTerm(
+            this,
+            "merchelloFulfilment_webhooksTabDescription",
+            "Generate and process a simulated webhook payload through provider parser and fulfilment service handlers.",
+          )}
         </p>
 
         ${this._webhookSimulationError
@@ -486,9 +533,13 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
           : html`
               <div class="form-grid">
                 <uui-select
-                  label="Event Type"
+                  label=${localizeTerm(this, "merchelloFulfilment_eventType", "Event Type")}
                   .options=${[
-                    { name: "Select event", value: "", selected: !this._selectedWebhookEvent },
+                    {
+                      name: localizeTerm(this, "merchelloFulfilment_selectEvent", "Select event"),
+                      value: "",
+                      selected: !this._selectedWebhookEvent,
+                    },
                     ...this._webhookTemplates.map((t) => ({
                       name: t.displayName,
                       value: t.eventType,
@@ -498,28 +549,28 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
                   @change=${(e: Event) => (this._selectedWebhookEvent = (e.target as HTMLSelectElement).value)}
                 ></uui-select>
                 <uui-input
-                  label="Provider Reference"
+                  label=${localizeTerm(this, "merchelloFulfilment_providerReference", "Provider Reference")}
                   .value=${this._webhookProviderReference}
                   @input=${(e: Event) => (this._webhookProviderReference = (e.target as HTMLInputElement).value)}
                 ></uui-input>
                 <uui-input
-                  label="Provider Shipment Id"
+                  label=${localizeTerm(this, "merchelloFulfilment_providerShipmentId", "Provider Shipment ID")}
                   .value=${this._webhookProviderShipmentId}
                   @input=${(e: Event) => (this._webhookProviderShipmentId = (e.target as HTMLInputElement).value)}
                 ></uui-input>
                 <uui-input
-                  label="Tracking Number"
+                  label=${localizeTerm(this, "merchelloFulfilment_trackingNumber", "Tracking Number")}
                   .value=${this._webhookTrackingNumber}
                   @input=${(e: Event) => (this._webhookTrackingNumber = (e.target as HTMLInputElement).value)}
                 ></uui-input>
                 <uui-input
-                  label="Carrier"
+                  label=${localizeTerm(this, "merchelloFulfilment_carrier", "Carrier")}
                   .value=${this._webhookCarrier}
                   @input=${(e: Event) => (this._webhookCarrier = (e.target as HTMLInputElement).value)}
                 ></uui-input>
               </div>
               <uui-textarea
-                label="Custom Payload (optional JSON)"
+                label=${localizeTerm(this, "merchelloFulfilment_customPayloadLabel", "Custom Payload (optional JSON)")}
                 .value=${this._webhookCustomPayload}
                 @input=${(e: Event) => (this._webhookCustomPayload = (e.target as HTMLTextAreaElement).value)}
               ></uui-textarea>
@@ -527,12 +578,14 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
 
         <uui-button
           look="primary"
-          label="Simulate webhook event"
+          label=${localizeTerm(this, "merchelloFulfilment_simulateWebhookEvent", "Simulate webhook event")}
           ?disabled=${this._isSimulatingWebhook || this._isLoadingWebhookTemplates}
           @click=${this._handleSimulateWebhook}
         >
           ${this._isSimulatingWebhook ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${this._isSimulatingWebhook ? "Simulating Webhook..." : "Simulate Webhook"}
+          ${this._isSimulatingWebhook
+            ? localizeTerm(this, "merchelloFulfilment_simulatingWebhook", "Simulating Webhook...")
+            : localizeTerm(this, "merchelloFulfilment_simulateWebhook", "Simulate Webhook")}
         </uui-button>
 
         ${this._webhookSimulationResult ? this._renderWebhookSimulationResult() : nothing}
@@ -544,7 +597,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     return html`
       <div class="tab-panel">
         <p class="description">
-          Trigger product sync test endpoint for the selected provider configuration.
+          ${localizeTerm(
+            this,
+            "merchelloFulfilment_productSyncTabDescription",
+            "Trigger product sync test endpoint for the selected provider configuration.",
+          )}
         </p>
 
         ${this._productSyncError
@@ -558,15 +615,17 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
 
         <uui-button
           look="primary"
-          label="Run product sync test"
+          label=${localizeTerm(this, "merchelloFulfilment_runProductSyncTest", "Run product sync test")}
           ?disabled=${this._isSyncingProducts}
           @click=${this._handleProductSync}
         >
           ${this._isSyncingProducts ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${this._isSyncingProducts ? "Syncing Products..." : "Sync Products"}
+          ${this._isSyncingProducts
+            ? localizeTerm(this, "merchelloFulfilment_syncingProducts", "Syncing Products...")
+            : localizeTerm(this, "merchelloFulfilment_syncProducts", "Sync Products")}
         </uui-button>
 
-        ${this._productSyncResult ? this._renderSyncResult(this._productSyncResult, "Product") : nothing}
+        ${this._productSyncResult ? this._renderSyncResult(this._productSyncResult, "product") : nothing}
       </div>
     `;
   }
@@ -575,7 +634,11 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     return html`
       <div class="tab-panel">
         <p class="description">
-          Trigger inventory sync test endpoint to pull stock levels from provider.
+          ${localizeTerm(
+            this,
+            "merchelloFulfilment_inventorySyncTabDescription",
+            "Trigger inventory sync test endpoint to pull stock levels from provider.",
+          )}
         </p>
 
         ${this._inventorySyncError
@@ -589,15 +652,17 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
 
         <uui-button
           look="primary"
-          label="Run inventory sync test"
+          label=${localizeTerm(this, "merchelloFulfilment_runInventorySyncTest", "Run inventory sync test")}
           ?disabled=${this._isSyncingInventory}
           @click=${this._handleInventorySync}
         >
           ${this._isSyncingInventory ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${this._isSyncingInventory ? "Syncing Inventory..." : "Sync Inventory"}
+          ${this._isSyncingInventory
+            ? localizeTerm(this, "merchelloFulfilment_syncingInventory", "Syncing Inventory...")
+            : localizeTerm(this, "merchelloFulfilment_syncInventory", "Sync Inventory")}
         </uui-button>
 
-        ${this._inventorySyncResult ? this._renderSyncResult(this._inventorySyncResult, "Inventory") : nothing}
+        ${this._inventorySyncResult ? this._renderSyncResult(this._inventorySyncResult, "inventory") : nothing}
       </div>
     `;
   }
@@ -611,14 +676,20 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
       <div class="results-section">
         <div class="result-card ${success ? "success" : "error"}">
           <uui-icon name="${success ? "icon-check" : "icon-alert"}"></uui-icon>
-          <span>${success ? "Connection successful" : "Connection failed"}</span>
+          <span>
+            ${success
+              ? localizeTerm(this, "merchelloFulfilment_connectionSuccessful", "Connection successful")
+              : localizeTerm(this, "merchelloFulfilment_connectionFailed", "Connection failed")}
+          </span>
         </div>
 
         ${!success && errorMessage
           ? html`
               <div class="result-errors">
                 <p>${errorMessage}</p>
-                ${errorCode ? html`<p class="error-code">Error code: ${errorCode}</p>` : nothing}
+                ${errorCode
+                  ? html`<p class="error-code">${localizeTerm(this, "merchelloFulfilment_errorCode", "Error code: %0%", errorCode)}</p>`
+                  : nothing}
               </div>
             `
           : nothing}
@@ -629,7 +700,7 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
                 ${providerVersion
                   ? html`
                       <div class="detail-row">
-                        <span class="detail-label">Provider Version</span>
+                        <span class="detail-label">${localizeTerm(this, "merchelloFulfilment_providerVersion", "Provider Version")}</span>
                         <span class="detail-value">${providerVersion}</span>
                       </div>
                     `
@@ -637,7 +708,7 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
                 ${accountName
                   ? html`
                       <div class="detail-row">
-                        <span class="detail-label">Account Name</span>
+                        <span class="detail-label">${localizeTerm(this, "merchelloFulfilment_accountName", "Account Name")}</span>
                         <span class="detail-value">${accountName}</span>
                       </div>
                     `
@@ -645,7 +716,7 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
                 ${warehouseCount !== undefined && warehouseCount !== null
                   ? html`
                       <div class="detail-row">
-                        <span class="detail-label">Warehouses</span>
+                        <span class="detail-label">${localizeTerm(this, "merchello_warehouses", "Warehouses")}</span>
                         <span class="detail-value">${warehouseCount}</span>
                       </div>
                     `
@@ -665,17 +736,19 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
         <div class="result-card ${this._orderSubmissionResult.success ? "success" : "error"}">
           <uui-icon name="${this._orderSubmissionResult.success ? "icon-check" : "icon-alert"}"></uui-icon>
           <span>
-            ${this._orderSubmissionResult.success ? "Test order submitted" : "Test order submission failed"}
+            ${this._orderSubmissionResult.success
+              ? localizeTerm(this, "merchelloFulfilment_testOrderSubmitted", "Test order submitted")
+              : localizeTerm(this, "merchelloFulfilment_testOrderSubmissionFailed", "Test order submission failed")}
           </span>
         </div>
 
         <div class="result-details">
           <div class="detail-row">
-            <span class="detail-label">Provider Reference</span>
+            <span class="detail-label">${localizeTerm(this, "merchelloFulfilment_providerReference", "Provider Reference")}</span>
             <span class="detail-value monospace">${this._orderSubmissionResult.providerReference ?? "-"}</span>
           </div>
           <div class="detail-row">
-            <span class="detail-label">Provider Status</span>
+            <span class="detail-label">${localizeTerm(this, "merchelloFulfilment_providerStatus", "Provider Status")}</span>
             <span class="detail-value">${this._orderSubmissionResult.providerStatus ?? "-"}</span>
           </div>
         </div>
@@ -699,13 +772,15 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
         <div class="result-card ${this._webhookSimulationResult.success ? "success" : "error"}">
           <uui-icon name="${this._webhookSimulationResult.success ? "icon-check" : "icon-alert"}"></uui-icon>
           <span>
-            ${this._webhookSimulationResult.success ? "Webhook simulation completed" : "Webhook simulation failed"}
+            ${this._webhookSimulationResult.success
+              ? localizeTerm(this, "merchelloFulfilment_webhookSimulationCompleted", "Webhook simulation completed")
+              : localizeTerm(this, "merchelloFulfilment_webhookSimulationFailed", "Webhook simulation failed")}
           </span>
         </div>
 
         <div class="result-details">
           <div class="detail-row">
-            <span class="detail-label">Detected Event</span>
+            <span class="detail-label">${localizeTerm(this, "merchelloFulfilment_detectedEvent", "Detected Event")}</span>
             <span class="detail-value">${this._webhookSimulationResult.eventTypeDetected ?? "-"}</span>
           </div>
         </div>
@@ -713,7 +788,7 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
         ${this._webhookSimulationResult.actionsPerformed.length > 0
           ? html`
               <div class="result-details">
-                <span class="detail-label">Actions Performed</span>
+                <span class="detail-label">${localizeTerm(this, "merchelloFulfilment_actionsPerformed", "Actions Performed")}</span>
                 <ul class="action-list">
                   ${this._webhookSimulationResult.actionsPerformed.map((action) => html`<li>${action}</li>`) }
                 </ul>
@@ -725,7 +800,7 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
           ? html`
               <uui-textarea
                 readonly
-                label="Payload"
+                label=${localizeTerm(this, "merchelloFulfilment_payload", "Payload")}
                 .value=${this._webhookSimulationResult.payload}
               ></uui-textarea>
             `
@@ -742,28 +817,40 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     `;
   }
 
-  private _renderSyncResult(result: FulfilmentSyncLogDto, type: string): unknown {
+  private _renderSyncResult(result: FulfilmentSyncLogDto, kind: "product" | "inventory"): unknown {
     const isSuccess = result.status === FulfilmentSyncStatus.Completed;
     const isFailed = result.status === FulfilmentSyncStatus.Failed;
+    const statusMessage =
+      kind === "product"
+        ? isSuccess
+          ? localizeTerm(this, "merchelloFulfilment_productSyncCompleted", "Product sync completed")
+          : isFailed
+            ? localizeTerm(this, "merchelloFulfilment_productSyncFailed", "Product sync failed")
+            : localizeTerm(this, "merchelloFulfilment_productSyncInProgress", "Product sync in progress")
+        : isSuccess
+          ? localizeTerm(this, "merchelloFulfilment_inventorySyncCompleted", "Inventory sync completed")
+          : isFailed
+            ? localizeTerm(this, "merchelloFulfilment_inventorySyncFailed", "Inventory sync failed")
+            : localizeTerm(this, "merchelloFulfilment_inventorySyncInProgress", "Inventory sync in progress");
 
     return html`
       <div class="results-section">
         <div class="result-card ${isSuccess ? "success" : isFailed ? "error" : "pending"}">
           <uui-icon name="${isSuccess ? "icon-check" : isFailed ? "icon-alert" : "icon-time"}"></uui-icon>
-          <span>${type} sync ${isSuccess ? "completed" : isFailed ? "failed" : "in progress"}</span>
+          <span>${statusMessage}</span>
         </div>
 
         <div class="result-details">
           <div class="detail-row">
-            <span class="detail-label">Items Processed</span>
+            <span class="detail-label">${localizeTerm(this, "merchelloFulfilment_itemsProcessed", "Items Processed")}</span>
             <span class="detail-value">${result.itemsProcessed}</span>
           </div>
           <div class="detail-row">
-            <span class="detail-label">Succeeded</span>
+            <span class="detail-label">${localizeTerm(this, "merchelloStatus_succeeded", "Succeeded")}</span>
             <span class="detail-value success-text">${result.itemsSucceeded}</span>
           </div>
           <div class="detail-row">
-            <span class="detail-label">Failed</span>
+            <span class="detail-label">${localizeTerm(this, "merchelloStatus_failed", "Failed")}</span>
             <span class="detail-value ${result.itemsFailed > 0 ? "error-text" : ""}">${result.itemsFailed}</span>
           </div>
         </div>

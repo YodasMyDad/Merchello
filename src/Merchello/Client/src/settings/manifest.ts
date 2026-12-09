@@ -20,7 +20,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@settings/components/settings-workspace.element.js"),
     weight: 100,
     meta: {
-      label: "Overview",
+      label: "#merchello_overview",
       pathname: "overview",
       icon: "icon-home",
     },

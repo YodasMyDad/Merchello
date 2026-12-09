@@ -18,6 +18,7 @@ import type {
 } from "@umbraco-cms/backoffice/property-editor";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { ProductCollectionDto } from "@products/types/product.types.js";
 
 interface SelectedCollection {
@@ -187,7 +188,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         // Collection was deleted - keep the ID but mark as not found
         selection.push({
           id,
-          name: "Collection not found",
+          name: localizeTerm(this, "merchelloSettings_pickerCollectionNotFound", "Collection not found"),
           productCount: 0,
           notFound: true,
         });
@@ -247,7 +248,10 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
       const collection = this._allCollections.find((c) => c.id === id);
       return {
         id,
-        name: result.selectedNames[index] ?? collection?.name ?? "Unknown",
+        name:
+          result.selectedNames[index] ??
+          collection?.name ??
+          localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
         productCount: result.selectedCounts?.[index] ?? collection?.productCount ?? 0,
         notFound: false,
       };
@@ -289,10 +293,12 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
       return html`
         <uui-button
           look="placeholder"
-          label="Select collection"
+          label=${localizeTerm(this, "merchelloSettings_pickerSelectCollectionAria", "Select collection")}
           @click=${this.#openPicker}
           ?disabled=${this.readonly || this._isLoading}>
-          ${this._isLoading ? "Loading..." : "Select a collection..."}
+          ${this._isLoading
+            ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+            : localizeTerm(this, "merchelloSettings_pickerSelectCollectionPlaceholder", "Select a collection...")}
         </uui-button>
       `;
     }
@@ -302,8 +308,8 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         <div class="single-select-display not-found">
           <div class="collection-info">
             <uui-icon name="icon-alert"></uui-icon>
-            <span class="collection-name">${selected.name}</span>
-            <span class="collection-id">ID: ${selected.id}</span>
+            <span class="collection-name">${localizeTerm(this, "merchelloSettings_pickerCollectionNotFound", "Collection not found")}</span>
+            <span class="collection-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", selected.id)}</span>
           </div>
           ${!this.readonly
             ? html`
@@ -311,14 +317,14 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
                   <uui-button
                     compact
                     look="secondary"
-                    label="Change"
+                    label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                     @click=${this.#openPicker}>
                     <uui-icon name="icon-edit"></uui-icon>
                   </uui-button>
                   <uui-button
                     compact
                     look="secondary"
-                    label="Clear"
+                    label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                     @click=${this.#onClear}>
                     <uui-icon name="icon-trash"></uui-icon>
                   </uui-button>
@@ -334,7 +340,9 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         <div class="collection-info">
           <uui-icon name="icon-folder"></uui-icon>
           <span class="collection-name">${selected.name}</span>
-          <span class="product-count">(${selected.productCount} ${selected.productCount === 1 ? "product" : "products"})</span>
+          <span class="product-count">${selected.productCount === 1
+            ? localizeTerm(this, "merchelloSettings_pickerProductCountSingular", "(%0% product)", String(selected.productCount))
+            : localizeTerm(this, "merchelloSettings_pickerProductCountPlural", "(%0% products)", String(selected.productCount))}</span>
         </div>
         ${!this.readonly
           ? html`
@@ -342,14 +350,14 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
                 <uui-button
                   compact
                   look="secondary"
-                  label="Change"
+                  label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                   @click=${this.#openPicker}>
                   <uui-icon name="icon-edit"></uui-icon>
                 </uui-button>
                 <uui-button
                   compact
                   look="secondary"
-                  label="Clear"
+                  label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                   @click=${this.#onClear}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -363,6 +371,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
   #renderMultiSelect(): unknown {
     const canAddMore =
       !this.readonly && this._selection.length < this._maxItems;
+    const addCollectionLabel = localizeTerm(this, "merchelloSettings_pickerAddCollection", "Add collection");
 
     return html`
       <div class="collection-list">
@@ -376,10 +385,12 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         ? html`
             <uui-button
               look="placeholder"
-              label="Add collection"
+              label=${addCollectionLabel}
               @click=${this.#openPicker}
               ?disabled=${this._isLoading}>
-              ${this._isLoading ? "Loading..." : "Add collection"}
+              ${this._isLoading
+                ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+                : addCollectionLabel}
             </uui-button>
           `
         : nothing}
@@ -392,14 +403,14 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         <div class="collection-item not-found" data-id=${item.id}>
           <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
           <uui-icon name="icon-alert"></uui-icon>
-          <span class="collection-name">${item.name}</span>
-          <span class="collection-id">ID: ${item.id}</span>
+          <span class="collection-name">${localizeTerm(this, "merchelloSettings_pickerCollectionNotFound", "Collection not found")}</span>
+          <span class="collection-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", item.id)}</span>
           ${!this.readonly
             ? html`
                 <uui-button
                   compact
                   look="secondary"
-                  label="Remove"
+                  label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   @click=${() => this.#onRemove(item.id)}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -414,13 +425,15 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
         <uui-icon name="icon-folder"></uui-icon>
         <span class="collection-name">${item.name}</span>
-        <span class="product-count">(${item.productCount} ${item.productCount === 1 ? "product" : "products"})</span>
+        <span class="product-count">${item.productCount === 1
+          ? localizeTerm(this, "merchelloSettings_pickerProductCountSingular", "(%0% product)", String(item.productCount))
+          : localizeTerm(this, "merchelloSettings_pickerProductCountPlural", "(%0% products)", String(item.productCount))}</span>
         ${!this.readonly
           ? html`
               <uui-button
                 compact
                 look="secondary"
-                label="Remove"
+                label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                 @click=${() => this.#onRemove(item.id)}>
                 <uui-icon name="icon-trash"></uui-icon>
               </uui-button>

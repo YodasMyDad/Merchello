@@ -9,6 +9,7 @@ import type {
   FulfilmentProviderConfigModalData,
   FulfilmentProviderConfigModalValue,
 } from "@fulfilment-providers/modals/fulfilment-provider-config-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const SUPPLIER_DIRECT_PROVIDER_KEY = "supplier-direct";
 
@@ -49,7 +50,7 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
     const configured = this.data?.configured;
 
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(this, "merchelloFulfilment_noProviderSpecified", "No provider specified");
       this._isLoading = false;
       return;
     }
@@ -142,7 +143,7 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
-        this._errorMessage = `${field.label} is required`;
+        this._errorMessage = localizeTerm(this, "merchelloFulfilment_fieldRequired", "%0% is required", field.label);
         this._isSaving = false;
         return;
       }
@@ -191,7 +192,10 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
       this.modalContext?.submit();
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to save configuration";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloFulfilment_failedToSaveConfiguration", "Failed to save configuration");
       this._isSaving = false;
     }
   }
@@ -206,7 +210,11 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
 
   private _getSelectFieldOptions(field: FulfilmentProviderFieldDto, currentValue: string): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Select...", value: "", selected: !currentValue },
+      {
+        name: localizeTerm(this, "merchelloFulfilment_selectPlaceholder", "Select..."),
+        value: "",
+        selected: !currentValue,
+      },
       ...(field.options?.map(opt => ({
         name: opt.label,
         value: opt.value,
@@ -275,7 +283,9 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                placeholder=${hasSavedSecret
+                  ? localizeTerm(this, "merchelloFulfilment_leaveBlankToKeepSecret", "Leave blank to keep existing secret")
+                  : (field.placeholder ?? "")}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -283,7 +293,9 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
               <uui-button
                 compact
                 look="secondary"
-                label="${isVisible ? "Hide" : "Show"}"
+                label=${isVisible
+                  ? localizeTerm(this, "merchelloFulfilment_hide", "Hide")
+                  : localizeTerm(this, "merchelloFulfilment_show", "Show")}
                 ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
@@ -291,9 +303,9 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
               </uui-button>
             </div>
             ${hasSavedSecret && !value
-              ? html`<small class="sensitive-note">Saved securely — leave blank to keep existing value, or enter a new value to replace.</small>`
+              ? html`<small class="sensitive-note">${localizeTerm(this, "merchelloFulfilment_secretSavedHint", "Saved securely — leave blank to keep existing value, or enter a new value to replace.")}</small>`
               : field.isSensitive && value
-                ? html`<small class="sensitive-note">New value will be encrypted when saved.</small>`
+                ? html`<small class="sensitive-note">${localizeTerm(this, "merchelloFulfilment_newSecretWillBeEncrypted", "New value will be encrypted when saved.")}</small>`
                 : nothing}
           </div>
         `;
@@ -362,15 +374,22 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
   override render() {
     const provider = this.data?.provider;
     const isEditing = !!this.data?.configured;
+    const providerLabel = provider?.displayName ?? localizeTerm(this, "merchelloFulfilment_provider", "Provider");
+    const modalHeadline = isEditing
+      ? localizeTerm(this, "merchelloFulfilment_configureNamedProvider", "Configure %0%", providerLabel)
+      : localizeTerm(this, "merchelloFulfilment_installNamedProvider", "Install %0%", providerLabel);
+    const saveButtonLabel = isEditing
+      ? localizeTerm(this, "merchelloCommon_save", "Save")
+      : localizeTerm(this, "merchelloFulfilment_installProvider", "Install Provider");
 
     return html`
-      <umb-body-layout headline="${isEditing ? "Configure" : "Install"} ${provider?.displayName ?? "Provider"}">
+      <umb-body-layout headline=${modalHeadline}>
         <div id="main">
           ${this._isLoading
             ? html`
                 <div class="loading">
                   <uui-loader></uui-loader>
-                  <span>Loading configuration...</span>
+                  <span>${localizeTerm(this, "merchelloFulfilment_loadingConfiguration", "Loading configuration...")}</span>
                 </div>
               `
             : html`
@@ -384,13 +403,13 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
                   : nothing}
 
                 <div class="form-field">
-                  <label for="displayName">Display Name *</label>
+                  <label for="displayName">${localizeTerm(this, "merchelloFulfilment_displayName", "Display Name")} *</label>
                   <p class="field-description">
-                    The name shown in the backoffice for this provider configuration.
+                    ${localizeTerm(this, "merchelloFulfilment_displayNameDescription", "The name shown in the backoffice for this provider configuration.")}
                   </p>
                   <uui-input
                     id="displayName"
-                    label="Display name"
+                    label=${localizeTerm(this, "merchelloFulfilment_displayName", "Display Name")}
                     .value=${this._displayName}
                     required
                     @input=${(e: Event) =>
@@ -401,29 +420,37 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
                 <div class="form-field checkbox-field">
                   <uui-checkbox
                     id="isEnabled"
-                    label="Enabled"
+                    label=${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}
                     ?checked=${this._isEnabled}
                     @change=${(e: Event) =>
                       (this._isEnabled = (e.target as HTMLInputElement).checked)}
                   >
-                    Enabled
+                    ${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}
                   </uui-checkbox>
                   <p class="field-description">
-                    When enabled, this provider can be used for fulfilment operations.
+                    ${localizeTerm(this, "merchelloFulfilment_enabledDescription", "When enabled, this provider can be used for fulfilment operations.")}
                   </p>
                 </div>
 
                 <div class="form-field">
-                  <label for="inventorySyncMode">Inventory Sync Mode</label>
+                  <label for="inventorySyncMode">${localizeTerm(this, "merchelloFulfilment_inventorySyncMode", "Inventory Sync Mode")}</label>
                   <p class="field-description">
-                    How inventory updates from this provider should be applied.
+                    ${localizeTerm(this, "merchelloFulfilment_inventorySyncModeDescription", "How inventory updates from this provider should be applied.")}
                   </p>
                   <uui-select
                     id="inventorySyncMode"
-                    label="Inventory sync mode"
+                    label=${localizeTerm(this, "merchelloFulfilment_inventorySyncMode", "Inventory Sync Mode")}
                     .options=${[
-                      { name: "Full - Replace inventory levels", value: "0", selected: this._inventorySyncMode === 0 },
-                      { name: "Delta - Apply adjustments", value: "1", selected: this._inventorySyncMode === 1 },
+                      {
+                        name: localizeTerm(this, "merchelloFulfilment_syncModeFull", "Full - Replace inventory levels"),
+                        value: "0",
+                        selected: this._inventorySyncMode === 0,
+                      },
+                      {
+                        name: localizeTerm(this, "merchelloFulfilment_syncModeDelta", "Delta - Apply adjustments"),
+                        value: "1",
+                        selected: this._inventorySyncMode === 1,
+                      },
                     ]}
                     @change=${(e: Event) =>
                       (this._inventorySyncMode = parseInt((e.target as HTMLSelectElement).value) as InventorySyncMode)}
@@ -435,9 +462,11 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
                       <div class="info-message">
                         <uui-icon name="icon-info"></uui-icon>
                         <div>
-                          Supplier Direct has no shared delivery defaults in this modal.
-                          Go to <strong>Suppliers</strong> in the sidebar, edit a supplier, then set that supplier's
-                          <strong>Supplier Direct Profile</strong> (Email / FTP / SFTP).
+                          ${localizeTerm(
+                            this,
+                            "merchelloFulfilment_supplierDirectConfigNotice",
+                            "Supplier Direct has no shared delivery defaults in this modal. Go to Suppliers in the sidebar, edit a supplier, then set that supplier's Supplier Direct Profile (Email / FTP / SFTP).",
+                          )}
                         </div>
                       </div>
                     `
@@ -446,7 +475,7 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
                 ${this._fields.length > 0
                   ? html`
                       <hr />
-                      <h3>Provider Configuration</h3>
+                      <h3>${localizeTerm(this, "merchelloFulfilment_providerConfiguration", "Provider Configuration")}</h3>
                       ${this._fields.map((field) => this._renderField(field))}
                     `
                   : nothing}
@@ -455,22 +484,22 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
 
         <div slot="actions">
           <uui-button
-            label="Cancel"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Cancel
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
           <uui-button
-            label="${isEditing ? "Save" : "Install Provider"}"
+            label=${saveButtonLabel}
             look="primary"
             color="positive"
             @click=${this._handleSave}
             ?disabled=${this._isLoading || this._isSaving}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${isEditing ? "Save" : "Install Provider"}
+            ${saveButtonLabel}
           </uui-button>
         </div>
       </umb-body-layout>

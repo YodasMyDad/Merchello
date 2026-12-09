@@ -9,6 +9,7 @@ import type {
   AddressLookupProviderConfigModalData,
   AddressLookupProviderConfigModalValue,
 } from "@address-lookup-providers/modals/address-lookup-provider-config-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-address-lookup-provider-config-modal")
 export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBaseElement<
@@ -43,7 +44,11 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
     const provider = this.data?.provider;
 
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       this._isLoading = false;
       return;
     }
@@ -105,7 +110,12 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
 
     for (const field of this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
-        this._errorMessage = `${field.label} is required`;
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloProviders_fieldIsRequired",
+          "%0% is required",
+          field.label,
+        );
         this._isSaving = false;
         return;
       }
@@ -129,7 +139,14 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
       this.modalContext?.submit();
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to save configuration";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(
+              this,
+              "merchelloProviders_failedToSaveConfiguration",
+              "Failed to save configuration",
+            );
       this._isSaving = false;
     }
   }
@@ -140,7 +157,11 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
 
   private _getSelectFieldOptions(field: AddressLookupProviderFieldDto, currentValue: string): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Select...", value: "", selected: !currentValue },
+      {
+        name: localizeTerm(this, "merchelloProviders_selectPlaceholder", "Select..."),
+        value: "",
+        selected: !currentValue,
+      },
       ...(field.options?.map(opt => ({
         name: opt.label,
         value: opt.value,
@@ -189,7 +210,13 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                placeholder=${hasSavedSecret
+                  ? localizeTerm(
+                      this,
+                      "merchelloProviders_leaveBlankKeepSecret",
+                      "Leave blank to keep existing secret",
+                    )
+                  : (field.placeholder ?? "")}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -197,7 +224,9 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
               <uui-button
                 compact
                 look="secondary"
-                label="${isVisible ? "Hide" : "Show"}"
+                label=${isVisible
+                  ? localizeTerm(this, "merchelloProviders_hide", "Hide")
+                  : localizeTerm(this, "merchelloProviders_show", "Show")}
                 ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
@@ -205,9 +234,21 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
               </uui-button>
             </div>
             ${hasSavedSecret && !value
-              ? html`<small class="sensitive-note">Saved securely — leave blank to keep existing value, or enter a new value to replace.</small>`
+              ? html`<small class="sensitive-note">
+                  ${localizeTerm(
+                    this,
+                    "merchelloProviders_savedSecurelyNote",
+                    "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+                  )}
+                </small>`
               : field.isSensitive && value
-                ? html`<small class="sensitive-note">New value will be encrypted when saved.</small>`
+                ? html`<small class="sensitive-note">
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_newValueEncryptedNote",
+                      "New value will be encrypted when saved.",
+                    )}
+                  </small>`
                 : nothing}
           </div>
         `;
@@ -299,23 +340,46 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
   private _formatSupportedCountries(): string | null {
     if (!this.data?.provider) return null;
     const countries = this.data.provider.supportedCountries;
-    if (!countries || countries.length === 0) return "All countries";
-    if (countries.some((c) => c === "*")) return "All countries";
+    if (!countries || countries.length === 0) {
+      return localizeTerm(this, "merchelloAddressLookup_allCountries", "All countries");
+    }
+    if (countries.some((c) => c === "*")) {
+      return localizeTerm(this, "merchelloAddressLookup_allCountries", "All countries");
+    }
     return countries.join(", ");
   }
 
   override render() {
     const provider = this.data?.provider;
     const supportedCountries = this._formatSupportedCountries();
+    const providerName =
+      provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
+    const providerTarget =
+      provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_thisProviderFallback", "this provider");
 
     return html`
-      <umb-body-layout headline="Configure ${provider?.displayName ?? "Provider"}">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloProviders_configureNamed",
+          "Configure %0%",
+          providerName,
+        )}
+      >
         <div id="main">
           ${this._isLoading
             ? html`
                 <div class="loading">
                   <uui-loader></uui-loader>
-                  <span>Loading configuration...</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_loadingConfiguration",
+                      "Loading configuration...",
+                    )}
+                  </span>
                 </div>
               `
             : html`
@@ -333,7 +397,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                       <div class="info-banner">
                         <uui-icon name="icon-info"></uui-icon>
                         <div>
-                          <strong>Setup</strong>
+                          <strong>${localizeTerm(this, "merchelloAddressLookup_setup", "Setup")}</strong>
                           <p>${provider.setupInstructions}</p>
                         </div>
                       </div>
@@ -343,7 +407,13 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                 ${supportedCountries
                   ? html`
                       <div class="meta-row">
-                        <span class="meta-label">Supported countries</span>
+                        <span class="meta-label">
+                          ${localizeTerm(
+                            this,
+                            "merchelloAddressLookup_supportedCountries",
+                            "Supported countries",
+                          )}
+                        </span>
                         <span class="meta-value">${supportedCountries}</span>
                       </div>
                     `
@@ -352,13 +422,22 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                 ${this._fields.length > 0
                   ? html`
                       <p class="section-description">
-                        Configure the settings for ${provider?.displayName ?? "this provider"}.
+                        ${localizeTerm(
+                          this,
+                          "merchelloProviders_configureSettingsFor",
+                          "Configure the settings for %0%.",
+                          providerTarget,
+                        )}
                       </p>
                       ${this._fields.map((field) => this._renderField(field))}
                     `
                   : html`
                       <p class="no-fields">
-                        This provider does not require any configuration.
+                        ${localizeTerm(
+                          this,
+                          "merchelloProviders_noConfigurationRequired",
+                          "This provider does not require any configuration.",
+                        )}
                       </p>
                     `}
               `}
@@ -366,22 +445,22 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
 
         <div slot="actions">
           <uui-button
-            label="Cancel"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Cancel
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
           <uui-button
-            label="Save"
+            label=${localizeTerm(this, "merchelloCommon_save", "Save")}
             look="primary"
             color="positive"
             @click=${this._handleSave}
             ?disabled=${this._isLoading || this._isSaving || this._fields.length === 0}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            Save
+            ${localizeTerm(this, "merchelloCommon_save", "Save")}
           </uui-button>
         </div>
       </umb-body-layout>

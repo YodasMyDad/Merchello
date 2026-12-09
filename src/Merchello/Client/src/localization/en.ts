@@ -1,90 +1,26 @@
-import type { UmbLocalizationDictionary } from "@umbraco-cms/backoffice/localization-api";
+import { composeLocalizationDictionary } from "@localization/dictionaries/types.js";
+import { coreEn } from "@localization/dictionaries/en/core.js";
+import { shellEn } from "@localization/dictionaries/en/shell.js";
+import { salesEn } from "@localization/dictionaries/en/sales.js";
+import { customersEn } from "@localization/dictionaries/en/customers.js";
+import { catalogEn } from "@localization/dictionaries/en/catalog.js";
+import { marketingEn } from "@localization/dictionaries/en/marketing.js";
+import { logisticsEn } from "@localization/dictionaries/en/logistics.js";
+import { providersEn } from "@localization/dictionaries/en/providers.js";
+import { settingsEn } from "@localization/dictionaries/en/settings.js";
 
-export default {
-  merchello: {
-    sectionName: "Merchello",
-    products: "Products",
-    orders: "Orders",
-    customers: "Customers",
-    discounts: "Discounts",
-    emails: "Emails",
-    upsells: "Upsells",
-    warehouses: "Warehouses",
-    suppliers: "Suppliers",
-    webhooks: "Webhooks",
-    productFeeds: "Product Feeds",
-    settingsUcpTab: "UCP",
-    settingsUcpHeadline: "Universal Commerce Protocol (UCP)",
-    settingsUcpFlowTesterHeadline: "UCP Flow Tester",
-  },
-  // Localization keys consumed natively by Umbraco's User Group permissions editor
-  user: {
-    permissionsEntityGroup_merchello: "Merchello permissions",
-  },
-  actionCategories: {
-    merchelloCatalog: "Catalog",
-    merchelloOrders: "Orders & Fulfilment",
-    merchelloRefunds: "Refunds",
-    merchelloDiscounts: "Discounts & Merchandising",
-    merchelloCustomers: "Customers & Privacy",
-    merchelloReports: "Reports & Analytics",
-    merchelloSettings: "Settings & Providers",
-  },
-  merchelloPermissions: {
-    catalogReadLabel: "View Catalog",
-    catalogReadDescription: "View products, collections, product types, filters, and feeds.",
-    catalogWriteLabel: "Edit Catalog",
-    catalogWriteDescription: "Create and edit products, variants, collections, filters, feeds, and product imports.",
-    catalogDeleteLabel: "Delete Catalog Items",
-    catalogDeleteDescription: "Permanently delete products, collections, types, filters, and feeds.",
-    ordersReadLabel: "View Orders",
-    ordersReadDescription: "View orders, invoices, payments, shipments, and abandoned checkouts.",
-    ordersWriteLabel: "Edit Orders & Payments",
-    ordersWriteDescription: "Create manual orders, edit order items, record/capture/void payments, and manage payment links.",
-    ordersFulfilLabel: "Fulfil Orders & Shipments",
-    ordersFulfilDescription: "Create, update, release, and delete shipments and 3PL fulfilment submissions.",
-    ordersDeleteLabel: "Cancel & Delete Orders",
-    ordersDeleteDescription: "Cancel invoices and delete draft or test orders.",
-    paymentsRefundLabel: "Process Refunds",
-    paymentsRefundDescription: "Preview and issue provider or manual refunds (subject to any configured refund cap).",
-    discountsReadLabel: "View Discounts & Upsells",
-    discountsReadDescription: "View promotional discounts, voucher codes, and upsell rules.",
-    discountsWriteLabel: "Manage Discounts & Upsells",
-    discountsWriteDescription: "Create, edit, activate, and delete discounts and upsell rules.",
-    customersReadLabel: "View Customers",
-    customersReadDescription: "View customer profiles, addresses, segments, and privacy summaries.",
-    customersWriteLabel: "Manage Customers & Merge",
-    customersWriteDescription: "Create, edit, segment, and merge customer records and manage saved payment methods.",
-    customersExportLabel: "Export Customer PII & DSAR",
-    customersExportDescription: "Download GDPR DSAR data exports, customer statements, and customer CSV exports.",
-    customersEraseLabel: "Delete & Anonymize Customers",
-    customersEraseDescription: "Permanently delete customers without orders or execute GDPR Right-to-Erasure anonymization.",
-    reportsReadLabel: "View Analytics & Reports",
-    reportsReadDescription: "View sales analytics, revenue dashboards, and reporting breakdowns.",
-    settingsReadLabel: "View Store & Provider Settings",
-    settingsReadDescription: "View store configuration, warehouses, shipping, tax, providers, emails, webhooks, and health checks.",
-    settingsWriteLabel: "Edit Store Settings",
-    settingsWriteDescription: "Edit store configuration, warehouses, shipping options, tax groups, emails, webhooks, and seed data.",
-    providersManageLabel: "Manage Providers & Credentials",
-    providersManageDescription: "Configure payment, shipping, tax, fulfilment, exchange rate, and address lookup providers and API credentials.",
-    refundCapLabel: "Refund Cap",
-    refundCapDescription: "Optionally cap the maximum refund amount (in store currency) that members of this group can process.",
-  },
-  // Localization keys consumed natively by Umbraco.AI's Tool Scope UI (uaiToolScope_{id}Label / Description)
-  uaiToolScope: {
-    "merchello-catalog-readLabel": "Merchello Catalog (Read)",
-    "merchello-catalog-readDescription": "Search products, inspect variants, pricing, options, and warehouse stock alerts.",
-    "merchello-orders-readLabel": "Merchello Orders (Read)",
-    "merchello-orders-readDescription": "Search and inspect orders, invoices, line items, payments, shipments, and abandoned checkouts.",
-    "merchello-customers-readLabel": "Merchello Customers (Read)",
-    "merchello-customers-readDescription": "Search and inspect customer profiles, order history, and customer segments.",
-    "merchello-analytics-readLabel": "Merchello Analytics (Read)",
-    "merchello-analytics-readDescription": "Query store configuration, revenue, order volume, and sales performance analytics.",
-    "merchello-discounts-readLabel": "Merchello Discounts (Read)",
-    "merchello-discounts-readDescription": "Inspect active, scheduled, and expired promotional discounts and voucher codes.",
-    "merchello-setup-readLabel": "Merchello Setup & Diagnostics (Read)",
-    "merchello-setup-readDescription": "Inspect store setup checklist progress, health checks, and configured providers (with secrets masked).",
-    "merchello-setup-stageLabel": "Merchello Setup & Import Staging",
-    "merchello-setup-stageDescription": "Stage store setup proposals, zero-secret provider handoffs, and uncommitted DataSync product imports for human review in Backoffice.",
-  },
-} as UmbLocalizationDictionary;
+/**
+ * English (United Kingdom) — canonical fallback Backoffice localization dictionary for Merchello.
+ * Matches Umbraco v17 convention (`en` = UK English, `en-US` = US delta overrides).
+ */
+export default composeLocalizationDictionary(
+  coreEn,
+  shellEn,
+  salesEn,
+  customersEn,
+  catalogEn,
+  marketingEn,
+  logisticsEn,
+  providersEn,
+  settingsEn,
+);

@@ -26,6 +26,8 @@ import { MERCHELLO_SHIPPING_DESTINATION_EXCLUSION_MODAL } from "@shipping/modals
 import { MERCHELLO_SHIPPING_POSTCODE_RULE_MODAL } from "@shipping/modals/shipping-postcode-rule-modal.token.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
+import "@localization/components/simple-translation-panel.element.js";
 
 type ShippingOptionModalTab = "overview" | "delivery" | "destinations" | "pricing";
 
@@ -129,7 +131,11 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   /** Options for the warehouse dropdown */
   private get _warehouseOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Select a warehouse...", value: "", selected: !this._warehouseId }
+      {
+        name: localizeTerm(this, "merchelloShipping_selectWarehouse", "Select warehouse..."),
+        value: "",
+        selected: !this._warehouseId,
+      },
     ];
 
     this._warehouses.forEach(w => {
@@ -189,7 +195,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         this._excludedRegions = data.excludedRegions ?? [];
       }
     } catch (err) {
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load shipping option";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloShipping_failedToLoadOption", "Failed to load shipping option");
     }
 
     this._isLoading = false;
@@ -198,7 +207,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   private async _save(): Promise<void> {
     if (!this._name || !this._warehouseId) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Name and Warehouse are required" },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(this, "merchelloShipping_nameAndWarehouseRequired", "Name and Warehouse are required"),
+        },
       });
       return;
     }
@@ -207,13 +219,27 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     if (!this._isNextDay) {
       if (this._daysFrom < 1 || this._daysTo < 1) {
         this.#notificationContext?.peek("warning", {
-          data: { headline: "Validation", message: "Minimum and maximum delivery days are required (at least 1)" },
+          data: {
+            headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+            message: localizeTerm(
+              this,
+              "merchelloShipping_deliveryDaysRequired",
+              "Minimum and maximum delivery days are required (at least 1)",
+            ),
+          },
         });
         return;
       }
       if (this._daysTo < this._daysFrom) {
         this.#notificationContext?.peek("warning", {
-          data: { headline: "Validation", message: "Maximum days must be greater than or equal to minimum days" },
+          data: {
+            headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+            message: localizeTerm(
+              this,
+              "merchelloShipping_maxDaysGteMinDays",
+              "Maximum days must be greater than or equal to minimum days",
+            ),
+          },
         });
         return;
       }
@@ -251,7 +277,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
       if (result.error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Error", message: result.error.message },
+          data: {
+            headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+            message: result.error.message,
+          },
         });
         this._isSaving = false;
         return;
@@ -266,8 +295,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
         this.#notificationContext?.peek("positive", {
           data: {
-            headline: "Shipping option created",
-            message: "Now configure destination rates and weight surcharges, then save.",
+            headline: localizeTerm(this, "merchelloShipping_optionCreatedHeadline", "Shipping option created"),
+            message: localizeTerm(
+              this,
+              "merchelloShipping_optionCreatedMessage",
+              "Now configure destination rates and weight surcharges, then save.",
+            ),
           },
         });
 
@@ -278,8 +311,8 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Success",
-          message: "Shipping option updated",
+          headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+          message: localizeTerm(this, "merchelloShipping_optionUpdated", "Shipping option updated"),
         },
       });
 
@@ -289,7 +322,13 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       this.modalContext?.submit();
     } catch (err) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: err instanceof Error ? err.message : "Failed to save" },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message:
+            err instanceof Error
+              ? err.message
+              : localizeTerm(this, "merchelloCommon_failedToSave", "Failed to save changes"),
+        },
       });
     }
 
@@ -314,9 +353,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Shipping Cost",
-        content: `Delete the shipping cost for ${displayName}.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloShipping_deleteCostHeadline", "Delete Shipping Cost"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_deleteCostConfirm",
+          "Delete the shipping cost for %0%.",
+          displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -331,13 +375,19 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: "Cost deleted" },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_costDeleted", "Cost deleted"),
+      },
     });
 
     await this._loadDetail();
@@ -357,13 +407,20 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   }
 
   private async _deleteWeightTier(tier: ShippingWeightTierDto): Promise<void> {
-    const displayName = tier.weightRangeDisplay ?? `${tier.minWeightKg}+ kg`;
+    const displayName =
+      tier.weightRangeDisplay ??
+      localizeTerm(this, "merchelloShipping_minWeightPlusKg", "%0%+ kg", tier.minWeightKg);
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Weight Tier",
-        content: `Delete weight tier "${displayName}".`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloShipping_deleteWeightTierHeadline", "Delete Weight Tier"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_deleteWeightTierConfirm",
+          'Delete weight tier "%0%".',
+          displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -378,13 +435,19 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: "Weight tier deleted" },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_weightTierDeleted", "Weight tier deleted"),
+      },
     });
 
     await this._loadDetail();
@@ -419,7 +482,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     if (duplicate) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Duplicate", message: "This destination is already excluded." },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_duplicate", "Duplicate"),
+          message: localizeTerm(
+            this,
+            "merchelloShipping_destinationAlreadyExcluded",
+            "This destination is already excluded.",
+          ),
+        },
       });
       return;
     }
@@ -443,9 +513,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Destination Exclusion",
-        content: `Remove exclusion for ${displayName}?`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloShipping_deleteExclusionHeadline", "Delete Destination Exclusion"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_deleteExclusionConfirm",
+          "Remove exclusion for %0%?",
+          displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -477,9 +552,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Postcode Rule",
-        content: `Delete postcode rule "${displayName}".`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloShipping_deletePostcodeRuleHeadline", "Delete Postcode Rule"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_deletePostcodeRuleConfirm",
+          'Delete postcode rule "%0%".',
+          displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -494,13 +574,19 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: "Postcode rule deleted" },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_postcodeRuleDeleted", "Postcode rule deleted"),
+      },
     });
 
     await this._loadDetail();
@@ -512,15 +598,45 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   }
 
   /** Days of week for the day picker */
-  private readonly _daysOfWeek = [
-    { value: "Mon", label: "M", fullLabel: "Monday" },
-    { value: "Tue", label: "T", fullLabel: "Tuesday" },
-    { value: "Wed", label: "W", fullLabel: "Wednesday" },
-    { value: "Thu", label: "T", fullLabel: "Thursday" },
-    { value: "Fri", label: "F", fullLabel: "Friday" },
-    { value: "Sat", label: "S", fullLabel: "Saturday" },
-    { value: "Sun", label: "S", fullLabel: "Sunday" },
-  ];
+  private _getDaysOfWeek(): Array<{ value: string; label: string; fullLabel: string }> {
+    return [
+      {
+        value: "Mon",
+        label: localizeTerm(this, "merchelloShipping_dayMonShort", "M"),
+        fullLabel: localizeTerm(this, "merchelloShipping_dayMonFull", "Monday"),
+      },
+      {
+        value: "Tue",
+        label: localizeTerm(this, "merchelloShipping_dayTueShort", "T"),
+        fullLabel: localizeTerm(this, "merchelloShipping_dayTueFull", "Tuesday"),
+      },
+      {
+        value: "Wed",
+        label: localizeTerm(this, "merchelloShipping_dayWedShort", "W"),
+        fullLabel: localizeTerm(this, "merchelloShipping_dayWedFull", "Wednesday"),
+      },
+      {
+        value: "Thu",
+        label: localizeTerm(this, "merchelloShipping_dayThuShort", "T"),
+        fullLabel: localizeTerm(this, "merchelloShipping_dayThuFull", "Thursday"),
+      },
+      {
+        value: "Fri",
+        label: localizeTerm(this, "merchelloShipping_dayFriShort", "F"),
+        fullLabel: localizeTerm(this, "merchelloShipping_dayFriFull", "Friday"),
+      },
+      {
+        value: "Sat",
+        label: localizeTerm(this, "merchelloShipping_daySatShort", "S"),
+        fullLabel: localizeTerm(this, "merchelloShipping_daySatFull", "Saturday"),
+      },
+      {
+        value: "Sun",
+        label: localizeTerm(this, "merchelloShipping_daySunShort", "S"),
+        fullLabel: localizeTerm(this, "merchelloShipping_daySunFull", "Sunday"),
+      },
+    ];
+  }
 
   /** Check if a day is selected */
   private _isDaySelected(day: string): boolean {
@@ -539,7 +655,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       this._allowedDaysOfWeek = currentDays.filter(d => d !== day).join(",");
     } else {
       // Add the day in order
-      const orderedDays = this._daysOfWeek.map(d => d.value);
+      const orderedDays = this._getDaysOfWeek().map(d => d.value);
       const newDays = [...currentDays, day].sort(
         (a, b) => orderedDays.indexOf(a) - orderedDays.indexOf(b)
       );
@@ -549,7 +665,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
   /** Render day of week checkboxes */
   private _renderDayCheckboxes(): unknown {
-    return this._daysOfWeek.map(
+    return this._getDaysOfWeek().map(
       (day) => html`
         <button
           type="button"
@@ -571,32 +687,32 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     return html`
       <uui-tab-group class="modal-tabs">
         <uui-tab
-          label="Overview"
+          label=${localizeTerm(this, "merchello_overview", "Overview")}
           ?active=${this._activeTab === "overview"}
           @click=${() => this._setActiveTab("overview")}
         >
-          Overview
+          ${localizeTerm(this, "merchello_overview", "Overview")}
         </uui-tab>
         <uui-tab
-          label="Delivery"
+          label=${localizeTerm(this, "merchelloShipping_delivery", "Delivery")}
           ?active=${this._activeTab === "delivery"}
           @click=${() => this._setActiveTab("delivery")}
         >
-          Delivery
+          ${localizeTerm(this, "merchelloShipping_delivery", "Delivery")}
         </uui-tab>
         <uui-tab
-          label="Destinations"
+          label=${localizeTerm(this, "merchelloShipping_destinations", "Destinations")}
           ?active=${this._activeTab === "destinations"}
           @click=${() => this._setActiveTab("destinations")}
         >
-          Destinations
+          ${localizeTerm(this, "merchelloShipping_destinations", "Destinations")}
         </uui-tab>
         <uui-tab
-          label="Pricing"
+          label=${localizeTerm(this, "merchelloShipping_pricing", "Pricing")}
           ?active=${this._activeTab === "pricing"}
           @click=${() => this._setActiveTab("pricing")}
         >
-          Pricing
+          ${localizeTerm(this, "merchelloShipping_pricing", "Pricing")}
         </uui-tab>
       </uui-tab-group>
     `;
@@ -604,26 +720,27 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
   private _renderOverviewTab(): unknown {
     return html`
-      <uui-box headline="Basic Settings">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_basicSettings", "Basic Settings")}>
         <div class="form-grid">
           <uui-form-layout-item class="full-width">
-            <uui-label slot="label" for="name" required>Name</uui-label>
+            <uui-label slot="label" for="name" required>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-label>
             <uui-input
               id="name"
+              label=${localizeTerm(this, "merchelloCommon_name", "Name")}
               .value=${this._name}
               @input=${(e: InputEvent) => (this._name = (e.target as HTMLInputElement).value)}
-              placeholder="e.g., Standard Shipping, Express Delivery"
+              placeholder=${localizeTerm(this, "merchelloShipping_optionNamePlaceholder", "e.g., Standard Shipping, Express Delivery")}
             ></uui-input>
-            <span slot="description">Display name shown to customers at checkout</span>
+            <span slot="description">${localizeTerm(this, "merchelloShipping_optionNameDescription", "Display name shown to customers at checkout")}</span>
           </uui-form-layout-item>
 
           ${!this._hasFixedWarehouse
             ? html`
                 <uui-form-layout-item class="full-width">
-                  <uui-label slot="label" for="warehouse" required>Warehouse</uui-label>
+                  <uui-label slot="label" for="warehouse" required>${localizeTerm(this, "merchelloWarehouses_warehouse", "Warehouse")}</uui-label>
                   <uui-select
                     id="warehouse"
-                    label="Warehouse"
+                    label=${localizeTerm(this, "merchelloWarehouses_warehouse", "Warehouse")}
                     .options=${this._warehouseOptions}
                     @change=${(e: Event) => (this._warehouseId = (e.target as HTMLSelectElement).value)}
                   ></uui-select>
@@ -632,9 +749,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
             : nothing}
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="fixedCost">Fixed Cost</uui-label>
+            <uui-label slot="label" for="fixedCost">${localizeTerm(this, "merchelloShipping_fixedCost", "Fixed Cost")}</uui-label>
             <uui-input
               id="fixedCost"
+              label=${localizeTerm(this, "merchelloShipping_fixedCost", "Fixed Cost")}
               type="number"
               step="0.01"
               min="0"
@@ -653,31 +771,42 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               }}
               placeholder="0.00"
             ></uui-input>
-            <span slot="description">Destination rates are applied first. If no destination rate matches, this fixed cost is used.</span>
+            <span slot="description">${localizeTerm(this, "merchelloShipping_fixedCostDescription", "Destination rates are applied first. If no destination rate matches, this fixed cost is used.")}</span>
           </uui-form-layout-item>
 
           <div class="toggle-with-description">
             <uui-toggle
               .checked=${this._isEnabled}
               @change=${(e: Event) => (this._isEnabled = (e.target as HTMLInputElement).checked)}
-              label="Available at checkout"
+              label=${localizeTerm(this, "merchelloShipping_availableAtCheckout", "Available at checkout")}
             ></uui-toggle>
-            <span class="toggle-description">When disabled, customers won't see this option</span>
+            <span class="toggle-description">${localizeTerm(this, "merchelloShipping_availableAtCheckoutDescription", "When disabled, customers won't see this option")}</span>
           </div>
         </div>
       </uui-box>
+
+      ${this._detail?.id
+        ? html`
+            <merchello-simple-translation-panel
+              entityType="shipping-option"
+              .entityId=${this._detail.id}
+              .defaultName=${this._name}
+            ></merchello-simple-translation-panel>
+          `
+        : nothing}
     `;
   }
 
   private _renderDeliveryTab(): unknown {
     return html`
-      <uui-box headline="Delivery Time">
-        <p class="section-hint">Estimated delivery window shown to customers (e.g., "5-10 business days").</p>
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_deliveryTime", "Delivery Time")}>
+        <p class="section-hint">${localizeTerm(this, "merchelloShipping_deliveryTimeHint", 'Estimated delivery window shown to customers (e.g., "5-10 business days").')}</p>
         <div class="form-grid">
           <uui-form-layout-item>
-            <uui-label slot="label" for="daysFrom" required>Minimum Days</uui-label>
+            <uui-label slot="label" for="daysFrom" required>${localizeTerm(this, "merchelloShipping_minimumDays", "Minimum Days")}</uui-label>
             <uui-input
               id="daysFrom"
+              label=${localizeTerm(this, "merchelloShipping_minimumDays", "Minimum Days")}
               type="number"
               min="1"
               required
@@ -687,9 +816,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           </uui-form-layout-item>
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="daysTo" required>Maximum Days</uui-label>
+            <uui-label slot="label" for="daysTo" required>${localizeTerm(this, "merchelloShipping_maximumDays", "Maximum Days")}</uui-label>
             <uui-input
               id="daysTo"
+              label=${localizeTerm(this, "merchelloShipping_maximumDays", "Maximum Days")}
               type="number"
               min="1"
               required
@@ -702,36 +832,41 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
             <uui-toggle
               .checked=${this._isNextDay}
               @change=${(e: Event) => (this._isNextDay = (e.target as HTMLInputElement).checked)}
-              label="Next Day Delivery"
+              label=${localizeTerm(this, "merchelloShipping_nextDayDelivery", "Next Day Delivery")}
             ></uui-toggle>
           </uui-form-layout-item>
 
           ${this._isNextDay
             ? html`
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="cutoff">Order Cut-off Time</uui-label>
+                  <uui-label slot="label" for="cutoff">${localizeTerm(this, "merchelloShipping_orderCutoffTime", "Order Cut-off Time")}</uui-label>
                   <uui-input
                     id="cutoff"
+                    label=${localizeTerm(this, "merchelloShipping_orderCutoffTime", "Order Cut-off Time")}
                     type="time"
                     .value=${this._nextDayCutOffTime}
                     @input=${(e: InputEvent) => (this._nextDayCutOffTime = (e.target as HTMLInputElement).value)}
                   ></uui-input>
-                  <span slot="description">Orders placed after this time ship next business day</span>
+                  <span slot="description">${localizeTerm(this, "merchelloShipping_orderCutoffDescription", "Orders placed after this time ship next business day")}</span>
                 </uui-form-layout-item>
               `
             : nothing}
         </div>
       </uui-box>
 
-      <uui-box headline="Delivery Date Selection" class="optional-section">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_deliveryDateSelection", "Delivery Date Selection")} class="optional-section">
         <p class="section-hint">
-          Let customers choose a specific delivery date during checkout. Useful for gift deliveries or scheduled appointments.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_deliveryDateSelectionHint",
+            "Let customers choose a specific delivery date during checkout. Useful for gift deliveries or scheduled appointments.",
+          )}
         </p>
         <uui-form-layout-item class="toggle-item">
           <uui-toggle
             .checked=${this._allowsDeliveryDateSelection}
             @change=${(e: Event) => (this._allowsDeliveryDateSelection = (e.target as HTMLInputElement).checked)}
-            label="Allow customers to select delivery date"
+            label=${localizeTerm(this, "merchelloShipping_allowDeliveryDateSelection", "Allow customers to select delivery date")}
           ></uui-toggle>
         </uui-form-layout-item>
 
@@ -740,9 +875,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               <div class="date-options">
                 <div class="form-grid">
                   <uui-form-layout-item>
-                    <uui-label slot="label" for="minDays">Earliest Booking</uui-label>
+                    <uui-label slot="label" for="minDays">${localizeTerm(this, "merchelloShipping_earliestBooking", "Earliest Booking")}</uui-label>
                     <uui-input
                       id="minDays"
+                      label=${localizeTerm(this, "merchelloShipping_earliestBooking", "Earliest Booking")}
                       type="number"
                       min="0"
                       .value=${this._minDeliveryDays?.toString() ?? ""}
@@ -752,13 +888,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                       }}
                       placeholder="1"
                     ></uui-input>
-                    <span slot="description">Minimum days from today customers can select</span>
+                    <span slot="description">${localizeTerm(this, "merchelloShipping_earliestBookingDescription", "Minimum days from today customers can select")}</span>
                   </uui-form-layout-item>
 
                   <uui-form-layout-item>
-                    <uui-label slot="label" for="maxDays">Latest Booking</uui-label>
+                    <uui-label slot="label" for="maxDays">${localizeTerm(this, "merchelloShipping_latestBooking", "Latest Booking")}</uui-label>
                     <uui-input
                       id="maxDays"
+                      label=${localizeTerm(this, "merchelloShipping_latestBooking", "Latest Booking")}
                       type="number"
                       min="0"
                       .value=${this._maxDeliveryDays?.toString() ?? ""}
@@ -768,23 +905,23 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                       }}
                       placeholder="30"
                     ></uui-input>
-                    <span slot="description">Maximum days into the future</span>
+                    <span slot="description">${localizeTerm(this, "merchelloShipping_latestBookingDescription", "Maximum days into the future")}</span>
                   </uui-form-layout-item>
                 </div>
 
                 <div class="day-picker-section">
-                  <label class="day-picker-label">Available Days</label>
+                  <label class="day-picker-label">${localizeTerm(this, "merchelloShipping_availableDays", "Available Days")}</label>
                   <div class="day-picker">${this._renderDayCheckboxes()}</div>
-                  <span class="day-picker-hint">Select which days deliveries are available. Leave all unchecked for any day.</span>
+                  <span class="day-picker-hint">${localizeTerm(this, "merchelloShipping_availableDaysHint", "Select which days deliveries are available. Leave all unchecked for any day.")}</span>
                 </div>
 
                 <div class="toggle-with-description">
                   <uui-toggle
                     .checked=${this._isDeliveryDateGuaranteed}
                     @change=${(e: Event) => (this._isDeliveryDateGuaranteed = (e.target as HTMLInputElement).checked)}
-                    label="Guarantee delivery date"
+                    label=${localizeTerm(this, "merchelloShipping_guaranteeDeliveryDate", "Guarantee delivery date")}
                   ></uui-toggle>
-                  <span class="toggle-description">Promise delivery on the selected date (not just estimated)</span>
+                  <span class="toggle-description">${localizeTerm(this, "merchelloShipping_guaranteeDeliveryDateDescription", "Promise delivery on the selected date (not just estimated)")}</span>
                 </div>
               </div>
             `
@@ -795,40 +932,52 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
   private _renderPricingRequiresSave(): unknown {
     return html`
-      <uui-box headline="Shipping Rates">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_shippingRates", "Shipping Rates")}>
         <p class="section-hint">
-          Destination-specific rates are available after the shipping option has been created.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_ratesRequireSaveHint",
+            "Destination-specific rates are available after the shipping option has been created.",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Rate" disabled>
-            + Add Rate
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addRate", "Add Rate")} disabled>
+            + ${localizeTerm(this, "merchelloShipping_addRate", "Add Rate")}
           </uui-button>
         </div>
-        <p class="no-items">Create this shipping option first, then reopen it to configure destination rates.</p>
+        <p class="no-items">${localizeTerm(this, "merchelloShipping_ratesRequireSaveEmpty", "Create this shipping option first, then reopen it to configure destination rates.")}</p>
       </uui-box>
 
-      <uui-box headline="Weight Surcharges">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_weightSurcharges", "Weight Surcharges")}>
         <p class="section-hint">
-          Destination-specific weight surcharges are available after the shipping option has been created.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_weightSurchargesRequireSaveHint",
+            "Destination-specific weight surcharges are available after the shipping option has been created.",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Surcharge" disabled>
-            + Add Surcharge
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addSurcharge", "Add Surcharge")} disabled>
+            + ${localizeTerm(this, "merchelloShipping_addSurcharge", "Add Surcharge")}
           </uui-button>
         </div>
-        <p class="no-items">Create this shipping option first, then reopen it to configure weight surcharges.</p>
+        <p class="no-items">${localizeTerm(this, "merchelloShipping_weightSurchargesRequireSaveEmpty", "Create this shipping option first, then reopen it to configure weight surcharges.")}</p>
       </uui-box>
 
-      <uui-box headline="Postcode Rules">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_postcodeRules", "Postcode Rules")}>
         <p class="section-hint">
-          Postcode rules are available after the shipping option has been created.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_postcodeRulesRequireSaveHint",
+            "Postcode rules are available after the shipping option has been created.",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Rule" disabled>
-            + Add Rule
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addRule", "Add Rule")} disabled>
+            + ${localizeTerm(this, "merchelloShipping_addRule", "Add Rule")}
           </uui-button>
         </div>
-        <p class="no-items">Create this shipping option first, then reopen it to configure postcode rules.</p>
+        <p class="no-items">${localizeTerm(this, "merchelloShipping_postcodeRulesRequireSaveEmpty", "Create this shipping option first, then reopen it to configure postcode rules.")}</p>
       </uui-box>
     `;
   }
@@ -860,23 +1009,27 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     if (!this._detail) return nothing;
 
     return html`
-      <uui-box headline="Shipping Rates">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_shippingRates", "Shipping Rates")}>
         <p class="section-hint">
-          Set different shipping rates for specific destinations. Use a wildcard (*) rate as the default for any destination not specifically listed.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_costsTableHint",
+            "Set different shipping rates for specific destinations. Use a wildcard (*) rate as the default for any destination not specifically listed.",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Rate" @click=${() => this._openCostModal()}>
-            + Add Rate
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addRate", "Add Rate")} @click=${() => this._openCostModal()}>
+            + ${localizeTerm(this, "merchelloShipping_addRate", "Add Rate")}
           </uui-button>
         </div>
         ${this._detail.costs.length === 0
-          ? html`<p class="no-items">No destination rates configured. Fixed Cost will be used as fallback for all destinations.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noDestinationRates", "No destination rates configured. Fixed Cost will be used as fallback for all destinations.")}</p>`
           : html`
               <uui-table class="data-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Destination</uui-table-head-cell>
-                  <uui-table-head-cell>Rate</uui-table-head-cell>
-                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_destination", "Destination")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_rate", "Rate")}</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${this._detail.costs.map(
                   (cost) => html`
@@ -884,10 +1037,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                       <uui-table-cell>${this._formatRegionDisplay(cost.countryCode, cost.regionDisplay)}</uui-table-cell>
                       <uui-table-cell class="cost-cell">${formatCurrency(cost.cost)}</uui-table-cell>
                       <uui-table-cell class="actions-col">
-                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openCostModal(cost)}>
+                        <uui-button compact look="secondary" label=${localizeTerm(this, "merchelloCommon_edit", "Edit")} @click=${() => this._openCostModal(cost)}>
                           <uui-icon name="icon-edit"></uui-icon>
                         </uui-button>
-                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteCost(cost)}>
+                        <uui-button compact look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_delete", "Delete")} @click=${() => this._deleteCost(cost)}>
                           <uui-icon name="icon-trash"></uui-icon>
                         </uui-button>
                       </uui-table-cell>
@@ -902,45 +1055,64 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
   private _formatRegionDisplay(countryCode: string, regionDisplay?: string | null): string {
     if (countryCode === "*") {
-      return "All Destinations (Default)";
+      return localizeTerm(this, "merchelloShipping_allDestinationsLabel", "All Destinations (Default)");
     }
     return regionDisplay ?? countryCode;
+  }
+
+  private _formatMatchType(rule: ShippingPostcodeRuleDto): string {
+    switch (rule.matchType) {
+      case "Prefix":
+        return localizeTerm(this, "merchelloShipping_matchTypePrefix", "Prefix");
+      case "OutcodeRange":
+        return localizeTerm(this, "merchelloShipping_matchTypeOutcodeRange", "UK Outcode Range");
+      case "NumericRange":
+        return localizeTerm(this, "merchelloShipping_matchTypeNumericRange", "Numeric Range");
+      case "Exact":
+        return localizeTerm(this, "merchelloShipping_matchTypeExact", "Exact");
+      default:
+        return rule.matchTypeDisplay ?? rule.matchType;
+    }
   }
 
   private _renderWeightTiersTable(): unknown {
     if (!this._detail) return nothing;
 
     return html`
-      <uui-box headline="Weight Surcharges">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_weightSurcharges", "Weight Surcharges")}>
         <p class="section-hint">
-          Add extra charges based on order weight. Surcharges are added on top of the shipping rate.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_weightTiersTableHint",
+            "Add extra charges based on order weight. Surcharges are added on top of the shipping rate.",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Surcharge" @click=${() => this._openWeightTierModal()}>
-            + Add Surcharge
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addSurcharge", "Add Surcharge")} @click=${() => this._openWeightTierModal()}>
+            + ${localizeTerm(this, "merchelloShipping_addSurcharge", "Add Surcharge")}
           </uui-button>
         </div>
         ${this._detail.weightTiers.length === 0
-          ? html`<p class="no-items">No weight surcharges configured.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noWeightSurcharges", "No weight surcharges configured.")}</p>`
           : html`
               <uui-table class="data-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Destination</uui-table-head-cell>
-                  <uui-table-head-cell>Weight Range</uui-table-head-cell>
-                  <uui-table-head-cell>Surcharge</uui-table-head-cell>
-                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_destination", "Destination")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_weightRange", "Weight Range")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_surcharge", "Surcharge")}</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${this._detail.weightTiers.map(
                   (tier) => html`
                     <uui-table-row>
                       <uui-table-cell>${this._formatRegionDisplay(tier.countryCode, tier.regionDisplay)}</uui-table-cell>
-                      <uui-table-cell>${tier.weightRangeDisplay ?? `${tier.minWeightKg}+ kg`}</uui-table-cell>
+                      <uui-table-cell>${tier.weightRangeDisplay ?? localizeTerm(this, "merchelloShipping_minWeightPlusKg", "%0%+ kg", tier.minWeightKg)}</uui-table-cell>
                       <uui-table-cell class="cost-cell">+${formatCurrency(tier.surcharge)}</uui-table-cell>
                       <uui-table-cell class="actions-col">
-                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openWeightTierModal(tier)}>
+                        <uui-button compact look="secondary" label=${localizeTerm(this, "merchelloCommon_edit", "Edit")} @click=${() => this._openWeightTierModal(tier)}>
                           <uui-icon name="icon-edit"></uui-icon>
                         </uui-button>
-                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteWeightTier(tier)}>
+                        <uui-button compact look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_delete", "Delete")} @click=${() => this._deleteWeightTier(tier)}>
                           <uui-icon name="icon-trash"></uui-icon>
                         </uui-button>
                       </uui-table-cell>
@@ -972,7 +1144,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     const rate = Number(this._priceTierRate);
     if (!this._priceTierCountry.trim() || !Number.isFinite(minVal) || minVal < 0 || !Number.isFinite(rate) || rate < 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Provide a valid destination, minimum order total, and shipping rate." },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(
+            this,
+            "merchelloShipping_invalidPriceTier",
+            "Provide a valid destination, minimum order total, and shipping rate.",
+          ),
+        },
       });
       return;
     }
@@ -994,7 +1173,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     this._isSavingPriceTier = false;
 
     if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
+      });
       return;
     }
 
@@ -1009,9 +1193,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       : `${formatCurrency(tier.minOrderTotal)}+`;
     const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Price Tier",
-        content: `Delete order-value price tier "${rangeLabel}"?`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloShipping_deletePriceTierHeadline", "Delete Price Tier"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_deletePriceTierConfirm",
+          'Delete order-value price tier "%0%"?',
+          rangeLabel,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -1023,7 +1212,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     const { error } = await MerchelloApi.deleteShippingPriceTier(tier.id);
     if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
+      });
       return;
     }
 
@@ -1035,25 +1229,37 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     const tiers = this._detail.priceTiers ?? [];
     const rateModeOptions = [
       {
-        name: "Fixed Per Order (e.g., £0 for free shipping over £50)",
+        name: localizeTerm(
+          this,
+          "merchelloShipping_rateModeFixedPerOrderExample",
+          "Fixed Per Order (e.g., £0 for free shipping over £50)",
+        ),
         value: String(ShippingPriceTierRateMode.FixedPerOrder),
         selected: this._priceTierRateMode === ShippingPriceTierRateMode.FixedPerOrder,
       },
       {
-        name: "Percentage of Order Subtotal (%)",
+        name: localizeTerm(
+          this,
+          "merchelloShipping_rateModePercentageOption",
+          "Percentage of Order Subtotal (%)",
+        ),
         value: String(ShippingPriceTierRateMode.PercentageOfSubtotal),
         selected: this._priceTierRateMode === ShippingPriceTierRateMode.PercentageOfSubtotal,
       },
     ];
 
     return html`
-      <uui-box headline="Order-Value Price Tiers">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_priceTiersHeadline", "Order-Value Price Tiers")}>
         <p class="section-hint">
-          Set shipping rates by order subtotal (for example, £5 under £50 and £0 Free over £50, or a percentage of subtotal). Use "*" for all destinations.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_priceTiersHint",
+            'Set shipping rates by order subtotal (for example, £5 under £50 and £0 Free over £50, or a percentage of subtotal). Use "*" for all destinations.',
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Price Tier" @click=${() => this._openPriceTierForm()}>
-            + Add Price Tier
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addPriceTier", "Add Price Tier")} @click=${() => this._openPriceTierForm()}>
+            + ${localizeTerm(this, "merchelloShipping_addPriceTier", "Add Price Tier")}
           </uui-button>
         </div>
 
@@ -1062,27 +1268,27 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               <div class="inline-tier-form">
                 <div class="inline-tier-grid">
                   <uui-form-layout-item>
-                    <uui-label slot="label">Country (* = All)</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_countryWildcardLabel", "Country (* = All)")}</uui-label>
                     <uui-input
-                      label="Country code"
+                      label=${localizeTerm(this, "merchelloShipping_countryCode", "Country code")}
                       .value=${this._priceTierCountry}
                       @input=${(e: Event) => (this._priceTierCountry = (e.target as HTMLInputElement).value)}
                       placeholder="*"
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Region (Optional)</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_regionOptionalShort", "Region (Optional)")}</uui-label>
                     <uui-input
-                      label="Region code"
+                      label=${localizeTerm(this, "merchelloShipping_regionCode", "Region code")}
                       .value=${this._priceTierRegion}
                       @input=${(e: Event) => (this._priceTierRegion = (e.target as HTMLInputElement).value)}
                       placeholder="CA"
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Min Order Total</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_minOrderTotal", "Min Order Total")}</uui-label>
                     <uui-input
-                      label="Min order total"
+                      label=${localizeTerm(this, "merchelloShipping_minOrderTotal", "Min Order Total")}
                       type="number"
                       step="0.01"
                       min="0"
@@ -1091,25 +1297,25 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Max Order Total (Blank = ∞)</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_maxOrderTotalLabel", "Max Order Total (Blank = ∞)")}</uui-label>
                     <uui-input
-                      label="Max order total"
+                      label=${localizeTerm(this, "merchelloShipping_maxOrderTotal", "Max order total")}
                       type="number"
                       step="0.01"
                       min="0"
                       .value=${this._priceTierMaxTotal}
-                      placeholder="No limit"
+                      placeholder=${localizeTerm(this, "merchelloShipping_noLimit", "No limit")}
                       @input=${(e: Event) => (this._priceTierMaxTotal = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
                     <uui-label slot="label">
                       ${this._priceTierRateMode === ShippingPriceTierRateMode.PercentageOfSubtotal
-                        ? "Rate (% of Subtotal)"
-                        : "Rate (0 = Free)"}
+                        ? localizeTerm(this, "merchelloShipping_ratePercentOfSubtotal", "Rate (% of Subtotal)")
+                        : localizeTerm(this, "merchelloShipping_rateZeroIsFree", "Rate (0 = Free)")}
                     </uui-label>
                     <uui-input
-                      label="Shipping rate"
+                      label=${localizeTerm(this, "merchelloShipping_shippingRate", "Shipping Rate")}
                       type="number"
                       step="0.01"
                       min="0"
@@ -1118,9 +1324,9 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Rate Mode</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_rateMode", "Rate Mode")}</uui-label>
                     <uui-select
-                      label="Price tier rate mode"
+                      label=${localizeTerm(this, "merchelloShipping_priceTierRateMode", "Price tier rate mode")}
                       .options=${rateModeOptions}
                       @change=${(e: Event) =>
                         (this._priceTierRateMode = Number((e.target as HTMLSelectElement).value) as ShippingPriceTierRateMode)}
@@ -1129,22 +1335,24 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                 </div>
                 <div class="inline-tier-actions">
                   <uui-checkbox
-                    label="Include tax in order threshold"
+                    label=${localizeTerm(this, "merchelloShipping_includeTaxInThreshold", "Include tax in order threshold")}
                     .checked=${this._priceTierIncludeTax}
                     @change=${(e: Event) => (this._priceTierIncludeTax = (e.target as HTMLInputElement).checked)}
                   ></uui-checkbox>
                   <div class="inline-tier-buttons">
-                    <uui-button look="secondary" label="Cancel" @click=${() => (this._showPriceTierForm = false)}>
-                      Cancel
+                    <uui-button look="secondary" label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")} @click=${() => (this._showPriceTierForm = false)}>
+                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                     </uui-button>
                     <uui-button
                       look="primary"
                       color="positive"
-                      label="Save Price Tier"
+                      label=${localizeTerm(this, "merchelloShipping_savePriceTier", "Save Price Tier")}
                       ?disabled=${this._isSavingPriceTier}
                       @click=${this._savePriceTier}
                     >
-                      ${this._editingPriceTierId ? "Update Tier" : "Add Tier"}
+                      ${this._editingPriceTierId
+                        ? localizeTerm(this, "merchelloShipping_updateTier", "Update Tier")
+                        : localizeTerm(this, "merchelloShipping_addTier", "Add Tier")}
                     </uui-button>
                   </div>
                 </div>
@@ -1153,15 +1361,15 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           : nothing}
 
         ${tiers.length === 0
-          ? html`<p class="no-items">No order-value price tiers configured.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noPriceTiers", "No order-value price tiers configured.")}</p>`
           : html`
               <uui-table class="data-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Destination</uui-table-head-cell>
-                  <uui-table-head-cell>Order Total</uui-table-head-cell>
-                  <uui-table-head-cell>Mode</uui-table-head-cell>
-                  <uui-table-head-cell>Rate</uui-table-head-cell>
-                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_destination", "Destination")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_orderTotal", "Order Total")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_mode", "Mode")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_rate", "Rate")}</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${tiers.map(
                   (tier) => html`
@@ -1173,7 +1381,9 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                           : `${formatCurrency(tier.minOrderTotal)}+`}
                       </uui-table-cell>
                       <uui-table-cell>
-                        ${tier.rateMode === ShippingPriceTierRateMode.PercentageOfSubtotal ? "% of Subtotal" : "Fixed Per Order"}
+                        ${tier.rateMode === ShippingPriceTierRateMode.PercentageOfSubtotal
+                          ? localizeTerm(this, "merchelloShipping_percentOfSubtotalShort", "% of Subtotal")
+                          : localizeTerm(this, "merchelloShipping_fixedPerOrder", "Fixed Per Order")}
                       </uui-table-cell>
                       <uui-table-cell class="cost-cell">
                         ${tier.rateMode === ShippingPriceTierRateMode.PercentageOfSubtotal
@@ -1181,10 +1391,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                           : formatCurrency(tier.rate)}
                       </uui-table-cell>
                       <uui-table-cell class="actions-col">
-                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openPriceTierForm(tier)}>
+                        <uui-button compact look="secondary" label=${localizeTerm(this, "merchelloCommon_edit", "Edit")} @click=${() => this._openPriceTierForm(tier)}>
                           <uui-icon name="icon-edit"></uui-icon>
                         </uui-button>
-                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deletePriceTier(tier)}>
+                        <uui-button compact look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_delete", "Delete")} @click=${() => this._deletePriceTier(tier)}>
                           <uui-icon name="icon-trash"></uui-icon>
                         </uui-button>
                       </uui-table-cell>
@@ -1215,7 +1425,14 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     const rate = Number(this._quantityTierRate);
     if (!this._quantityTierCountry.trim() || !Number.isFinite(minQty) || minQty < 1 || !Number.isFinite(rate) || rate < 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Provide a valid destination, minimum item quantity (>= 1), and rate." },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(
+            this,
+            "merchelloShipping_invalidQuantityTier",
+            "Provide a valid destination, minimum item quantity (>= 1), and rate.",
+          ),
+        },
       });
       return;
     }
@@ -1236,7 +1453,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     this._isSavingQuantityTier = false;
 
     if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
+      });
       return;
     }
 
@@ -1246,12 +1468,20 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   }
 
   private async _deleteQuantityTier(tier: ShippingQuantityTierDto): Promise<void> {
-    const qtyLabel = tier.maxQuantity != null ? `${tier.minQuantity}–${tier.maxQuantity} items` : `${tier.minQuantity}+ items`;
+    const qtyLabel =
+      tier.maxQuantity != null
+        ? localizeTerm(this, "merchelloShipping_quantityRangeItems", "%0%–%1% items", tier.minQuantity, tier.maxQuantity)
+        : localizeTerm(this, "merchelloShipping_quantityPlusItems", "%0%+ items", tier.minQuantity);
     const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Quantity Tier",
-        content: `Delete item-quantity tier "${qtyLabel}"?`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloShipping_deleteQuantityTierHeadline", "Delete Quantity Tier"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_deleteQuantityTierConfirm",
+          'Delete item-quantity tier "%0%"?',
+          qtyLabel,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -1263,7 +1493,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     const { error } = await MerchelloApi.deleteShippingQuantityTier(tier.id);
     if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
+      });
       return;
     }
 
@@ -1275,25 +1510,29 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     const tiers = this._detail.quantityTiers ?? [];
     const rateModeOptions = [
       {
-        name: "Fixed Per Order",
+        name: localizeTerm(this, "merchelloShipping_fixedPerOrder", "Fixed Per Order"),
         value: String(ShippingQuantityTierRateMode.FixedPerOrder),
         selected: this._quantityTierRateMode === ShippingQuantityTierRateMode.FixedPerOrder,
       },
       {
-        name: "Fixed Per Item (Rate × Item Quantity)",
+        name: localizeTerm(this, "merchelloShipping_fixedPerItemOption", "Fixed Per Item (Rate × Item Quantity)"),
         value: String(ShippingQuantityTierRateMode.FixedPerItem),
         selected: this._quantityTierRateMode === ShippingQuantityTierRateMode.FixedPerItem,
       },
     ];
 
     return html`
-      <uui-box headline="Item-Quantity Tiers">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_quantityTiersHeadline", "Item-Quantity Tiers")}>
         <p class="section-hint">
-          Set shipping rates based on shippable item count (either fixed per order or fixed per item).
+          ${localizeTerm(
+            this,
+            "merchelloShipping_quantityTiersHint",
+            "Set shipping rates based on shippable item count (either fixed per order or fixed per item).",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Quantity Tier" @click=${() => this._openQuantityTierForm()}>
-            + Add Quantity Tier
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addQuantityTier", "Add Quantity Tier")} @click=${() => this._openQuantityTierForm()}>
+            + ${localizeTerm(this, "merchelloShipping_addQuantityTier", "Add Quantity Tier")}
           </uui-button>
         </div>
 
@@ -1302,27 +1541,27 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               <div class="inline-tier-form">
                 <div class="inline-tier-grid">
                   <uui-form-layout-item>
-                    <uui-label slot="label">Country (* = All)</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_countryWildcardLabel", "Country (* = All)")}</uui-label>
                     <uui-input
-                      label="Country code"
+                      label=${localizeTerm(this, "merchelloShipping_countryCode", "Country code")}
                       .value=${this._quantityTierCountry}
                       @input=${(e: Event) => (this._quantityTierCountry = (e.target as HTMLInputElement).value)}
                       placeholder="*"
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Region (Optional)</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_regionOptionalShort", "Region (Optional)")}</uui-label>
                     <uui-input
-                      label="Region code"
+                      label=${localizeTerm(this, "merchelloShipping_regionCode", "Region code")}
                       .value=${this._quantityTierRegion}
                       @input=${(e: Event) => (this._quantityTierRegion = (e.target as HTMLInputElement).value)}
                       placeholder="CA"
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Min Qty</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_minQty", "Min Qty")}</uui-label>
                     <uui-input
-                      label="Minimum quantity"
+                      label=${localizeTerm(this, "merchelloShipping_minimumQuantity", "Minimum quantity")}
                       type="number"
                       step="1"
                       min="1"
@@ -1331,25 +1570,25 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Max Qty (Blank = ∞)</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_maxQtyLabel", "Max Qty (Blank = ∞)")}</uui-label>
                     <uui-input
-                      label="Maximum quantity"
+                      label=${localizeTerm(this, "merchelloShipping_maximumQuantity", "Maximum quantity")}
                       type="number"
                       step="1"
                       min="1"
                       .value=${this._quantityTierMaxQty}
-                      placeholder="No limit"
+                      placeholder=${localizeTerm(this, "merchelloShipping_noLimit", "No limit")}
                       @input=${(e: Event) => (this._quantityTierMaxQty = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
                     <uui-label slot="label">
                       ${this._quantityTierRateMode === ShippingQuantityTierRateMode.FixedPerItem
-                        ? "Rate Per Item"
-                        : "Rate Per Order"}
+                        ? localizeTerm(this, "merchelloShipping_ratePerItem", "Rate Per Item")
+                        : localizeTerm(this, "merchelloShipping_ratePerOrder", "Rate Per Order")}
                     </uui-label>
                     <uui-input
-                      label="Quantity tier rate"
+                      label=${localizeTerm(this, "merchelloShipping_quantityTierRate", "Quantity tier rate")}
                       type="number"
                       step="0.01"
                       min="0"
@@ -1358,9 +1597,9 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Rate Mode</uui-label>
+                    <uui-label slot="label">${localizeTerm(this, "merchelloShipping_rateMode", "Rate Mode")}</uui-label>
                     <uui-select
-                      label="Quantity tier rate mode"
+                      label=${localizeTerm(this, "merchelloShipping_quantityTierRateMode", "Quantity tier rate mode")}
                       .options=${rateModeOptions}
                       @change=${(e: Event) =>
                         (this._quantityTierRateMode = Number((e.target as HTMLSelectElement).value) as ShippingQuantityTierRateMode)}
@@ -1370,17 +1609,19 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                 <div class="inline-tier-actions">
                   <span></span>
                   <div class="inline-tier-buttons">
-                    <uui-button look="secondary" label="Cancel" @click=${() => (this._showQuantityTierForm = false)}>
-                      Cancel
+                    <uui-button look="secondary" label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")} @click=${() => (this._showQuantityTierForm = false)}>
+                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                     </uui-button>
                     <uui-button
                       look="primary"
                       color="positive"
-                      label="Save Quantity Tier"
+                      label=${localizeTerm(this, "merchelloShipping_saveQuantityTier", "Save Quantity Tier")}
                       ?disabled=${this._isSavingQuantityTier}
                       @click=${this._saveQuantityTier}
                     >
-                      ${this._editingQuantityTierId ? "Update Tier" : "Add Tier"}
+                      ${this._editingQuantityTierId
+                        ? localizeTerm(this, "merchelloShipping_updateTier", "Update Tier")
+                        : localizeTerm(this, "merchelloShipping_addTier", "Add Tier")}
                     </uui-button>
                   </div>
                 </div>
@@ -1389,34 +1630,40 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           : nothing}
 
         ${tiers.length === 0
-          ? html`<p class="no-items">No item-quantity tiers configured.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noQuantityTiers", "No item-quantity tiers configured.")}</p>`
           : html`
               <uui-table class="data-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Destination</uui-table-head-cell>
-                  <uui-table-head-cell>Quantity</uui-table-head-cell>
-                  <uui-table-head-cell>Mode</uui-table-head-cell>
-                  <uui-table-head-cell>Rate</uui-table-head-cell>
-                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_destination", "Destination")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_mode", "Mode")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_rate", "Rate")}</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${tiers.map(
                   (tier) => html`
                     <uui-table-row>
                       <uui-table-cell>${this._formatRegionDisplay(tier.countryCode, tier.displayLocation)}</uui-table-cell>
                       <uui-table-cell>
-                        ${tier.maxQuantity != null ? `${tier.minQuantity}–${tier.maxQuantity} items` : `${tier.minQuantity}+ items`}
+                        ${tier.maxQuantity != null
+                          ? localizeTerm(this, "merchelloShipping_quantityRangeItems", "%0%–%1% items", tier.minQuantity, tier.maxQuantity)
+                          : localizeTerm(this, "merchelloShipping_quantityPlusItems", "%0%+ items", tier.minQuantity)}
                       </uui-table-cell>
                       <uui-table-cell>
-                        ${tier.rateMode === ShippingQuantityTierRateMode.FixedPerItem ? "Fixed Per Item" : "Fixed Per Order"}
+                        ${tier.rateMode === ShippingQuantityTierRateMode.FixedPerItem
+                          ? localizeTerm(this, "merchelloShipping_fixedPerItem", "Fixed Per Item")
+                          : localizeTerm(this, "merchelloShipping_fixedPerOrder", "Fixed Per Order")}
                       </uui-table-cell>
                       <uui-table-cell class="cost-cell">
-                        ${formatCurrency(tier.rate)}${tier.rateMode === ShippingQuantityTierRateMode.FixedPerItem ? " / item" : ""}
+                        ${tier.rateMode === ShippingQuantityTierRateMode.FixedPerItem
+                          ? localizeTerm(this, "merchelloShipping_ratePerItemFormatted", "%0% / item", formatCurrency(tier.rate))
+                          : formatCurrency(tier.rate)}
                       </uui-table-cell>
                       <uui-table-cell class="actions-col">
-                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openQuantityTierForm(tier)}>
+                        <uui-button compact look="secondary" label=${localizeTerm(this, "merchelloCommon_edit", "Edit")} @click=${() => this._openQuantityTierForm(tier)}>
                           <uui-icon name="icon-edit"></uui-icon>
                         </uui-button>
-                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteQuantityTier(tier)}>
+                        <uui-button compact look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_delete", "Delete")} @click=${() => this._deleteQuantityTier(tier)}>
                           <uui-icon name="icon-trash"></uui-icon>
                         </uui-button>
                       </uui-table-cell>
@@ -1431,22 +1678,26 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
   private _renderExcludedRegionsTable(): unknown {
     return html`
-      <uui-box headline="Destination Exclusions">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_destinationExclusions", "Destination Exclusions")}>
         <p class="section-hint">
-          Excluded destinations will not see this shipping option during estimate or checkout.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_destinationExclusionsHint",
+            "Excluded destinations will not see this shipping option during estimate or checkout.",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" color="danger" label="Add Exclusion" @click=${() => this._openExclusionModal()}>
-            + Add Exclusion
+          <uui-button look="outline" color="danger" label=${localizeTerm(this, "merchelloShipping_addExclusion", "Add Exclusion")} @click=${() => this._openExclusionModal()}>
+            + ${localizeTerm(this, "merchelloShipping_addExclusion", "Add Exclusion")}
           </uui-button>
         </div>
         ${this._excludedRegions.length === 0
-          ? html`<p class="no-items">No destinations excluded.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noDestinationsExcluded", "No destinations excluded.")}</p>`
           : html`
               <uui-table class="data-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Destination</uui-table-head-cell>
-                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_destination", "Destination")}</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${this._excludedRegions
                   .slice()
@@ -1459,10 +1710,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                     <uui-table-row>
                       <uui-table-cell>${exclusion.regionDisplay ?? this._buildExclusionRegionDisplay(exclusion.countryCode, exclusion.regionCode)}</uui-table-cell>
                       <uui-table-cell class="actions-col">
-                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openExclusionModal(exclusion)}>
+                        <uui-button compact look="secondary" label=${localizeTerm(this, "merchelloCommon_edit", "Edit")} @click=${() => this._openExclusionModal(exclusion)}>
                           <uui-icon name="icon-edit"></uui-icon>
                         </uui-button>
-                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteExclusion(exclusion)}>
+                        <uui-button compact look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_delete", "Delete")} @click=${() => this._deleteExclusion(exclusion)}>
                           <uui-icon name="icon-trash"></uui-icon>
                         </uui-button>
                       </uui-table-cell>
@@ -1478,44 +1729,46 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     if (!this._detail) return nothing;
 
     return html`
-      <uui-box headline="Postcode Rules">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_postcodeRules", "Postcode Rules")}>
         <p class="section-hint">
-          Block delivery or add surcharges for specific postcodes. Rules match by prefix (IM, HS),
-          UK outcode range (IV21-IV28), numeric range (20010-21000), or exact match.
-          The most specific rule wins when multiple patterns match.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_postcodeRulesTableHint",
+            "Block delivery or add surcharges for specific postcodes. Rules match by prefix (IM, HS), UK outcode range (IV21-IV28), numeric range (20010-21000), or exact match. The most specific rule wins when multiple patterns match.",
+          )}
         </p>
         <div class="table-header">
-          <uui-button look="outline" label="Add Rule" @click=${() => this._openPostcodeRuleModal()}>
-            + Add Rule
+          <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addRule", "Add Rule")} @click=${() => this._openPostcodeRuleModal()}>
+            + ${localizeTerm(this, "merchelloShipping_addRule", "Add Rule")}
           </uui-button>
         </div>
         ${(this._detail.postcodeRules?.length ?? 0) === 0
-          ? html`<p class="no-items">No postcode rules configured.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noPostcodeRules", "No postcode rules configured.")}</p>`
           : html`
               <uui-table class="data-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Country</uui-table-head-cell>
-                  <uui-table-head-cell>Pattern</uui-table-head-cell>
-                  <uui-table-head-cell>Match Type</uui-table-head-cell>
-                  <uui-table-head-cell>Action</uui-table-head-cell>
-                  <uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_country", "Country")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_pattern", "Pattern")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_matchType", "Match Type")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_action", "Action")}</uui-table-head-cell>
+                  <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${this._detail.postcodeRules?.map(
                   (rule) => html`
                     <uui-table-row>
                       <uui-table-cell>${rule.countryDisplay ?? rule.countryCode}</uui-table-cell>
                       <uui-table-cell><code class="postcode-pattern">${rule.pattern}</code></uui-table-cell>
-                      <uui-table-cell>${rule.matchTypeDisplay ?? rule.matchType}</uui-table-cell>
+                      <uui-table-cell>${this._formatMatchType(rule)}</uui-table-cell>
                       <uui-table-cell>
                         ${rule.action === "Block"
-                          ? html`<span class="rule-action rule-action-block">Block</span>`
+                          ? html`<span class="rule-action rule-action-block">${localizeTerm(this, "merchelloShipping_block", "Block")}</span>`
                           : html`<span class="rule-action rule-action-surcharge">+${formatCurrency(rule.surcharge ?? 0)}</span>`}
                       </uui-table-cell>
                       <uui-table-cell class="actions-col">
-                        <uui-button compact look="secondary" label="Edit" @click=${() => this._openPostcodeRuleModal(rule)}>
+                        <uui-button compact look="secondary" label=${localizeTerm(this, "merchelloCommon_edit", "Edit")} @click=${() => this._openPostcodeRuleModal(rule)}>
                           <uui-icon name="icon-edit"></uui-icon>
                         </uui-button>
-                        <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deletePostcodeRule(rule)}>
+                        <uui-button compact look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_delete", "Delete")} @click=${() => this._deletePostcodeRule(rule)}>
                           <uui-icon name="icon-trash"></uui-icon>
                         </uui-button>
                       </uui-table-cell>
@@ -1530,20 +1783,26 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
   override render() {
     const isEditing = !!(this.data?.option || this.data?.optionId || this._detail?.id);
+    const modalHeadline = isEditing
+      ? localizeTerm(this, "merchelloShipping_editShippingOption", "Edit Shipping Option")
+      : localizeTerm(this, "merchelloShipping_addShippingOption", "Add Shipping Option");
+    const submitLabel = isEditing
+      ? localizeTerm(this, "merchelloCommon_save", "Save")
+      : localizeTerm(this, "merchelloCommon_create", "Create");
 
     if (this._isLoading) {
       return html`
-        <umb-body-layout headline="${isEditing ? 'Edit' : 'Add'} Shipping Option">
+        <umb-body-layout headline=${modalHeadline}>
           <div class="loading">
             <uui-loader></uui-loader>
-            <span>Loading...</span>
+            <span>${localizeTerm(this, "merchelloCommon_loading", "Loading...")}</span>
           </div>
         </umb-body-layout>
       `;
     }
 
     return html`
-      <umb-body-layout headline="${isEditing ? 'Edit' : 'Add'} Shipping Option">
+      <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
           ${this._errorMessage
             ? html`
@@ -1558,9 +1817,13 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               <uui-icon name="icon-truck"></uui-icon>
             </div>
             <div class="intro-content">
-              <strong>Shipping Option</strong>
+              <strong>${localizeTerm(this, "merchelloShipping_shippingOption", "Shipping Option")}</strong>
               <p>
-                Configure delivery method behavior in focused sections: basic setup, delivery timing, destination exclusions, and pricing rules.
+                ${localizeTerm(
+                  this,
+                  "merchelloShipping_shippingOptionIntro",
+                  "Configure delivery method behaviour in focused sections: basic setup, delivery timing, destination exclusions, and pricing rules.",
+                )}
               </p>
             </div>
           </div>
@@ -1569,16 +1832,18 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           <div class="tab-content">${this._renderActiveTabContent()}</div>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._close}>Cancel</uui-button>
+        <uui-button slot="actions" label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")} look="secondary" @click=${this._close}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+        </uui-button>
         <uui-button
           slot="actions"
           look="primary"
           color="positive"
-          label="${isEditing ? "Save" : "Create"}"
+          label=${submitLabel}
           ?disabled=${this._isSaving}
           @click=${this._save}>
           ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${isEditing ? "Save" : "Create"}
+          ${submitLabel}
         </uui-button>
       </umb-body-layout>
     `;

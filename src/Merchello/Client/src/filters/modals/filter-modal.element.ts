@@ -6,6 +6,8 @@ import type { FilterModalData, FilterModalValue } from "@filters/modals/filter-m
 import { MerchelloApi } from "@api/merchello-api.js";
 import "@umbraco-cms/backoffice/media";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
+import "@localization/components/simple-translation-panel.element.js";
 
 const FILTER_FORM_ID = "MerchelloFilterForm";
 
@@ -66,7 +68,7 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
 
     const errors: Record<string, string> = {};
     if (!this._name.trim()) {
-      errors.name = "Filter name is required";
+      errors.name = localizeTerm(this, "merchelloFilters_filterNameRequired", "Filter name is required");
     }
 
     this._errors = errors;
@@ -85,7 +87,9 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
     if (this._isEditMode) {
       const filterId = this.data?.filter?.id;
       if (!filterId) {
-        this._errors = { general: "Filter ID is missing" };
+        this._errors = {
+          general: localizeTerm(this, "merchelloFilters_filterIdMissing", "Filter ID is missing"),
+        };
         this._isSaving = false;
         return;
       }
@@ -109,7 +113,9 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
 
     const filterGroupId = this.data?.filterGroupId;
     if (!filterGroupId) {
-      this._errors = { general: "Filter group ID is missing" };
+      this._errors = {
+        general: localizeTerm(this, "merchelloFilters_groupIdMissing", "Filter group ID is missing"),
+      };
       this._isSaving = false;
       return;
     }
@@ -134,12 +140,17 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
     const filterId = this.data?.filter?.id;
     if (!filterId || this._isDeleting || this._isSaving) return;
 
-    const filterName = this._name.trim() || "this filter";
+    const filterName = this._name.trim() || localizeTerm(this, "merchelloFilters_thisFilterFallback", "this filter");
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Filter",
-        content: `Delete "${filterName}"? This cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloFilters_deleteFilterHeadline", "Delete filter"),
+        content: localizeTerm(
+          this,
+          "merchelloFilters_deleteFilterConfirm",
+          'Delete "%0%"? This cannot be undone.',
+          filterName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -191,9 +202,15 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const headline = this._isEditMode ? "Edit Filter" : "Add Filter";
-    const saveLabel = this._isEditMode ? "Save Changes" : "Create Filter";
-    const submitLabel = this._isSaving ? "Saving..." : saveLabel;
+    const headline = this._isEditMode
+      ? localizeTerm(this, "merchelloFilters_editFilterHeadline", "Edit filter")
+      : localizeTerm(this, "merchelloFilters_addFilter", "Add filter");
+    const saveLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+      : localizeTerm(this, "merchelloFilters_createFilter", "Create filter");
+    const submitLabel = this._isSaving
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : saveLabel;
     const mediaValue = this._image ? [{ key: this._image, mediaKey: this._image }] : [];
 
     return html`
@@ -212,26 +229,36 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
             <uui-form>
               <form id=${FILTER_FORM_ID} @submit=${this._handleSave}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="filter-name" required>Filter Name</uui-label>
+                  <uui-label slot="label" for="filter-name" required>
+                    ${localizeTerm(this, "merchelloFilters_filterNameLabel", "Filter name")}
+                  </uui-label>
                   <uui-input
                     id="filter-name"
                     name="filterName"
-                    label="Filter name"
+                    label=${localizeTerm(this, "merchelloFilters_filterNameLabel", "Filter name")}
                     maxlength="255"
                     required
-                    placeholder="e.g., Red, Blue, Large, Cotton"
+                    placeholder=${localizeTerm(this, "merchelloFilters_filterNamePlaceholder", "e.g., Red, Blue, Large, Cotton")}
                     .value=${this._name}
                     @input=${this._handleNameInput}>
                   </uui-input>
-                  <span class="hint">Label shown when this filter value is selected on products.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloFilters_filterNameHint",
+                      "Label shown when this filter value is selected on products.",
+                    )}
+                  </span>
                   ${this._errors.name ? html`<span class="error" role="alert">${this._errors.name}</span>` : nothing}
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label">Color (Optional)</uui-label>
+                  <uui-label slot="label">
+                    ${localizeTerm(this, "merchelloFilters_colourOptionalLabel", "Colour (Optional)")}
+                  </uui-label>
                   <div class="field-stack">
                     <uui-color-picker
-                      label="Filter color"
+                      label=${localizeTerm(this, "merchelloFilters_filterColourAria", "Filter colour")}
                       .value=${this._hexColour}
                       @change=${this._handleColorChange}>
                     </uui-color-picker>
@@ -242,21 +269,25 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
                             <span class="color-value">${this._hexColour}</span>
                             <uui-button
                               type="button"
-                              label="Clear color"
+                              label=${localizeTerm(this, "merchelloFilters_clearColourAria", "Clear colour")}
                               look="secondary"
                               compact
                               @click=${this._clearColor}>
-                              Clear
+                              ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                             </uui-button>
                           </div>
                         `
                       : nothing}
                   </div>
-                  <span class="hint">Optional color for storefront swatches.</span>
+                  <span class="hint">
+                    ${localizeTerm(this, "merchelloFilters_colourHint", "Optional colour for storefront swatches.")}
+                  </span>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label">Image (Optional)</uui-label>
+                  <uui-label slot="label">
+                    ${localizeTerm(this, "merchelloFilters_imageOptionalLabel", "Image (Optional)")}
+                  </uui-label>
                   <div class="field-stack">
                     <umb-input-rich-media
                       .value=${mediaValue}
@@ -268,20 +299,36 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
                       ? html`
                           <uui-button
                             type="button"
-                            label="Clear image"
+                            label=${localizeTerm(this, "merchelloFilters_clearImage", "Clear image")}
                             look="secondary"
                             compact
                             @click=${this._clearImage}>
-                            Clear image
+                            ${localizeTerm(this, "merchelloFilters_clearImage", "Clear image")}
                           </uui-button>
                         `
                       : nothing}
                   </div>
-                  <span class="hint">Optional image reference for material or texture-based filters.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloFilters_imageHint",
+                      "Optional image reference for material or texture-based filters.",
+                    )}
+                  </span>
                 </uui-form-layout-item>
               </form>
             </uui-form>
           </uui-box>
+
+          ${this._isEditMode && this.data?.filter?.id
+            ? html`
+                <merchello-simple-translation-panel
+                  entityType="filter"
+                  .entityId=${this.data.filter.id}
+                  .defaultName=${this._name}
+                ></merchello-simple-translation-panel>
+              `
+            : nothing}
         </div>
 
         ${this._isEditMode
@@ -289,17 +336,23 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
               <uui-button
                 slot="actions"
                 class="delete-action"
-                label="Delete"
+                label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                 look="secondary"
                 color="danger"
                 ?disabled=${this._isDeleting || this._isSaving}
                 @click=${this._handleDelete}>
-                ${this._isDeleting ? "Deleting..." : "Delete"}
+                ${this._isDeleting
+                  ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                  : localizeTerm(this, "merchelloCommon_delete", "Delete")}
               </uui-button>
             `
           : nothing}
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"

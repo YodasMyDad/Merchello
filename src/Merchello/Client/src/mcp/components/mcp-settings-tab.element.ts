@@ -15,6 +15,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { MERCHELLO_MCP_API_KEY_MODAL } from "@mcp/modals/mcp-api-key-modal.token.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
 import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
@@ -107,7 +108,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     this._isLoading = false;
 
     if (overviewRes.error) {
-      this._loadError = overviewRes.error.message || "Failed to load MCP server status.";
+      this._loadError =
+        overviewRes.error.message ||
+        localizeTerm(this, "merchelloMcp_failedToLoadStatus", "Failed to load MCP server status.");
     } else if (overviewRes.data) {
       this._overview = overviewRes.data;
     }
@@ -159,7 +162,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     this._isRunningSelfTest = false;
 
     if (error || !data) {
-      this._selfTestError = error?.message || "MCP self-test failed.";
+      this._selfTestError =
+        error?.message ||
+        localizeTerm(this, "merchelloMcp_selfTestFailed", "MCP self-test failed.");
       return;
     }
 
@@ -172,9 +177,19 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     if (this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: `Disconnect ${grant.clientName}`,
-          content: `Immediately revoke OAuth access and refresh tokens for "${grant.clientName}"? Any active AI session will receive 401 Unauthorized.`,
-          confirmLabel: "Disconnect",
+          headline: localizeTerm(
+            this,
+            "merchelloMcp_disconnectGrantHeadline",
+            "Disconnect %0%",
+            grant.clientName,
+          ),
+          content: localizeTerm(
+            this,
+            "merchelloMcp_disconnectGrantContent",
+            'Immediately revoke OAuth access and refresh tokens for "%0%"? Any active AI session will receive 401 Unauthorized.',
+            grant.clientName,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloMcp_disconnectButton", "Disconnect"),
           color: "danger",
         },
       });
@@ -190,13 +205,24 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Disconnect failed", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloMcp_disconnectFailedHeadline", "Disconnect failed"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "App disconnected", message: `${grant.clientName} access has been revoked.` },
+      data: {
+        headline: localizeTerm(this, "merchelloMcp_appDisconnectedHeadline", "App disconnected"),
+        message: localizeTerm(
+          this,
+          "merchelloMcp_appDisconnectedMessage",
+          "%0% access has been revoked.",
+          grant.clientName,
+        ),
+      },
     });
     await this.refreshData();
   }
@@ -228,9 +254,19 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     if (this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: `Revoke API key "${apiKey.name}"`,
-          content: `Immediately revoke key "${apiKey.keyPrefix}..."? Clients using this key will lose access immediately.`,
-          confirmLabel: "Revoke Key",
+          headline: localizeTerm(
+            this,
+            "merchelloMcp_revokeApiKeyHeadline",
+            'Revoke API key "%0%"',
+            apiKey.name,
+          ),
+          content: localizeTerm(
+            this,
+            "merchelloMcp_revokeApiKeyContent",
+            'Immediately revoke key "%0%..."? Clients using this key will lose access immediately.',
+            apiKey.keyPrefix,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloMcp_revokeKeyButton", "Revoke Key"),
           color: "danger",
         },
       });
@@ -246,13 +282,24 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Revoke failed", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloMcp_revokeFailedHeadline", "Revoke failed"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "API key revoked", message: `"${apiKey.name}" has been revoked.` },
+      data: {
+        headline: localizeTerm(this, "merchelloMcp_apiKeyRevokedHeadline", "API key revoked"),
+        message: localizeTerm(
+          this,
+          "merchelloMcp_apiKeyRevokedMessage",
+          '"%0%" has been revoked.',
+          apiKey.name,
+        ),
+      },
     });
     await this.refreshData();
   }
@@ -292,9 +339,14 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     if (this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Cancel AI proposal",
-          content: `Cancel "${proposal.title}"? No store changes will be applied.`,
-          confirmLabel: "Cancel Proposal",
+          headline: localizeTerm(this, "merchelloMcp_cancelProposalHeadline", "Cancel AI proposal"),
+          content: localizeTerm(
+            this,
+            "merchelloMcp_cancelProposalContent",
+            'Cancel "%0%"? No store changes will be applied.',
+            proposal.title,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloMcp_cancelProposalButton", "Cancel Proposal"),
           color: "danger",
         },
       });
@@ -310,7 +362,10 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
     if (result.error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Cancel failed", message: result.error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloMcp_cancelFailedHeadline", "Cancel failed"),
+          message: result.error.message,
+        },
       });
       return;
     }
@@ -326,20 +381,46 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
       return html`
         <div class="guide-panel">
           <ol class="guide-steps">
-            <li>Save your settings with <strong>Enable MCP Server</strong> turned on.</li>
-            <li>In <strong>Claude.ai</strong> (Settings → Connectors → Add Custom Connector) or <strong>ChatGPT</strong> (Apps / Connectors → MCP Server), paste the MCP Server URL above.</li>
-            <li>Click <strong>Connect</strong>. Your AI client automatically discovers Merchello's OAuth 2.1 + PKCE metadata and opens Umbraco Backoffice for you to approve exact scopes.</li>
-            <li>Start with a prompt like <em>"Inspect my store and walk me through setting up Merchello"</em> or paste a product catalog to stage in DataSync.</li>
+            <li>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep1Prefix", "Save your settings with")}
+              <strong>${localizeTerm(this, "merchelloMcp_enableMcpServerLabel", "Enable MCP Server")}</strong>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep1Suffix", "turned on.")}
+            </li>
+            <li>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep2Part1", "In")}
+              <strong>Claude.ai</strong>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep2Part2", "(Settings → Connectors → Add Custom Connector) or")}
+              <strong>ChatGPT</strong>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep2Part3", "(Apps / Connectors → MCP Server), paste the MCP Server URL above.")}
+            </li>
+            <li>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep3Prefix", "Click")}
+              <strong>${localizeTerm(this, "merchelloMcp_guideCloudStep3Connect", "Connect")}</strong>${localizeTerm(
+                this,
+                "merchelloMcp_guideCloudStep3Suffix",
+                ". Your AI client automatically discovers Merchello's OAuth 2.1 + PKCE metadata and opens Umbraco Backoffice for you to approve exact scopes.",
+              )}
+            </li>
+            <li>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep4Prefix", "Start with a prompt like")}
+              <em>${localizeTerm(this, "merchelloMcp_guideCloudStep4Prompt", '"Inspect my store and walk me through setting up Merchello"')}</em>
+              ${localizeTerm(this, "merchelloMcp_guideCloudStep4Suffix", "or paste a product catalogue to stage in DataSync.")}
+            </li>
           </ol>
         </div>
       `;
     }
 
     if (this._quickConnectTab === "desktop") {
+      const copiedText = localizeTerm(this, "merchelloCommon_copied", "Copied");
+      const copyText = localizeTerm(this, "merchelloCommon_copy", "Copy");
+
       return html`
         <div class="guide-panel">
           <p class="hint">
-            Use OAuth via <code>mcp-remote</code> or create a scoped API key below for local desktop &amp; IDE MCP clients:
+            ${localizeTerm(this, "merchelloMcp_guideDesktopHintPrefix", "Use OAuth via")}
+            <code>mcp-remote</code>
+            ${localizeTerm(this, "merchelloMcp_guideDesktopHintSuffix", "or create a scoped API key below for local desktop & IDE MCP clients:")}
           </p>
 
           ${snippets?.claudeDesktopJson
@@ -350,9 +431,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                     <uui-button
                       look="secondary"
                       compact
-                      label="Copy Claude Desktop config"
+                      label=${localizeTerm(this, "merchelloMcp_copyClaudeDesktopAria", "Copy Claude Desktop config")}
                       @click=${() => void this._copyText("claude-desktop", snippets.claudeDesktopJson)}>
-                      ${this._copiedTarget === "claude-desktop" ? "Copied" : "Copy"}
+                      ${this._copiedTarget === "claude-desktop" ? copiedText : copyText}
                     </uui-button>
                   </div>
                   <pre class="code-snippet"><code>${snippets.claudeDesktopJson}</code></pre>
@@ -368,9 +449,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                     <uui-button
                       look="secondary"
                       compact
-                      label="Copy Cursor config"
+                      label=${localizeTerm(this, "merchelloMcp_copyCursorAria", "Copy Cursor config")}
                       @click=${() => void this._copyText("cursor", snippets.cursorJson)}>
-                      ${this._copiedTarget === "cursor" ? "Copied" : "Copy"}
+                      ${this._copiedTarget === "cursor" ? copiedText : copyText}
                     </uui-button>
                   </div>
                   <pre class="code-snippet"><code>${snippets.cursorJson}</code></pre>
@@ -386,9 +467,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                     <uui-button
                       look="secondary"
                       compact
-                      label="Copy Claude Code command"
+                      label=${localizeTerm(this, "merchelloMcp_copyClaudeCodeAria", "Copy Claude Code command")}
                       @click=${() => void this._copyText("claude-code", snippets.claudeCodeCommand)}>
-                      ${this._copiedTarget === "claude-code" ? "Copied" : "Copy"}
+                      ${this._copiedTarget === "claude-code" ? copiedText : copyText}
                     </uui-button>
                   </div>
                   <pre class="code-snippet"><code>${snippets.claudeCodeCommand}</code></pre>
@@ -406,7 +487,13 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     return html`
       <div class="guide-panel">
         <p class="hint">
-          Cloud clients (ChatGPT and Claude.ai) require a publicly reachable HTTPS URL. During local development, expose your local Umbraco site with a temporary HTTPS tunnel and set <strong>Public Base URL</strong> above:
+          ${localizeTerm(
+            this,
+            "merchelloMcp_guideTunnelHintPrefix",
+            "Cloud clients (ChatGPT and Claude.ai) require a publicly reachable HTTPS URL. During local development, expose your local Umbraco site with a temporary HTTPS tunnel and set",
+          )}
+          <strong>${localizeTerm(this, "merchelloMcp_publicBaseUrlLabel", "Public Base URL")}</strong>
+          ${localizeTerm(this, "merchelloMcp_guideTunnelHintSuffix", "above:")}
         </p>
         <pre class="code-snippet"><code>${snippets?.localhostTunnelHint || "devtunnel host -p 44300 --allow-anonymous\n# or\ncloudflared tunnel --url https://localhost:44300"}</code></pre>
       </div>
@@ -415,7 +502,7 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
   private _renderProposalStatusBadge(proposal: McpProposalListItemDto): unknown {
     const cssClass = proposal.statusCssClass || "default";
-    return html`<span class="status-badge status-${cssClass}">${proposal.statusLabel || proposal.status}</span>`;
+    return html`<span class="status-badge status-${cssClass}">${localizeStatusLabel(this, proposal.statusLabel || proposal.status, proposal.statusCssClass)}</span>`;
   }
 
   override render() {
@@ -428,6 +515,13 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     const serverUrl = this._overview?.mcpEndpointUrl || this._overview?.quickConnectSnippets?.mcpServerUrl || "";
     const activeGrants = this._grants.filter((g) => g.isActive);
     const activeKeys = this._apiKeys.filter((k) => k.isActive);
+    const enableMcpServerLabel = localizeTerm(this, "merchelloMcp_enableMcpServerLabel", "Enable MCP Server");
+    const allowWriteProposalsLabel = localizeTerm(this, "merchelloMcp_allowWriteProposalsLabel", "Allow AI Write Proposals");
+    const testMcpConnectionLabel = localizeTerm(this, "merchelloMcp_testMcpConnection", "Test MCP Connection");
+    const createApiKeyLabel = localizeTerm(this, "merchelloMcp_createApiKey", "Create API Key");
+    const tabCloudLabel = localizeTerm(this, "merchelloMcp_tabCloud", "Claude.ai / ChatGPT");
+    const tabDesktopLabel = localizeTerm(this, "merchelloMcp_tabDesktop", "Claude Desktop / Cursor / Claude Code");
+    const tabTunnelLabel = localizeTerm(this, "merchelloMcp_tabTunnel", "Localhost Dev Tunnel");
 
     return html`
       ${this._loadError
@@ -435,8 +529,12 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
             <div class="error-banner" role="alert">
               <uui-icon name="icon-alert"></uui-icon>
               <span>${this._loadError}</span>
-              <uui-button look="secondary" compact label="Retry" @click=${() => void this.refreshData()}>
-                Retry
+              <uui-button
+                look="secondary"
+                compact
+                label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                @click=${() => void this.refreshData()}>
+                ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
               </uui-button>
             </div>
           `
@@ -447,55 +545,74 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
             <div class="warning-callout" role="status" data-testid="host-locked-banner">
               <uui-icon name="icon-lock"></uui-icon>
               <div>
-                <strong>MCP Server disabled by host configuration</strong>
+                <strong>${localizeTerm(this, "merchelloMcp_hostLockedTitle", "MCP Server disabled by host configuration")}</strong>
                 <p>
-                  <code>Merchello:Mcp:AllowEnable</code> is set to <code>false</code> in <code>appsettings.json</code>.
-                  Update your host deployment configuration to allow enabling the MCP server from Backoffice.
+                  <code>Merchello:Mcp:AllowEnable</code>
+                  ${localizeTerm(this, "merchelloMcp_hostLockedBodyPart1", "is set to")}
+                  <code>false</code>
+                  ${localizeTerm(this, "merchelloMcp_hostLockedBodyPart2", "in")}
+                  <code>appsettings.json</code>${localizeTerm(
+                    this,
+                    "merchelloMcp_hostLockedBodyPart3",
+                    ". Update your host deployment configuration to allow enabling the MCP server from Backoffice.",
+                  )}
                 </p>
               </div>
             </div>
           `
         : nothing}
 
-      <uui-box headline="Built-In MCP Server">
+      <uui-box headline=${localizeTerm(this, "merchelloMcp_builtInMcpServerHeadline", "Built-In MCP Server")}>
         <umb-property-layout
-          label="Enable MCP Server"
-          description="Expose Merchello's OAuth 2.1 + Streamable HTTP MCP endpoint at /merchello/mcp for Claude, ChatGPT, and IDE assistants.">
+          label=${enableMcpServerLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloMcp_enableMcpServerDesc",
+            "Expose Merchello's OAuth 2.1 + Streamable HTTP MCP endpoint at /merchello/mcp for Claude, ChatGPT, and IDE assistants.",
+          )}>
           <div slot="editor">
             <uui-toggle
               data-testid="mcp-enabled-toggle"
-              label="Enable MCP Server"
+              label=${enableMcpServerLabel}
               .checked=${config.enabled}
               ?disabled=${hostLocked || !this.canWriteSettings}
               @change=${(e: Event) =>
                 this._emitConfigChange({ enabled: (e.target as HTMLInputElement).checked })}>
-              <uui-visually-hidden>Enable MCP Server</uui-visually-hidden>
+              <uui-visually-hidden>${enableMcpServerLabel}</uui-visually-hidden>
             </uui-toggle>
           </div>
         </umb-property-layout>
 
         <umb-property-layout
-          label="Allow AI Write Proposals"
-          description="Allow connected AI assistants to stage guarded setup, catalog, and provider handoff proposals. Every proposal still requires explicit human approval inside Umbraco Backoffice.">
+          label=${allowWriteProposalsLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloMcp_allowWriteProposalsDesc",
+            "Allow connected AI assistants to stage guarded setup, catalogue, and provider handoff proposals. Every proposal still requires explicit human approval inside Umbraco Backoffice.",
+          )}>
           <div slot="editor">
             <uui-toggle
               data-testid="mcp-allow-write-toggle"
-              label="Allow AI Write Proposals"
+              label=${allowWriteProposalsLabel}
               .checked=${config.allowWriteProposals}
               ?disabled=${hostLocked || !config.enabled || !this.canWriteSettings}
               @change=${(e: Event) =>
                 this._emitConfigChange({ allowWriteProposals: (e.target as HTMLInputElement).checked })}>
-              <uui-visually-hidden>Allow AI Write Proposals</uui-visually-hidden>
+              <uui-visually-hidden>${allowWriteProposalsLabel}</uui-visually-hidden>
             </uui-toggle>
           </div>
         </umb-property-layout>
 
         <umb-property-layout
-          label="Public Base URL"
-          description="Optional HTTPS base URL override for OAuth metadata and Backoffice deep links (useful behind reverse proxies or localhost dev tunnels).">
+          label=${localizeTerm(this, "merchelloMcp_publicBaseUrlLabel", "Public Base URL")}
+          description=${localizeTerm(
+            this,
+            "merchelloMcp_publicBaseUrlDesc",
+            "Optional HTTPS base URL override for OAuth metadata and Backoffice deep links (useful behind reverse proxies or localhost dev tunnels).",
+          )}>
           <div slot="editor">
             <uui-input
-              label="MCP Public Base URL"
+              label=${localizeTerm(this, "merchelloMcp_publicBaseUrlAria", "MCP Public Base URL")}
               placeholder="https://store.example.com"
               .value=${config.publicBaseUrl ?? ""}
               ?disabled=${!this.canWriteSettings}
@@ -508,11 +625,15 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
         </umb-property-layout>
 
         <umb-property-layout
-          label="Daily Tool Call Quota"
-          description="Maximum total MCP tool calls permitted per day across connected AI apps and API keys.">
+          label=${localizeTerm(this, "merchelloMcp_dailyQuotaLabel", "Daily Tool Call Quota")}
+          description=${localizeTerm(
+            this,
+            "merchelloMcp_dailyQuotaDesc",
+            "Maximum total MCP tool calls permitted per day across connected AI apps and API keys.",
+          )}>
           <div slot="editor">
             <uui-input
-              label="Daily tool call quota"
+              label=${localizeTerm(this, "merchelloMcp_dailyQuotaAria", "Daily tool call quota")}
               type="number"
               min="10"
               max="100000"
@@ -529,11 +650,15 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
         </umb-property-layout>
 
         <umb-property-layout
-          label="Default Rate Limit (Requests / Min)"
-          description="Default per-credential requests per minute limit for OAuth grants and newly minted API keys.">
+          label=${localizeTerm(this, "merchelloMcp_defaultRateLimitLabel", "Default Rate Limit (Requests / Min)")}
+          description=${localizeTerm(
+            this,
+            "merchelloMcp_defaultRateLimitDesc",
+            "Default per-credential requests per minute limit for OAuth grants and newly minted API keys.",
+          )}>
           <div slot="editor">
             <uui-input
-              label="Default rate limit per minute"
+              label=${localizeTerm(this, "merchelloMcp_defaultRateLimitAria", "Default rate limit per minute")}
               type="number"
               min="1"
               max="600"
@@ -552,36 +677,42 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
         ${!config.enabled && !hostLocked
           ? html`
               <div class="disabled-hint" data-testid="mcp-disabled-notice">
-                MCP Server is currently off. Toggle <strong>Enable MCP Server</strong> on and click <strong>Save settings</strong> to start accepting AI connections.
+                ${localizeTerm(this, "merchelloMcp_disabledHintPart1", "MCP Server is currently off. Toggle")}
+                <strong>${enableMcpServerLabel}</strong>
+                ${localizeTerm(this, "merchelloMcp_disabledHintPart2", "on and click")}
+                <strong>${localizeTerm(this, "merchelloSettings_saveSettings", "Save settings")}</strong>
+                ${localizeTerm(this, "merchelloMcp_disabledHintPart3", "to start accepting AI connections.")}
               </div>
             `
           : nothing}
       </uui-box>
 
-      <uui-box headline="Quick Connect &amp; Diagnostics">
+      <uui-box headline=${localizeTerm(this, "merchelloMcp_quickConnectHeadline", "Quick Connect & Diagnostics")}>
         <div slot="header-actions">
           <uui-button
             look="secondary"
             compact
-            label="Test MCP Connection"
+            label=${testMcpConnectionLabel}
             data-testid="run-self-test-button"
             .state=${this._isRunningSelfTest ? "waiting" : undefined}
             ?disabled=${this._isRunningSelfTest || hostLocked}
             @click=${this._handleRunSelfTest}>
-            Test MCP Connection
+            ${testMcpConnectionLabel}
           </uui-button>
         </div>
 
         <div class="endpoint-row">
-          <span class="endpoint-label">MCP Server URL</span>
+          <span class="endpoint-label">${localizeTerm(this, "merchelloMcp_mcpServerUrlLabel", "MCP Server URL")}</span>
           <code class="endpoint-url">${serverUrl || "/merchello/mcp"}</code>
           <uui-button
             look="secondary"
             compact
-            label="Copy MCP Server URL"
+            label=${localizeTerm(this, "merchelloMcp_copyMcpServerUrlAria", "Copy MCP Server URL")}
             ?disabled=${!serverUrl}
             @click=${() => void this._copyText("endpoint", serverUrl)}>
-            ${this._copiedTarget === "endpoint" ? "Copied" : "Copy URL"}
+            ${this._copiedTarget === "endpoint"
+              ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+              : localizeTerm(this, "merchelloMcp_copyUrlButton", "Copy URL")}
           </uui-button>
         </div>
 
@@ -602,14 +733,20 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                 role="status">
                 <strong>
                   ${this._selfTestResult.succeeded
-                    ? `Connected · ${this._selfTestResult.serverName} ${this._selfTestResult.serverVersion}`
-                    : "MCP self-test failed"}
+                    ? localizeTerm(
+                        this,
+                        "merchelloMcp_selfTestConnected",
+                        "Connected · %0% %1%",
+                        this._selfTestResult.serverName,
+                        this._selfTestResult.serverVersion,
+                      )
+                    : localizeTerm(this, "merchelloMcp_selfTestFailedShort", "MCP self-test failed")}
                 </strong>
                 <div class="self-test-metrics">
-                  <span>Protocol: <code>${this._selfTestResult.protocolVersion}</code></span>
-                  <span>Tools: ${formatNumber(this._selfTestResult.toolCount, 0)}</span>
-                  <span>Resources: ${formatNumber(this._selfTestResult.resourceCount, 0)}</span>
-                  <span>Prompts: ${formatNumber(this._selfTestResult.promptCount, 0)}</span>
+                  <span>${localizeTerm(this, "merchelloMcp_selfTestProtocol", "Protocol:")} <code>${this._selfTestResult.protocolVersion}</code></span>
+                  <span>${localizeTerm(this, "merchelloMcp_selfTestTools", "Tools: %0%", formatNumber(this._selfTestResult.toolCount, 0))}</span>
+                  <span>${localizeTerm(this, "merchelloMcp_selfTestResources", "Resources: %0%", formatNumber(this._selfTestResult.resourceCount, 0))}</span>
+                  <span>${localizeTerm(this, "merchelloMcp_selfTestPrompts", "Prompts: %0%", formatNumber(this._selfTestResult.promptCount, 0))}</span>
                 </div>
                 ${this._selfTestResult.errorMessage
                   ? html`<div class="self-test-error">${this._selfTestResult.errorMessage}</div>`
@@ -620,39 +757,49 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
         <uui-tab-group class="inner-tabs">
           <uui-tab
-            label="Claude.ai / ChatGPT"
+            label=${tabCloudLabel}
             ?active=${this._quickConnectTab === "cloud"}
             @click=${() => (this._quickConnectTab = "cloud")}>
-            Claude.ai / ChatGPT
+            ${tabCloudLabel}
           </uui-tab>
           <uui-tab
-            label="Claude Desktop / Cursor / Claude Code"
+            label=${tabDesktopLabel}
             ?active=${this._quickConnectTab === "desktop"}
             @click=${() => (this._quickConnectTab = "desktop")}>
-            Claude Desktop / Cursor / Claude Code
+            ${tabDesktopLabel}
           </uui-tab>
           <uui-tab
-            label="Localhost Dev Tunnel"
+            label=${tabTunnelLabel}
             ?active=${this._quickConnectTab === "tunnel"}
             @click=${() => (this._quickConnectTab = "tunnel")}>
-            Localhost Dev Tunnel
+            ${tabTunnelLabel}
           </uui-tab>
         </uui-tab-group>
 
         ${this._renderQuickConnectBody()}
       </uui-box>
 
-      <uui-box headline="Connected AI Apps (${formatNumber(activeGrants.length, 0)})">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloMcp_connectedAppsHeadline",
+          "Connected AI Apps (%0%)",
+          formatNumber(activeGrants.length, 0),
+        )}>
         ${activeGrants.length === 0
-          ? html`<p class="empty-note">No OAuth AI apps connected yet. Paste your MCP Server URL into Claude.ai or ChatGPT to authorize a connection.</p>`
+          ? html`<p class="empty-note">${localizeTerm(
+              this,
+              "merchelloMcp_noConnectedApps",
+              "No OAuth AI apps connected yet. Paste your MCP Server URL into Claude.ai or ChatGPT to authorise a connection.",
+            )}</p>`
           : html`
               <uui-table>
                 <uui-table-head>
-                  <uui-table-head-cell>Application</uui-table-head-cell>
-                  <uui-table-head-cell>Scopes</uui-table-head-cell>
-                  <uui-table-head-cell>Authorized By</uui-table-head-cell>
-                  <uui-table-head-cell>Last Used</uui-table-head-cell>
-                  <uui-table-head-cell>Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colApplication", "Application")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAuthorisedBy", "Authorised By")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colLastUsed", "Last Used")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${activeGrants.map(
                   (grant) => html`
@@ -664,7 +811,7 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                         </div>
                       </uui-table-cell>
                       <uui-table-cell>${grant.userName}</uui-table-cell>
-                      <uui-table-cell>${grant.lastUsedAtUtc ? formatDateTime(grant.lastUsedAtUtc) : "Never"}</uui-table-cell>
+                      <uui-table-cell>${grant.lastUsedAtUtc ? formatDateTime(grant.lastUsedAtUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</uui-table-cell>
                       <uui-table-cell>
                         ${this.canWriteSettings
                           ? html`
@@ -672,10 +819,10 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                                 look="secondary"
                                 color="danger"
                                 compact
-                                label="Disconnect ${grant.clientName}"
+                                label=${localizeTerm(this, "merchelloMcp_disconnectNamedAria", "Disconnect %0%", grant.clientName)}
                                 data-testid="disconnect-grant-${grant.id}"
                                 @click=${() => void this._handleDisconnectGrant(grant)}>
-                                Disconnect
+                                ${localizeTerm(this, "merchelloMcp_disconnectButton", "Disconnect")}
                               </uui-button>
                             `
                           : nothing}
@@ -687,34 +834,44 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
             `}
       </uui-box>
 
-      <uui-box headline="Scoped API Keys (${formatNumber(activeKeys.length, 0)})">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloMcp_scopedApiKeysHeadline",
+          "Scoped API Keys (%0%)",
+          formatNumber(activeKeys.length, 0),
+        )}>
         ${this.canWriteSettings
           ? html`
               <div slot="header-actions">
                 <uui-button
                   look="primary"
                   compact
-                  label="Create API Key"
+                  label=${createApiKeyLabel}
                   data-testid="create-api-key-button"
                   ?disabled=${hostLocked}
                   @click=${this._handleOpenCreateApiKey}>
-                  Create API Key
+                  ${createApiKeyLabel}
                 </uui-button>
               </div>
             `
           : nothing}
 
         ${activeKeys.length === 0
-          ? html`<p class="empty-note">No active MCP API keys. Create a scoped key for local CLI, CI, or IDE integrations.</p>`
+          ? html`<p class="empty-note">${localizeTerm(
+              this,
+              "merchelloMcp_noActiveApiKeys",
+              "No active MCP API keys. Create a scoped key for local CLI, CI, or IDE integrations.",
+            )}</p>`
           : html`
               <uui-table>
                 <uui-table-head>
-                  <uui-table-head-cell>Name</uui-table-head-cell>
-                  <uui-table-head-cell>Prefix</uui-table-head-cell>
-                  <uui-table-head-cell>Scopes</uui-table-head-cell>
-                  <uui-table-head-cell>Expires</uui-table-head-cell>
-                  <uui-table-head-cell>Last Used</uui-table-head-cell>
-                  <uui-table-head-cell>Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colPrefix", "Prefix")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_expires", "Expires")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colLastUsed", "Last Used")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${activeKeys.map(
                   (key) => html`
@@ -726,8 +883,8 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                           ${key.scopes.map((s) => html`<span class="scope-chip">${s}</span>`)}
                         </div>
                       </uui-table-cell>
-                      <uui-table-cell>${key.expiresAtUtc ? formatDateTime(key.expiresAtUtc) : "No expiry"}</uui-table-cell>
-                      <uui-table-cell>${key.lastUsedAtUtc ? formatDateTime(key.lastUsedAtUtc) : "Never"}</uui-table-cell>
+                      <uui-table-cell>${key.expiresAtUtc ? formatDateTime(key.expiresAtUtc) : localizeTerm(this, "merchelloMcp_noExpiry", "No expiry")}</uui-table-cell>
+                      <uui-table-cell>${key.lastUsedAtUtc ? formatDateTime(key.lastUsedAtUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</uui-table-cell>
                       <uui-table-cell>
                         ${this.canWriteSettings
                           ? html`
@@ -735,9 +892,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                                 look="secondary"
                                 color="danger"
                                 compact
-                                label="Revoke ${key.name}"
+                                label=${localizeTerm(this, "merchelloMcp_revokeNamedAria", "Revoke %0%", key.name)}
                                 @click=${() => void this._handleRevokeApiKey(key)}>
-                                Revoke
+                                ${localizeTerm(this, "merchelloMcp_revokeButton", "Revoke")}
                               </uui-button>
                             `
                           : nothing}
@@ -749,27 +906,31 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
             `}
       </uui-box>
 
-      <uui-box headline="AI Action Proposals">
+      <uui-box headline=${localizeTerm(this, "merchelloMcp_aiActionProposalsHeadline", "AI Action Proposals")}>
         <div slot="header-actions">
           <uui-button
             look="secondary"
             compact
-            label="Refresh proposals"
+            label=${localizeTerm(this, "merchelloMcp_refreshProposalsAria", "Refresh proposals")}
             @click=${() => void this.refreshData()}>
-            Refresh
+            ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
           </uui-button>
         </div>
 
         ${this._proposals.length === 0
-          ? html`<p class="empty-note">No staged AI proposals yet. When an AI assistant proposes store setup, settings, catalog, or provider changes, they appear here for review.</p>`
+          ? html`<p class="empty-note">${localizeTerm(
+              this,
+              "merchelloMcp_noProposalsYet",
+              "No staged AI proposals yet. When an AI assistant proposes store setup, settings, catalogue, or provider changes, they appear here for review.",
+            )}</p>`
           : html`
               <uui-table>
                 <uui-table-head>
-                  <uui-table-head-cell>Proposal</uui-table-head-cell>
-                  <uui-table-head-cell>Action</uui-table-head-cell>
-                  <uui-table-head-cell>Status</uui-table-head-cell>
-                  <uui-table-head-cell>Expires</uui-table-head-cell>
-                  <uui-table-head-cell>Actions</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colProposal", "Proposal")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAction", "Action")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_expires", "Expires")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                 </uui-table-head>
                 ${this._proposals.map((proposal) => {
                   const isPending = proposal.status === "Pending" && !proposal.isExpired;
@@ -788,13 +949,15 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                             look=${isPending ? "primary" : "secondary"}
                             color=${isPending ? "positive" : "default"}
                             compact
-                            label=${isPending ? `Review and apply ${proposal.title}` : `View ${proposal.title}`}
+                            label=${isPending
+                              ? localizeTerm(this, "merchelloMcp_reviewAndApplyNamedAria", "Review and apply %0%", proposal.title)
+                              : localizeTerm(this, "merchelloMcp_viewNamedAria", "View %0%", proposal.title)}
                             @click=${() => void this._handleReviewProposal(proposal)}>
                             ${isPending
                               ? proposal.mode === "ProviderSecretHandoff"
-                                ? "Enter Keys & Save"
-                                : "Review & Apply"
-                              : "View"}
+                                ? localizeTerm(this, "merchelloMcp_enterKeysAndSave", "Enter Keys & Save")
+                                : localizeTerm(this, "merchelloMcp_reviewAndApply", "Review & Apply")
+                              : localizeTerm(this, "merchelloCommon_view", "View")}
                           </uui-button>
                           ${isPending
                             ? html`
@@ -802,9 +965,9 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
                                   look="secondary"
                                   color="danger"
                                   compact
-                                  label="Cancel ${proposal.title}"
+                                  label=${localizeTerm(this, "merchelloMcp_cancelNamedAria", "Cancel %0%", proposal.title)}
                                   @click=${() => void this._handleCancelProposal(proposal)}>
-                                  Cancel
+                                  ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                                 </uui-button>
                               `
                             : nothing}

@@ -14,6 +14,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getProductDetailHref } from "@shared/utils/navigation.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm, localizeStatusLabel } from "@localization/utils/localize.js";
 
 type ValidationTab = "issues" | "preview";
 type IssueFilter = "all" | "error" | "warning";
@@ -96,12 +97,12 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       return `${rootName} - ${variantName}`;
     }
 
-    return rootName || variantName || "Unnamed product";
+    return rootName || variantName || localizeTerm(this, "merchelloFeeds_unnamedProduct", "Unnamed product");
   }
 
   private _formatFieldName(field: string | null): string {
     if (!field) {
-      return "General";
+      return localizeTerm(this, "merchelloFeeds_fieldGeneral", "General");
     }
 
     return field
@@ -333,7 +334,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
   ): Promise<ProductFeedValidationDto | null> {
     const feedId = this.data?.feedId;
     if (!feedId) {
-      this._errorMessage = "Feed id is missing.";
+      this._errorMessage = localizeTerm(this, "merchelloFeeds_feedIdMissing", "Feed ID is missing.");
       return null;
     }
 
@@ -359,7 +360,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
     }
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Unable to validate feed.";
+      this._errorMessage = error?.message ?? localizeTerm(this, "merchelloFeeds_unableToValidate", "Unable to validate feed.");
       return null;
     }
 
@@ -373,19 +374,40 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
   private _renderSummary(): unknown {
     if (!this._validation) {
-      return html`<p class="hint">Validation results will appear here.</p>`;
+      return html`<p class="hint">
+        ${localizeTerm(this, "merchelloFeeds_validationResultsHint", "Validation results will appear here.")}
+      </p>`;
     }
 
     const isGoogle = this._validation.channel !== "openai";
-    const channelLabel = isGoogle ? "Google Shopping" : "OpenAI";
+    const channelLabel = isGoogle
+      ? localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")
+      : localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI");
 
     return html`
       <div class="summary-grid">
-        <div><strong>Channel:</strong> ${channelLabel} (${(this._validation.format || "xml").toUpperCase()})</div>
-        <div><strong>Products:</strong> ${this._validation.productItemCount}</div>
-        ${isGoogle ? html`<div><strong>Promotions:</strong> ${this._validation.promotionCount}</div>` : nothing}
-        <div><strong>Warnings:</strong> ${this._validation.warningCount}</div>
-        <div><strong>Errors:</strong> ${this._validation.errorCount}</div>
+        <div>
+          <strong>${localizeTerm(this, "merchelloFeeds_summaryChannel", "Channel:")}</strong>
+          ${channelLabel} (${(this._validation.format || "xml").toUpperCase()})
+        </div>
+        <div>
+          <strong>${localizeTerm(this, "merchelloFeeds_summaryProducts", "Products:")}</strong>
+          ${this._validation.productItemCount}
+        </div>
+        ${isGoogle
+          ? html`<div>
+              <strong>${localizeTerm(this, "merchelloFeeds_summaryPromotions", "Promotions:")}</strong>
+              ${this._validation.promotionCount}
+            </div>`
+          : nothing}
+        <div>
+          <strong>${localizeTerm(this, "merchelloFeeds_summaryWarnings", "Warnings:")}</strong>
+          ${this._validation.warningCount}
+        </div>
+        <div>
+          <strong>${localizeTerm(this, "merchelloFeeds_summaryErrors", "Errors:")}</strong>
+          ${this._validation.errorCount}
+        </div>
       </div>
     `;
   }
@@ -406,11 +428,13 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
           ? html`
               <div class="autocomplete-status">
                 <uui-loader-circle></uui-loader-circle>
-                <span>Searching products...</span>
+                <span>${localizeTerm(this, "merchelloFeeds_searchingProducts", "Searching products...")}</span>
               </div>
             `
           : this._productResults.length === 0
-            ? html`<div class="autocomplete-status">No matching products found</div>`
+            ? html`<div class="autocomplete-status">
+                ${localizeTerm(this, "merchelloFeeds_noMatchingProductsFound", "No matching products found")}
+              </div>`
             : this._productResults.map((product) => html`
                 <button
                   type="button"
@@ -421,7 +445,13 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
                   }}>
                   <span class="autocomplete-option-name">${this._formatAutocompleteLabel(product)}</span>
                   <span class="autocomplete-option-meta">
-                    SKU: ${product.sku || "Not set"} | ${formatCurrency(product.price)}
+                    ${localizeTerm(
+                      this,
+                      "merchelloFeeds_skuMetaPrefix",
+                      "SKU: %0%",
+                      product.sku || localizeTerm(this, "merchelloFeeds_notSet", "Not set"),
+                    )}
+                    | ${formatCurrency(product.price)}
                   </span>
                 </button>
               `)}
@@ -434,7 +464,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
     if (this._isLoadingIssues && !validation) {
       return html`
-        <uui-box headline="Issues">
+        <uui-box headline=${localizeTerm(this, "merchelloFeeds_tabIssues", "Issues")}>
           <div class="loading"><uui-loader></uui-loader></div>
         </uui-box>
       `;
@@ -442,16 +472,18 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
     if (!validation) {
       return html`
-        <uui-box headline="Issues">
-          <p class="hint">Run validation to inspect feed issues.</p>
+        <uui-box headline=${localizeTerm(this, "merchelloFeeds_tabIssues", "Issues")}>
+          <p class="hint">
+            ${localizeTerm(this, "merchelloFeeds_runValidationHint", "Run validation to inspect feed issues.")}
+          </p>
           <div class="tab-actions">
             <uui-button
               look="primary"
               color="positive"
-              label="Refresh validation"
+              label=${localizeTerm(this, "merchelloFeeds_refreshValidation", "Refresh validation")}
               ?disabled=${this._isLoadingIssues}
               @click=${this._refreshValidation}>
-              Refresh Validation
+              ${localizeTerm(this, "merchelloFeeds_refreshValidation", "Refresh validation")}
             </uui-button>
           </div>
         </uui-box>
@@ -463,24 +495,28 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
     const warningCount = this._getIssueCountBySeverity("warning");
 
     return html`
-      <uui-box headline="Issues">
+      <uui-box headline=${localizeTerm(this, "merchelloFeeds_tabIssues", "Issues")}>
         ${this._renderSummary()}
 
         <div class="tab-actions">
           <uui-button
             look="primary"
             color="positive"
-            label="Refresh validation"
+            label=${localizeTerm(this, "merchelloFeeds_refreshValidation", "Refresh validation")}
             ?disabled=${this._isLoadingIssues}
             @click=${this._refreshValidation}>
-            ${this._isLoadingIssues ? "Refreshing..." : "Refresh Validation"}
+            ${this._isLoadingIssues
+              ? localizeTerm(this, "merchelloFeeds_refreshing", "Refreshing...")
+              : localizeTerm(this, "merchelloFeeds_refreshValidation", "Refresh validation")}
           </uui-button>
         </div>
 
         ${validation.warnings.length > 0
           ? html`
               <div class="feed-warnings-box">
-                <strong>Feed-level warnings (${validation.warnings.length})</strong>
+                <strong>
+                  ${localizeTerm(this, "merchelloFeeds_feedWarningsCount", "Feed-level warnings (%0%)", validation.warnings.length)}
+                </strong>
                 <ul>
                   ${validation.warnings.map((warning) => html`<li>${warning}</li>`)}
                 </ul>
@@ -492,41 +528,45 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
           <uui-button
             look=${this._issueFilter === "all" ? "primary" : "secondary"}
             compact
-            label="Show all issues"
+            label=${localizeTerm(this, "merchelloFeeds_showAllIssuesAria", "Show all issues")}
             @click=${() => this._setIssueFilter("all")}>
-            All (${validation.issues.length})
+            ${localizeTerm(this, "merchelloFeeds_filterAllCount", "All (%0%)", validation.issues.length)}
           </uui-button>
           <uui-button
             look=${this._issueFilter === "error" ? "primary" : "secondary"}
             compact
-            label="Show errors"
+            label=${localizeTerm(this, "merchelloFeeds_showErrorsAria", "Show errors")}
             @click=${() => this._setIssueFilter("error")}>
-            Errors (${errorCount})
+            ${localizeTerm(this, "merchelloFeeds_filterErrorsCount", "Errors (%0%)", errorCount)}
           </uui-button>
           <uui-button
             look=${this._issueFilter === "warning" ? "primary" : "secondary"}
             compact
-            label="Show warnings"
+            label=${localizeTerm(this, "merchelloFeeds_showWarningsAria", "Show warnings")}
             @click=${() => this._setIssueFilter("warning")}>
-            Warnings (${warningCount})
+            ${localizeTerm(this, "merchelloFeeds_filterWarningsCount", "Warnings (%0%)", warningCount)}
           </uui-button>
         </div>
 
         ${filteredIssues.length === 0
-          ? html`<p class="hint">No issues found for the selected filter.</p>`
+          ? html`<p class="hint">
+              ${localizeTerm(this, "merchelloFeeds_noIssuesForFilter", "No issues found for the selected filter.")}
+            </p>`
           : html`
               <div class="issues-table-wrap">
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Severity</uui-table-head-cell>
-                    <uui-table-head-cell>Product</uui-table-head-cell>
-                    <uui-table-head-cell>Field</uui-table-head-cell>
-                    <uui-table-head-cell>Details</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnSeverity", "Severity")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnProduct", "Product")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnField", "Field")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnDetails", "Details")}</uui-table-head-cell>
                   </uui-table-head>
                   ${filteredIssues.map((issue) => html`
                     <uui-table-row>
                       <uui-table-cell>
-                        <uui-tag color=${this._getSeverityTagColor(issue)}>${issue.severity}</uui-tag>
+                        <uui-tag color=${this._getSeverityTagColor(issue)}>
+                          ${localizeStatusLabel(this, issue.severity)}
+                        </uui-tag>
                       </uui-table-cell>
                       <uui-table-cell>
                         ${issue.productRootId
@@ -535,12 +575,16 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
                                 class="issue-product-link"
                                 href=${getProductDetailHref(issue.productRootId)}
                                 @click=${this._close}>
-                                ${issue.productName || "Open product"}
+                                ${issue.productName || localizeTerm(this, "merchelloFeeds_openProduct", "Open product")}
                               </a>
                             `
                           : issue.productName
                             ? html`<span>${issue.productName}</span>`
-                            : html`<span class="hint">${issue.productId ? "Unnamed product" : "Feed-level issue"}</span>`}
+                            : html`<span class="hint">
+                                ${issue.productId
+                                  ? localizeTerm(this, "merchelloFeeds_unnamedProduct", "Unnamed product")
+                                  : localizeTerm(this, "merchelloFeeds_feedLevelIssue", "Feed-level issue")}
+                              </span>`}
                       </uui-table-cell>
                       <uui-table-cell>${this._formatFieldName(issue.field)}</uui-table-cell>
                       <uui-table-cell>
@@ -558,7 +602,9 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
   private _renderPreviewDetails(): unknown {
     if (!this._selectedPreviewProduct) {
-      return html`<p class="hint">Select a product to load and inspect its feed output.</p>`;
+      return html`<p class="hint">
+        ${localizeTerm(this, "merchelloFeeds_selectProductPreviewHint", "Select a product to load and inspect its feed output.")}
+      </p>`;
     }
 
     if (this._isLoadingPreview) {
@@ -569,13 +615,17 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       return html`
         <div class="warning-inline">
           <uui-icon name="icon-alert"></uui-icon>
-          <span>No feed row was generated for <strong>${this._selectedPreviewProduct.label}</strong>.</span>
+          <span>
+            ${localizeTerm(this, "merchelloFeeds_noFeedRowGenerated", "No feed row was generated for %0%.", this._selectedPreviewProduct.label)}
+          </span>
         </div>
       `;
     }
 
     if (!this._selectedPreview) {
-      return html`<p class="hint">Search and select a product to view feed data.</p>`;
+      return html`<p class="hint">
+        ${localizeTerm(this, "merchelloFeeds_searchProductPreviewHint", "Search and select a product to view feed data.")}
+      </p>`;
     }
 
     const fields = this._resolvePreviewFields(this._selectedPreview);
@@ -583,13 +633,13 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
     return html`
       <div class="preview-summary">
         <div>
-          <strong>Product:</strong>
+          <strong>${localizeTerm(this, "merchelloFeeds_previewProductLabel", "Product:")}</strong>
           <span>${this._selectedPreview.productName || this._selectedPreviewProduct.label}</span>
         </div>
         ${this._selectedPreviewProduct.sku
           ? html`
               <div>
-                <strong>SKU:</strong>
+                <strong>${localizeTerm(this, "merchelloFeeds_previewSkuLabel", "SKU:")}</strong>
                 <span>${this._selectedPreviewProduct.sku}</span>
               </div>
             `
@@ -597,13 +647,15 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       </div>
 
       ${fields.length === 0
-        ? html`<p class="hint">No feed fields were returned for this product.</p>`
+        ? html`<p class="hint">
+            ${localizeTerm(this, "merchelloFeeds_noFeedFieldsReturned", "No feed fields were returned for this product.")}
+          </p>`
         : html`
             <div class="preview-fields-wrap">
               <uui-table>
                 <uui-table-head>
-                  <uui-table-head-cell>Field</uui-table-head-cell>
-                  <uui-table-head-cell>Value</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnField", "Field")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
                 </uui-table-head>
                 ${fields.map((entry) => html`
                   <uui-table-row>
@@ -611,7 +663,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
                       <code>${entry.field}</code>
                     </uui-table-cell>
                     <uui-table-cell>
-                      <span class="field-value">${entry.value || "(empty)"}</span>
+                      <span class="field-value">${entry.value || localizeTerm(this, "merchelloFeeds_emptyValue", "(empty)")}</span>
                     </uui-table-cell>
                   </uui-table-row>
                 `)}
@@ -623,20 +675,24 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
   private _renderPreviewTab(): unknown {
     return html`
-      <uui-box headline="Preview">
+      <uui-box headline=${localizeTerm(this, "merchelloCommon_preview", "Preview")}>
         <umb-property-layout
-          label="Product"
-          description="Search by product name, then select one to inspect all feed fields.">
+          label=${localizeTerm(this, "merchelloFeeds_columnProduct", "Product")}
+          description=${localizeTerm(
+            this,
+            "merchelloFeeds_previewProductDescription",
+            "Search by product name, then select one to inspect all feed fields.",
+          )}>
           <div slot="editor" class="preview-picker">
             <div class="autocomplete-field">
               <uui-input
                 id="preview-product-search"
-                label="Search products"
+                label=${localizeTerm(this, "merchelloFeeds_searchProductsLabel", "Search products")}
                 .value=${this._productQuery}
                 @input=${this._handleProductQueryInput}
                 @focus=${this._handleProductQueryFocus}
                 @blur=${this._handleProductQueryBlur}
-                placeholder="Search by product name"
+                placeholder=${localizeTerm(this, "merchelloFeeds_searchByProductNamePlaceholder", "Search by product name")}
                 autocomplete="off">
               </uui-input>
               ${this._renderAutocompleteResults()}
@@ -650,24 +706,28 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
                 <div class="selected-preview-meta">
                   <span class="selected-preview-label">${this._selectedPreviewProduct.label}</span>
                   ${this._selectedPreviewProduct.sku
-                    ? html`<span class="selected-preview-sku">SKU: ${this._selectedPreviewProduct.sku}</span>`
+                    ? html`<span class="selected-preview-sku">
+                        ${localizeTerm(this, "merchelloFeeds_skuMetaPrefix", "SKU: %0%", this._selectedPreviewProduct.sku)}
+                      </span>`
                     : nothing}
                 </div>
                 <div class="selected-preview-actions">
                   <uui-button
                     compact
                     look="secondary"
-                    label="Refresh selected preview"
+                    label=${localizeTerm(this, "merchelloFeeds_refreshSelectedPreviewAria", "Refresh selected preview")}
                     ?disabled=${this._isLoadingPreview}
                     @click=${this._refreshSelectedPreview}>
-                    ${this._isLoadingPreview ? "Refreshing..." : "Refresh"}
+                    ${this._isLoadingPreview
+                      ? localizeTerm(this, "merchelloFeeds_refreshing", "Refreshing...")
+                      : localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
                   </uui-button>
                   <uui-button
                     compact
                     look="secondary"
-                    label="Clear selected product"
+                    label=${localizeTerm(this, "merchelloFeeds_clearSelectedProductAria", "Clear selected product")}
                     @click=${this._clearPreviewSelection}>
-                    Clear
+                    ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                   </uui-button>
                 </div>
               </div>
@@ -688,15 +748,22 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
   }
 
   override render() {
+    const feedTitle = this.data?.feedName ?? localizeTerm(this, "merchelloFeeds_productFeedFallback", "Product Feed");
     return html`
-      <umb-body-layout headline="Feed Validation: ${this.data?.feedName ?? "Product Feed"}">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloFeeds_validationModalHeadline", "Feed Validation: %0%", feedTitle)}>
         <div id="main">
           <uui-tab-group class="tabs">
-            <uui-tab label="Issues" ?active=${this._activeTab === "issues"} @click=${() => this._setActiveTab("issues")}>
-              Issues
+            <uui-tab
+              label=${localizeTerm(this, "merchelloFeeds_tabIssues", "Issues")}
+              ?active=${this._activeTab === "issues"}
+              @click=${() => this._setActiveTab("issues")}>
+              ${localizeTerm(this, "merchelloFeeds_tabIssues", "Issues")}
             </uui-tab>
-            <uui-tab label="Preview" ?active=${this._activeTab === "preview"} @click=${() => this._setActiveTab("preview")}>
-              Preview
+            <uui-tab
+              label=${localizeTerm(this, "merchelloCommon_preview", "Preview")}
+              ?active=${this._activeTab === "preview"}
+              @click=${() => this._setActiveTab("preview")}>
+              ${localizeTerm(this, "merchelloCommon_preview", "Preview")}
             </uui-tab>
           </uui-tab-group>
 
@@ -712,7 +779,13 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
           ${this._renderActiveTab()}
         </div>
 
-        <uui-button slot="actions" look="secondary" label="Close" @click=${this._close}>Close</uui-button>
+        <uui-button
+          slot="actions"
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+          @click=${this._close}>
+          ${localizeTerm(this, "merchelloCommon_close", "Close")}
+        </uui-button>
       </umb-body-layout>
     `;
   }

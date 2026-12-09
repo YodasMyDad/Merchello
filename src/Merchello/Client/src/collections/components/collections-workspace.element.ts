@@ -12,6 +12,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-collections-workspace")
 export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitElement) {
@@ -98,7 +99,10 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
 
     if (result?.isCreated) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Collection created", message: "The collection has been created." },
+        data: {
+          headline: localizeTerm(this, "merchelloCollections_createdHeadline", "Collection created"),
+          message: localizeTerm(this, "merchelloCollections_createdMessage", "The collection has been created."),
+        },
       });
       await this._loadCollections(false);
     }
@@ -114,7 +118,10 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
 
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Collection updated", message: "The collection has been updated." },
+        data: {
+          headline: localizeTerm(this, "merchelloCollections_updatedHeadline", "Collection updated"),
+          message: localizeTerm(this, "merchelloCollections_updatedMessage", "The collection has been updated."),
+        },
       });
       await this._loadCollections(false);
     }
@@ -124,15 +131,34 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
     event.preventDefault();
     event.stopPropagation();
 
-    const usageMessage = collection.productCount > 0
-      ? ` It is currently assigned to ${collection.productCount} product${collection.productCount === 1 ? "" : "s"} and will be removed from those products.`
-      : "";
+    const content = collection.productCount > 0
+      ? collection.productCount === 1
+        ? localizeTerm(
+            this,
+            "merchelloCollections_deleteConfirmAssignedSingular",
+            'Delete "%0%"? It is currently assigned to %1% product and will be removed from that product. This action cannot be undone.',
+            collection.name,
+            collection.productCount,
+          )
+        : localizeTerm(
+            this,
+            "merchelloCollections_deleteConfirmAssignedPlural",
+            'Delete "%0%"? It is currently assigned to %1% products and will be removed from those products. This action cannot be undone.',
+            collection.name,
+            collection.productCount,
+          )
+      : localizeTerm(
+          this,
+          "merchelloCollections_deleteConfirm",
+          'Delete "%0%"? This action cannot be undone.',
+          collection.name,
+        );
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete collection",
-        content: `Delete "${collection.name}"?${usageMessage} This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloCollections_deleteHeadline", "Delete collection"),
+        content,
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -154,13 +180,19 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Delete failed", message: error.message || "Could not delete collection." },
+        data: {
+          headline: localizeTerm(this, "merchelloCollections_deleteFailedHeadline", "Delete failed"),
+          message: error.message || localizeTerm(this, "merchelloCollections_deleteFailedMessage", "Could not delete collection."),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Collection deleted", message: "The collection has been deleted." },
+      data: {
+        headline: localizeTerm(this, "merchelloCollections_deletedHeadline", "Collection deleted"),
+        message: localizeTerm(this, "merchelloCollections_deletedMessage", "The collection has been deleted."),
+      },
     });
     await this._loadCollections(false);
   }
@@ -183,8 +215,11 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         <div class="error-banner" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" label="Retry" @click=${() => this._loadCollections()}>
-            Retry
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+            @click=${() => this._loadCollections()}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       </uui-box>
@@ -195,8 +230,12 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
     return html`
       <merchello-empty-state
         icon="icon-tag"
-        headline="No collections yet"
-        message="Create collections to organize and group your products.">
+        headline=${localizeTerm(this, "merchelloCollections_emptyHeadline", "No collections yet")}
+        message=${localizeTerm(
+          this,
+          "merchelloCollections_emptyMessage",
+          "Create collections to organise and group your products.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -205,10 +244,18 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
     return html`
       <merchello-empty-state
         icon="icon-search"
-        headline="No matching collections"
-        message="Try a different search term or clear the current filter.">
-        <uui-button slot="actions" look="secondary" label="Clear search" @click=${this._handleSearchClear}>
-          Clear Search
+        headline=${localizeTerm(this, "merchelloCollections_noMatchHeadline", "No matching collections")}
+        message=${localizeTerm(
+          this,
+          "merchelloCollections_noMatchMessage",
+          "Try a different search term or clear the current filter.",
+        )}>
+        <uui-button
+          slot="actions"
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
+          @click=${this._handleSearchClear}>
+          ${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
         </uui-button>
       </merchello-empty-state>
     `;
@@ -225,10 +272,16 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         <div class="table-scroll">
           <uui-table class="collection-table">
             <uui-table-head>
-              <uui-table-head-cell>Collection</uui-table-head-cell>
-              <uui-table-head-cell class="numeric-col">Products</uui-table-head-cell>
+              <uui-table-head-cell>
+                ${localizeTerm(this, "merchelloCollections_columnCollection", "Collection")}
+              </uui-table-head-cell>
+              <uui-table-head-cell class="numeric-col">
+                ${localizeTerm(this, "merchello_products", "Products")}
+              </uui-table-head-cell>
               ${hasRowActions
-                ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>`
+                ? html`<uui-table-head-cell class="actions-col">
+                    ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+                  </uui-table-head-cell>`
                 : nothing}
             </uui-table-head>
             ${filteredCollections.map((collection) =>
@@ -267,12 +320,17 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
                         <uui-button
                           look="secondary"
                           compact
-                          label=${`Edit collection ${collection.name}`}
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCollections_editCollectionAria",
+                            "Edit collection %0%",
+                            collection.name,
+                          )}
                           @click=${(event: Event) => {
                             event.stopPropagation();
                             this._handleEditCollection(collection);
                           }}>
-                          Edit
+                          ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                         </uui-button>
                       `
                     : nothing}
@@ -282,10 +340,17 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
                           look="secondary"
                           color="danger"
                           compact
-                          label=${`Delete collection ${collection.name}`}
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCollections_deleteCollectionAria",
+                            "Delete collection %0%",
+                            collection.name,
+                          )}
                           ?disabled=${isDeleting}
                           @click=${(event: Event) => this._handleDelete(event, collection)}>
-                          ${isDeleting ? "Deleting..." : "Delete"}
+                          ${isDeleting
+                            ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                            : localizeTerm(this, "merchelloCommon_delete", "Delete")}
                         </uui-button>
                       `
                     : nothing}
@@ -327,8 +392,8 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
                       <uui-input
                         id="search-input"
                         type="search"
-                        label="Search collections"
-                        placeholder="Search collections"
+                        label=${localizeTerm(this, "merchelloCollections_searchPlaceholder", "Search collections")}
+                        placeholder=${localizeTerm(this, "merchelloCollections_searchPlaceholder", "Search collections")}
                         .value=${this._searchTerm}
                         @input=${this._handleSearchInput}>
                         <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -338,7 +403,7 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
                                 slot="append"
                                 compact
                                 look="secondary"
-                                label="Clear search"
+                                label=${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
                                 @click=${this._handleSearchClear}>
                                 <uui-icon name="icon-wrong"></uui-icon>
                               </uui-button>
@@ -351,8 +416,12 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
               ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
                 ? html`
                     <div class="header-actions">
-                      <uui-button look="primary" color="positive" label="Add collection" @click=${this._handleAddCollection}>
-                        Add Collection
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        label=${localizeTerm(this, "merchelloCollections_addCollection", "Add collection")}
+                        @click=${this._handleAddCollection}>
+                        ${localizeTerm(this, "merchelloCollections_addCollection", "Add collection")}
                       </uui-button>
                     </div>
                   `
@@ -364,7 +433,11 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
             <div class="helper-banner">
               <uui-icon name="icon-info"></uui-icon>
               <p class="helper-text">
-                Collections group products for merchandising, filtering, and storefront browsing.
+                ${localizeTerm(
+                  this,
+                  "merchelloCollections_helperBanner",
+                  "Collections group products for merchandising, filtering, and storefront browsing.",
+                )}
               </p>
             </div>
           </uui-box>

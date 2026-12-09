@@ -6,6 +6,7 @@ import {
   getConfiguredLanguages,
   subscribeLanguages,
 } from "@localization/services/languages.store.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Reusable Backoffice culture switcher bar for translating products, collections,
@@ -71,11 +72,17 @@ export class MerchelloCultureSwitcherElement extends UmbElementMixin(LitElement)
       return nothing;
     }
 
+    const defaultBadge = localizeTerm(this, "merchelloCommon_defaultBadge", "(Default)");
+
     return html`
-      <div class="culture-switcher" role="tablist" aria-label="Translation language">
+      <div
+        class="culture-switcher"
+        role="tablist"
+        aria-label=${localizeTerm(this, "merchelloCommon_translationLanguage", "Translation language")}
+      >
         <span class="label">
           <uui-icon name="icon-globe"></uui-icon>
-          Language:
+          ${localizeTerm(this, "merchelloCommon_language", "Language")}:
         </span>
         <div class="pills">
           ${this._languages.map((lang) => {
@@ -90,7 +97,7 @@ export class MerchelloCultureSwitcherElement extends UmbElementMixin(LitElement)
                 label=${`${lang.cultureName} (${lang.isoCode})`}
                 @click=${() => this._selectCulture(lang)}>
                 <span class="dot ${isTranslated ? "translated" : "untranslated"}" aria-hidden="true"></span>
-                ${lang.isoCode}${lang.isDefault ? " (Default)" : ""}
+                ${lang.isoCode}${lang.isDefault ? ` ${defaultBadge}` : ""}
               </uui-button>
             `;
           })}

@@ -6,7 +6,7 @@ Source of truth for native Umbraco v17 backoffice UI in `src/Merchello/Client/sr
 - Use Umbraco/UUI primitives first (`umb-workspace-editor`, `umb-body-layout`, `uui-box`, `umb-property-layout`, `uui-table`).
 - Use `umb-property` / `umb-property-type-based-property` inside `umb-property-dataset` for action-enabled business fields (mandatory for product editor fields).
 - Build workspace routes via `UmbPathPattern` or `@shared/utils/navigation.js` — never hardcode `/section/.../workspace/...`.
-- Use Umbraco localization keys (`this.localize.term(...)`). Modal footers: neutral Cancel/Close first, primary confirm right-most (`look="primary"` + semantic color).
+- Use Umbraco localization keys across all manifests (`#section_key` / `{#section_key}` in UFM descriptions) and components (`localizeTerm(this, "section_key", "UK fallback", ...args)` from `@localization/utils/localize.js`; `localizeStatusLabel` on status badges; locale-aware formatting via `getActiveBackofficeLocale()`). Never import `@umbraco-cms/backoffice/localization-api` directly in components/utilities (only `entrypoints/entrypoint.ts` connects `umbLocalizationManager` via `setLocalizationManager`). Follows Umbraco v17's language model: `en` (UK English canonical fallback), `en-US` (US delta overrides), `da` (Danish), `nl` (Dutch) with 100% compile-time + Vitest parity (`src/localization/localization.test.ts`), plus starter packs (`de`, `fr`, `es`). Modal footers: neutral Cancel/Close first, primary confirm right-most (`look="primary"` + semantic color).
 
 ## 2. Layout, Forms & UUI Accessibility
 

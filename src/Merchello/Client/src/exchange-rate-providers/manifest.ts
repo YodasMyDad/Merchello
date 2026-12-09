@@ -8,7 +8,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@exchange-rate-providers/components/exchange-rate-providers-list.element.js"),
     weight: 80, // After Payments (100) and Shipping (90)
     meta: {
-      label: "Exchange Rates",
+      label: "#merchello_exchangeRates",
       pathname: "exchange-rates",
       icon: "icon-globe",
     },

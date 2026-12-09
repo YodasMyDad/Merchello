@@ -7,14 +7,15 @@ import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
-import type {
-  WarehouseDetailDto,
-  WarehouseListDto,
-  SupplierDto,
-  CountryInfo,
-  ServiceRegionDto,
-  WarehouseInventoryItemDto,
-  InventoryMovementDto,
+import {
+  InventoryMovementType,
+  type WarehouseDetailDto,
+  type WarehouseListDto,
+  type SupplierDto,
+  type CountryInfo,
+  type ServiceRegionDto,
+  type WarehouseInventoryItemDto,
+  type InventoryMovementDto,
 } from "@warehouses/types/warehouses.types.js";
 import type { MerchelloWarehousesWorkspaceContext } from "@warehouses/contexts/warehouses-workspace.context.js";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -41,6 +42,7 @@ import "@shared/components/pagination.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type TabId = "general" | "regions" | "options" | "products" | "inventory";
 
@@ -273,19 +275,27 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   // uui-select options
   private _getSupplierOptions(): SelectOption[] {
     return [
-      { name: "None", value: "", selected: !this._formData.supplierId },
+      { name: localizeTerm(this, "merchelloCommon_none", "None"), value: "", selected: !this._formData.supplierId },
       ...this._suppliers.map((s) => ({
         name: s.name + (s.code ? ` (${s.code})` : ""),
         value: s.id,
         selected: s.id === this._formData.supplierId,
       })),
-      { name: "+ Create Supplier...", value: "__create__", selected: false },
+      {
+        name: localizeTerm(this, "merchelloWarehouses_createSupplierOption", "+ Create Supplier..."),
+        value: "__create__",
+        selected: false,
+      },
     ];
   }
 
   private _getCountryOptions(): SelectOption[] {
     return [
-      { name: "Select country...", value: "", selected: !this._formData.address?.countryCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_selectCountry", "Select country..."),
+        value: "",
+        selected: !this._formData.address?.countryCode,
+      },
       ...this._countries.map((c) => ({
         name: c.name,
         value: c.code,
@@ -296,7 +306,11 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   private _getFulfilmentProviderOptions(): SelectOption[] {
     return [
-      { name: "None (use supplier default)", value: "", selected: !this._formData.fulfilmentProviderConfigurationId },
+      {
+        name: localizeTerm(this, "merchelloWarehouses_noneUseSupplierDefault", "None (use supplier default)"),
+        value: "",
+        selected: !this._formData.fulfilmentProviderConfigurationId,
+      },
       ...this._fulfilmentProviderOptions
         .filter(p => p.isEnabled)
         .map((p) => ({
@@ -367,7 +381,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         if (error) {
           this._errorMessage = error.message;
           this.#notificationContext?.peek("danger", {
-            data: { headline: "Failed to create", message: error.message || "Could not create warehouse" }
+            data: {
+              headline: localizeTerm(this, "merchelloWarehouses_failedToCreate", "Failed to create"),
+              message:
+                error.message ||
+                localizeTerm(this, "merchelloWarehouses_couldNotCreateWarehouse", "Could not create warehouse"),
+            },
           });
           return;
         }
@@ -378,7 +397,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           this.#workspaceContext?.updateWarehouse(data);
           replaceToWarehouseDetail(data.id);
           this.#notificationContext?.peek("positive", {
-            data: { headline: "Warehouse created", message: "The warehouse has been created successfully" }
+            data: {
+              headline: localizeTerm(this, "merchelloWarehouses_warehouseCreatedHeadline", "Warehouse created"),
+              message: localizeTerm(
+                this,
+                "merchelloWarehouses_warehouseCreatedMessage",
+                "The warehouse has been created successfully",
+              ),
+            },
           });
         }
       } else {
@@ -398,7 +424,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         if (error) {
           this._errorMessage = error.message;
           this.#notificationContext?.peek("danger", {
-            data: { headline: "Failed to save", message: error.message || "Could not save changes" }
+            data: {
+              headline: localizeTerm(this, "merchelloCommon_failedToSave", "Failed to save changes"),
+              message:
+                error.message ||
+                localizeTerm(this, "merchelloWarehouses_couldNotSaveChanges", "Could not save changes"),
+            },
           });
           return;
         }
@@ -407,7 +438,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           this._hasAttemptedSave = false;
           this.#workspaceContext?.updateWarehouse(data);
           this.#notificationContext?.peek("positive", {
-            data: { headline: "Changes saved", message: "The warehouse has been updated successfully" }
+            data: {
+              headline: localizeTerm(this, "merchelloWarehouses_changesSavedHeadline", "Changes saved"),
+              message: localizeTerm(
+                this,
+                "merchelloWarehouses_warehouseUpdatedMessage",
+                "The warehouse has been updated successfully",
+              ),
+            },
           });
         }
       }
@@ -421,11 +459,18 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   private async _handleDelete(): Promise<void> {
     if (!this._warehouse?.id) return;
 
+    const warehouseName =
+      this._warehouse.name || localizeTerm(this, "merchelloWarehouses_unnamed", "Unnamed");
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Warehouse",
-        content: `Delete warehouse "${this._warehouse.name || "Unnamed"}". This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloWarehouses_deleteWarehouseHeadline", "Delete Warehouse"),
+        content: localizeTerm(
+          this,
+          "merchelloWarehouses_deleteWarehouseConfirm",
+          'Delete warehouse "%0%". This action cannot be undone.',
+          warehouseName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -442,15 +487,32 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     if (!this.#isConnected) return;
 
     if (error) {
-      this._errorMessage = `Failed to delete warehouse: ${error.message}`;
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloWarehouses_failedToDeleteWarehouseDetail",
+        "Failed to delete warehouse: %0%",
+        error.message,
+      );
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete warehouse" }
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloWarehouses_couldNotDeleteWarehouse", "Could not delete warehouse"),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Warehouse deleted", message: "The warehouse has been deleted successfully" }
+      data: {
+        headline: localizeTerm(this, "merchelloWarehouses_warehouseDeletedHeadline", "Warehouse deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloWarehouses_warehouseDeletedMessage",
+          "The warehouse has been deleted successfully",
+        ),
+      },
     });
     navigateToWarehousesList();
   }
@@ -482,9 +544,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Remove Service Region",
-        content: `Remove service region "${regionDisplay}" from this warehouse.`,
-        confirmLabel: "Remove",
+        headline: localizeTerm(this, "merchelloWarehouses_removeRegionHeadline", "Remove Service Region"),
+        content: localizeTerm(
+          this,
+          "merchelloWarehouses_removeRegionConfirm",
+          'Remove service region "%0%" from this warehouse.',
+          regionDisplay,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_remove", "Remove"),
         color: "danger",
       },
     });
@@ -505,15 +572,32 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     this._isDeletingRegion = null;
 
     if (error) {
-      this._errorMessage = `Failed to delete region: ${error.message}`;
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloWarehouses_failedToDeleteRegionDetail",
+        "Failed to delete region: %0%",
+        error.message,
+      );
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete region" }
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloWarehouses_couldNotDeleteRegion", "Could not delete region"),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Region deleted", message: "The service region has been removed" }
+      data: {
+        headline: localizeTerm(this, "merchelloWarehouses_regionDeletedHeadline", "Region deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloWarehouses_regionDeletedMessage",
+          "The service region has been removed",
+        ),
+      },
     });
     this.#workspaceContext?.reload();
   }
@@ -542,9 +626,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Shipping Option",
-        content: `Delete shipping option "${option.name}". This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloWarehouses_deleteOptionHeadline", "Delete Shipping Option"),
+        content: localizeTerm(
+          this,
+          "merchelloWarehouses_deleteOptionConfirm",
+          'Delete shipping option "%0%". This action cannot be undone.',
+          option.name ?? "",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -565,15 +654,32 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     this._isDeletingOption = null;
 
     if (error) {
-      this._errorMessage = `Failed to delete option: ${error.message}`;
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloWarehouses_failedToDeleteOptionDetail",
+        "Failed to delete option: %0%",
+        error.message,
+      );
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete shipping option" }
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloWarehouses_couldNotDeleteOption", "Could not delete shipping option"),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Option deleted", message: "The shipping option has been removed" }
+      data: {
+        headline: localizeTerm(this, "merchelloWarehouses_optionDeletedHeadline", "Option deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloWarehouses_optionDeletedMessage",
+          "The shipping option has been removed",
+        ),
+      },
     });
     this._loadShippingOptions();
     this.#workspaceContext?.reload();
@@ -598,7 +704,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to load products", message: error.message }
+        data: {
+          headline: localizeTerm(this, "merchelloWarehouses_failedToLoadProducts", "Failed to load products"),
+          message: error.message,
+        },
       });
       return;
     }
@@ -681,15 +790,21 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       if (error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Failed to add products", message: error.message }
+          data: {
+            headline: localizeTerm(this, "merchelloWarehouses_failedToAddProducts", "Failed to add products"),
+            message: error.message,
+          },
         });
         return;
       }
 
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Products added",
-          message: `${productRootIds.length} product${productRootIds.length === 1 ? "" : "s"} added to warehouse`,
+          headline: localizeTerm(this, "merchelloWarehouses_productsAddedHeadline", "Products added"),
+          message:
+            productRootIds.length === 1
+              ? localizeTerm(this, "merchelloWarehouses_productsAddedSingular", "%0% product added to warehouse", productRootIds.length)
+              : localizeTerm(this, "merchelloWarehouses_productsAddedPlural", "%0% products added to warehouse", productRootIds.length),
         },
       });
 
@@ -702,11 +817,25 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   private async _handleRemoveSelectedProducts(): Promise<void> {
     if (!this._warehouse?.id || this._selectedProductIds.length === 0) return;
 
+    const selectedCount = this._selectedProductIds.length;
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Remove Products",
-        content: `Remove ${this._selectedProductIds.length} product${this._selectedProductIds.length === 1 ? "" : "s"} from this warehouse? Stock records for ${this._selectedProductIds.length === 1 ? "this product" : "these products"} at this warehouse will also be removed.`,
-        confirmLabel: "Remove",
+        headline: localizeTerm(this, "merchelloWarehouses_removeProductsHeadline", "Remove Products"),
+        content:
+          selectedCount === 1
+            ? localizeTerm(
+                this,
+                "merchelloWarehouses_removeProductsConfirmSingular",
+                "Remove %0% product from this warehouse? Stock records for this product at this warehouse will also be removed.",
+                selectedCount,
+              )
+            : localizeTerm(
+                this,
+                "merchelloWarehouses_removeProductsConfirmPlural",
+                "Remove %0% products from this warehouse? Stock records for these products at this warehouse will also be removed.",
+                selectedCount,
+              ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_remove", "Remove"),
         color: "danger",
       },
     });
@@ -731,15 +860,21 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to remove products", message: error.message }
+        data: {
+          headline: localizeTerm(this, "merchelloWarehouses_failedToRemoveProducts", "Failed to remove products"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Products removed",
-        message: `${this._selectedProductIds.length} product${this._selectedProductIds.length === 1 ? "" : "s"} removed from warehouse`,
+        headline: localizeTerm(this, "merchelloWarehouses_productsRemovedHeadline", "Products removed"),
+        message:
+          selectedCount === 1
+            ? localizeTerm(this, "merchelloWarehouses_productsRemovedSingular", "%0% product removed from warehouse", selectedCount)
+            : localizeTerm(this, "merchelloWarehouses_productsRemovedPlural", "%0% products removed from warehouse", selectedCount),
       },
     });
 
@@ -784,7 +919,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to load inventory", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloWarehouses_failedToLoadInventory", "Failed to load inventory"),
+          message: error.message,
+        },
       });
       return;
     }
@@ -809,7 +947,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to load movement ledger", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloWarehouses_failedToLoadMovements", "Failed to load movement ledger"),
+          message: error.message,
+        },
       });
       return;
     }
@@ -890,7 +1031,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       if (!Number.isInteger(adjustment) || adjustment === 0) {
         this._isSubmittingStockAction = false;
         this.#notificationContext?.peek("warning", {
-          data: { headline: "Invalid adjustment", message: "Enter a non-zero whole number (e.g., 10 or -5)." },
+          data: {
+            headline: localizeTerm(this, "merchelloWarehouses_invalidAdjustmentHeadline", "Invalid adjustment"),
+            message: localizeTerm(
+              this,
+              "merchelloWarehouses_invalidAdjustmentMessage",
+              "Enter a non-zero whole number (e.g., 10 or -5).",
+            ),
+          },
         });
         return;
       }
@@ -905,20 +1053,41 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       if (error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Stock adjustment failed", message: error.message },
+          data: {
+            headline: localizeTerm(this, "merchelloWarehouses_stockAdjustmentFailed", "Stock adjustment failed"),
+            message: error.message,
+          },
         });
         return;
       }
 
+      const itemLabel = item.sku || item.productName || localizeTerm(this, "merchelloWarehouses_item", "item");
+      const formattedDelta = adjustment > 0 ? `+${adjustment}` : String(adjustment);
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Stock adjusted", message: `Adjusted ${item.sku || item.productName || "item"} by ${adjustment > 0 ? `+${adjustment}` : adjustment}.` },
+        data: {
+          headline: localizeTerm(this, "merchelloWarehouses_stockAdjustedHeadline", "Stock adjusted"),
+          message: localizeTerm(
+            this,
+            "merchelloWarehouses_stockAdjustedMessage",
+            "Adjusted %0% by %1%.",
+            itemLabel,
+            formattedDelta,
+          ),
+        },
       });
     } else {
       const quantity = Number.parseInt(this._transferQuantityInput, 10);
       if (!Number.isInteger(quantity) || quantity <= 0 || !this._transferDestinationId) {
         this._isSubmittingStockAction = false;
         this.#notificationContext?.peek("warning", {
-          data: { headline: "Invalid transfer", message: "Select a destination warehouse and enter a positive whole number." },
+          data: {
+            headline: localizeTerm(this, "merchelloWarehouses_invalidTransferHeadline", "Invalid transfer"),
+            message: localizeTerm(
+              this,
+              "merchelloWarehouses_invalidTransferMessage",
+              "Select a destination warehouse and enter a positive whole number.",
+            ),
+          },
         });
         return;
       }
@@ -935,19 +1104,72 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       if (error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Stock transfer failed", message: error.message },
+          data: {
+            headline: localizeTerm(this, "merchelloWarehouses_stockTransferFailed", "Stock transfer failed"),
+            message: error.message,
+          },
         });
         return;
       }
 
+      const itemLabel = item.sku || item.productName || localizeTerm(this, "merchelloWarehouses_item", "item");
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Stock transferred", message: `Transferred ${quantity} unit(s) of ${item.sku || item.productName || "item"}.` },
+        data: {
+          headline: localizeTerm(this, "merchelloWarehouses_stockTransferredHeadline", "Stock transferred"),
+          message:
+            quantity === 1
+              ? localizeTerm(
+                  this,
+                  "merchelloWarehouses_stockTransferredSingular",
+                  "Transferred %0% unit of %1%.",
+                  quantity,
+                  itemLabel,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloWarehouses_stockTransferredPlural",
+                  "Transferred %0% units of %1%.",
+                  quantity,
+                  itemLabel,
+                ),
+        },
       });
     }
 
     this._closeStockAction();
     this._movementsPage = 1;
     await Promise.all([this._loadWarehouseInventory(), this._loadInventoryMovements()]);
+  }
+
+  private _formatMovementType(movement: InventoryMovementDto): string {
+    switch (movement.movementType) {
+      case InventoryMovementType.ManualSet:
+        return localizeTerm(this, "merchelloWarehouses_movementManualSet", "Manual Set");
+      case InventoryMovementType.ManualAdjustment:
+        return localizeTerm(this, "merchelloWarehouses_movementManualAdjustment", "Manual Adjustment");
+      case InventoryMovementType.Reserved:
+        return localizeTerm(this, "merchelloWarehouses_movementReserved", "Reserved");
+      case InventoryMovementType.ReservationReleased:
+        return localizeTerm(this, "merchelloWarehouses_movementReservationReleased", "Reservation Released");
+      case InventoryMovementType.Allocated:
+        return localizeTerm(this, "merchelloWarehouses_movementAllocated", "Allocated");
+      case InventoryMovementType.AllocationReversed:
+        return localizeTerm(this, "merchelloWarehouses_movementAllocationReversed", "Allocation Reversed");
+      case InventoryMovementType.AllocationRestoredToReservation:
+        return localizeTerm(
+          this,
+          "merchelloWarehouses_movementAllocationRestoredToReservation",
+          "Allocation Restored",
+        );
+      case InventoryMovementType.TransferOut:
+        return localizeTerm(this, "merchelloWarehouses_movementTransferOut", "Transfer Out");
+      case InventoryMovementType.TransferIn:
+        return localizeTerm(this, "merchelloWarehouses_movementTransferIn", "Transfer In");
+      case InventoryMovementType.FulfilmentSync:
+        return localizeTerm(this, "merchelloWarehouses_movementFulfilmentSync", "Fulfilment Sync");
+      default:
+        return movement.movementTypeLabel;
+    }
   }
 
   // Validation helpers
@@ -969,12 +1191,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     return html`
       <div class="tab-content">
         <!-- Basic Info Section -->
-        <uui-box headline="Basic Information">
+        <uui-box headline=${localizeTerm(this, "merchelloWarehouses_basicInformation", "Basic Information")}>
           <div class="property-grid">
             <div class="property-grid-item">
               <umb-property-layout
-                label="Code"
-                description="Optional internal code for warehouse operations."
+                label=${localizeTerm(this, "merchelloCommon_code", "Code")}
+                description=${localizeTerm(this, "merchelloWarehouses_codeDescription", "Optional internal code for warehouse operations.")}
                 orientation="vertical">
                 <uui-input
                   slot="editor"
@@ -983,19 +1205,19 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   .value=${this._formData.code || ""}
                   @input=${(e: Event) => this._handleInputChange("code", (e.target as HTMLInputElement).value)}
                   placeholder="MAIN-01"
-                  label="Warehouse code">
+                  label=${localizeTerm(this, "merchelloWarehouses_warehouseCode", "Warehouse code")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item">
               <umb-property-layout
-                label="Supplier"
-                description="Optional supplier linked to this warehouse."
+                label=${localizeTerm(this, "merchelloSuppliers_supplier", "Supplier")}
+                description=${localizeTerm(this, "merchelloWarehouses_supplierDescription", "Optional supplier linked to this warehouse.")}
                 orientation="vertical">
                 <uui-select
                   slot="editor"
-                  label="Supplier"
+                  label=${localizeTerm(this, "merchelloSuppliers_supplier", "Supplier")}
                   .options=${this._getSupplierOptions()}
                   @change=${this._handleSupplierChange}>
                 </uui-select>
@@ -1004,12 +1226,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
             <div class="property-grid-item full-width">
               <umb-property-layout
-                label="Fulfilment Provider Override"
-                description="Optional override of the supplier default fulfilment provider."
+                label=${localizeTerm(this, "merchelloWarehouses_fulfilmentProviderOverride", "Fulfilment Provider Override")}
+                description=${localizeTerm(this, "merchelloWarehouses_fulfilmentProviderOverrideDescription", "Optional override of the supplier default fulfilment provider.")}
                 orientation="vertical">
                 <uui-select
                   slot="editor"
-                  label="Fulfilment provider"
+                  label=${localizeTerm(this, "merchelloFulfilment_fulfilmentProvider", "Fulfilment provider")}
                   .options=${this._getFulfilmentProviderOptions()}
                   @change=${this._handleFulfilmentProviderChange}>
                 </uui-select>
@@ -1019,36 +1241,36 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         </uui-box>
 
         <!-- Address Section -->
-        <uui-box headline="Shipping Origin Address">
-          <p class="section-hint">This address is used as the origin for shipping calculations.</p>
+        <uui-box headline=${localizeTerm(this, "merchelloWarehouses_shippingOriginAddress", "Shipping Origin Address")}>
+          <p class="section-hint">${localizeTerm(this, "merchelloWarehouses_shippingOriginAddressHint", "This address is used as the origin for shipping calculations.")}</p>
           <div class="property-grid">
             <div class="property-grid-item">
-              <umb-property-layout label="Contact Name" orientation="vertical">
+              <umb-property-layout label=${localizeTerm(this, "merchelloWarehouses_contactName", "Contact Name")} orientation="vertical">
                 <uui-input
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.name || ""}
                   @input=${(e: Event) => this._handleAddressChange("name", (e.target as HTMLInputElement).value)}
-                  label="Contact name">
+                  label=${localizeTerm(this, "merchelloWarehouses_contactName", "Contact Name")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item">
-              <umb-property-layout label="Company" orientation="vertical">
+              <umb-property-layout label=${localizeTerm(this, "merchelloWarehouses_company", "Company")} orientation="vertical">
                 <uui-input
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.company || ""}
                   @input=${(e: Event) => this._handleAddressChange("company", (e.target as HTMLInputElement).value)}
-                  label="Company name">
+                  label=${localizeTerm(this, "merchelloWarehouses_companyName", "Company name")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item full-width">
               <umb-property-layout
-                label="Address Line 1"
+                label=${localizeTerm(this, "merchelloShipping_addressLine1", "Address Line 1")}
                 ?mandatory=${true}
                 ?invalid=${isAddressOneInvalid}
                 orientation="vertical">
@@ -1057,26 +1279,26 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   type="text"
                   .value=${this._formData.address?.addressOne || ""}
                   @input=${(e: Event) => this._handleAddressChange("addressOne", (e.target as HTMLInputElement).value)}
-                  label="Address line 1">
+                  label=${localizeTerm(this, "merchelloShipping_addressLine1", "Address Line 1")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item full-width">
-              <umb-property-layout label="Address Line 2" orientation="vertical">
+              <umb-property-layout label=${localizeTerm(this, "merchelloShipping_addressLine2", "Address Line 2")} orientation="vertical">
                 <uui-input
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.addressTwo || ""}
                   @input=${(e: Event) => this._handleAddressChange("addressTwo", (e.target as HTMLInputElement).value)}
-                  label="Address line 2">
+                  label=${localizeTerm(this, "merchelloShipping_addressLine2", "Address Line 2")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item">
               <umb-property-layout
-                label="Town/City"
+                label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
                 ?mandatory=${true}
                 ?invalid=${isTownCityInvalid}
                 orientation="vertical">
@@ -1085,26 +1307,26 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   type="text"
                   .value=${this._formData.address?.townCity || ""}
                   @input=${(e: Event) => this._handleAddressChange("townCity", (e.target as HTMLInputElement).value)}
-                  label="Town or city">
+                  label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item">
-              <umb-property-layout label="County/State" orientation="vertical">
+              <umb-property-layout label=${localizeTerm(this, "merchelloCommon_region", "County / State")} orientation="vertical">
                 <uui-input
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.countyState || ""}
                   @input=${(e: Event) => this._handleAddressChange("countyState", (e.target as HTMLInputElement).value)}
-                  label="County or state">
+                  label=${localizeTerm(this, "merchelloCommon_region", "County / State")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item">
               <umb-property-layout
-                label="Postal Code"
+                label=${localizeTerm(this, "merchelloCommon_postcode", "Postcode")}
                 ?mandatory=${true}
                 ?invalid=${isPostalCodeInvalid}
                 orientation="vertical">
@@ -1113,20 +1335,20 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   type="text"
                   .value=${this._formData.address?.postalCode || ""}
                   @input=${(e: Event) => this._handleAddressChange("postalCode", (e.target as HTMLInputElement).value)}
-                  label="Postal code">
+                  label=${localizeTerm(this, "merchelloCommon_postcode", "Postcode")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item">
               <umb-property-layout
-                label="Country"
+                label=${localizeTerm(this, "merchelloCommon_country", "Country")}
                 ?mandatory=${true}
                 ?invalid=${isCountryInvalid}
                 orientation="vertical">
                 <uui-select
                   slot="editor"
-                  label="Country"
+                  label=${localizeTerm(this, "merchelloCommon_country", "Country")}
                   .options=${this._getCountryOptions()}
                   @change=${this._handleCountryChange}>
                 </uui-select>
@@ -1134,25 +1356,25 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             </div>
 
             <div class="property-grid-item">
-              <umb-property-layout label="Email" orientation="vertical">
+              <umb-property-layout label=${localizeTerm(this, "merchelloCommon_email", "Email")} orientation="vertical">
                 <uui-input
                   slot="editor"
                   type="email"
                   .value=${this._formData.address?.email || ""}
                   @input=${(e: Event) => this._handleAddressChange("email", (e.target as HTMLInputElement).value)}
-                  label="Email">
+                  label=${localizeTerm(this, "merchelloCommon_email", "Email")}>
                 </uui-input>
               </umb-property-layout>
             </div>
 
             <div class="property-grid-item">
-              <umb-property-layout label="Phone" orientation="vertical">
+              <umb-property-layout label=${localizeTerm(this, "merchelloCommon_phone", "Phone")} orientation="vertical">
                 <uui-input
                   slot="editor"
                   type="tel"
                   .value=${this._formData.address?.phone || ""}
                   @input=${(e: Event) => this._handleAddressChange("phone", (e.target as HTMLInputElement).value)}
-                  label="Phone">
+                  label=${localizeTerm(this, "merchelloCommon_phone", "Phone")}>
                 </uui-input>
               </umb-property-layout>
             </div>
@@ -1169,19 +1391,19 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     const issues: string[] = [];
 
     if (this._isFieldEmpty(this._formData.name)) {
-      issues.push("Warehouse name is required");
+      issues.push(localizeTerm(this, "merchelloWarehouses_nameRequired", "Warehouse name is required"));
     }
     if (this._isFieldEmpty(this._formData.address?.addressOne)) {
-      issues.push("Address line 1 is required");
+      issues.push(localizeTerm(this, "merchelloWarehouses_addressLine1Required", "Address line 1 is required"));
     }
     if (this._isFieldEmpty(this._formData.address?.townCity)) {
-      issues.push("Town/City is required");
+      issues.push(localizeTerm(this, "merchelloWarehouses_cityRequired", "Town / City is required"));
     }
     if (this._isFieldEmpty(this._formData.address?.postalCode)) {
-      issues.push("Postal code is required");
+      issues.push(localizeTerm(this, "merchelloWarehouses_postcodeRequired", "Postcode is required"));
     }
     if (this._isFieldEmpty(this._formData.address?.countryCode)) {
-      issues.push("Country is required");
+      issues.push(localizeTerm(this, "merchelloShipping_countryRequired", "Country is required"));
     }
 
     if (issues.length === 0) return nothing;
@@ -1190,7 +1412,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       <div class="validation-summary">
         <uui-icon name="icon-alert"></uui-icon>
         <div>
-          <strong>Please complete the following:</strong>
+          <strong>${localizeTerm(this, "merchelloWarehouses_validationSummaryHeadline", "Please complete the following:")}</strong>
           <ul>
             ${issues.map((issue) => html`<li>${issue}</li>`)}
           </ul>
@@ -1210,7 +1432,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           ? html`
               <div class="info-banner warning">
                 <uui-icon name="icon-alert"></uui-icon>
-                <span>Save the warehouse first before adding service regions.</span>
+                <span>${localizeTerm(this, "merchelloWarehouses_saveBeforeRegions", "Save the warehouse first before adding service regions.")}</span>
               </div>
             `
           : nothing}
@@ -1219,22 +1441,22 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           ? html`
               <div class="info-banner warning">
                 <uui-icon name="icon-alert"></uui-icon>
-                <span>This warehouse has no service regions and won't ship anywhere. Add regions to define where this warehouse can fulfill orders.</span>
+                <span>${localizeTerm(this, "merchelloWarehouses_noRegionsWarning", "This warehouse has no service regions and won't ship anywhere. Add regions to define where this warehouse can fulfil orders.")}</span>
               </div>
             `
           : nothing}
 
         <div class="section-header">
-          <h3>Service Regions</h3>
+          <h3>${localizeTerm(this, "merchelloWarehouses_serviceRegions", "Service Regions")}</h3>
           ${canWriteSettings
             ? html`
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Add Region"
+                  label=${localizeTerm(this, "merchelloWarehouses_addRegion", "Add Region")}
                   ?disabled=${isNew}
                   @click=${() => this._openServiceRegionModal()}>
-                  Add Region
+                  ${localizeTerm(this, "merchelloWarehouses_addRegion", "Add Region")}
                 </uui-button>
               `
             : nothing}
@@ -1245,10 +1467,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               <div class="table-container">
                 <uui-table class="data-table">
                   <uui-table-head>
-                    <uui-table-head-cell>Region</uui-table-head-cell>
-                    <uui-table-head-cell>Mode</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_region", "Region")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_mode", "Mode")}</uui-table-head-cell>
                     ${canWriteSettings
-                      ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+                      ? html`<uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
                       : nothing}
                   </uui-table-head>
                   ${regions.map((region) => this._renderRegionRow(region, canWriteSettings))}
@@ -1259,7 +1481,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             ? html`
                 <div class="empty-state">
                   <uui-icon name="icon-globe"></uui-icon>
-                  <p>No service regions configured</p>
+                  <p>${localizeTerm(this, "merchelloWarehouses_noServiceRegionsConfigured", "No service regions configured")}</p>
                 </div>
               `
             : nothing}
@@ -1276,7 +1498,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         <uui-table-cell>${regionLabel}</uui-table-cell>
         <uui-table-cell>
           <span class="badge ${region.isExcluded ? "badge-danger" : "badge-positive"}">
-            ${region.isExcluded ? "Exclude" : "Include"}
+            ${region.isExcluded
+              ? localizeTerm(this, "merchelloWarehouses_exclude", "Exclude")
+              : localizeTerm(this, "merchelloWarehouses_include", "Include")}
           </span>
         </uui-table-cell>
         ${canWriteSettings
@@ -1285,7 +1509,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                 <uui-button
                   look="secondary"
                   compact
-                  label=${`Edit ${regionLabel}`}
+                  label=${localizeTerm(this, "merchelloWarehouses_editNamedItem", "Edit %0%", regionLabel)}
                   @click=${() => this._openServiceRegionModal(region)}>
                   <uui-icon name="icon-edit"></uui-icon>
                 </uui-button>
@@ -1293,7 +1517,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   look="secondary"
                   color="danger"
                   compact
-                  label=${`Delete ${regionLabel}`}
+                  label=${localizeTerm(this, "merchelloWarehouses_deleteNamedItem", "Delete %0%", regionLabel)}
                   ?disabled=${isDeleting}
                   @click=${(e: Event) => this._handleDeleteRegion(e, region)}>
                   <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -1315,7 +1539,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           ? html`
               <div class="info-banner warning">
                 <uui-icon name="icon-alert"></uui-icon>
-                <span>Save the warehouse first before adding shipping options.</span>
+                <span>${localizeTerm(this, "merchelloWarehouses_saveBeforeOptions", "Save the warehouse first before adding shipping options.")}</span>
               </div>
             `
           : nothing}
@@ -1325,11 +1549,17 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               <div class="info-banner info">
                 <uui-icon name="icon-info"></uui-icon>
                 <div>
-                  <strong>Configure Shipping Methods</strong>
-                  <p>Add shipping options to enable delivery for products from this warehouse. You can:</p>
+                  <strong>${localizeTerm(this, "merchelloWarehouses_configureShippingMethodsHeadline", "Configure Shipping Methods")}</strong>
+                  <p>${localizeTerm(this, "merchelloWarehouses_configureShippingMethodsIntro", "Add shipping options to enable delivery for products from this warehouse. You can:")}</p>
                   <ul>
-                    <li><strong>Flat Rate</strong> - Set manual prices per destination</li>
-                    <li><strong>FedEx/UPS</strong> - Get live rates from carrier APIs (requires provider setup in Settings)</li>
+                    <li>
+                      <strong>${localizeTerm(this, "merchelloWarehouses_flatRate", "Flat Rate")}</strong> -
+                      ${localizeTerm(this, "merchelloWarehouses_flatRateHelp", "Set manual prices per destination")}
+                    </li>
+                    <li>
+                      <strong>${localizeTerm(this, "merchelloWarehouses_liveCarriersLabel", "FedEx/UPS")}</strong> -
+                      ${localizeTerm(this, "merchelloWarehouses_liveCarriersHelp", "Get live rates from carrier APIs (requires provider setup in Settings)")}
+                    </li>
                   </ul>
                 </div>
               </div>
@@ -1340,25 +1570,32 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         ${!isNew && this._shippingOptions.length > 0
           ? html`
               <p class="section-description">
-                These shipping methods are available for products shipped from this warehouse.
                 ${hasLiveRateOptions
-                  ? "Live rate options fetch real-time prices from the carrier's API."
-                  : "Add more options or configure external providers for live rates."}
+                  ? localizeTerm(
+                      this,
+                      "merchelloWarehouses_optionsDescriptionLive",
+                      "These shipping methods are available for products shipped from this warehouse. Live rate options fetch real-time prices from the carrier's API.",
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloWarehouses_optionsDescriptionStatic",
+                      "These shipping methods are available for products shipped from this warehouse. Add more options or configure external providers for live rates.",
+                    )}
               </p>
             `
           : nothing}
 
         <div class="section-header">
-          <h3>Shipping Options</h3>
+          <h3>${localizeTerm(this, "merchelloWarehouses_shippingOptions", "Shipping Options")}</h3>
           ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
             ? html`
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Add Shipping Option"
+                  label=${localizeTerm(this, "merchelloShipping_addShippingOption", "Add Shipping Option")}
                   ?disabled=${isNew}
                   @click=${() => this._openShippingOptionModal()}>
-                  Add Shipping Option
+                  ${localizeTerm(this, "merchelloShipping_addShippingOption", "Add Shipping Option")}
                 </uui-button>
               `
             : nothing}
@@ -1369,13 +1606,13 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               <div class="table-container">
                 <uui-table class="data-table">
                   <uui-table-head>
-                    <uui-table-head-cell>Provider</uui-table-head-cell>
-                    <uui-table-head-cell>Name</uui-table-head-cell>
-                    <uui-table-head-cell>Delivery Time</uui-table-head-cell>
-                    <uui-table-head-cell>Cost</uui-table-head-cell>
-                    <uui-table-head-cell>Status</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_provider", "Provider")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_deliveryTime", "Delivery Time")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_cost", "Cost")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
                     ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
-                      ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+                      ? html`<uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
                       : nothing}
                   </uui-table-head>
                   ${this._shippingOptions.map((option) => this._renderOptionRow(option))}
@@ -1386,7 +1623,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             ? html`
                 <div class="empty-state">
                   <uui-icon name="icon-truck"></uui-icon>
-                  <p>No shipping options configured</p>
+                  <p>${localizeTerm(this, "merchelloWarehouses_noShippingOptionsConfigured", "No shipping options configured")}</p>
                 </div>
               `
             : nothing}
@@ -1400,24 +1637,29 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
     // Build delivery time description from daysFrom/daysTo
     const deliveryTime = option.isNextDay
-      ? "Next Day"
+      ? localizeTerm(this, "merchelloShipping_nextDay", "Next Day")
       : option.daysFrom === option.daysTo
-        ? `${option.daysFrom} ${option.daysFrom === 1 ? "day" : "days"}`
-        : `${option.daysFrom}-${option.daysTo} days`;
+        ? option.daysFrom === 1
+          ? localizeTerm(this, "merchelloShipping_daySingular", "%0% day", option.daysFrom)
+          : localizeTerm(this, "merchelloShipping_dayPlural", "%0% days", option.daysFrom)
+        : localizeTerm(this, "merchelloShipping_daysRange", "%0%–%1% days", option.daysFrom, option.daysTo);
 
     // Display cost info - for live rate providers show "Live Rates", otherwise show fixed cost or location-based
     let costDisplay: string;
     if (isLiveRates) {
-      costDisplay = "Live Rates";
+      costDisplay = localizeTerm(this, "merchelloWarehouses_liveRates", "Live Rates");
     } else if (option.fixedCost != null) {
       costDisplay = formatCurrency(option.fixedCost);
     } else if (option.costCount > 0) {
-      costDisplay = `${option.costCount} ${option.costCount === 1 ? "location" : "locations"}`;
+      costDisplay =
+        option.costCount === 1
+          ? localizeTerm(this, "merchelloWarehouses_locationCountSingular", "%0% location", option.costCount)
+          : localizeTerm(this, "merchelloWarehouses_locationCountPlural", "%0% locations", option.costCount);
     } else {
       costDisplay = "-";
     }
 
-    const optionLabel = option.name || "Unnamed";
+    const optionLabel = option.name || localizeTerm(this, "merchelloWarehouses_unnamed", "Unnamed");
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
@@ -1428,7 +1670,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         @keydown=${canWriteSettings ? (e: KeyboardEvent) => this._handleOptionRowKeydown(e, option) : nothing}>
         <uui-table-cell>
           <span class="badge ${isLiveRates ? "badge-live" : "badge-default"}">
-            ${option.providerDisplayName || option.providerKey || "Flat Rate"}
+            ${option.providerDisplayName || option.providerKey || localizeTerm(this, "merchelloWarehouses_flatRate", "Flat Rate")}
           </span>
           ${option.serviceType ? html`<span class="service-type">${option.serviceType}</span>` : nothing}
         </uui-table-cell>
@@ -1439,7 +1681,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         <uui-table-cell>${costDisplay}</uui-table-cell>
         <uui-table-cell>
           <span class="badge ${option.isEnabled ? "badge-positive" : "badge-default"}">
-            ${option.isEnabled ? "Enabled" : "Disabled"}
+            ${option.isEnabled
+              ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+              : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
           </span>
         </uui-table-cell>
         ${canWriteSettings
@@ -1448,7 +1692,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                 <uui-button
                   look="secondary"
                   compact
-                  label=${`Edit ${optionLabel}`}
+                  label=${localizeTerm(this, "merchelloWarehouses_editNamedItem", "Edit %0%", optionLabel)}
                   @click=${() => this._openShippingOptionModal(option)}>
                   <uui-icon name="icon-edit"></uui-icon>
                 </uui-button>
@@ -1456,7 +1700,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   look="secondary"
                   color="danger"
                   compact
-                  label=${`Delete ${optionLabel}`}
+                  label=${localizeTerm(this, "merchelloWarehouses_deleteNamedItem", "Delete %0%", optionLabel)}
                   ?disabled=${isDeleting}
                   @click=${(e: Event) => this._handleDeleteOption(e, option)}>
                   <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -1483,13 +1727,13 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           ? html`
               <div class="info-banner warning">
                 <uui-icon name="icon-alert"></uui-icon>
-                <span>Save the warehouse first before adding products.</span>
+                <span>${localizeTerm(this, "merchelloWarehouses_saveBeforeProducts", "Save the warehouse first before adding products.")}</span>
               </div>
             `
           : nothing}
 
         <div class="section-header">
-          <h3>Products (${this._productsTotalItems})</h3>
+          <h3>${localizeTerm(this, "merchelloWarehouses_productsCountHeadline", "Products (%0%)", this._productsTotalItems)}</h3>
           ${canManageStock
             ? html`
                 <div class="header-actions">
@@ -1498,20 +1742,22 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                         <uui-button
                           look="primary"
                           color="danger"
-                          label="Remove Selected"
+                          label=${localizeTerm(this, "merchelloWarehouses_removeSelected", "Remove Selected")}
                           ?disabled=${isNew || this._isRemovingProducts}
                           @click=${this._handleRemoveSelectedProducts}>
-                          ${this._isRemovingProducts ? "Removing..." : `Remove (${this._selectedProductIds.length})`}
+                          ${this._isRemovingProducts
+                            ? localizeTerm(this, "merchelloCommon_removing", "Removing...")
+                            : localizeTerm(this, "merchelloWarehouses_removeCount", "Remove (%0%)", this._selectedProductIds.length)}
                         </uui-button>
                       `
                     : nothing}
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Add Products"
+                    label=${localizeTerm(this, "merchelloWarehouses_addProducts", "Add Products")}
                     ?disabled=${isNew}
                     @click=${this._handleAddProducts}>
-                    Add Products
+                    ${localizeTerm(this, "merchelloWarehouses_addProducts", "Add Products")}
                   </uui-button>
                 </div>
               `
@@ -1523,10 +1769,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               <div class="search-bar">
                 <uui-input
                   type="search"
-                  placeholder="Search products..."
+                  placeholder=${localizeTerm(this, "merchelloWarehouses_searchProductsPlaceholder", "Search products...")}
                   .value=${this._productsSearch}
                   @input=${this._handleProductsSearchInput}
-                  label="Search products">
+                  label=${localizeTerm(this, "merchelloWarehouses_searchProducts", "Search products")}>
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
                 </uui-input>
               </div>
@@ -1560,7 +1806,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               ? html`
                   <div class="empty-state">
                     <uui-icon name="icon-product"></uui-icon>
-                    <p>No products assigned to this warehouse</p>
+                    <p>${localizeTerm(this, "merchelloWarehouses_noProductsAssigned", "No products assigned to this warehouse")}</p>
                   </div>
                 `
               : nothing}
@@ -1575,6 +1821,11 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       MERCHELLO_PERMISSIONS.settingsWrite,
       MERCHELLO_PERMISSIONS.catalogWrite,
     ]);
+    const activeActionLabel = this._activeStockAction
+      ? this._activeStockAction.item.productName ||
+        this._activeStockAction.item.sku ||
+        localizeTerm(this, "merchelloWarehouses_variant", "Variant")
+      : "";
 
     return html`
       <div class="tab-content">
@@ -1582,25 +1833,25 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           ? html`
               <div class="info-banner warning">
                 <uui-icon name="icon-alert"></uui-icon>
-                <span>Save the warehouse first before managing stock or viewing movement history.</span>
+                <span>${localizeTerm(this, "merchelloWarehouses_saveBeforeInventory", "Save the warehouse first before managing stock or viewing movement history.")}</span>
               </div>
             `
           : html`
-              <uui-box headline="Stock Levels (${this._inventoryTotalItems})">
+              <uui-box headline=${localizeTerm(this, "merchelloWarehouses_stockLevelsCountHeadline", "Stock Levels (%0%)", this._inventoryTotalItems)}>
                 <div class="inventory-toolbar">
                   <uui-input
                     type="search"
-                    placeholder="Search SKU or product name..."
+                    placeholder=${localizeTerm(this, "merchelloWarehouses_searchInventoryPlaceholder", "Search SKU or product name...")}
                     .value=${this._inventorySearch}
                     @input=${this._handleInventorySearchInput}
-                    label="Search warehouse inventory">
+                    label=${localizeTerm(this, "merchelloWarehouses_searchInventory", "Search warehouse inventory")}>
                     <uui-icon name="icon-search" slot="prepend"></uui-icon>
                   </uui-input>
                   <uui-toggle
-                    label="Low stock only"
+                    label=${localizeTerm(this, "merchelloWarehouses_lowStockOnly", "Low stock only")}
                     .checked=${this._inventoryLowStockOnly}
                     @change=${this._handleInventoryLowStockToggle}>
-                    Low stock only
+                    ${localizeTerm(this, "merchelloWarehouses_lowStockOnly", "Low stock only")}
                   </uui-toggle>
                 </div>
 
@@ -1609,11 +1860,19 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                       <div class="stock-action-card">
                         <div class="stock-action-header">
                           <strong>
-                            ${this._activeStockAction.mode === "adjust" ? "Adjust Stock" : "Transfer Stock"}:
-                            ${this._activeStockAction.item.productName || this._activeStockAction.item.sku || "Variant"}
+                            ${this._activeStockAction.mode === "adjust"
+                              ? localizeTerm(this, "merchelloWarehouses_adjustStockTitle", "Adjust Stock: %0%", activeActionLabel)
+                              : localizeTerm(this, "merchelloWarehouses_transferStockTitle", "Transfer Stock: %0%", activeActionLabel)}
                           </strong>
                           <span class="stock-action-meta">
-                            On hand: ${this._activeStockAction.item.stock} · Reserved: ${this._activeStockAction.item.reservedStock} · Available: ${this._activeStockAction.item.availableStock}
+                            ${localizeTerm(
+                              this,
+                              "merchelloWarehouses_stockActionMeta",
+                              "On hand: %0% · Reserved: %1% · Available: %2%",
+                              this._activeStockAction.item.stock,
+                              this._activeStockAction.item.reservedStock,
+                              this._activeStockAction.item.availableStock,
+                            )}
                           </span>
                         </div>
                         <div class="stock-action-fields">
@@ -1622,17 +1881,17 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                                 <uui-input
                                   type="number"
                                   step="1"
-                                  placeholder="e.g. +10 or -5"
+                                  placeholder=${localizeTerm(this, "merchelloWarehouses_adjustmentPlaceholder", "e.g. +10 or -5")}
                                   .value=${this._stockDeltaInput}
                                   @input=${(e: Event) => {
                                     this._stockDeltaInput = (e.target as HTMLInputElement).value;
                                   }}
-                                  label="Adjustment delta">
+                                  label=${localizeTerm(this, "merchelloWarehouses_adjustmentDelta", "Adjustment delta")}>
                                 </uui-input>
                               `
                             : html`
                                 <uui-select
-                                  label="Destination warehouse"
+                                  label=${localizeTerm(this, "merchelloWarehouses_destinationWarehouse", "Destination warehouse")}
                                   .options=${this._getTransferDestinationOptions()}
                                   @change=${(e: Event) => {
                                     this._transferDestinationId = (e.target as HTMLSelectElement).value;
@@ -1646,34 +1905,40 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                                   @input=${(e: Event) => {
                                     this._transferQuantityInput = (e.target as HTMLInputElement).value;
                                   }}
-                                  label="Transfer quantity">
+                                  label=${localizeTerm(this, "merchelloWarehouses_transferQuantity", "Transfer quantity")}>
                                 </uui-input>
                               `}
                           <uui-input
                             type="text"
                             maxlength="500"
-                            placeholder="Reason (optional, e.g. Cycle count / Supplier receipt)"
+                            placeholder=${localizeTerm(this, "merchelloWarehouses_reasonPlaceholder", "Reason (optional, e.g. Cycle count / Supplier receipt)")}
                             .value=${this._stockReasonInput}
                             @input=${(e: Event) => {
                               this._stockReasonInput = (e.target as HTMLInputElement).value;
                             }}
-                            label="Reason">
+                            label=${localizeTerm(this, "merchelloWarehouses_reason", "Reason")}>
                           </uui-input>
                           <div class="stock-action-buttons">
                             <uui-button
                               look="secondary"
-                              label="Cancel"
+                              label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                               ?disabled=${this._isSubmittingStockAction}
                               @click=${this._closeStockAction}>
-                              Cancel
+                              ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                             </uui-button>
                             <uui-button
                               look="primary"
                               color="positive"
-                              label=${this._activeStockAction.mode === "adjust" ? "Apply Adjustment" : "Transfer Stock"}
+                              label=${this._activeStockAction.mode === "adjust"
+                                ? localizeTerm(this, "merchelloWarehouses_applyAdjustment", "Apply Adjustment")
+                                : localizeTerm(this, "merchelloWarehouses_transferStock", "Transfer Stock")}
                               ?disabled=${this._isSubmittingStockAction}
                               @click=${this._submitStockAction}>
-                              ${this._isSubmittingStockAction ? "Saving..." : this._activeStockAction.mode === "adjust" ? "Apply Adjustment" : "Transfer Stock"}
+                              ${this._isSubmittingStockAction
+                                ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                                : this._activeStockAction.mode === "adjust"
+                                  ? localizeTerm(this, "merchelloWarehouses_applyAdjustment", "Apply Adjustment")
+                                  : localizeTerm(this, "merchelloWarehouses_transferStock", "Transfer Stock")}
                             </uui-button>
                           </div>
                         </div>
@@ -1688,59 +1953,65 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                         <div class="table-container">
                           <uui-table class="data-table">
                             <uui-table-head>
-                              <uui-table-head-cell>Product</uui-table-head-cell>
-                              <uui-table-head-cell>SKU</uui-table-head-cell>
-                              <uui-table-head-cell>On Hand</uui-table-head-cell>
-                              <uui-table-head-cell>Reserved</uui-table-head-cell>
-                              <uui-table-head-cell>Available</uui-table-head-cell>
-                              <uui-table-head-cell>Status</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_product", "Product")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_sku", "SKU")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_onHand", "On Hand")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_reserved", "Reserved")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_available", "Available")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
                               ${canManageStock
-                                ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+                                ? html`<uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
                                 : nothing}
                             </uui-table-head>
                             ${this._inventoryItems.map(
-                              (item) => html`
-                                <uui-table-row>
-                                  <uui-table-cell>${item.productName || "-"}</uui-table-cell>
-                                  <uui-table-cell><code>${item.sku || "-"}</code></uui-table-cell>
-                                  <uui-table-cell>${item.trackStock ? item.stock : "Untracked"}</uui-table-cell>
-                                  <uui-table-cell>${item.trackStock ? item.reservedStock : "-"}</uui-table-cell>
-                                  <uui-table-cell>${item.trackStock ? item.availableStock : "-"}</uui-table-cell>
-                                  <uui-table-cell>
-                                    ${!item.trackStock
-                                      ? html`<span class="badge badge-default">Untracked</span>`
-                                      : item.availableStock <= 0
-                                        ? html`<span class="badge badge-danger">Out of Stock</span>`
-                                        : item.isLowStock
-                                          ? html`<span class="badge badge-warning">Low Stock</span>`
-                                          : html`<span class="badge badge-positive">In Stock</span>`}
-                                  </uui-table-cell>
-                                  ${canManageStock
-                                    ? html`
-                                        <uui-table-cell class="actions-cell">
-                                          <uui-button
-                                            look="secondary"
-                                            compact
-                                            label=${`Adjust stock for ${item.sku || item.productName || "variant"}`}
-                                            @click=${() => this._openAdjustStock(item)}>
-                                            Adjust
-                                          </uui-button>
-                                          ${otherWarehouses.length > 0 && item.availableStock > 0
-                                            ? html`
-                                                <uui-button
-                                                  look="secondary"
-                                                  compact
-                                                  label=${`Transfer stock for ${item.sku || item.productName || "variant"}`}
-                                                  @click=${() => this._openTransferStock(item)}>
-                                                  Transfer
-                                                </uui-button>
-                                              `
-                                            : nothing}
-                                        </uui-table-cell>
-                                      `
-                                    : nothing}
-                                </uui-table-row>
-                              `
+                              (item) => {
+                                const variantLabel =
+                                  item.sku ||
+                                  item.productName ||
+                                  localizeTerm(this, "merchelloWarehouses_variant", "Variant");
+                                return html`
+                                  <uui-table-row>
+                                    <uui-table-cell>${item.productName || "-"}</uui-table-cell>
+                                    <uui-table-cell><code>${item.sku || "-"}</code></uui-table-cell>
+                                    <uui-table-cell>${item.trackStock ? item.stock : localizeTerm(this, "merchelloWarehouses_untracked", "Untracked")}</uui-table-cell>
+                                    <uui-table-cell>${item.trackStock ? item.reservedStock : "-"}</uui-table-cell>
+                                    <uui-table-cell>${item.trackStock ? item.availableStock : "-"}</uui-table-cell>
+                                    <uui-table-cell>
+                                      ${!item.trackStock
+                                        ? html`<span class="badge badge-default">${localizeTerm(this, "merchelloWarehouses_untracked", "Untracked")}</span>`
+                                        : item.availableStock <= 0
+                                          ? html`<span class="badge badge-danger">${localizeTerm(this, "merchelloStatus_outOfStock", "Out of Stock")}</span>`
+                                          : item.isLowStock
+                                            ? html`<span class="badge badge-warning">${localizeTerm(this, "merchelloStatus_lowStock", "Low Stock")}</span>`
+                                            : html`<span class="badge badge-positive">${localizeTerm(this, "merchelloStatus_inStock", "In Stock")}</span>`}
+                                    </uui-table-cell>
+                                    ${canManageStock
+                                      ? html`
+                                          <uui-table-cell class="actions-cell">
+                                            <uui-button
+                                              look="secondary"
+                                              compact
+                                              label=${localizeTerm(this, "merchelloWarehouses_adjustStockFor", "Adjust stock for %0%", variantLabel)}
+                                              @click=${() => this._openAdjustStock(item)}>
+                                              ${localizeTerm(this, "merchelloWarehouses_adjust", "Adjust")}
+                                            </uui-button>
+                                            ${otherWarehouses.length > 0 && item.availableStock > 0
+                                              ? html`
+                                                  <uui-button
+                                                    look="secondary"
+                                                    compact
+                                                    label=${localizeTerm(this, "merchelloWarehouses_transferStockFor", "Transfer stock for %0%", variantLabel)}
+                                                    @click=${() => this._openTransferStock(item)}>
+                                                    ${localizeTerm(this, "merchelloWarehouses_transfer", "Transfer")}
+                                                  </uui-button>
+                                                `
+                                              : nothing}
+                                          </uui-table-cell>
+                                        `
+                                      : nothing}
+                                  </uui-table-row>
+                                `;
+                              }
                             )}
                           </uui-table>
                         </div>
@@ -1763,12 +2034,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                     : html`
                         <div class="empty-state">
                           <uui-icon name="icon-box"></uui-icon>
-                          <p>No inventory records found for this warehouse</p>
+                          <p>${localizeTerm(this, "merchelloWarehouses_noInventoryRecords", "No inventory records found for this warehouse")}</p>
                         </div>
                       `}
               </uui-box>
 
-              <uui-box headline="Inventory Movement Ledger (${this._movementsTotalItems})">
+              <uui-box headline=${localizeTerm(this, "merchelloWarehouses_movementLedgerCountHeadline", "Inventory Movement Ledger (%0%)", this._movementsTotalItems)}>
                 ${this._isLoadingMovements
                   ? html`<div class="loading"><uui-loader></uui-loader></div>`
                   : this._movements.length > 0
@@ -1776,13 +2047,13 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                         <div class="table-container">
                           <uui-table class="data-table">
                             <uui-table-head>
-                              <uui-table-head-cell>Date (UTC)</uui-table-head-cell>
-                              <uui-table-head-cell>Product / SKU</uui-table-head-cell>
-                              <uui-table-head-cell>Movement</uui-table-head-cell>
-                              <uui-table-head-cell>Stock Change</uui-table-head-cell>
-                              <uui-table-head-cell>Reserved Change</uui-table-head-cell>
-                              <uui-table-head-cell>Reason</uui-table-head-cell>
-                              <uui-table-head-cell>Actor</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_dateUtc", "Date (UTC)")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_productSku", "Product / SKU")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_movement", "Movement")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_stockChange", "Stock Change")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_reservedChange", "Reserved Change")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_reason", "Reason")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_actor", "Actor")}</uui-table-head-cell>
                             </uui-table-head>
                             ${this._movements.map(
                               (m) => html`
@@ -1793,7 +2064,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                                     ${m.sku ? html`<small class="movement-sku"><code>${m.sku}</code></small>` : nothing}
                                   </uui-table-cell>
                                   <uui-table-cell>
-                                    <span class="badge badge-default">${m.movementTypeLabel}</span>
+                                    <span class="badge badge-default">${this._formatMovementType(m)}</span>
                                   </uui-table-cell>
                                   <uui-table-cell>
                                     ${m.quantityDelta !== 0
@@ -1814,7 +2085,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                                       : html`<small class="movement-sku">${m.reservedAfter}</small>`}
                                   </uui-table-cell>
                                   <uui-table-cell>${m.reason || "-"}</uui-table-cell>
-                                  <uui-table-cell>${m.actorName || "System"}</uui-table-cell>
+                                  <uui-table-cell>${m.actorName || localizeTerm(this, "merchelloWarehouses_system", "System")}</uui-table-cell>
                                 </uui-table-row>
                               `
                             )}
@@ -1839,7 +2110,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                     : html`
                         <div class="empty-state">
                           <uui-icon name="icon-history"></uui-icon>
-                          <p>No inventory movements recorded yet</p>
+                          <p>${localizeTerm(this, "merchelloWarehouses_noMovementsYet", "No inventory movements recorded yet")}</p>
                         </div>
                       `}
               </uui-box>
@@ -1876,7 +2147,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <!-- Back button -->
-        <uui-button slot="header" compact href=${getWarehousesListHref()} label="Back to Warehouses" class="back-button">
+        <uui-button
+          slot="header"
+          compact
+          href=${getWarehousesListHref()}
+          label=${localizeTerm(this, "merchelloWarehouses_backToWarehouses", "Back to Warehouses")}
+          class="back-button">
           <uui-icon name="icon-arrow-left"></uui-icon>
         </uui-button>
 
@@ -1889,8 +2165,8 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             maxlength="250"
             .value=${this._formData.name || ""}
             @input=${(e: Event) => this._handleInputChange("name", (e.target as HTMLInputElement).value)}
-            placeholder="Warehouse name"
-            label="Warehouse name">
+            placeholder=${localizeTerm(this, "merchelloWarehouses_warehouseName", "Warehouse name")}
+            label=${localizeTerm(this, "merchelloWarehouses_warehouseName", "Warehouse name")}>
           </uui-input>
           ${!isNew ? html`
             <merchello-actions-dropdown
@@ -1915,40 +2191,40 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           <!-- Tabs in header slot -->
           <uui-tab-group slot="header">
             <uui-tab
-              label="General"
+              label=${localizeTerm(this, "merchelloWarehouses_generalTab", "General")}
               href="${this._routerPath}/tab/general"
               ?active=${this._getActiveTab() === "general"}>
-              General
+              ${localizeTerm(this, "merchelloWarehouses_generalTab", "General")}
             </uui-tab>
             <uui-tab
-              label="Service Regions"
+              label=${localizeTerm(this, "merchelloWarehouses_serviceRegions", "Service Regions")}
               href="${this._routerPath}/tab/regions"
               ?active=${this._getActiveTab() === "regions"}>
               <span class="tab-label">
-                Service Regions${(this._warehouse?.serviceRegions.length ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
+                ${localizeTerm(this, "merchelloWarehouses_serviceRegions", "Service Regions")}${(this._warehouse?.serviceRegions.length ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
                 <span class="tab-count">(${this._warehouse?.serviceRegions.length ?? 0})</span>
               </span>
             </uui-tab>
             <uui-tab
-              label="Shipping Options"
+              label=${localizeTerm(this, "merchelloWarehouses_shippingOptions", "Shipping Options")}
               href="${this._routerPath}/tab/options"
               ?active=${this._getActiveTab() === "options"}>
               <span class="tab-label">
-                Shipping Options${(this._warehouse?.shippingOptionCount ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
+                ${localizeTerm(this, "merchelloWarehouses_shippingOptions", "Shipping Options")}${(this._warehouse?.shippingOptionCount ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
                 <span class="tab-count">(${this._warehouse?.shippingOptionCount ?? 0})</span>
               </span>
             </uui-tab>
             <uui-tab
-              label="Products"
+              label=${localizeTerm(this, "merchello_products", "Products")}
               href="${this._routerPath}/tab/products"
               ?active=${this._getActiveTab() === "products"}>
-              Products
+              ${localizeTerm(this, "merchello_products", "Products")}
             </uui-tab>
             <uui-tab
-              label="Inventory"
+              label=${localizeTerm(this, "merchelloWarehouses_inventoryTab", "Inventory")}
               href="${this._routerPath}/tab/inventory"
               ?active=${this._getActiveTab() === "inventory"}>
-              Inventory
+              ${localizeTerm(this, "merchelloWarehouses_inventoryTab", "Inventory")}
             </uui-tab>
           </uui-tab-group>
 
@@ -1968,8 +2244,8 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         <!-- Footer -->
         <umb-footer-layout slot="footer">
           <uui-breadcrumbs>
-            <uui-breadcrumb-item href=${getWarehousesListHref()}>Warehouses</uui-breadcrumb-item>
-            <uui-breadcrumb-item>${this._formData.name || "New Warehouse"}</uui-breadcrumb-item>
+            <uui-breadcrumb-item href=${getWarehousesListHref()}>${localizeTerm(this, "merchello_warehouses", "Warehouses")}</uui-breadcrumb-item>
+            <uui-breadcrumb-item>${this._formData.name || localizeTerm(this, "merchelloWarehouses_newWarehouse", "New Warehouse")}</uui-breadcrumb-item>
           </uui-breadcrumbs>
 
           ${!isNew && this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
@@ -1978,9 +2254,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="actions"
                   look="secondary"
                   color="danger"
-                  label="Delete"
+                  label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                   @click=${this._handleDelete}>
-                  Delete
+                  ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                 </uui-button>
               `
             : nothing}
@@ -1990,10 +2266,12 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="actions"
                   look="primary"
                   color="positive"
-                  label="Save"
+                  label=${localizeTerm(this, "merchelloCommon_save", "Save")}
                   ?disabled=${this._isSaving}
                   @click=${this._handleSave}>
-                  ${this._isSaving ? "Saving..." : "Save"}
+                  ${this._isSaving
+                    ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                    : localizeTerm(this, "merchelloCommon_save", "Save")}
                 </uui-button>
               `
             : nothing}

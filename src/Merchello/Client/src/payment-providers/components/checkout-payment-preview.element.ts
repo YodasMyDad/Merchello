@@ -9,6 +9,7 @@ import type {
   PaymentMethodRegionDto,
 } from "@payment-providers/types/payment-providers.types.js";
 import { getBrandIconSvg } from "@payment-providers/utils/brand-icons.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-checkout-payment-preview")
 export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitElement) {
@@ -53,7 +54,10 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
       this._preview = result.data ?? null;
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load preview";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloPayments_failedToLoadPreview", "Failed to load preview");
     }
 
     this._isLoading = false;
@@ -92,8 +96,22 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
         </div>
         <div class="method-provider">
           ${showOutranked
-            ? html`<span class="outranked-text">outranked by ${method.outrankedBy}</span>`
-            : html`<span class="via-text">via ${method.providerDisplayName}</span>`
+            ? html`<span class="outranked-text">
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_outrankedBy",
+                  "outranked by %0%",
+                  method.outrankedBy ?? "",
+                )}
+              </span>`
+            : html`<span class="via-text">
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_viaProvider",
+                  "via %0%",
+                  method.providerDisplayName,
+                )}
+              </span>`
           }
         </div>
       </div>
@@ -124,11 +142,13 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
   }
 
   override render() {
+    const previewTitle = localizeTerm(this, "merchelloPayments_checkoutPreview", "Checkout Preview");
+
     if (this._isLoading) {
       return html`
         <div class="preview-box">
           <div class="preview-header">
-            <span class="preview-title">Checkout Preview</span>
+            <span class="preview-title">${previewTitle}</span>
           </div>
           <div class="preview-loading">
             <uui-loader-bar></uui-loader-bar>
@@ -141,7 +161,7 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
       return html`
         <div class="preview-box error">
           <div class="preview-header">
-            <span class="preview-title">Checkout Preview</span>
+            <span class="preview-title">${previewTitle}</span>
           </div>
           <div class="preview-error">
             <uui-icon name="icon-alert"></uui-icon>
@@ -155,11 +175,17 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
       return html`
         <div class="preview-box empty">
           <div class="preview-header">
-            <span class="preview-title">Checkout Preview</span>
+            <span class="preview-title">${previewTitle}</span>
           </div>
           <div class="preview-empty">
             <uui-icon name="icon-info"></uui-icon>
-            <span>No payment methods are enabled for checkout.</span>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloPayments_noMethodsEnabled",
+                "No payment methods are enabled for checkout.",
+              )}
+            </span>
           </div>
         </div>
       `;
@@ -174,22 +200,41 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
           @click=${this._toggleCollapsed}>
           <div class="header-left">
             <uui-icon name="${this._isCollapsed ? 'icon-navigation-right' : 'icon-navigation-down'}"></uui-icon>
-            <span class="preview-title">Checkout Preview</span>
+            <span class="preview-title">${previewTitle}</span>
           </div>
-          <span class="preview-subtitle">What customers will see at checkout</span>
+          <span class="preview-subtitle">
+            ${localizeTerm(
+              this,
+              "merchelloPayments_checkoutPreviewSubtitle",
+              "What customers will see at checkout",
+            )}
+          </span>
         </button>
         ${this._isCollapsed
           ? nothing
           : html`
               <div class="preview-content">
-                ${this._renderSection("Express Checkout", this._preview?.expressMethods ?? [])}
-                ${this._renderSection("Standard Payment", this._preview?.standardMethods ?? [])}
-                ${this._renderSection("Or Pay With", this._preview?.redirectMethods ?? [])}
+                ${this._renderSection(
+                  localizeTerm(this, "merchelloPayments_expressCheckout", "Express Checkout"),
+                  this._preview?.expressMethods ?? [],
+                )}
+                ${this._renderSection(
+                  localizeTerm(this, "merchelloPayments_standardPayment", "Standard Payment"),
+                  this._preview?.standardMethods ?? [],
+                )}
+                ${this._renderSection(
+                  localizeTerm(this, "merchelloPayments_orPayWith", "Or Pay With"),
+                  this._preview?.redirectMethods ?? [],
+                )}
                 ${this._preview?.hiddenMethods.length
                   ? html`
                       <div class="hidden-section">
                         ${this._renderSection(
-                          "Hidden (outranked by lower sort order)",
+                          localizeTerm(
+                            this,
+                            "merchelloPayments_hiddenOutrankedSection",
+                            "Hidden (outranked by lower sort order)",
+                          ),
                           this._preview?.hiddenMethods ?? [],
                           true
                         )}

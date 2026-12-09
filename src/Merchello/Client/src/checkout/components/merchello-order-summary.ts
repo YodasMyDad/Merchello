@@ -177,7 +177,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                     <button
                       type="button"
                       @click=${() => this.engine.dismissDiscountWarnings()}
-                      aria-label="Dismiss discount warning"
+                      aria-label=${this.engine.t("checkout.dismissDiscountWarning", "Dismiss discount warning")}
                       class="text-amber-700 hover:text-amber-950 flex-shrink-0"
                     >
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -203,13 +203,13 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                             ? html`<span class="text-green-700 font-semibold">-${discount.formattedAmount}</span>`
                             : nothing}
                           ${discount.isAutomatic
-                            ? html`<span class="text-[10px] uppercase tracking-wide text-gray-500">(Auto)</span>`
+                            ? html`<span class="text-[10px] uppercase tracking-wide text-gray-500">(${this.engine.t("checkout.auto", "Auto")})</span>`
                             : html`
                                 <button
                                   type="button"
                                   @click=${() => void this.engine.removeDiscount(discount.id)}
                                   ?disabled=${s.removingDiscountId === discount.id}
-                                  aria-label="Remove discount ${discount.code || discount.name}"
+                                  aria-label=${this.engine.t("checkout.removeDiscountAria", "Remove discount {0}", discount.code || discount.name)}
                                   class="ml-0.5 text-gray-500 hover:text-gray-900 disabled:opacity-40"
                                 >
                                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -228,7 +228,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             <div class="pt-1">
               <div class="flex gap-2">
                 <div class="flex-1">
-                  <label for="checkout-gift-card-code" class="sr-only">Gift card code</label>
+                  <label for="checkout-gift-card-code" class="sr-only">${this.engine.t("checkout.giftCardCode", "Gift card code")}</label>
                   <input
                     id="checkout-gift-card-code"
                     type="text"
@@ -241,19 +241,19 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                       }
                     }}
                     ?disabled=${s.isApplyingGiftCard}
-                    placeholder="Gift card code"
+                    placeholder=${this.engine.t("checkout.giftCardCode", "Gift card code")}
                     class="checkout-input-compact bg-white"
                   />
                 </div>
                 <div class="w-24">
-                  <label for="checkout-gift-card-pin" class="sr-only">PIN (optional)</label>
+                  <label for="checkout-gift-card-pin" class="sr-only">${this.engine.t("checkout.pinOptional", "PIN (optional)")}</label>
                   <input
                     id="checkout-gift-card-pin"
                     type="text"
                     .value=${s.giftCardPinInput}
                     @input=${(e: Event) => this.engine.setGiftCardPinInput((e.target as HTMLInputElement).value)}
                     ?disabled=${s.isApplyingGiftCard}
-                    placeholder="PIN"
+                    placeholder=${this.engine.t("checkout.pin", "PIN")}
                     class="checkout-input-compact bg-white"
                   />
                 </div>
@@ -263,7 +263,9 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   ?disabled=${!s.giftCardCodeInput.trim() || s.isApplyingGiftCard}
                   class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  ${s.isApplyingGiftCard ? "Applying..." : "Apply"}
+                  ${s.isApplyingGiftCard
+                    ? this.engine.t("checkout.applying", "Applying...")
+                    : this.engine.t("checkout.apply", "Apply")}
                 </button>
               </div>
               ${s.giftCardError
@@ -280,13 +282,13 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                     ${s.appliedGiftCards.map(
                       (gc) => html`
                         <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-medium text-emerald-900">
-                          <span>Gift Card ${gc.maskedCode}</span>
+                          <span>${this.engine.t("checkout.giftCardMaskedLabel", "Gift Card {0}", gc.maskedCode)}</span>
                           <span class="font-semibold">-${gc.formattedAppliedAmount}</span>
                           <button
                             type="button"
                             @click=${() => void this.engine.removeGiftCard(gc.giftCardId)}
                             ?disabled=${s.removingGiftCardId === gc.giftCardId}
-                            aria-label="Remove gift card ${gc.maskedCode}"
+                            aria-label=${this.engine.t("checkout.removeGiftCardAria", "Remove gift card {0}", gc.maskedCode)}
                             class="ml-0.5 text-emerald-700 hover:text-emerald-950 disabled:opacity-40"
                           >
                             ×
@@ -384,17 +386,21 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ${this.engine.hasSubscriptionItems
                 ? html`
                     <div class="rounded-lg bg-indigo-50/70 border border-indigo-200 px-3 py-2 text-xs text-indigo-900 space-y-1">
-                      <div class="font-semibold">Recurring charges</div>
+                      <div class="font-semibold">${this.engine.t("checkout.recurringCharges", "Recurring charges")}</div>
                       ${this.engine.subscriptionLineItems.map(
                         (sub) => html`
                           <div class="flex justify-between gap-2">
                             <span>
                               ${sub.productRootName || sub.name}
-                              (every ${sub.subscriptionBillingIntervalCount ?? 1}
-                              ${(sub.subscriptionBillingInterval || "Monthly").toLowerCase()})
+                              (${this.engine.t(
+                                "checkout.everyInterval",
+                                "every {0} {1}",
+                                sub.subscriptionBillingIntervalCount ?? 1,
+                                (sub.subscriptionBillingInterval || "Monthly").toLowerCase(),
+                              )})
                             </span>
                             <span class="font-medium">
-                              ${sub.formattedDisplayLineTotal || sub.formattedLineTotal || formatCurrency(sub.displayLineTotal, symbol, decimals)}
+                              ${sub.formattedDisplayLineTotal || sub.formattedLineTotal || formatCurrency(sub.displayLineTotal, symbol, decimals, locale)}
                             </span>
                           </div>
                         `,
@@ -453,7 +459,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
           <div class="flex flex-wrap items-center gap-1.5">
             <p class="text-sm font-medium text-gray-900 leading-snug">${item.productRootName || item.name}</p>
             ${item.isAutoAdded
-              ? html`<span class="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 border border-blue-200">Optional add-on</span>`
+              ? html`<span class="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 border border-blue-200">${this.engine.t("checkout.optionalAddOn", "Optional add-on")}</span>`
               : nothing}
           </div>
           ${item.selectedOptions && item.selectedOptions.length > 0
@@ -463,14 +469,15 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             : nothing}
           ${item.customProperties && Object.keys(item.customProperties).length > 0
             ? Object.entries(item.customProperties).map(
-                ([key, val]) => html`<p class="text-xs text-gray-500 mt-0.5">${key}: ${formatCustomPropertyValue(val)}</p>`,
+                ([key, val]) =>
+                  html`<p class="text-xs text-gray-500 mt-0.5">${key}: ${formatCustomPropertyValue(val, (k, fb, ...a) => this.engine.t(k, fb, ...a))}</p>`,
               )
             : nothing}
           ${linkedAddons.map(
             (addon) => html`
               <p class="text-xs text-gray-500 mt-0.5">
                 + ${addon.name || addon.productRootName}
-                (${addon.formattedDisplayUnitPriceWithAddons || addon.formattedDisplayUnitPrice || formatCurrency(addon.displayUnitPrice, symbol, decimals)})
+                (${addon.formattedDisplayUnitPriceWithAddons || addon.formattedDisplayUnitPrice || formatCurrency(addon.displayUnitPrice, symbol, decimals, this.engine.state.culture)})
               </p>
             `,
           )}
@@ -481,11 +488,13 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   ?disabled=${this.engine.state.removingLineItemId === item.id}
                   @click=${() => void this.engine.removeBasketLineItem(item.id)}
                   aria-label=${item.isAutoAdded
-                    ? `Remove optional add-on ${item.productRootName || item.name}`
-                    : `Remove ${item.productRootName || item.name}`}
+                    ? this.engine.t("checkout.removeOptionalAddOnAria", "Remove optional add-on {0}", item.productRootName || item.name)
+                    : this.engine.t("checkout.removeItemAria", "Remove {0}", item.productRootName || item.name)}
                   class="mt-1 text-xs font-medium text-gray-500 hover:text-red-600 underline disabled:opacity-40"
                 >
-                  ${this.engine.state.removingLineItemId === item.id ? "Removing..." : "Remove"}
+                  ${this.engine.state.removingLineItemId === item.id
+                    ? this.engine.t("checkout.removing", "Removing...")
+                    : this.engine.t("checkout.remove", "Remove")}
                 </button>
               `
             : nothing}
@@ -623,7 +632,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                               ${product.hasVariants && product.variants && product.variants.length > 0
                                 ? html`
                                     <select
-                                      aria-label=${`Select option for ${product.name}`}
+                                      aria-label=${this.engine.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
                                       class="checkout-input-compact mt-1.5 py-1 text-xs"
                                       style=${selectStyle || nothing}
                                       .value=${selectedVariant}
@@ -633,11 +642,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                           (e.target as HTMLSelectElement).value,
                                         )}
                                     >
-                                      <option value="">Select option</option>
+                                      <option value="">${this.engine.t("checkout.selectOption", "Select option")}</option>
                                       ${product.variants.map(
                                         (v) => html`
                                           <option value=${v.productId} ?disabled=${!v.availableForPurchase}>
-                                            ${v.name} — ${v.formattedPrice}${v.availableForPurchase ? "" : " (Out of stock)"}
+                                            ${v.name} — ${v.formattedPrice}${v.availableForPurchase ? "" : ` (${this.engine.t("checkout.outOfStock", "Out of stock")})`}
                                           </option>
                                         `,
                                       )}
@@ -654,7 +663,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                 ? "bg-green-100 text-green-800"
                                 : "bg-gray-900 text-white hover:opacity-90 disabled:opacity-40"}"
                             >
-                              ${isAdded ? "Added" : isAdding ? "..." : "+ Add"}
+                              ${isAdded
+                                ? this.engine.t("checkout.added", "Added")
+                                : isAdding
+                                  ? "..."
+                                  : this.engine.t("checkout.add", "+ Add")}
                             </button>
                           </div>
                         `;

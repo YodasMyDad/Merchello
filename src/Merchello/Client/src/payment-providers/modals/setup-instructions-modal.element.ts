@@ -8,6 +8,7 @@ import type {
   SetupInstructionsModalData,
   SetupInstructionsModalValue,
 } from "@payment-providers/modals/setup-instructions-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-setup-instructions-modal")
 export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
@@ -40,10 +41,19 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const providerName = this.data?.providerName ?? "Provider";
+    const providerName =
+      this.data?.providerName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
 
     return html`
-      <umb-body-layout headline="${providerName} - Setup Instructions">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloProviders_setupInstructionsHeadline",
+          "%0% - Setup Instructions",
+          providerName,
+        )}
+      >
         <div id="main">
           <div class="markdown-content">
             ${unsafeHTML(this._renderedContent)}
@@ -52,11 +62,11 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
 
         <div slot="actions">
           <uui-button
-            label="Close"
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
             look="secondary"
             @click=${this._handleClose}
           >
-            Close
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
         </div>
       </umb-body-layout>

@@ -8,6 +8,7 @@ import type {
   McpApiKeyModalValue,
 } from "@mcp/modals/mcp-api-key-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-mcp-api-key-modal")
 export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
@@ -53,10 +54,18 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
 
   private _getScopeDisabledReason(scope: McpScopeInfoDto): string | null {
     if (!scope.userCanGrant) {
-      return "Your Umbraco user group lacks the required permissions for this scope.";
+      return localizeTerm(
+        this,
+        "merchelloMcp_scopeMissingPermission",
+        "Your Umbraco user group lacks the required permissions for this scope.",
+      );
     }
     if (scope.isWriteScope && !this.data?.allowWriteProposals) {
-      return "Enable AI write proposals in settings to grant staging scopes.";
+      return localizeTerm(
+        this,
+        "merchelloMcp_scopeEnableWriteProposals",
+        "Enable AI write proposals in settings to grant staging scopes.",
+      );
     }
     return null;
   }
@@ -90,12 +99,20 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
       : null;
 
     if (expiresParsed !== null && (!Number.isFinite(expiresParsed) || expiresParsed < 1 || expiresParsed > 365)) {
-      this._errorMessage = "Expiry days must be between 1 and 365 (or leave blank for no expiry).";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloMcp_expiryDaysRangeError",
+        "Expiry days must be between 1 and 365 (or leave blank for no expiry).",
+      );
       return;
     }
 
     if (rateParsed !== null && (!Number.isFinite(rateParsed) || rateParsed < 1 || rateParsed > 600)) {
-      this._errorMessage = "Rate limit must be between 1 and 600 requests per minute.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloMcp_rateLimitRangeError",
+        "Rate limit must be between 1 and 600 requests per minute.",
+      );
       return;
     }
 
@@ -113,7 +130,9 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
     this._isSubmitting = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to create API key.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloMcp_failedToCreateApiKey", "Failed to create API key.");
       return;
     }
 
@@ -148,29 +167,36 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
       <div class="warning-callout" role="status">
         <uui-icon name="icon-alert"></uui-icon>
         <div>
-          <strong>Copy your API key now</strong>
+          <strong>${localizeTerm(this, "merchelloMcp_copyApiKeyNowTitle", "Copy your API key now")}</strong>
           <p>
-            This plaintext key is shown <strong>once</strong> and cannot be retrieved again after you close this dialog.
-            Store it in your local MCP client config or secret manager.
+            ${localizeTerm(this, "merchelloMcp_copyApiKeyNowPart1", "This plaintext key is shown")}
+            <strong>${localizeTerm(this, "merchelloMcp_copyApiKeyNowOnce", "once")}</strong>
+            ${localizeTerm(
+              this,
+              "merchelloMcp_copyApiKeyNowPart2",
+              "and cannot be retrieved again after you close this dialog. Store it in your local MCP client config or secret manager.",
+            )}
           </p>
         </div>
       </div>
 
-      <uui-box headline="One-Time API Key">
+      <uui-box headline=${localizeTerm(this, "merchelloMcp_oneTimeApiKeyHeadline", "One-Time API Key")}>
         <div class="key-display">
           <code class="plaintext-key" data-testid="plaintext-api-key">${result.plaintextKey}</code>
           <uui-button
             look="secondary"
-            label="Copy API key"
+            label=${localizeTerm(this, "merchelloMcp_copyApiKeyAria", "Copy API key")}
             @click=${this._handleCopyKey}>
-            ${this._copied ? "Copied" : "Copy Key"}
+            ${this._copied
+              ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+              : localizeTerm(this, "merchelloMcp_copyKeyButton", "Copy Key")}
           </uui-button>
         </div>
 
         <div class="key-meta">
-          <div><strong>Name:</strong> ${result.apiKey.name}</div>
-          <div><strong>Prefix:</strong> <code>${result.apiKey.keyPrefix}</code></div>
-          <div><strong>Scopes:</strong> ${result.apiKey.scopes.join(", ")}</div>
+          <div><strong>${localizeTerm(this, "merchelloCommon_name", "Name")}:</strong> ${result.apiKey.name}</div>
+          <div><strong>${localizeTerm(this, "merchelloMcp_colPrefix", "Prefix")}:</strong> <code>${result.apiKey.keyPrefix}</code></div>
+          <div><strong>${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}:</strong> ${result.apiKey.scopes.join(", ")}</div>
         </div>
       </uui-box>
     `;
@@ -211,8 +237,12 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
     const readScopes = scopes.filter((s) => !s.isWriteScope);
     const writeScopes = scopes.filter((s) => s.isWriteScope);
 
+    const doneLabel = localizeTerm(this, "merchelloCommon_done", "Done");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const createApiKeyLabel = localizeTerm(this, "merchelloMcp_createApiKey", "Create API Key");
+
     return html`
-      <umb-body-layout headline="Create Scoped MCP API Key">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloMcp_createScopedApiKeyHeadline", "Create Scoped MCP API Key")}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -226,13 +256,13 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
           ${this._createdResult
             ? this._renderCreatedKeyView(this._createdResult)
             : html`
-                <uui-box headline="Key Details">
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_keyDetailsHeadline", "Key Details")}>
                   <div class="form-row">
-                    <uui-label for="api-key-name" required>Key Name</uui-label>
+                    <uui-label for="api-key-name" required>${localizeTerm(this, "merchelloMcp_keyNameLabel", "Key Name")}</uui-label>
                     <uui-input
                       id="api-key-name"
-                      label="API key name"
-                      placeholder="e.g. Claude Desktop — Local Dev"
+                      label=${localizeTerm(this, "merchelloMcp_keyNameAria", "API key name")}
+                      placeholder=${localizeTerm(this, "merchelloMcp_keyNamePlaceholder", "e.g. Claude Desktop — Local Dev")}
                       .value=${this._name}
                       @input=${(e: Event) => {
                         this._name = (e.target as HTMLInputElement).value;
@@ -242,14 +272,14 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
 
                   <div class="form-row-group">
                     <div class="form-row">
-                      <uui-label for="api-key-expiry">Expires In (Days)</uui-label>
+                      <uui-label for="api-key-expiry">${localizeTerm(this, "merchelloMcp_expiresInDaysLabel", "Expires In (Days)")}</uui-label>
                       <uui-input
                         id="api-key-expiry"
-                        label="Expires in days"
+                        label=${localizeTerm(this, "merchelloMcp_expiresInDaysAria", "Expires in days")}
                         type="number"
                         min="1"
                         max="365"
-                        placeholder="Optional (e.g. 90)"
+                        placeholder=${localizeTerm(this, "merchelloMcp_expiresInDaysPlaceholder", "Optional (e.g. 90)")}
                         .value=${this._expiresInDays}
                         @input=${(e: Event) => {
                           this._expiresInDays = (e.target as HTMLInputElement).value;
@@ -258,10 +288,10 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
                     </div>
 
                     <div class="form-row">
-                      <uui-label for="api-key-rate-limit">Rate Limit (Requests / Min)</uui-label>
+                      <uui-label for="api-key-rate-limit">${localizeTerm(this, "merchelloMcp_rateLimitLabel", "Rate Limit (Requests / Min)")}</uui-label>
                       <uui-input
                         id="api-key-rate-limit"
-                        label="Rate limit per minute"
+                        label=${localizeTerm(this, "merchelloMcp_rateLimitAria", "Rate limit per minute")}
                         type="number"
                         min="1"
                         max="600"
@@ -274,13 +304,26 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
                   </div>
                 </uui-box>
 
-                <uui-box headline="Scopes">
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}>
                   <p class="section-hint">
-                    API keys are strictly bounded by the live intersection of selected scopes and your Umbraco permissions.
-                    You cannot mint scopes your user group does not hold.
+                    ${localizeTerm(
+                      this,
+                      "merchelloMcp_scopesHint",
+                      "API keys are strictly bounded by the live intersection of selected scopes and your Umbraco permissions. You cannot mint scopes your user group does not hold.",
+                    )}
                   </p>
-                  ${this._renderScopeGroup("Read & Diagnostics", readScopes)}
-                  ${this._renderScopeGroup("Guarded Write Staging (Requires Backoffice Approval)", writeScopes)}
+                  ${this._renderScopeGroup(
+                    localizeTerm(this, "merchelloMcp_readAndDiagnosticsGroup", "Read & Diagnostics"),
+                    readScopes,
+                  )}
+                  ${this._renderScopeGroup(
+                    localizeTerm(
+                      this,
+                      "merchelloMcp_guardedWriteStagingGroup",
+                      "Guarded Write Staging (Requires Backoffice Approval)",
+                    ),
+                    writeScopes,
+                  )}
                 </uui-box>
               `}
         </div>
@@ -291,27 +334,27 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Done"
+                  label=${doneLabel}
                   @click=${this._handleDone}>
-                  Done
+                  ${doneLabel}
                 </uui-button>
               `
             : html`
                 <uui-button
                   look="secondary"
-                  label="Cancel"
+                  label=${cancelLabel}
                   ?disabled=${this._isSubmitting}
                   @click=${this._handleCancel}>
-                  Cancel
+                  ${cancelLabel}
                 </uui-button>
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Create API Key"
+                  label=${createApiKeyLabel}
                   .state=${this._isSubmitting ? "waiting" : undefined}
                   ?disabled=${!this._canCreate}
                   @click=${this._handleCreate}>
-                  Create API Key
+                  ${createApiKeyLabel}
                 </uui-button>
               `}
         </div>

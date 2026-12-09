@@ -20,6 +20,7 @@ import type {
   MerchelloSaveHandler,
 } from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_PRODUCTS_WORKSPACE_ALIAS = "Merchello.Products.Workspace";
 export const MERCHELLO_PRODUCT_CONTENT_TYPE_ALIAS = "merchello-product";
@@ -158,7 +159,7 @@ export class MerchelloProductsWorkspaceContext
           this._resetElementTypeState();
           const empty = this._createEmptyProduct();
           this.#product.setValue(empty);
-          this.#name.setValue("New Product");
+          this.#name.setValue(lookupLocalizedTerm("merchelloProducts_newProduct") ?? "New Product");
           this.#updateContentTypeAliases(empty);
           this.#entityContext.setUnique(null);
           this.#unique.setValue("new");
@@ -222,7 +223,13 @@ export class MerchelloProductsWorkspaceContext
   }
 
   getName(): string {
-    return this.#draftProduct?.rootName || this.#product.getValue()?.rootName || (this.#isNew ? "New Product" : "Untitled Product");
+    return (
+      this.#draftProduct?.rootName ||
+      this.#product.getValue()?.rootName ||
+      (this.#isNew
+        ? (lookupLocalizedTerm("merchelloProducts_newProduct") ?? "New Product")
+        : (lookupLocalizedTerm("merchelloProducts_untitledProduct") ?? "Untitled Product"))
+    );
   }
 
   /**
@@ -280,7 +287,12 @@ export class MerchelloProductsWorkspaceContext
       this.#elementPropertyValues.setValue({ ...elementProperties });
     }
     if (typeof productDraft.rootName === "string") {
-      this.#name.setValue(productDraft.rootName || (this.#isNew ? "New Product" : "Untitled Product"));
+      this.#name.setValue(
+        productDraft.rootName ||
+          (this.#isNew
+            ? (lookupLocalizedTerm("merchelloProducts_newProduct") ?? "New Product")
+            : (lookupLocalizedTerm("merchelloProducts_untitledProduct") ?? "Untitled Product")),
+      );
     }
     this.#updateContentTypeAliases(this.getData());
   }
@@ -345,7 +357,7 @@ export class MerchelloProductsWorkspaceContext
     this.#draftProduct = undefined;
     this.#draftVariant = undefined;
     this.#product.setValue(data);
-    this.#name.setValue(data?.rootName ?? "Untitled Product");
+    this.#name.setValue(data?.rootName ?? (lookupLocalizedTerm("merchelloProducts_untitledProduct") ?? "Untitled Product"));
     this.#elementPropertyValues.setValue(data?.elementProperties ?? {});
     this.#updateContentTypeAliases(data);
     await this.loadElementType(data?.elementTypeAlias ?? null);
@@ -364,7 +376,7 @@ export class MerchelloProductsWorkspaceContext
       this.#isNew = false;
       this.#setActiveIdentity(product.id);
     }
-    this.#name.setValue(product.rootName || "Untitled Product");
+    this.#name.setValue(product.rootName || (lookupLocalizedTerm("merchelloProducts_untitledProduct") ?? "Untitled Product"));
     this.#elementPropertyValues.setValue(product.elementProperties ?? {});
     this.#updateContentTypeAliases(product);
     this.loadElementType(product.elementTypeAlias ?? null).catch(() => undefined);

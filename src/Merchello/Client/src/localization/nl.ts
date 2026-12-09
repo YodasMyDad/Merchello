@@ -1,33 +1,25 @@
-import type { UmbLocalizationDictionary } from "@umbraco-cms/backoffice/localization-api";
+import { composeLocalizationDictionary } from "@localization/dictionaries/types.js";
+import { coreNl } from "@localization/dictionaries/nl/core.js";
+import { shellNl } from "@localization/dictionaries/nl/shell.js";
+import { salesNl } from "@localization/dictionaries/nl/sales.js";
+import { customersNl } from "@localization/dictionaries/nl/customers.js";
+import { catalogNl } from "@localization/dictionaries/nl/catalog.js";
+import { marketingNl } from "@localization/dictionaries/nl/marketing.js";
+import { logisticsNl } from "@localization/dictionaries/nl/logistics.js";
+import { providersNl } from "@localization/dictionaries/nl/providers.js";
+import { settingsNl } from "@localization/dictionaries/nl/settings.js";
 
-export default {
-  merchello: {
-    sectionName: "Merchello",
-    products: "Producten",
-    orders: "Bestellingen",
-    customers: "Klanten",
-    discounts: "Kortingen",
-    emails: "E-mails",
-    upsells: "Upsells",
-    warehouses: "Magazijnen",
-    suppliers: "Leveranciers",
-    webhooks: "Webhooks",
-    productFeeds: "Productfeeds",
-    markets: "Markten & Prijslijsten",
-    settingsUcpTab: "UCP",
-    settingsUcpHeadline: "Universal Commerce Protocol (UCP)",
-    settingsUcpFlowTesterHeadline: "UCP-flowtester",
-  },
-  user: {
-    permissionsEntityGroup_merchello: "Merchello-rechten",
-  },
-  actionCategories: {
-    merchelloCatalog: "Catalogus",
-    merchelloOrders: "Bestellingen & Verzending",
-    merchelloRefunds: "Terugbetalingen",
-    merchelloDiscounts: "Kortingen & Merchandising",
-    merchelloCustomers: "Klanten & Privacy",
-    merchelloReports: "Rapporten & Analyses",
-    merchelloSettings: "Instellingen & Providers",
-  },
-} as UmbLocalizationDictionary;
+/**
+ * Dutch (`nl` / `nl-NL`) Backoffice localization dictionary for Merchello.
+ */
+export default composeLocalizationDictionary(
+  coreNl,
+  shellNl,
+  salesNl,
+  customersNl,
+  catalogNl,
+  marketingNl,
+  logisticsNl,
+  providersNl,
+  settingsNl,
+);

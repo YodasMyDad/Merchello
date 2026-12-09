@@ -12,6 +12,7 @@ import {
 } from "@permissions/services/permissions.store.js";
 import { MERCHELLO_ACTION_SIDEBAR_MODAL } from "@shared/modals/action-sidebar-modal.token.js";
 import type { ActionDto } from "@shared/types/action.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // Deduplicate and cache action lists per user + category for the current session
 const actionsCache = new Map<string, Promise<ActionDto[]>>();
@@ -235,15 +236,38 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
     this._isExecuting = false;
 
     if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Action Failed", message: error.message } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_actionFailed", "Action Failed"),
+          message: error.message,
+        },
+      });
       return;
     }
 
     if (data?.success) {
-      this.#notificationContext?.peek("positive", { data: { headline: action.displayName, message: data.message ?? "Action completed successfully." } });
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: action.displayName,
+          message:
+            data.message ??
+            localizeTerm(
+              this,
+              "merchelloShared_actionCompletedSuccessfully",
+              "Action completed successfully.",
+            ),
+        },
+      });
       this._dispatchActionCompleted(action);
     } else {
-      this.#notificationContext?.peek("danger", { data: { headline: action.displayName, message: data?.message ?? "Action failed." } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: action.displayName,
+          message:
+            data?.message ??
+            localizeTerm(this, "merchelloShared_actionFailedMessage", "Action failed."),
+        },
+      });
     }
   }
 
@@ -263,7 +287,14 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
     this._isExecuting = false;
 
     if (error || !blob) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Download Failed", message: error?.message ?? "Download failed." } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloShared_downloadFailedHeadline", "Download Failed"),
+          message:
+            error?.message ??
+            localizeTerm(this, "merchelloShared_downloadFailedMessage", "Download failed."),
+        },
+      });
       return;
     }
 
@@ -318,17 +349,19 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
     // Hidden when no actions
     if (this._actions.length === 0) return nothing;
 
+    const actionsLabel = localizeTerm(this, "merchelloCommon_actions", "Actions");
+
     return html`
       <div class="actions-dropdown">
         <uui-button
           look="secondary"
-          label="Actions"
+          label=${actionsLabel}
           aria-haspopup="menu"
           aria-expanded=${this._isOpen ? "true" : "false"}
           @click=${this._toggleDropdown}
           ?disabled=${this._isExecuting}
         >
-          Actions
+          ${actionsLabel}
           <uui-icon name="icon-navigation-down" class="caret"></uui-icon>
         </uui-button>
         ${this._isOpen

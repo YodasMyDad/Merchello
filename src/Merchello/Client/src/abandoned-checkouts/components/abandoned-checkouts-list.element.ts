@@ -22,6 +22,7 @@ import "@shared/components/merchello-status-badge.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { getActiveBackofficeLocale, localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 type FilterTab = "all" | "active" | "abandoned" | "recovered" | "converted" | "expired";
 type SortColumn = "DateAbandoned" | "LastActivity" | "Total" | "Email";
@@ -196,32 +197,52 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
   private _getResendTitle(checkout: AbandonedCheckoutListItemDto): string {
     if (!checkout.customerEmail) {
-      return "No customer email available for resend";
+      return localizeTerm(this, "merchelloAbandoned_resendNoEmail", "No customer email available for resend");
     }
 
     if (checkout.isUnsubscribed) {
-      return "Customer unsubscribed from recovery emails";
+      return localizeTerm(this, "merchelloAbandoned_resendUnsubscribed", "Customer unsubscribed from recovery emails");
     }
 
     const maxEmails = this._getMaxEmails(checkout);
     if (maxEmails <= 0) {
-      return "Recovery emails are disabled (Max Recovery Emails is 0)";
+      return localizeTerm(
+        this,
+        "merchelloAbandoned_resendDisabled",
+        "Recovery emails are disabled (Max Recovery Emails is 0)",
+      );
     }
 
     if (checkout.recoveryEmailsSent >= maxEmails) {
-      return `Maximum ${maxEmails} recovery email(s) already sent`;
+      return maxEmails === 1
+        ? localizeTerm(
+            this,
+            "merchelloAbandoned_resendMaxReachedSingular",
+            "Maximum %0% recovery email already sent",
+            maxEmails,
+          )
+        : localizeTerm(
+            this,
+            "merchelloAbandoned_resendMaxReachedPlural",
+            "Maximum %0% recovery emails already sent",
+            maxEmails,
+          );
     }
 
     if (checkout.status !== "Abandoned") {
-      return "Recovery email is available only for abandoned checkouts";
+      return localizeTerm(
+        this,
+        "merchelloAbandoned_resendOnlyAbandoned",
+        "Recovery email is available only for abandoned checkouts",
+      );
     }
 
-    return "Send next recovery email";
+    return localizeTerm(this, "merchelloAbandoned_resendSendNext", "Send next recovery email");
   }
 
   private _formatDateTitle(dateString: string): string {
     const date = new Date(dateString);
-    return Number.isNaN(date.getTime()) ? dateString : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? dateString : date.toLocaleString(getActiveBackofficeLocale(this));
   }
 
   private _renderDateValue(dateString: string | null): unknown {
@@ -264,7 +285,8 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     if (!this.#isConnected || requestToken !== this.#loadRequestToken) return;
 
     if (error) {
-      this._errorMessage = error.message || "Unable to load abandoned checkouts.";
+      this._errorMessage =
+        error.message || localizeTerm(this, "merchelloAbandoned_unableToLoad", "Unable to load abandoned checkouts.");
       this._checkouts = [];
       this._totalItems = 0;
       this._totalPages = 0;
@@ -400,8 +422,14 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       if (error || !data?.recoveryLink) {
         this.#notificationContext?.peek("danger", {
           data: {
-            headline: "Link unavailable",
-            message: error?.message || "No active recovery link exists for this checkout. Open details to regenerate one.",
+            headline: localizeTerm(this, "merchelloAbandoned_linkUnavailable", "Link unavailable"),
+            message:
+              error?.message ||
+              localizeTerm(
+                this,
+                "merchelloAbandoned_linkUnavailableMessage",
+                "No active recovery link exists for this checkout. Open details to regenerate one.",
+              ),
           },
         });
         return;
@@ -415,15 +443,23 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         if (!this.#isConnected) return;
         this.#notificationContext?.peek("positive", {
           data: {
-            headline: "Recovery link copied",
-            message: "Existing recovery link copied to your clipboard.",
+            headline: localizeTerm(this, "merchelloAbandoned_linkCopiedHeadline", "Recovery link copied"),
+            message: localizeTerm(
+              this,
+              "merchelloAbandoned_linkCopiedMessage",
+              "Existing recovery link copied to your clipboard.",
+            ),
           },
         });
       } catch {
         this.#notificationContext?.peek("danger", {
           data: {
-            headline: "Copy failed",
-            message: "Could not copy the recovery link to your clipboard.",
+            headline: localizeTerm(this, "merchelloAbandoned_copyFailedHeadline", "Copy failed"),
+            message: localizeTerm(
+              this,
+              "merchelloAbandoned_copyFailedMessage",
+              "Could not copy the recovery link to your clipboard.",
+            ),
           },
         });
       }
@@ -445,8 +481,11 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       if (error || !data?.success) {
         this.#notificationContext?.peek("danger", {
           data: {
-            headline: "Email send failed",
-            message: error?.message || data?.message || "Failed to send recovery email.",
+            headline: localizeTerm(this, "merchelloAbandoned_emailSendFailedHeadline", "Email send failed"),
+            message:
+              error?.message ||
+              data?.message ||
+              localizeTerm(this, "merchelloAbandoned_emailSendFailedMessage", "Failed to send recovery email."),
           },
         });
         return;
@@ -454,8 +493,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Recovery email sent",
-          message: data.message || "Recovery email sent successfully.",
+          headline: localizeTerm(this, "merchelloAbandoned_emailSentHeadline", "Recovery email sent"),
+          message:
+            data.message ||
+            localizeTerm(this, "merchelloAbandoned_emailSentMessage", "Recovery email sent successfully."),
         },
       });
 
@@ -479,26 +520,52 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         <div class="setup-banner warning" role="status">
           <uui-icon name="icon-alert"></uui-icon>
           <div class="setup-banner-text">
-            <strong>Abandoned checkout detection is currently disabled.</strong>
-            <span>Enable it in Store Settings &gt; Checkout to track abandoned baskets and send recovery emails.</span>
+            <strong>
+              ${localizeTerm(
+                this,
+                "merchelloAbandoned_disabledBannerHeadline",
+                "Abandoned checkout detection is currently disabled.",
+              )}
+            </strong>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloAbandoned_disabledBannerMessage",
+                "Enable it in Store Settings > Checkout to track abandoned baskets and send recovery emails.",
+              )}
+            </span>
           </div>
-          <uui-button look="secondary" compact label="Open Store Settings" href=${getStoreSettingsHref()}>
-            Store Settings
+          <uui-button
+            look="secondary"
+            compact
+            label=${localizeTerm(this, "merchelloAbandoned_openStoreSettingsLabel", "Open Store Settings")}
+            href=${getStoreSettingsHref()}
+          >
+            ${localizeTerm(this, "merchello_storeSettings", "Store Settings")}
           </uui-button>
         </div>
       `;
     }
 
     if (!this._stats.hasEnabledRecoveryEmails) {
+      const configureEmailsLabel = localizeTerm(this, "merchelloAbandoned_configureEmails", "Configure Emails");
       return html`
         <div class="setup-banner warning" role="status">
           <uui-icon name="icon-alert"></uui-icon>
           <div class="setup-banner-text">
-            <strong>No recovery emails are enabled.</strong>
-            <span>Abandoned checkouts are being tracked, but automated recovery emails will not be sent until at least one abandoned cart email configuration is enabled.</span>
+            <strong>
+              ${localizeTerm(this, "merchelloAbandoned_noEmailsBannerHeadline", "No recovery emails are enabled.")}
+            </strong>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloAbandoned_noEmailsBannerMessage",
+                "Abandoned checkouts are being tracked, but automated recovery emails will not be sent until at least one abandoned basket email configuration is enabled.",
+              )}
+            </span>
           </div>
-          <uui-button look="secondary" compact label="Configure Emails" href=${getEmailsListHref()}>
-            Configure Emails
+          <uui-button look="secondary" compact label=${configureEmailsLabel} href=${getEmailsListHref()}>
+            ${configureEmailsLabel}
           </uui-button>
         </div>
       `;
@@ -527,25 +594,39 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     return html`
       <div class="stats-grid">
         <uui-box class="stat-card">
-          <div class="stat-label">Abandoned</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloStatus_abandoned", "Abandoned")}</div>
           <div class="stat-value">${formatNumber(this._stats.totalAbandoned)}</div>
         </uui-box>
         <uui-box class="stat-card">
-          <div class="stat-label">Recovered</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloStatus_recovered", "Recovered")}</div>
           <div class="stat-value">${formatNumber(this._stats.totalRecovered)}</div>
-          <div class="stat-meta">${formatNumber(this._stats.recoveryRate, 1)}% recovery rate</div>
+          <div class="stat-meta">
+            ${localizeTerm(
+              this,
+              "merchelloAbandoned_recoveryRate",
+              "%0%% recovery rate",
+              formatNumber(this._stats.recoveryRate, 1),
+            )}
+          </div>
         </uui-box>
         <uui-box class="stat-card">
-          <div class="stat-label">Converted</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloStatus_converted", "Converted")}</div>
           <div class="stat-value">${formatNumber(this._stats.totalConverted)}</div>
-          <div class="stat-meta">${formatNumber(this._stats.conversionRate, 1)}% conversion rate</div>
+          <div class="stat-meta">
+            ${localizeTerm(
+              this,
+              "merchelloAbandoned_conversionRate",
+              "%0%% conversion rate",
+              formatNumber(this._stats.conversionRate, 1),
+            )}
+          </div>
         </uui-box>
         <uui-box class="stat-card">
-          <div class="stat-label">Value Abandoned</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloAbandoned_valueAbandoned", "Value Abandoned")}</div>
           <div class="stat-value">${this._stats.formattedValueAbandoned}</div>
         </uui-box>
         <uui-box class="stat-card">
-          <div class="stat-label">Value Recovered</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloAbandoned_valueRecovered", "Value Recovered")}</div>
           <div class="stat-value">${this._stats.formattedValueRecovered}</div>
         </uui-box>
       </div>
@@ -553,6 +634,13 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private _renderFilters(): unknown {
+    const allLabel = localizeTerm(this, "merchelloCommon_all", "All");
+    const activeLabel = localizeTerm(this, "merchelloStatus_active", "Active");
+    const abandonedLabel = localizeTerm(this, "merchelloStatus_abandoned", "Abandoned");
+    const recoveredLabel = localizeTerm(this, "merchelloStatus_recovered", "Recovered");
+    const convertedLabel = localizeTerm(this, "merchelloStatus_converted", "Converted");
+    const expiredLabel = localizeTerm(this, "merchelloStatus_expired", "Expired");
+
     return html`
       <div class="filters">
         <div class="filters-top">
@@ -560,8 +648,12 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
             <uui-input
               type="search"
               .value=${this._searchInputValue}
-              placeholder="Search by customer email or name..."
-              label="Search abandoned checkouts"
+              placeholder=${localizeTerm(
+                this,
+                "merchelloAbandoned_searchPlaceholder",
+                "Search by customer email or name...",
+              )}
+              label=${localizeTerm(this, "merchelloAbandoned_searchLabel", "Search abandoned checkouts")}
               @input=${this._handleSearchInput}
             >
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -571,7 +663,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear search"
+                      label=${localizeTerm(this, "merchelloAbandoned_clearSearch", "Clear search")}
                       @click=${this._handleSearchClear}
                     >
                       <uui-icon name="icon-wrong"></uui-icon>
@@ -583,19 +675,19 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
           <div class="date-filters">
             <label class="date-filter-field">
-              <span>From</span>
+              <span>${localizeTerm(this, "merchelloAbandoned_from", "From")}</span>
               <input
                 type="date"
-                aria-label="Filter from date"
+                aria-label=${localizeTerm(this, "merchelloAbandoned_filterFromDateLabel", "Filter from date")}
                 .value=${this._fromDate}
                 @change=${this._handleFromDateChange}
               />
             </label>
             <label class="date-filter-field">
-              <span>To</span>
+              <span>${localizeTerm(this, "merchelloAbandoned_to", "To")}</span>
               <input
                 type="date"
-                aria-label="Filter to date"
+                aria-label=${localizeTerm(this, "merchelloAbandoned_filterToDateLabel", "Filter to date")}
                 .value=${this._toDate}
                 @change=${this._handleToDateChange}
               />
@@ -607,10 +699,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
                 <div class="header-actions">
                   <uui-button
                     look="secondary"
-                    label="Reset filters"
+                    label=${localizeTerm(this, "merchelloAbandoned_resetFilters", "Reset filters")}
                     @click=${this._handleResetFilters}
                   >
-                    Reset
+                    ${localizeTerm(this, "merchelloCommon_reset", "Reset")}
                   </uui-button>
                 </div>
               `
@@ -618,23 +710,43 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         </div>
 
         <uui-tab-group class="tabs">
-          <uui-tab label="All" ?active=${this._activeTab === "all"} @click=${() => this._handleTabClick("all")}>
-            All
+          <uui-tab label=${allLabel} ?active=${this._activeTab === "all"} @click=${() => this._handleTabClick("all")}>
+            ${allLabel}
           </uui-tab>
-          <uui-tab label="Active" ?active=${this._activeTab === "active"} @click=${() => this._handleTabClick("active")}>
-            Active
+          <uui-tab
+            label=${activeLabel}
+            ?active=${this._activeTab === "active"}
+            @click=${() => this._handleTabClick("active")}
+          >
+            ${activeLabel}
           </uui-tab>
-          <uui-tab label="Abandoned" ?active=${this._activeTab === "abandoned"} @click=${() => this._handleTabClick("abandoned")}>
-            Abandoned
+          <uui-tab
+            label=${abandonedLabel}
+            ?active=${this._activeTab === "abandoned"}
+            @click=${() => this._handleTabClick("abandoned")}
+          >
+            ${abandonedLabel}
           </uui-tab>
-          <uui-tab label="Recovered" ?active=${this._activeTab === "recovered"} @click=${() => this._handleTabClick("recovered")}>
-            Recovered
+          <uui-tab
+            label=${recoveredLabel}
+            ?active=${this._activeTab === "recovered"}
+            @click=${() => this._handleTabClick("recovered")}
+          >
+            ${recoveredLabel}
           </uui-tab>
-          <uui-tab label="Converted" ?active=${this._activeTab === "converted"} @click=${() => this._handleTabClick("converted")}>
-            Converted
+          <uui-tab
+            label=${convertedLabel}
+            ?active=${this._activeTab === "converted"}
+            @click=${() => this._handleTabClick("converted")}
+          >
+            ${convertedLabel}
           </uui-tab>
-          <uui-tab label="Expired" ?active=${this._activeTab === "expired"} @click=${() => this._handleTabClick("expired")}>
-            Expired
+          <uui-tab
+            label=${expiredLabel}
+            ?active=${this._activeTab === "expired"}
+            @click=${() => this._handleTabClick("expired")}
+          >
+            ${expiredLabel}
           </uui-tab>
         </uui-tab-group>
       </div>
@@ -649,7 +761,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         type="button"
         class="sort-button ${isActive ? "active" : ""}"
         @click=${() => this._handleSort(column)}
-        aria-label=${`Sort by ${label}`}>
+        aria-label=${localizeTerm(this, "merchelloAbandoned_sortBy", "Sort by %0%", label)}>
         <span>${label}</span>
         <uui-icon name=${iconName} class="sort-icon ${isActive ? "visible" : ""}"></uui-icon>
       </button>
@@ -663,10 +775,10 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         <span>${this._errorMessage}</span>
         <uui-button
           look="secondary"
-          label="Retry loading abandoned checkouts"
+          label=${localizeTerm(this, "merchelloAbandoned_retryLoadingLabel", "Retry loading abandoned checkouts")}
           @click=${this._handleRetry}
         >
-          Retry
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -674,7 +786,12 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
   private _renderLoadingState(): unknown {
     return html`
-      <div class="loading" role="status" aria-live="polite" aria-label="Loading abandoned checkouts">
+      <div
+        class="loading"
+        role="status"
+        aria-live="polite"
+        aria-label=${localizeTerm(this, "merchelloAbandoned_loadingLabel", "Loading abandoned checkouts")}
+      >
         <uui-loader></uui-loader>
       </div>
     `;
@@ -682,14 +799,23 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
   private _renderEmptyState(): unknown {
     if (this._hasActiveFilters()) {
+      const resetFiltersLabel = localizeTerm(this, "merchelloAbandoned_resetFilters", "Reset filters");
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No abandoned checkouts match your filters"
-          message="Try a different search term, date range, or status filter."
+          headline=${localizeTerm(
+            this,
+            "merchelloAbandoned_emptyFilteredHeadline",
+            "No abandoned checkouts match your filters",
+          )}
+          message=${localizeTerm(
+            this,
+            "merchelloAbandoned_emptyFilteredMessage",
+            "Try a different search term, date range, or status filter.",
+          )}
         >
-          <uui-button slot="actions" look="secondary" label="Reset filters" @click=${this._handleResetFilters}>
-            Reset filters
+          <uui-button slot="actions" look="secondary" label=${resetFiltersLabel} @click=${this._handleResetFilters}>
+            ${resetFiltersLabel}
           </uui-button>
         </merchello-empty-state>
       `;
@@ -698,8 +824,12 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     return html`
       <merchello-empty-state
         icon="icon-shopping-basket-alt-2"
-        headline="No abandoned checkouts yet"
-        message="Checkouts will appear here when customers leave without completing payment."
+        headline=${localizeTerm(this, "merchelloAbandoned_emptyHeadline", "No abandoned checkouts yet")}
+        message=${localizeTerm(
+          this,
+          "merchelloAbandoned_emptyMessage",
+          "Checkouts will appear here when customers leave without completing payment.",
+        )}
       >
       </merchello-empty-state>
     `;
@@ -711,6 +841,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     const isCopyBusy = this._isActionBusy("copy", checkout.id);
     const isResendBusy = this._isActionBusy("resend", checkout.id);
     const maxEmails = this._getMaxEmails(checkout);
+    const localizedStatus = localizeStatusLabel(this, checkout.statusDisplay, checkout.statusCssClass);
 
     return html`
       <uui-table-row
@@ -720,12 +851,14 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, checkout)}>
         <uui-table-cell>
           <div class="customer-cell">
-            <span class="customer-email">${checkout.customerEmail || "Guest checkout"}</span>
+            <span class="customer-email">
+              ${checkout.customerEmail || localizeTerm(this, "merchelloAbandoned_guestCheckout", "Guest checkout")}
+            </span>
             ${checkout.customerName
               ? html`<span class="customer-name">${checkout.customerName}</span>`
               : nothing}
             ${checkout.isUnsubscribed
-              ? html`<span class="unsubscribed-tag">Unsubscribed</span>`
+              ? html`<span class="unsubscribed-tag">${localizeTerm(this, "merchelloAbandoned_unsubscribed", "Unsubscribed")}</span>`
               : nothing}
           </div>
         </uui-table-cell>
@@ -747,7 +880,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
           <div class="email-count-cell">
             <span class="tabular">${checkout.recoveryEmailsSent} / ${maxEmails}</span>
             ${maxEmails > 0 && checkout.recoveryEmailsSent >= maxEmails
-              ? html`<span class="email-limit-label">Max reached</span>`
+              ? html`<span class="email-limit-label">${localizeTerm(this, "merchelloAbandoned_maxReached", "Max reached")}</span>`
               : nothing}
           </div>
         </uui-table-cell>
@@ -755,28 +888,41 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
           <uui-button
             compact
             look="secondary"
-            label="Copy recovery link"
+            label=${localizeTerm(this, "merchelloAbandoned_copyLinkLabel", "Copy recovery link")}
             title=${canCopy
-              ? "Copy existing recovery link (does not invalidate sent links)"
-              : `Recovery links are only available for abandoned or recovered checkouts (${checkout.statusDisplay})`}
+              ? localizeTerm(
+                  this,
+                  "merchelloAbandoned_copyLinkTooltip",
+                  "Copy existing recovery link (does not invalidate sent links)",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloAbandoned_copyLinkDisabledTooltip",
+                  "Recovery links are only available for abandoned or recovered checkouts (%0%)",
+                  localizedStatus,
+                )}
             ?disabled=${!canCopy || isCopyBusy}
             @click=${(e: Event) => { e.stopPropagation(); void this._handleCopyLink(checkout); }}
           >
             <uui-icon name="icon-link"></uui-icon>
-            ${isCopyBusy ? "Copying..." : "Copy link"}
+            ${isCopyBusy
+              ? localizeTerm(this, "merchelloAbandoned_copying", "Copying...")
+              : localizeTerm(this, "merchelloAbandoned_copyLink", "Copy link")}
           </uui-button>
           ${canWriteOrders && checkout.customerEmail
             ? html`
                 <uui-button
                   compact
                   look="secondary"
-                  label="Resend recovery email"
+                  label=${localizeTerm(this, "merchelloAbandoned_resendEmailLabel", "Resend recovery email")}
                   title=${this._getResendTitle(checkout)}
                   ?disabled=${!canResend || isResendBusy}
                   @click=${(e: Event) => { e.stopPropagation(); void this._handleResendEmail(checkout); }}
                 >
                   <uui-icon name="icon-message"></uui-icon>
-                  ${isResendBusy ? "Sending..." : "Resend"}
+                  ${isResendBusy
+                    ? localizeTerm(this, "merchelloCommon_sending", "Sending...")
+                    : localizeTerm(this, "merchelloCommon_resend", "Resend")}
                 </uui-button>
               `
             : nothing}
@@ -796,13 +942,27 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       <div class="table-container">
         <uui-table class="checkouts-table">
           <uui-table-head>
-            <uui-table-head-cell>${this._renderSortHeader("Customer", "Email")}</uui-table-head-cell>
-            <uui-table-head-cell>${this._renderSortHeader("Total", "Total")}</uui-table-head-cell>
-            <uui-table-head-cell>Status</uui-table-head-cell>
-            <uui-table-head-cell>${this._renderSortHeader("Date Abandoned", "DateAbandoned")}</uui-table-head-cell>
-            <uui-table-head-cell>${this._renderSortHeader("Last Activity", "LastActivity")}</uui-table-head-cell>
-            <uui-table-head-cell>Emails Sent</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>
+              ${this._renderSortHeader(localizeTerm(this, "merchelloAbandoned_colCustomer", "Customer"), "Email")}
+            </uui-table-head-cell>
+            <uui-table-head-cell>
+              ${this._renderSortHeader(localizeTerm(this, "merchelloCommon_total", "Total"), "Total")}
+            </uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+            <uui-table-head-cell>
+              ${this._renderSortHeader(
+                localizeTerm(this, "merchelloAbandoned_colDateAbandoned", "Date Abandoned"),
+                "DateAbandoned",
+              )}
+            </uui-table-head-cell>
+            <uui-table-head-cell>
+              ${this._renderSortHeader(
+                localizeTerm(this, "merchelloAbandoned_colLastActivity", "Last Activity"),
+                "LastActivity",
+              )}
+            </uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colEmailsSent", "Emails Sent")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._checkouts.map((checkout) => this._renderRow(checkout, canWriteOrders))}
         </uui-table>

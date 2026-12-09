@@ -8,6 +8,7 @@ import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type OrderDiscountMode = "manual" | "code";
 
@@ -84,7 +85,9 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 
     if (error || !data) {
       this._availableCodeDiscounts = [];
-      this._codeDiscountsError = error?.message ?? "Failed to load active discount codes.";
+      this._codeDiscountsError =
+        error?.message ??
+        localizeTerm(this, "merchelloOrders_failedToLoadActiveDiscounts", "Failed to load active discount codes.");
       return;
     }
 
@@ -103,7 +106,11 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 
     if (useCodeMode) {
       if (!this._discountCode.trim()) {
-        errors.code = "Please enter or select a discount code";
+        errors.code = localizeTerm(
+          this,
+          "merchelloOrders_enterOrSelectDiscountCodeError",
+          "Please enter or select a discount code",
+        );
       }
       this._errors = errors;
       return Object.keys(errors).length === 0;
@@ -111,14 +118,26 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 
     if (this._discountType !== DiscountValueType.Free) {
       if (!Number.isFinite(this._discountValue) || this._discountValue <= 0) {
-        errors.value = "Please enter a discount value greater than 0";
+        errors.value = localizeTerm(
+          this,
+          "merchelloOrders_discountValueGreaterThanZeroError",
+          "Please enter a discount value greater than 0",
+        );
       } else if (this._discountType === DiscountValueType.Percentage && this._discountValue > 100) {
-        errors.value = "Percentage discount cannot exceed 100%";
+        errors.value = localizeTerm(
+          this,
+          "merchelloOrders_percentageMaxError",
+          "Percentage discount cannot exceed 100%",
+        );
       }
     }
 
     if (!this._discountDisplayName.trim()) {
-      errors.displayName = "Please enter a display name";
+      errors.displayName = localizeTerm(
+        this,
+        "merchelloOrders_enterDisplayNameError",
+        "Please enter a display name",
+      );
     }
 
     this._errors = errors;
@@ -171,12 +190,12 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
   private _getDiscountTypeOptions(): Array<{ name: string; value: string; selected: boolean }> {
     const options = [
       {
-        name: "Fixed amount",
+        name: localizeTerm(this, "merchelloOrders_discountTypeFixedAmount", "Fixed amount"),
         value: DiscountValueType.FixedAmount,
         selected: this._discountType === DiscountValueType.FixedAmount,
       },
       {
-        name: "Percentage",
+        name: localizeTerm(this, "merchelloOrders_discountTypePercentage", "Percentage"),
         value: DiscountValueType.Percentage,
         selected: this._discountType === DiscountValueType.Percentage,
       },
@@ -184,7 +203,7 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 
     if (this._discountType === DiscountValueType.Free) {
       options.push({
-        name: "Free (100% off)",
+        name: localizeTerm(this, "merchelloOrders_discountTypeFree", "Free (100% off)"),
         value: DiscountValueType.Free,
         selected: true,
       });
@@ -195,7 +214,11 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 
   private _getCodeDiscountOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Select active discount...", value: "", selected: this._selectedCodeDiscountId === "" },
+      {
+        name: localizeTerm(this, "merchelloOrders_selectActiveDiscountPlaceholder", "Select active discount..."),
+        value: "",
+        selected: this._selectedCodeDiscountId === "",
+      },
       ...this._availableCodeDiscounts.map((discount) => {
         const codePart = discount.code ? ` (${discount.code})` : "";
         const valuePart = discount.formattedValue ? ` — ${discount.formattedValue}` : "";
@@ -253,7 +276,9 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
 
         if (error) {
           this._discountPreview = null;
-          this._previewError = error.message || "Unable to calculate preview";
+          this._previewError =
+            error.message ||
+            localizeTerm(this, "merchelloOrders_unableToCalculatePreview", "Unable to calculate preview");
         } else if (data) {
           this._discountPreview = {
             discountAmount: data.discountAmount,
@@ -263,7 +288,11 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
       } catch {
         if (!this.isConnected || requestId !== this.#previewRequestId) return;
         this._discountPreview = null;
-        this._previewError = "Unable to calculate preview";
+        this._previewError = localizeTerm(
+          this,
+          "merchelloOrders_unableToCalculatePreview",
+          "Unable to calculate preview",
+        );
       } finally {
         if (this.isConnected && requestId === this.#previewRequestId) {
           this._isLoadingPreview = false;
@@ -341,11 +370,25 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
     const isEditing = !!this.data?.existingDiscount;
     const useCodeMode = isOrderDiscount && this._orderDiscountMode === "code" && !isEditing;
     const headline = isEditing
-      ? "Edit discount"
+      ? localizeTerm(this, "merchelloOrders_editDiscountHeadline", "Edit discount")
       : isOrderDiscount
-        ? "Add order discount"
-        : "Add line item discount";
+        ? localizeTerm(this, "merchelloOrders_addOrderDiscountHeadline", "Add order discount")
+        : localizeTerm(this, "merchelloOrders_addLineItemDiscountHeadline", "Add line item discount");
     const showLinePreview = !isOrderDiscount && (this._discountType === DiscountValueType.Free || this._discountValue > 0);
+    const applyCodeLabel = localizeTerm(this, "merchelloOrders_applyCode", "Apply code");
+    const manualDiscountLabel = localizeTerm(this, "merchelloOrders_manualDiscount", "Manual discount");
+    const chooseActiveDiscountLabel = localizeTerm(this, "merchelloOrders_chooseActiveDiscount", "Choose active discount");
+    const discountTypeLabel = localizeTerm(this, "merchelloOrders_discountType", "Discount type");
+    const displayNameLabel = localizeTerm(this, "merchelloOrders_displayName", "Display name");
+    const reasonForDiscountLabel = localizeTerm(this, "merchelloOrders_reasonForDiscount", "Reason for discount");
+    const visibleToCustomerLabel = localizeTerm(this, "merchelloOrders_visibleToCustomer", "Visible to customer");
+    const calculatingLabel = localizeTerm(this, "merchelloOrders_calculating", "Calculating...");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const submitLabel = isEditing
+      ? localizeTerm(this, "merchelloCommon_update", "Update")
+      : useCodeMode
+        ? applyCodeLabel
+        : localizeTerm(this, "merchelloOrders_applyDiscount", "Apply discount");
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -354,7 +397,7 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
             <div id="main">
               ${!isOrderDiscount && this.data?.lineItemName ? html`
                 <div class="context-info">
-                  <span class="label">Applying discount to:</span>
+                  <span class="label">${localizeTerm(this, "merchelloOrders_applyingDiscountTo", "Applying discount to:")}</span>
                   <span class="item-name">${this.data.lineItemName}</span>
                   ${this.data.lineItemPrice !== undefined ? html`
                     <span class="item-price">
@@ -367,34 +410,34 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
               ${isOrderDiscount && !isEditing ? html`
                 <uui-tab-group class="mode-tabs">
                   <uui-tab
-                    label="Apply code"
+                    label=${applyCodeLabel}
                     ?active=${this._orderDiscountMode === "code"}
                     @click=${() => this._switchOrderDiscountMode("code")}
                   >
-                    Apply code
+                    ${applyCodeLabel}
                   </uui-tab>
                   <uui-tab
-                    label="Manual discount"
+                    label=${manualDiscountLabel}
                     ?active=${this._orderDiscountMode === "manual"}
                     @click=${() => this._switchOrderDiscountMode("manual")}
                   >
-                    Manual discount
+                    ${manualDiscountLabel}
                   </uui-tab>
                 </uui-tab-group>
               ` : nothing}
 
               ${useCodeMode ? html`
                 <div class="form-row">
-                  <label for="existing-discount">Choose active discount</label>
+                  <label for="existing-discount">${chooseActiveDiscountLabel}</label>
                   ${this._isLoadingCodeDiscounts ? html`
                     <div class="loading-inline">
                       <uui-loader-circle></uui-loader-circle>
-                      <span>Loading discounts...</span>
+                      <span>${localizeTerm(this, "merchelloOrders_loadingDiscounts", "Loading discounts...")}</span>
                     </div>
                   ` : html`
                     <uui-select
                       id="existing-discount"
-                      label="Choose active discount"
+                      label=${chooseActiveDiscountLabel}
                       .options=${this._getCodeDiscountOptions()}
                       @change=${this._handleCodeDiscountSelectionChange}
                     ></uui-select>
@@ -403,23 +446,29 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
                 </div>
 
                 <div class="form-row">
-                  <label for="discount-code">Or enter discount code</label>
+                  <label for="discount-code">${localizeTerm(this, "merchelloOrders_orEnterDiscountCode", "Or enter discount code")}</label>
                   <uui-input
                     id="discount-code"
-                    label="Discount code"
+                    label=${localizeTerm(this, "merchelloOrders_discountCode", "Discount code")}
                     .value=${this._discountCode}
                     @input=${this._handleDiscountCodeInput}
-                    placeholder="e.g. SAVE10"
+                    placeholder=${localizeTerm(this, "merchelloOrders_discountCodePlaceholder", "e.g. SAVE10")}
                   ></uui-input>
                   ${this._errors.code ? html`<span class="error" role="alert">${this._errors.code}</span>` : nothing}
-                  <span class="helper">Uses the same discount validation and calculation path as checkout.</span>
+                  <span class="helper">
+                    ${localizeTerm(
+                      this,
+                      "merchelloOrders_discountCodeHelper",
+                      "Uses the same discount validation and calculation path as checkout.",
+                    )}
+                  </span>
                 </div>
               ` : html`
                 <div class="form-row">
-                  <label for="discount-type">Discount type</label>
+                  <label for="discount-type">${discountTypeLabel}</label>
                   <uui-select
                     id="discount-type"
-                    label="Discount type"
+                    label=${discountTypeLabel}
                     .options=${this._getDiscountTypeOptions()}
                     @change=${this._handleDiscountTypeChange}
                   ></uui-select>
@@ -428,11 +477,11 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
                 ${this._discountType !== DiscountValueType.Free ? html`
                   <div class="form-row">
                     <label for="discount-value">
-                      Value ${this._discountType === DiscountValueType.Percentage
-                        ? "(%)"
+                      ${this._discountType === DiscountValueType.Percentage
+                        ? localizeTerm(this, "merchelloOrders_valuePercentLabel", "Value (%)")
                         : !isOrderDiscount
-                          ? `(${currencyCode}, per unit)`
-                          : `(${currencyCode})`}
+                          ? localizeTerm(this, "merchelloOrders_valueCurrencyPerUnitLabel", "Value (%0%, per unit)", currencyCode)
+                          : localizeTerm(this, "merchelloOrders_valueCurrencyLabel", "Value (%0%)", currencyCode)}
                     </label>
                     <div class="input-with-affix">
                       ${this._discountType === DiscountValueType.FixedAmount
@@ -440,7 +489,7 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
                         : nothing}
                       <uui-input
                         id="discount-value"
-                        label="Discount value"
+                        label=${localizeTerm(this, "merchelloOrders_discountValueAriaLabel", "Discount value")}
                         type="number"
                         .value=${this._discountValueInput}
                         @input=${this._handleDiscountValueChange}
@@ -459,35 +508,35 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
                 ` : nothing}
 
                 <div class="form-row">
-                  <label for="discount-display-name">Display name</label>
+                  <label for="discount-display-name">${displayNameLabel}</label>
                   <uui-input
                     id="discount-display-name"
-                    label="Display name"
+                    label=${displayNameLabel}
                     .value=${this._discountDisplayName}
                     @input=${this._handleDisplayNameInput}
-                    placeholder="Shown in order summaries"
+                    placeholder=${localizeTerm(this, "merchelloOrders_displayNamePlaceholder", "Shown in order summaries")}
                   ></uui-input>
                   ${this._errors.displayName ? html`<span class="error" role="alert">${this._errors.displayName}</span>` : nothing}
                 </div>
 
                 <div class="form-row">
-                  <label for="discount-reason">Reason for discount</label>
+                  <label for="discount-reason">${reasonForDiscountLabel}</label>
                   <uui-input
                     id="discount-reason"
-                    label="Reason for discount"
+                    label=${reasonForDiscountLabel}
                     .value=${this._discountReason}
                     @input=${(e: Event) => (this._discountReason = (e.target as HTMLInputElement).value)}
-                    placeholder="Optional"
+                    placeholder=${localizeTerm(this, "merchelloCommon_optional", "Optional")}
                   ></uui-input>
                 </div>
 
                 <div class="form-row checkbox-row">
                   <uui-checkbox
-                    label="Visible to customer"
+                    label=${visibleToCustomerLabel}
                     .checked=${this._isVisibleToCustomer}
                     @change=${(e: Event) => (this._isVisibleToCustomer = (e.target as HTMLInputElement).checked)}
                   >
-                    Visible to customer
+                    ${visibleToCustomerLabel}
                   </uui-checkbox>
                 </div>
               `}
@@ -495,15 +544,15 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
               ${showLinePreview ? html`
                 <div class="summary ${this._isLoadingPreview ? "loading" : ""}">
                   <div class="summary-row">
-                    <span>Discount</span>
+                    <span>${localizeTerm(this, "merchelloCommon_discount", "Discount")}</span>
                     <span class="discount-amount">
                       ${this._isLoadingPreview
-                        ? html`<span class="calculating">Calculating...</span>`
+                        ? html`<span class="calculating">${calculatingLabel}</span>`
                         : this._previewError
                           ? html`<span class="error" role="alert">${this._previewError}</span>`
                           : this._getCalculatedDiscount() !== null
                             ? html`-${formatCurrency(this._getCalculatedDiscount()!, currencyCode, currencySymbol)}`
-                            : html`<span class="calculating">Calculating...</span>`}
+                            : html`<span class="calculating">${calculatingLabel}</span>`}
                     </span>
                   </div>
                 </div>
@@ -513,17 +562,17 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
         </uui-form>
 
         <div slot="actions">
-          <uui-button label="Cancel" look="secondary" @click=${this._handleCancel}>
-            Cancel
+          <uui-button label=${cancelLabel} look="secondary" @click=${this._handleCancel}>
+            ${cancelLabel}
           </uui-button>
           <uui-button
             type="submit"
             form="discount-form"
-            label=${isEditing ? "Update" : useCodeMode ? "Apply code" : "Apply discount"}
+            label=${submitLabel}
             look="primary"
             color="positive"
           >
-            ${isEditing ? "Update" : useCodeMode ? "Apply code" : "Apply discount"}
+            ${submitLabel}
           </uui-button>
         </div>
       </umb-body-layout>

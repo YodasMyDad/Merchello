@@ -27,8 +27,9 @@ import {
   DiscountRequirementType,
   DiscountStatus,
   FreeShippingCountryScope,
-  DISCOUNT_CATEGORIES,
+  getDiscountCategoryLabel,
 } from "@discounts/types/discount.types.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { ShippingOptionDto } from "@shipping/types/shipping.types.js";
 import { getCurrencyStep } from "@shared/utils/formatting.js";
@@ -219,7 +220,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
   private async _handleWorkspaceSubmit(): Promise<void> {
     if (!this._discount || !this._validate()) {
       const errors = Array.from(this._validationErrors.values());
-      throw new Error(errors.join("; ") || "Discount validation failed.");
+      throw new Error(errors.join("; ") || localizeTerm(this, "merchelloDiscounts_validationFailed", "Validation failed"));
     }
     const saveError = await this._handleSave();
     if (saveError) {
@@ -323,42 +324,42 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     this._activePath = event.target.localActiveViewPath || "";
   }
 
-  private _getCategoryInfo(category: DiscountCategory): typeof DISCOUNT_CATEGORIES[number] | undefined {
-    return DISCOUNT_CATEGORIES.find((c) => c.category === category);
-  }
-
   private _getMethodOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Discount code", value: DiscountMethod.Code, selected: this._discount?.method === DiscountMethod.Code },
-      { name: "Automatic discount", value: DiscountMethod.Automatic, selected: this._discount?.method === DiscountMethod.Automatic },
+      { name: localizeTerm(this, "merchelloDiscounts_methodCode", "Discount code"), value: DiscountMethod.Code, selected: this._discount?.method === DiscountMethod.Code },
+      { name: localizeTerm(this, "merchelloDiscounts_methodAutomatic", "Automatic discount"), value: DiscountMethod.Automatic, selected: this._discount?.method === DiscountMethod.Automatic },
     ];
   }
 
   private _getValueTypeOptions(): Array<{ name: string; value: string; selected: boolean }> {
     const options: Array<{ name: string; value: string; selected: boolean }> = [
-      { name: "Percentage", value: DiscountValueType.Percentage, selected: this._discount?.valueType === DiscountValueType.Percentage },
-      { name: "Fixed amount", value: DiscountValueType.FixedAmount, selected: this._discount?.valueType === DiscountValueType.FixedAmount },
+      { name: localizeTerm(this, "merchelloDiscounts_valueTypePercentage", "Percentage"), value: DiscountValueType.Percentage, selected: this._discount?.valueType === DiscountValueType.Percentage },
+      { name: localizeTerm(this, "merchelloDiscounts_valueTypeFixedAmount", "Fixed amount"), value: DiscountValueType.FixedAmount, selected: this._discount?.valueType === DiscountValueType.FixedAmount },
     ];
     if (this._discount?.category === DiscountCategory.BuyXGetY) {
-      options.push({ name: "Free", value: DiscountValueType.Free, selected: this._discount?.valueType === DiscountValueType.Free });
+      options.push({ name: localizeTerm(this, "merchelloDiscounts_valueTypeFree", "Free"), value: DiscountValueType.Free, selected: this._discount?.valueType === DiscountValueType.Free });
     }
     return options;
   }
 
   private _getRequirementTypeOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "No minimum requirements", value: DiscountRequirementType.None, selected: this._discount?.requirementType === DiscountRequirementType.None },
-      { name: "Minimum purchase amount", value: DiscountRequirementType.MinimumPurchaseAmount, selected: this._discount?.requirementType === DiscountRequirementType.MinimumPurchaseAmount },
-      { name: "Minimum quantity of items", value: DiscountRequirementType.MinimumQuantity, selected: this._discount?.requirementType === DiscountRequirementType.MinimumQuantity },
+      { name: localizeTerm(this, "merchelloDiscounts_requirementNone", "No minimum requirements"), value: DiscountRequirementType.None, selected: this._discount?.requirementType === DiscountRequirementType.None },
+      { name: localizeTerm(this, "merchelloDiscounts_requirementMinAmount", "Minimum purchase amount"), value: DiscountRequirementType.MinimumPurchaseAmount, selected: this._discount?.requirementType === DiscountRequirementType.MinimumPurchaseAmount },
+      { name: localizeTerm(this, "merchelloDiscounts_requirementMinQuantity", "Minimum quantity of items"), value: DiscountRequirementType.MinimumQuantity, selected: this._discount?.requirementType === DiscountRequirementType.MinimumQuantity },
     ];
   }
 
   private _getHeadline(): string {
     if (this._isNew) {
-      const categoryInfo = this._getCategoryInfo(this._discount?.category ?? DiscountCategory.AmountOffProducts);
-      return `Create ${categoryInfo?.label ?? "discount"}`;
+      const categoryLabel = getDiscountCategoryLabel(
+        this,
+        this._discount?.category ?? DiscountCategory.AmountOffProducts,
+        localizeTerm(this, "merchelloCommon_discount", "Discount"),
+      );
+      return localizeTerm(this, "merchelloDiscounts_createCategoryHeadline", "Create %0%", categoryLabel);
     }
-    return this._discount?.name ?? "Edit discount";
+    return this._discount?.name ?? localizeTerm(this, "merchelloDiscounts_editDiscount", "Edit discount");
   }
 
   private _handleInputChange(field: keyof DiscountDetailDto, value: unknown): void {
@@ -614,7 +615,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     this._validationErrors.clear();
 
     if (!this._discount?.name?.trim()) {
-      this._validationErrors.set("name", "Name is required");
+      this._validationErrors.set("name", localizeTerm(this, "merchelloDiscounts_validationNameRequired", "Name is required"));
     }
 
     if (
@@ -622,7 +623,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       !this._discount.isBulkCodePool &&
       !this._discount.code?.trim()
     ) {
-      this._validationErrors.set("code", "Code is required for code-based discounts");
+      this._validationErrors.set("code", localizeTerm(this, "merchelloDiscounts_validationCodeRequired", "Code is required for code-based discounts"));
     }
 
     const hasDynamicValues =
@@ -636,26 +637,26 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       this._discount.valueType !== DiscountValueType.Free
     ) {
       if (!Number.isFinite(this._discount.value) || this._discount.value <= 0) {
-        this._validationErrors.set("value", "Value must be greater than 0");
+        this._validationErrors.set("value", localizeTerm(this, "merchelloDiscounts_validationValuePositive", "Value must be greater than 0"));
       } else if (this._discount.valueType === DiscountValueType.Percentage && this._discount.value > 100) {
-        this._validationErrors.set("value", "Percentage cannot exceed 100%");
+        this._validationErrors.set("value", localizeTerm(this, "merchelloDiscounts_validationPercentageMax", "Percentage cannot exceed 100%"));
       }
     }
 
     if (this._discount?.category === DiscountCategory.BuyXGetY) {
       const cfg = this._getBuyXGetYConfig();
       if (!Number.isFinite(cfg.buyTriggerValue) || cfg.buyTriggerValue <= 0) {
-        this._validationErrors.set("buyXGetYConfig", "Customer buys value must be greater than 0");
+        this._validationErrors.set("buyXGetYConfig", localizeTerm(this, "merchelloDiscounts_validationBuyValuePositive", "Customer buys value must be greater than 0"));
       } else if (!Number.isFinite(cfg.getQuantity) || cfg.getQuantity < 1) {
-        this._validationErrors.set("buyXGetYConfig", "Customer gets quantity must be at least 1");
+        this._validationErrors.set("buyXGetYConfig", localizeTerm(this, "merchelloDiscounts_validationGetQuantityMin", "Customer gets quantity must be at least 1"));
       } else if (cfg.getValueType !== DiscountValueType.Free && (!Number.isFinite(cfg.getValue) || cfg.getValue <= 0)) {
-        this._validationErrors.set("buyXGetYConfig", "Reward discount value must be greater than 0");
+        this._validationErrors.set("buyXGetYConfig", localizeTerm(this, "merchelloDiscounts_validationRewardValuePositive", "Reward discount value must be greater than 0"));
       } else if (cfg.getValueType === DiscountValueType.Percentage && cfg.getValue > 100) {
-        this._validationErrors.set("buyXGetYConfig", "Reward percentage cannot exceed 100%");
+        this._validationErrors.set("buyXGetYConfig", localizeTerm(this, "merchelloDiscounts_validationRewardPercentageMax", "Reward percentage cannot exceed 100%"));
       } else if (cfg.buyTargetType !== DiscountTargetType.AllProducts && !(cfg.buyTargetIds?.length)) {
-        this._validationErrors.set("buyXGetYConfig", "Select at least one target for Customer Buys");
+        this._validationErrors.set("buyXGetYConfig", localizeTerm(this, "merchelloDiscounts_validationBuyTargetRequired", "Select at least one target for Customer Buys"));
       } else if (cfg.getTargetType !== DiscountTargetType.AllProducts && !(cfg.getTargetIds?.length)) {
-        this._validationErrors.set("buyXGetYConfig", "Select at least one target for Customer Gets");
+        this._validationErrors.set("buyXGetYConfig", localizeTerm(this, "merchelloDiscounts_validationGetTargetRequired", "Select at least one target for Customer Gets"));
       }
     }
 
@@ -665,12 +666,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         cfg.countryScope !== FreeShippingCountryScope.AllCountries &&
         !(cfg.countryCodes?.length)
       ) {
-        this._validationErrors.set("freeShippingConfig", "Select at least one country");
+        this._validationErrors.set("freeShippingConfig", localizeTerm(this, "merchelloDiscounts_validationCountryRequired", "Select at least one country"));
       } else if (
         cfg.excludeRatesOverAmount &&
         (cfg.excludeRatesOverValue === null || cfg.excludeRatesOverValue === undefined || cfg.excludeRatesOverValue < 0)
       ) {
-        this._validationErrors.set("freeShippingConfig", "Enter a valid maximum shipping rate amount");
+        this._validationErrors.set("freeShippingConfig", localizeTerm(this, "merchelloDiscounts_validationMaxShippingRate", "Enter a valid maximum shipping rate amount"));
       }
     }
 
@@ -680,14 +681,14 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         this._discount?.requirementValue === undefined ||
         this._discount.requirementValue <= 0)
     ) {
-      this._validationErrors.set("requirementValue", "Minimum requirement value must be greater than 0");
+      this._validationErrors.set("requirementValue", localizeTerm(this, "merchelloDiscounts_validationMinRequirementPositive", "Minimum requirement value must be greater than 0"));
     }
 
     if (this._discount?.startsAt && this._discount?.endsAt) {
       const startDate = new Date(normalizeUtcIsoString(this._discount.startsAt));
       const endDate = new Date(normalizeUtcIsoString(this._discount.endsAt));
       if (!Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime()) && endDate <= startDate) {
-        this._validationErrors.set("endsAt", "End date must be after start date");
+        this._validationErrors.set("endsAt", localizeTerm(this, "merchelloDiscounts_validationEndDateAfterStart", "End date must be after start date"));
       }
     }
 
@@ -746,9 +747,11 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     if (this._isSaving) return null;
 
     if (!this._discount || !this._validate()) {
-      const firstError = Array.from(this._validationErrors.values())[0] ?? "Please fix the errors before saving";
+      const firstError =
+        Array.from(this._validationErrors.values())[0] ??
+        localizeTerm(this, "merchelloDiscounts_validationFixErrors", "Please fix the errors before saving");
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation failed", message: firstError },
+        data: { headline: localizeTerm(this, "merchelloDiscounts_validationFailed", "Validation failed"), message: firstError },
       });
       return firstError;
     }
@@ -820,7 +823,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
       if (error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Failed to create discount", message: error.message },
+          data: { headline: localizeTerm(this, "merchelloDiscounts_createFailed", "Failed to create discount"), message: error.message },
         });
         return error.message;
       }
@@ -830,7 +833,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         this.#workspaceContext?.updateDiscount(data);
         this._isNew = false;
         this.#notificationContext?.peek("positive", {
-          data: { headline: "Discount created", message: `${data.name} has been created` },
+          data: {
+            headline: localizeTerm(this, "merchelloDiscounts_createdHeadline", "Discount created"),
+            message: localizeTerm(this, "merchelloDiscounts_createdMessage", "%0% has been created", data.name),
+          },
         });
         replaceToDiscountDetail(data.id);
       }
@@ -893,7 +899,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
       if (error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Failed to update discount", message: error.message },
+          data: { headline: localizeTerm(this, "merchelloDiscounts_updateFailed", "Failed to update discount"), message: error.message },
         });
         return error.message;
       }
@@ -902,7 +908,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         this._isDirty = false;
         this.#workspaceContext?.updateDiscount(data);
         this.#notificationContext?.peek("positive", {
-          data: { headline: "Discount saved", message: `${data.name} has been updated` },
+          data: {
+            headline: localizeTerm(this, "merchelloDiscounts_savedHeadline", "Discount saved"),
+            message: localizeTerm(this, "merchelloDiscounts_savedMessage", "%0% has been updated", data.name),
+          },
         });
       }
       return null;
@@ -914,9 +923,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     e.preventDefault();
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Unsaved changes",
-        content: "You have unsaved changes. Discard them and return to the discounts list?",
-        confirmLabel: "Discard changes",
+        headline: localizeTerm(this, "merchelloDiscounts_unsavedChangesHeadline", "Unsaved changes"),
+        content: localizeTerm(
+          this,
+          "merchelloDiscounts_unsavedChangesContent",
+          "You have unsaved changes. Discard them and return to the discounts list?",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloDiscounts_discardChanges", "Discard changes"),
         color: "danger",
       },
     });
@@ -935,9 +948,14 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Discount",
-        content: `Delete "${this._discount.name}". This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloDiscounts_deleteHeadline", "Delete Discount"),
+        content: localizeTerm(
+          this,
+          "merchelloDiscounts_deleteConfirm",
+          "Delete \"%0%\". This action cannot be undone.",
+          this._discount.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -954,14 +972,17 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete discount", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloDiscounts_deleteFailed", "Failed to delete discount"), message: error.message },
       });
       return;
     }
 
     this._isDirty = false;
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Discount deleted", message: `${this._discount.name} has been deleted` },
+      data: {
+        headline: localizeTerm(this, "merchelloDiscounts_deletedHeadline", "Discount deleted"),
+        message: localizeTerm(this, "merchelloDiscounts_deletedMessage", "%0% has been deleted", this._discount.name),
+      },
     });
     navigateToDiscountsList();
   }
@@ -976,7 +997,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to activate discount", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloDiscounts_activateFailed", "Failed to activate discount"), message: error.message },
       });
       return;
     }
@@ -985,12 +1006,28 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       this.#workspaceContext?.updateDiscount(data);
       const statusMessage =
         data.status === DiscountStatus.Scheduled
-          ? `${data.name} is scheduled and will activate automatically on its start date`
+          ? localizeTerm(
+              this,
+              "merchelloDiscounts_activatedScheduledMessage",
+              "%0% is scheduled and will activate automatically on its start date",
+              data.name,
+            )
           : data.status === DiscountStatus.Expired
-            ? `${data.name} has already expired. Extend its end date to activate it.`
-            : `${data.name} is now active`;
+            ? localizeTerm(
+                this,
+                "merchelloDiscounts_activatedExpiredMessage",
+                "%0% has already expired. Extend its end date to activate it.",
+                data.name,
+              )
+            : localizeTerm(this, "merchelloDiscounts_activatedMessage", "%0% is now active", data.name);
       this.#notificationContext?.peek(data.status === DiscountStatus.Expired ? "warning" : "positive", {
-        data: { headline: data.status === DiscountStatus.Scheduled ? "Discount scheduled" : "Discount status updated", message: statusMessage },
+        data: {
+          headline:
+            data.status === DiscountStatus.Scheduled
+              ? localizeTerm(this, "merchelloDiscounts_scheduledHeadline", "Discount scheduled")
+              : localizeTerm(this, "merchelloDiscounts_statusUpdatedHeadline", "Discount status updated"),
+          message: statusMessage,
+        },
       });
     }
   }
@@ -1005,7 +1042,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to deactivate discount", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloDiscounts_deactivateFailed", "Failed to deactivate discount"), message: error.message },
       });
       return;
     }
@@ -1013,7 +1050,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     if (data) {
       this.#workspaceContext?.updateDiscount(data);
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Discount deactivated", message: `${data.name} has been disabled` },
+        data: {
+          headline: localizeTerm(this, "merchelloDiscounts_deactivatedHeadline", "Discount deactivated"),
+          message: localizeTerm(this, "merchelloDiscounts_deactivatedMessage", "%0% has been disabled", data.name),
+        },
       });
     }
   }
@@ -1021,13 +1061,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
   private _getBuyXGetYTargetTypeOptions(currentValue: DiscountTargetType): Array<{ name: string; value: string; selected: boolean }> {
     const simpleMode = isSimpleMode();
     const allOptions = [
-      { value: DiscountTargetType.AllProducts, label: "All products" },
-      { value: DiscountTargetType.SpecificProducts, label: "Specific products" },
-      { value: DiscountTargetType.Collections, label: "Specific collections" },
-      { value: DiscountTargetType.ProductFilters, label: "Product filters" },
-      { value: DiscountTargetType.ProductTypes, label: "Product types" },
-      { value: DiscountTargetType.Suppliers, label: "Suppliers" },
-      { value: DiscountTargetType.Warehouses, label: "Warehouses" },
+      { value: DiscountTargetType.AllProducts, label: localizeTerm(this, "merchelloDiscounts_targetAllProducts", "All products") },
+      { value: DiscountTargetType.SpecificProducts, label: localizeTerm(this, "merchelloDiscounts_targetSpecificProducts", "Specific products") },
+      { value: DiscountTargetType.Collections, label: localizeTerm(this, "merchelloDiscounts_targetSpecificCollections", "Specific collections") },
+      { value: DiscountTargetType.ProductFilters, label: localizeTerm(this, "merchelloDiscounts_targetProductFilters", "Product filters") },
+      { value: DiscountTargetType.ProductTypes, label: localizeTerm(this, "merchelloDiscounts_targetProductTypes", "Product types") },
+      { value: DiscountTargetType.Suppliers, label: localizeTerm(this, "merchello_suppliers", "Suppliers") },
+      { value: DiscountTargetType.Warehouses, label: localizeTerm(this, "merchello_warehouses", "Warehouses") },
     ];
     return allOptions
       .filter(
@@ -1045,19 +1085,19 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     const getIds = cfg.getTargetIds ?? [];
 
     return html`
-      <uui-box headline="Buy X Get Y Configuration">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_buyXGetYConfiguration", "Buy X Get Y Configuration")}>
         ${this._validationErrors.has("buyXGetYConfig")
           ? html`<div class="error-message" role="alert">${this._validationErrors.get("buyXGetYConfig")}</div>`
           : nothing}
         <div class="form-grid">
-          <h4 class="subsection-heading">Customer buys</h4>
-          <umb-property-layout label="Condition">
+          <h4 class="subsection-heading">${localizeTerm(this, "merchelloDiscounts_customerBuys", "Customer buys")}</h4>
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_condition", "Condition")}>
             <uui-select
               slot="editor"
-              label="Customer buys condition"
+              label=${localizeTerm(this, "merchelloDiscounts_customerBuysCondition", "Customer buys condition")}
               .options=${[
-                { name: "Minimum quantity of items", value: BuyXTriggerType.MinimumQuantity, selected: cfg.buyTriggerType === BuyXTriggerType.MinimumQuantity },
-                { name: "Minimum purchase amount", value: BuyXTriggerType.MinimumPurchaseAmount, selected: cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount },
+                { name: localizeTerm(this, "merchelloDiscounts_requirementMinQuantity", "Minimum quantity of items"), value: BuyXTriggerType.MinimumQuantity, selected: cfg.buyTriggerType === BuyXTriggerType.MinimumQuantity },
+                { name: localizeTerm(this, "merchelloDiscounts_requirementMinAmount", "Minimum purchase amount"), value: BuyXTriggerType.MinimumPurchaseAmount, selected: cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount },
               ]}
               @change=${(e: Event) =>
                 this._updateBuyXGetYConfig({
@@ -1067,11 +1107,15 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           </umb-property-layout>
 
           <umb-property-layout
-            label=${cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount ? `Amount (${this._currencyCode})` : "Quantity"}
+            label=${cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount
+              ? localizeTerm(this, "merchelloDiscounts_amountWithCurrency", "Amount (%0%)", this._currencyCode)
+              : localizeTerm(this, "merchelloCommon_quantity", "Quantity")}
             ?mandatory=${true}>
             <uui-input
               slot="editor"
-              label=${cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount ? "Minimum purchase amount" : "Minimum quantity"}
+              label=${cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount
+                ? localizeTerm(this, "merchelloDiscounts_requirementMinAmount", "Minimum purchase amount")
+                : localizeTerm(this, "merchelloDiscounts_minimumQuantity", "Minimum Quantity")}
               type="number"
               min=${cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount ? "0.01" : "1"}
               step=${cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount ? getCurrencyStep(this._currencyCode) : "1"}
@@ -1088,10 +1132,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
             </uui-input>
           </umb-property-layout>
 
-          <umb-property-layout label="Applies to">
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_appliesTo", "Applies to")}>
             <div slot="editor" class="bogo-target-picker">
               <uui-select
-                label="Customer buys target"
+                label=${localizeTerm(this, "merchelloDiscounts_customerBuysTarget", "Customer buys target")}
                 .options=${this._getBuyXGetYTargetTypeOptions(cfg.buyTargetType)}
                 @change=${(e: Event) => {
                   const targetType = (e.target as HTMLSelectElement).value as DiscountTargetType;
@@ -1104,9 +1148,9 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
               ></uui-select>
               ${cfg.buyTargetType !== DiscountTargetType.AllProducts
                 ? html`
-                    <uui-button look="secondary" label="Select qualifying items" @click=${() => this._openBuyXGetYTargetPicker("buy")}>
+                    <uui-button look="secondary" label=${localizeTerm(this, "merchelloDiscounts_selectQualifyingItems", "Select qualifying items")} @click=${() => this._openBuyXGetYTargetPicker("buy")}>
                       <uui-icon name="icon-search"></uui-icon>
-                      Select items
+                      ${localizeTerm(this, "merchelloDiscounts_selectItems", "Select items")}
                     </uui-button>
                     ${buyIds.length > 0
                       ? html`
@@ -1116,26 +1160,30 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                               return html`
                                 <uui-ref-node name=${name}>
                                   <uui-action-bar slot="actions">
-                                    <uui-button label="Remove ${name}" @click=${() => this._removeBuyXGetYTarget("buy", id)}>Remove</uui-button>
+                                    <uui-button
+                                      label=${localizeTerm(this, "merchelloDiscounts_removeItem", "Remove %0%", name)}
+                                      @click=${() => this._removeBuyXGetYTarget("buy", id)}>
+                                      ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                                    </uui-button>
                                   </uui-action-bar>
                                 </uui-ref-node>
                               `;
                             })}
                           </uui-ref-list>
                         `
-                      : html`<small>No items selected</small>`}
+                      : html`<small>${localizeTerm(this, "merchelloDiscounts_noItemsSelected", "No items selected")}</small>`}
                   `
                 : nothing}
             </div>
           </umb-property-layout>
 
           <hr class="section-divider" />
-          <h4 class="subsection-heading">Customer gets</h4>
+          <h4 class="subsection-heading">${localizeTerm(this, "merchelloDiscounts_customerGets", "Customer gets")}</h4>
 
-          <umb-property-layout label="Quantity" ?mandatory=${true}>
+          <umb-property-layout label=${localizeTerm(this, "merchelloCommon_quantity", "Quantity")} ?mandatory=${true}>
             <uui-input
               slot="editor"
-              label="Customer gets quantity"
+              label=${localizeTerm(this, "merchelloDiscounts_customerGetsQuantity", "Customer gets quantity")}
               type="number"
               min="1"
               step="1"
@@ -1147,10 +1195,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
             ></uui-input>
           </umb-property-layout>
 
-          <umb-property-layout label="Applies to">
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_appliesTo", "Applies to")}>
             <div slot="editor" class="bogo-target-picker">
               <uui-select
-                label="Customer gets target"
+                label=${localizeTerm(this, "merchelloDiscounts_customerGetsTarget", "Customer gets target")}
                 .options=${this._getBuyXGetYTargetTypeOptions(cfg.getTargetType)}
                 @change=${(e: Event) => {
                   const targetType = (e.target as HTMLSelectElement).value as DiscountTargetType;
@@ -1163,9 +1211,9 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
               ></uui-select>
               ${cfg.getTargetType !== DiscountTargetType.AllProducts
                 ? html`
-                    <uui-button look="secondary" label="Select reward items" @click=${() => this._openBuyXGetYTargetPicker("get")}>
+                    <uui-button look="secondary" label=${localizeTerm(this, "merchelloDiscounts_selectRewardItems", "Select reward items")} @click=${() => this._openBuyXGetYTargetPicker("get")}>
                       <uui-icon name="icon-search"></uui-icon>
-                      Select items
+                      ${localizeTerm(this, "merchelloDiscounts_selectItems", "Select items")}
                     </uui-button>
                     ${getIds.length > 0
                       ? html`
@@ -1175,27 +1223,31 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                               return html`
                                 <uui-ref-node name=${name}>
                                   <uui-action-bar slot="actions">
-                                    <uui-button label="Remove ${name}" @click=${() => this._removeBuyXGetYTarget("get", id)}>Remove</uui-button>
+                                    <uui-button
+                                      label=${localizeTerm(this, "merchelloDiscounts_removeItem", "Remove %0%", name)}
+                                      @click=${() => this._removeBuyXGetYTarget("get", id)}>
+                                      ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                                    </uui-button>
                                   </uui-action-bar>
                                 </uui-ref-node>
                               `;
                             })}
                           </uui-ref-list>
                         `
-                      : html`<small>No items selected</small>`}
+                      : html`<small>${localizeTerm(this, "merchelloDiscounts_noItemsSelected", "No items selected")}</small>`}
                   `
                 : nothing}
             </div>
           </umb-property-layout>
 
-          <umb-property-layout label="At a discounted value">
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_atDiscountedValue", "At a discounted value")}>
             <uui-select
               slot="editor"
-              label="Reward discount type"
+              label=${localizeTerm(this, "merchelloDiscounts_rewardDiscountType", "Reward discount type")}
               .options=${[
-                { name: "Free", value: DiscountValueType.Free, selected: cfg.getValueType === DiscountValueType.Free },
-                { name: "Percentage off", value: DiscountValueType.Percentage, selected: cfg.getValueType === DiscountValueType.Percentage },
-                { name: "Fixed amount off", value: DiscountValueType.FixedAmount, selected: cfg.getValueType === DiscountValueType.FixedAmount },
+                { name: localizeTerm(this, "merchelloDiscounts_valueTypeFree", "Free"), value: DiscountValueType.Free, selected: cfg.getValueType === DiscountValueType.Free },
+                { name: localizeTerm(this, "merchelloDiscounts_percentageOff", "Percentage off"), value: DiscountValueType.Percentage, selected: cfg.getValueType === DiscountValueType.Percentage },
+                { name: localizeTerm(this, "merchelloDiscounts_fixedAmountOff", "Fixed amount off"), value: DiscountValueType.FixedAmount, selected: cfg.getValueType === DiscountValueType.FixedAmount },
               ]}
               @change=${(e: Event) => {
                 const valueType = (e.target as HTMLSelectElement).value as DiscountValueType;
@@ -1210,11 +1262,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           ${cfg.getValueType !== DiscountValueType.Free
             ? html`
                 <umb-property-layout
-                  label=${cfg.getValueType === DiscountValueType.Percentage ? "Percentage (%)" : `Amount (${this._currencyCode})`}
+                  label=${cfg.getValueType === DiscountValueType.Percentage
+                    ? localizeTerm(this, "merchelloDiscounts_percentageLabel", "Percentage (%)")
+                    : localizeTerm(this, "merchelloDiscounts_amountWithCurrency", "Amount (%0%)", this._currencyCode)}
                   ?mandatory=${true}>
                   <uui-input
                     slot="editor"
-                    label="Reward discount value"
+                    label=${localizeTerm(this, "merchelloDiscounts_rewardDiscountValue", "Reward discount value")}
                     type="number"
                     min="0"
                     max=${cfg.getValueType === DiscountValueType.Percentage ? "100" : ""}
@@ -1233,13 +1287,19 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
               `
             : nothing}
 
-          <umb-property-layout label="Item selection method" description="Which eligible items receive the discount when multiple items qualify">
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloDiscounts_itemSelectionMethod", "Item selection method")}
+            description=${localizeTerm(
+              this,
+              "merchelloDiscounts_itemSelectionMethodDescription",
+              "Which eligible items receive the discount when multiple items qualify",
+            )}>
             <uui-select
               slot="editor"
-              label="Selection method"
+              label=${localizeTerm(this, "merchelloDiscounts_selectionMethod", "Selection method")}
               .options=${[
-                { name: "Cheapest eligible items", value: BuyXGetYSelectionMethod.Cheapest, selected: cfg.selectionMethod === BuyXGetYSelectionMethod.Cheapest },
-                { name: "Most expensive eligible items", value: BuyXGetYSelectionMethod.MostExpensive, selected: cfg.selectionMethod === BuyXGetYSelectionMethod.MostExpensive },
+                { name: localizeTerm(this, "merchelloDiscounts_cheapestEligibleItems", "Cheapest eligible items"), value: BuyXGetYSelectionMethod.Cheapest, selected: cfg.selectionMethod === BuyXGetYSelectionMethod.Cheapest },
+                { name: localizeTerm(this, "merchelloDiscounts_mostExpensiveEligibleItems", "Most expensive eligible items"), value: BuyXGetYSelectionMethod.MostExpensive, selected: cfg.selectionMethod === BuyXGetYSelectionMethod.MostExpensive },
               ]}
               @change=${(e: Event) =>
                 this._updateBuyXGetYConfig({
@@ -1259,19 +1319,19 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     const allowedOptionIds = cfg.allowedShippingOptionIds ?? [];
 
     return html`
-      <uui-box headline="Free Shipping Configuration">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_freeShippingConfiguration", "Free Shipping Configuration")}>
         ${this._validationErrors.has("freeShippingConfig")
           ? html`<div class="error-message" role="alert">${this._validationErrors.get("freeShippingConfig")}</div>`
           : nothing}
         <div class="form-grid">
-          <umb-property-layout label="Countries">
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_countries", "Countries")}>
             <uui-select
               slot="editor"
-              label="Country scope"
+              label=${localizeTerm(this, "merchelloDiscounts_countryScope", "Country scope")}
               .options=${[
-                { name: "All countries", value: FreeShippingCountryScope.AllCountries, selected: cfg.countryScope === FreeShippingCountryScope.AllCountries },
-                { name: "Selected countries only", value: FreeShippingCountryScope.SelectedCountries, selected: cfg.countryScope === FreeShippingCountryScope.SelectedCountries },
-                { name: "All countries except selected", value: FreeShippingCountryScope.ExcludedCountries, selected: cfg.countryScope === FreeShippingCountryScope.ExcludedCountries },
+                { name: localizeTerm(this, "merchelloDiscounts_allCountries", "All countries"), value: FreeShippingCountryScope.AllCountries, selected: cfg.countryScope === FreeShippingCountryScope.AllCountries },
+                { name: localizeTerm(this, "merchelloDiscounts_selectedCountriesOnly", "Selected countries only"), value: FreeShippingCountryScope.SelectedCountries, selected: cfg.countryScope === FreeShippingCountryScope.SelectedCountries },
+                { name: localizeTerm(this, "merchelloDiscounts_allCountriesExceptSelected", "All countries except selected"), value: FreeShippingCountryScope.ExcludedCountries, selected: cfg.countryScope === FreeShippingCountryScope.ExcludedCountries },
               ]}
               @change=${(e: Event) => {
                 const scope = (e.target as HTMLSelectElement).value as FreeShippingCountryScope;
@@ -1286,14 +1346,16 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           ${cfg.countryScope !== FreeShippingCountryScope.AllCountries
             ? html`
                 <umb-property-layout
-                  label=${cfg.countryScope === FreeShippingCountryScope.SelectedCountries ? "Included Countries" : "Excluded Countries"}
+                  label=${cfg.countryScope === FreeShippingCountryScope.SelectedCountries
+                    ? localizeTerm(this, "merchelloDiscounts_includedCountries", "Included Countries")
+                    : localizeTerm(this, "merchelloDiscounts_excludedCountries", "Excluded Countries")}
                   ?mandatory=${true}>
                   <div slot="editor" class="country-picker">
                     <div class="code-input-row">
                       <uui-select
-                        label="Add country"
+                        label=${localizeTerm(this, "merchelloDiscounts_addCountry", "Add country")}
                         .options=${[
-                          { name: "Select a country...", value: "", selected: this._selectedCountryToAdd === "" },
+                          { name: localizeTerm(this, "merchelloDiscounts_selectCountryPlaceholder", "Select a country..."), value: "", selected: this._selectedCountryToAdd === "" },
                           ...availableCountries.map((c) => ({
                             name: `${c.name} (${c.code})`,
                             value: c.code,
@@ -1306,7 +1368,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                       ></uui-select>
                       <uui-button
                         look="secondary"
-                        label="Add country"
+                        label=${localizeTerm(this, "merchelloDiscounts_addCountry", "Add country")}
                         ?disabled=${!this._selectedCountryToAdd}
                         @click=${() => {
                           if (!this._selectedCountryToAdd || selectedCodes.includes(this._selectedCountryToAdd)) return;
@@ -1315,7 +1377,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                           });
                           this._selectedCountryToAdd = "";
                         }}>
-                        Add
+                        ${localizeTerm(this, "merchelloCommon_add", "Add")}
                       </uui-button>
                     </div>
                     ${selectedCodes.length > 0
@@ -1329,7 +1391,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                                   <uui-button
                                     compact
                                     look="default"
-                                    label="Remove ${countryName}"
+                                    label=${localizeTerm(this, "merchelloDiscounts_removeItem", "Remove %0%", countryName)}
                                     @click=${() =>
                                       this._updateFreeShippingConfig({
                                         countryCodes: selectedCodes.filter((c) => c !== code),
@@ -1341,31 +1403,33 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                             })}
                           </div>
                         `
-                      : html`<small>No countries selected</small>`}
+                      : html`<small>${localizeTerm(this, "merchelloDiscounts_noCountriesSelected", "No countries selected")}</small>`}
                   </div>
                 </umb-property-layout>
               `
             : nothing}
 
-          <umb-property-layout label="Exclude shipping rates over a certain amount">
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_excludeRatesOverAmount", "Exclude shipping rates over a certain amount")}>
             <uui-toggle
               slot="editor"
-              label="Exclude shipping rates over a certain amount"
+              label=${localizeTerm(this, "merchelloDiscounts_excludeRatesOverAmount", "Exclude shipping rates over a certain amount")}
               .checked=${cfg.excludeRatesOverAmount}
               @change=${(e: Event) =>
                 this._updateFreeShippingConfig({
                   excludeRatesOverAmount: (e.target as HTMLInputElement).checked,
                 })}>
-              <uui-visually-hidden>Exclude shipping rates over a certain amount</uui-visually-hidden>
+              <uui-visually-hidden>${localizeTerm(this, "merchelloDiscounts_excludeRatesOverAmount", "Exclude shipping rates over a certain amount")}</uui-visually-hidden>
             </uui-toggle>
           </umb-property-layout>
 
           ${cfg.excludeRatesOverAmount
             ? html`
-                <umb-property-layout label="Maximum shipping rate (${this._currencyCode})" ?mandatory=${true}>
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloDiscounts_maxShippingRateWithCurrency", "Maximum shipping rate (%0%)", this._currencyCode)}
+                  ?mandatory=${true}>
                   <uui-input
                     slot="editor"
-                    label="Maximum shipping rate"
+                    label=${localizeTerm(this, "merchelloDiscounts_maxShippingRate", "Maximum shipping rate")}
                     type="number"
                     min="0"
                     step=${getCurrencyStep(this._currencyCode)}
@@ -1387,8 +1451,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           ${this._shippingOptions.length > 0
             ? html`
                 <umb-property-layout
-                  label="Eligible shipping options"
-                  description="Leave all unchecked to allow free shipping on all flat-rate and live carrier options.">
+                  label=${localizeTerm(this, "merchelloDiscounts_eligibleShippingOptions", "Eligible shipping options")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloDiscounts_eligibleShippingOptionsDescription",
+                    "Leave all unchecked to allow free shipping on all flat-rate and live carrier options.",
+                  )}>
                   <div slot="editor" class="checkbox-group">
                     ${this._shippingOptions.map(
                       (opt) => html`
@@ -1423,19 +1491,19 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     const isFreeShipping = category === DiscountCategory.FreeShipping;
 
     return html`
-      <uui-box headline="Basic Information">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_basicInformation", "Basic Information")}>
         <div class="form-grid">
           <umb-property-layout
-            label="Name"
+            label=${localizeTerm(this, "merchelloCommon_name", "Name")}
             ?mandatory=${true}
             ?invalid=${this._validationErrors.has("name")}>
             <div slot="editor">
               <uui-input
-                label="Discount name"
+                label=${localizeTerm(this, "merchelloDiscounts_discountName", "Discount name")}
                 maxlength="300"
                 .value=${this._discount?.name ?? ""}
                 @input=${(e: Event) => this._handleInputChange("name", (e.target as HTMLInputElement).value)}
-                placeholder="e.g., Summer Sale 20% Off"
+                placeholder=${localizeTerm(this, "merchelloDiscounts_namePlaceholder", "e.g., Summer Sale 20% Off")}
                 ?invalid=${this._validationErrors.has("name")}
               ></uui-input>
               ${this._validationErrors.has("name")
@@ -1445,28 +1513,28 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           </umb-property-layout>
 
           <umb-property-layout
-            label="Description"
-            description="Internal description for this discount">
+            label=${localizeTerm(this, "merchelloCommon_description", "Description")}
+            description=${localizeTerm(this, "merchelloDiscounts_descriptionPlaceholder", "Internal description for this discount")}>
             <uui-textarea
               slot="editor"
-              label="Description"
+              label=${localizeTerm(this, "merchelloCommon_description", "Description")}
               maxlength="1000"
               .value=${this._discount?.description ?? ""}
               @input=${(e: Event) => this._handleInputChange("description", (e.target as HTMLTextAreaElement).value)}
-              placeholder="Internal description for this discount"
+              placeholder=${localizeTerm(this, "merchelloDiscounts_descriptionPlaceholder", "Internal description for this discount")}
             ></uui-textarea>
           </umb-property-layout>
         </div>
       </uui-box>
 
-      <uui-box headline="Discount Method">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_discountMethod", "Discount Method")}>
         <div class="form-grid">
           <umb-property-layout
-            label="Method"
-            description=${this._isNew ? "" : "Discount method cannot be changed after creation"}>
+            label=${localizeTerm(this, "merchelloDiscounts_method", "Method")}
+            description=${this._isNew ? "" : localizeTerm(this, "merchelloDiscounts_methodLockedDescription", "Discount method cannot be changed after creation")}>
             <uui-select
               slot="editor"
-              label="Method"
+              label=${localizeTerm(this, "merchelloDiscounts_method", "Method")}
               ?disabled=${!this._isNew}
               .options=${this._getMethodOptions()}
               @change=${(e: Event) =>
@@ -1477,34 +1545,38 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           ${this._discount?.method === DiscountMethod.Code
             ? html`
                 <umb-property-layout
-                  label="Discount Code"
+                  label=${localizeTerm(this, "merchelloDiscounts_discountCode", "Discount Code")}
                   ?mandatory=${true}
                   ?invalid=${this._validationErrors.has("code") || this._codeAvailable === false}>
                   <div slot="editor">
                     <div class="code-input-row">
                       <uui-input
-                        label="Discount code"
+                        label=${localizeTerm(this, "merchelloDiscounts_discountCode", "Discount Code")}
                         maxlength="50"
                         .value=${this._discount?.code ?? ""}
                         @input=${this._handleCodeInput}
-                        placeholder="e.g., SUMMER-20"
+                        placeholder=${localizeTerm(this, "merchelloDiscounts_codePlaceholder", "e.g., SUMMER-20")}
                         ?invalid=${this._validationErrors.has("code") || this._codeAvailable === false}
                       ></uui-input>
                       <uui-button
                         look="secondary"
-                        label=${this._isGeneratingCode ? "Generating code" : "Generate code"}
+                        label=${this._isGeneratingCode
+                          ? localizeTerm(this, "merchelloDiscounts_generatingCode", "Generating code")
+                          : localizeTerm(this, "merchelloDiscounts_generateCode", "Generate code")}
                         @click=${this._handleGenerateCode}
                         ?disabled=${this._isGeneratingCode}
                       >
-                        ${this._isGeneratingCode ? "Generating..." : "Generate"}
+                        ${this._isGeneratingCode
+                          ? localizeTerm(this, "merchelloDiscounts_generating", "Generating...")
+                          : localizeTerm(this, "merchelloDiscounts_generate", "Generate")}
                       </uui-button>
                     </div>
                     ${this._validationErrors.has("code")
                       ? html`<div class="error-message" role="alert">${this._validationErrors.get("code")}</div>`
                       : this._codeAvailable === false
-                        ? html`<div class="error-message" role="alert">This code is already in use</div>`
+                        ? html`<div class="error-message" role="alert">${localizeTerm(this, "merchelloDiscounts_codeUnavailable", "This code is already in use")}</div>`
                         : this._codeAvailable === true
-                          ? html`<div class="success-message">Code is available</div>`
+                          ? html`<div class="success-message">${localizeTerm(this, "merchelloDiscounts_codeAvailable", "Code is available")}</div>`
                           : nothing}
                   </div>
                 </umb-property-layout>
@@ -1518,12 +1590,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         : isFreeShipping
           ? this._renderFreeShippingBox()
           : html`
-              <uui-box headline="Discount Value">
+              <uui-box headline=${localizeTerm(this, "merchelloDiscounts_discountValue", "Discount Value")}>
                 <div class="form-grid">
-                  <umb-property-layout label="Value Type">
+                  <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_valueType", "Value Type")}>
                     <uui-select
                       slot="editor"
-                      label="Value type"
+                      label=${localizeTerm(this, "merchelloDiscounts_valueType", "Value Type")}
                       .options=${this._getValueTypeOptions()}
                       @change=${(e: Event) =>
                         this._handleInputChange("valueType", (e.target as HTMLSelectElement).value as DiscountValueType)}
@@ -1533,12 +1605,16 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                   ${this._discount?.valueType !== DiscountValueType.Free
                     ? html`
                         <umb-property-layout
-                          label=${this._discount?.valueType === DiscountValueType.Percentage ? "Percentage (%)" : `Amount (${this._currencyCode})`}
+                          label=${this._discount?.valueType === DiscountValueType.Percentage
+                            ? localizeTerm(this, "merchelloDiscounts_percentageLabel", "Percentage (%)")
+                            : localizeTerm(this, "merchelloDiscounts_amountWithCurrency", "Amount (%0%)", this._currencyCode)}
                           ?mandatory=${true}
                           ?invalid=${this._validationErrors.has("value")}>
                           <div slot="editor">
                             <uui-input
-                              label=${this._discount?.valueType === DiscountValueType.Percentage ? "Discount percentage" : "Discount amount"}
+                              label=${this._discount?.valueType === DiscountValueType.Percentage
+                                ? localizeTerm(this, "merchelloDiscounts_discountPercentage", "Discount percentage")
+                                : localizeTerm(this, "merchelloDiscounts_discountAmount", "Discount amount")}
                               type="number"
                               min="0"
                               max=${this._discount?.valueType === DiscountValueType.Percentage ? "100" : ""}
@@ -1568,33 +1644,41 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
       ${!isBuyXGetY && !isFreeShipping
         ? html`
-            <uui-box headline="Product Feed">
+            <uui-box headline=${localizeTerm(this, "merchelloDiscounts_productFeed", "Product Feed")}>
               <div class="form-grid">
                 <umb-property-layout
-                  label="Show in feed"
-                  description="Include this discount as a promotion in product feeds (e.g. Google Merchant Center)">
+                  label=${localizeTerm(this, "merchelloDiscounts_showInFeed", "Show in feed")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloDiscounts_showInFeedDescription",
+                    "Include this discount as a promotion in product feeds (e.g. Google Merchant Center)",
+                  )}>
                   <uui-toggle
                     slot="editor"
-                    label="Show in feed"
+                    label=${localizeTerm(this, "merchelloDiscounts_showInFeed", "Show in feed")}
                     .checked=${this._discount?.showInFeed ?? false}
                     @change=${(e: Event) =>
                       this._handleInputChange("showInFeed", (e.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>Show in feed</uui-visually-hidden>
+                    <uui-visually-hidden>${localizeTerm(this, "merchelloDiscounts_showInFeed", "Show in feed")}</uui-visually-hidden>
                   </uui-toggle>
                 </umb-property-layout>
 
                 ${this._discount?.showInFeed
                   ? html`
                       <umb-property-layout
-                        label="Feed promotion name"
-                        description="Name shown in the feed. Leave empty to use the discount name.">
+                        label=${localizeTerm(this, "merchelloDiscounts_feedPromotionName", "Feed promotion name")}
+                        description=${localizeTerm(
+                          this,
+                          "merchelloDiscounts_feedPromotionNameDescription",
+                          "Name shown in the feed. Leave empty to use the discount name.",
+                        )}>
                         <uui-input
                           slot="editor"
-                          label="Feed promotion name"
+                          label=${localizeTerm(this, "merchelloDiscounts_feedPromotionName", "Feed promotion name")}
                           .value=${this._discount?.feedPromotionName ?? ""}
                           @input=${(e: Event) =>
                             this._handleInputChange("feedPromotionName", (e.target as HTMLInputElement).value)}
-                          placeholder=${this._discount?.name ?? "Uses discount name"}
+                          placeholder=${this._discount?.name || localizeTerm(this, "merchelloDiscounts_usesDiscountName", "Uses discount name")}
                         ></uui-input>
                       </umb-property-layout>
                     `
@@ -1608,12 +1692,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
   private _renderRequirementsTab(): unknown {
     return html`
-      <uui-box headline="Minimum Requirements">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_minimumRequirements", "Minimum Requirements")}>
         <div class="form-grid">
-          <umb-property-layout label="Requirement Type">
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_requirementType", "Requirement Type")}>
             <uui-select
               slot="editor"
-              label="Requirement type"
+              label=${localizeTerm(this, "merchelloDiscounts_requirementType", "Requirement Type")}
               .options=${this._getRequirementTypeOptions()}
               @change=${(e: Event) => {
                 const reqType = (e.target as HTMLSelectElement).value as DiscountRequirementType;
@@ -1634,13 +1718,15 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
             ? html`
                 <umb-property-layout
                   label=${this._discount?.requirementType === DiscountRequirementType.MinimumPurchaseAmount
-                    ? `Minimum Amount (${this._currencyCode})`
-                    : "Minimum Quantity"}
+                    ? localizeTerm(this, "merchelloDiscounts_minimumAmountWithCurrency", "Minimum Amount (%0%)", this._currencyCode)
+                    : localizeTerm(this, "merchelloDiscounts_minimumQuantity", "Minimum Quantity")}
                   ?mandatory=${true}
                   ?invalid=${this._validationErrors.has("requirementValue")}>
                   <div slot="editor">
                     <uui-input
-                      label=${this._discount?.requirementType === DiscountRequirementType.MinimumPurchaseAmount ? "Minimum purchase amount" : "Minimum quantity"}
+                      label=${this._discount?.requirementType === DiscountRequirementType.MinimumPurchaseAmount
+                        ? localizeTerm(this, "merchelloDiscounts_requirementMinAmount", "Minimum purchase amount")
+                        : localizeTerm(this, "merchelloDiscounts_minimumQuantity", "Minimum Quantity")}
                       type="number"
                       min=${this._discount?.requirementType === DiscountRequirementType.MinimumPurchaseAmount ? "0.01" : "1"}
                       step=${this._discount?.requirementType === DiscountRequirementType.MinimumPurchaseAmount ? getCurrencyStep(this._currencyCode) : "1"}
@@ -1669,14 +1755,14 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         </div>
       </uui-box>
 
-      <uui-box headline="Usage Limits">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_usageLimits", "Usage Limits")}>
         <div class="form-grid">
           <umb-property-layout
-            label="Total usage limit"
-            description="Leave empty for unlimited uses">
+            label=${localizeTerm(this, "merchelloDiscounts_totalUsageLimit", "Total usage limit")}
+            description=${localizeTerm(this, "merchelloDiscounts_totalUsageLimitDescription", "Leave empty for unlimited uses")}>
             <uui-input
               slot="editor"
-              label="Total usage limit"
+              label=${localizeTerm(this, "merchelloDiscounts_totalUsageLimit", "Total usage limit")}
               type="number"
               min="1"
               step="1"
@@ -1686,16 +1772,16 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                 const parsed = val === "" ? null : parseInt(val, 10);
                 this._handleInputChange("totalUsageLimit", parsed !== null && Number.isFinite(parsed) ? parsed : null);
               }}
-              placeholder="Unlimited"
+              placeholder=${localizeTerm(this, "merchelloCommon_unlimited", "Unlimited")}
             ></uui-input>
           </umb-property-layout>
 
           <umb-property-layout
-            label="Per customer limit"
-            description="Max uses per customer">
+            label=${localizeTerm(this, "merchelloDiscounts_perCustomerLimit", "Per customer limit")}
+            description=${localizeTerm(this, "merchelloDiscounts_perCustomerLimitDescription", "Max uses per customer")}>
             <uui-input
               slot="editor"
-              label="Per customer usage limit"
+              label=${localizeTerm(this, "merchelloDiscounts_perCustomerUsageLimit", "Per customer usage limit")}
               type="number"
               min="1"
               step="1"
@@ -1705,18 +1791,18 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                 const parsed = val === "" ? null : parseInt(val, 10);
                 this._handleInputChange("perCustomerUsageLimit", parsed !== null && Number.isFinite(parsed) ? parsed : null);
               }}
-              placeholder="Unlimited"
+              placeholder=${localizeTerm(this, "merchelloCommon_unlimited", "Unlimited")}
             ></uui-input>
           </umb-property-layout>
 
           ${this._discount?.category === DiscountCategory.BuyXGetY
             ? html`
                 <umb-property-layout
-                  label="Per order limit"
-                  description="Max times per order (for Buy X Get Y)">
+                  label=${localizeTerm(this, "merchelloDiscounts_perOrderLimit", "Per order limit")}
+                  description=${localizeTerm(this, "merchelloDiscounts_perOrderLimitDescription", "Max times per order (for Buy X Get Y)")}>
                   <uui-input
                     slot="editor"
-                    label="Per order usage limit"
+                    label=${localizeTerm(this, "merchelloDiscounts_perOrderUsageLimit", "Per order usage limit")}
                     type="number"
                     min="1"
                     step="1"
@@ -1726,7 +1812,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                       const parsed = val === "" ? null : parseInt(val, 10);
                       this._handleInputChange("perOrderUsageLimit", parsed !== null && Number.isFinite(parsed) ? parsed : null);
                     }}
-                    placeholder="Unlimited"
+                    placeholder=${localizeTerm(this, "merchelloCommon_unlimited", "Unlimited")}
                   ></uui-input>
                 </umb-property-layout>
               `
@@ -1738,74 +1824,93 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
   private _renderCombinationsTab(): unknown {
     return html`
-      <uui-box headline="Discount Combinations">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_discountCombinations", "Discount Combinations")}>
         <p class="box-description">
-          Choose which other discount types can be used together with this discount.
-          Combination rules are symmetric: both discounts must allow combining with each other's type.
+          ${localizeTerm(
+            this,
+            "merchelloDiscounts_combinationsDescription",
+            "Choose which other discount types can be used together with this discount. Combination rules are symmetric: both discounts must allow combining with each other's type.",
+          )}
         </p>
         <div class="checkbox-group">
           <uui-checkbox
-            label="Can combine with product discounts"
+            label=${localizeTerm(this, "merchelloDiscounts_combineProductDiscounts", "Can combine with product discounts")}
             .checked=${this._discount?.canCombineWithProductDiscounts ?? false}
             @change=${(e: Event) =>
               this._handleInputChange("canCombineWithProductDiscounts", (e.target as HTMLInputElement).checked)}
           >
-            Can combine with product discounts
+            ${localizeTerm(this, "merchelloDiscounts_combineProductDiscounts", "Can combine with product discounts")}
           </uui-checkbox>
 
           <uui-checkbox
-            label="Can combine with order discounts"
+            label=${localizeTerm(this, "merchelloDiscounts_combineOrderDiscounts", "Can combine with order discounts")}
             .checked=${this._discount?.canCombineWithOrderDiscounts ?? false}
             @change=${(e: Event) =>
               this._handleInputChange("canCombineWithOrderDiscounts", (e.target as HTMLInputElement).checked)}
           >
-            Can combine with order discounts
+            ${localizeTerm(this, "merchelloDiscounts_combineOrderDiscounts", "Can combine with order discounts")}
           </uui-checkbox>
 
           <uui-checkbox
-            label="Can combine with shipping discounts"
+            label=${localizeTerm(this, "merchelloDiscounts_combineShippingDiscounts", "Can combine with shipping discounts")}
             .checked=${this._discount?.canCombineWithShippingDiscounts ?? false}
             @change=${(e: Event) =>
               this._handleInputChange("canCombineWithShippingDiscounts", (e.target as HTMLInputElement).checked)}
           >
-            Can combine with shipping discounts
+            ${localizeTerm(this, "merchelloDiscounts_combineShippingDiscounts", "Can combine with shipping discounts")}
           </uui-checkbox>
         </div>
       </uui-box>
 
       ${this._discount?.category !== DiscountCategory.FreeShipping
         ? html`
-            <uui-box headline="Tax Calculation">
+            <uui-box headline=${localizeTerm(this, "merchelloDiscounts_taxCalculation", "Tax Calculation")}>
               <p class="box-description">
-                Choose how the discount is calculated in relation to tax.
+                ${localizeTerm(
+                  this,
+                  "merchelloDiscounts_taxCalculationDescription",
+                  "Choose how the discount is calculated in relation to tax.",
+                )}
               </p>
               <div class="checkbox-group">
                 <uui-checkbox
-                  label="Calculate discount on total including tax"
+                  label=${localizeTerm(this, "merchelloDiscounts_applyAfterTax", "Calculate discount on total including tax")}
                   .checked=${this._discount?.applyAfterTax ?? false}
                   @change=${(e: Event) =>
                     this._handleInputChange("applyAfterTax", (e.target as HTMLInputElement).checked)}
                 >
-                  Calculate discount on total including tax
+                  ${localizeTerm(this, "merchelloDiscounts_applyAfterTax", "Calculate discount on total including tax")}
                 </uui-checkbox>
                 <small>
-                  When enabled, customers see the discount as a percentage/amount off their total (including tax).
-                  The system will correctly calculate the pre-tax adjustment for accounting purposes.
+                  ${localizeTerm(
+                    this,
+                    "merchelloDiscounts_applyAfterTaxHint",
+                    "When enabled, customers see the discount as a percentage/amount off their total (including tax). The system will correctly calculate the pre-tax adjustment for accounting purposes.",
+                  )}
                 </small>
               </div>
             </uui-box>
           `
         : nothing}
 
-      <uui-box headline="Priority">
+      <uui-box headline=${localizeTerm(this, "merchelloCommon_priority", "Priority")}>
         <p class="box-description">
-          Lower numbers have higher priority. When multiple discounts apply, higher priority discounts are calculated first.
+          ${localizeTerm(
+            this,
+            "merchelloDiscounts_priorityBoxDescription",
+            "Lower numbers have higher priority. When multiple discounts apply, higher priority discounts are calculated first.",
+          )}
         </p>
-        <umb-property-layout label="Priority"
-          description="When discounts cannot be combined (based on the settings above), only the discount with the lowest priority number will be applied.">
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloCommon_priority", "Priority")}
+          description=${localizeTerm(
+            this,
+            "merchelloDiscounts_priorityFieldDescription",
+            "When discounts cannot be combined (based on the settings above), only the discount with the lowest priority number will be applied.",
+          )}>
           <uui-input
             slot="editor"
-            label="Priority"
+            label=${localizeTerm(this, "merchelloCommon_priority", "Priority")}
             type="number"
             min="0"
             step="1"
@@ -1835,12 +1940,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     };
 
     return html`
-      <uui-box headline="Active Dates">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_activeDates", "Active Dates")}>
         <div class="schedule-form">
-          <umb-property-layout label="Start Date" ?mandatory=${true}>
+          <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_startDate", "Start Date")} ?mandatory=${true}>
             <input
               slot="editor"
-              aria-label="Start date"
+              aria-label=${localizeTerm(this, "merchelloDiscounts_startDate", "Start Date")}
               type="datetime-local"
               .value=${formatDateForInput(this._discount?.startsAt)}
               @change=${(e: Event) => {
@@ -1858,12 +1963,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           </umb-property-layout>
 
           <umb-property-layout
-            label="End Date"
-            description="Leave empty for no end date"
+            label=${localizeTerm(this, "merchelloDiscounts_endDate", "End Date")}
+            description=${localizeTerm(this, "merchelloDiscounts_endDateDescription", "Leave empty for no end date")}
             ?invalid=${this._validationErrors.has("endsAt")}>
             <div slot="editor">
               <input
-                aria-label="End date"
+                aria-label=${localizeTerm(this, "merchelloDiscounts_endDate", "End Date")}
                 type="datetime-local"
                 .value=${formatDateForInput(this._discount?.endsAt)}
                 @change=${(e: Event) => {
@@ -1890,7 +1995,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
   private _renderTargetsTab(): unknown {
     return html`
-      <uui-box headline="Product Targeting">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_productTargeting", "Product Targeting")}>
         <merchello-target-rule-builder
           .rules=${this._targetRules}
           @rules-change=${this._handleTargetRulesChange}
@@ -1901,7 +2006,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
   private _renderEligibilityTab(): unknown {
     return html`
-      <uui-box headline="Customer Eligibility">
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_customerEligibility", "Customer Eligibility")}>
         <merchello-eligibility-rule-builder
           .rules=${this._eligibilityRules}
           @rules-change=${this._handleEligibilityRulesChange}
@@ -1915,62 +2020,66 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
    */
   private _renderTabs(): unknown {
     const activeTab = this._getActiveTab();
+    const targetsTabLabel =
+      this._discount?.category === DiscountCategory.BuyXGetY
+        ? localizeTerm(this, "merchelloDiscounts_tabExclusions", "Exclusions")
+        : localizeTerm(this, "merchelloDiscounts_tabAppliesTo", "Applies To");
 
     return html`
       <uui-tab-group slot="header">
         <uui-tab
-          label="Details"
+          label=${localizeTerm(this, "merchelloDiscounts_tabDetails", "Details")}
           href=${this._getTabHref("details")}
           ?active=${activeTab === "details"}>
-          Details
+          ${localizeTerm(this, "merchelloDiscounts_tabDetails", "Details")}
         </uui-tab>
         ${this._showTargetsTab()
           ? html`
               <uui-tab
-                label=${this._discount?.category === DiscountCategory.BuyXGetY ? "Exclusions" : "Applies To"}
+                label=${targetsTabLabel}
                 href=${this._getTabHref("targets")}
                 ?active=${activeTab === "targets"}>
-                ${this._discount?.category === DiscountCategory.BuyXGetY ? "Exclusions" : "Applies To"}
+                ${targetsTabLabel}
               </uui-tab>
             `
           : nothing}
         <uui-tab
-          label="Requirements"
+          label=${localizeTerm(this, "merchelloDiscounts_tabRequirements", "Requirements")}
           href=${this._getTabHref("requirements")}
           ?active=${activeTab === "requirements"}>
-          Requirements
+          ${localizeTerm(this, "merchelloDiscounts_tabRequirements", "Requirements")}
         </uui-tab>
         <uui-tab
-          label="Eligibility"
+          label=${localizeTerm(this, "merchelloDiscounts_tabEligibility", "Eligibility")}
           href=${this._getTabHref("eligibility")}
           ?active=${activeTab === "eligibility"}>
-          Eligibility
+          ${localizeTerm(this, "merchelloDiscounts_tabEligibility", "Eligibility")}
         </uui-tab>
         <uui-tab
-          label="Combinations"
+          label=${localizeTerm(this, "merchelloDiscounts_tabCombinations", "Combinations")}
           href=${this._getTabHref("combinations")}
           ?active=${activeTab === "combinations"}>
-          Combinations
+          ${localizeTerm(this, "merchelloDiscounts_tabCombinations", "Combinations")}
         </uui-tab>
         <uui-tab
-          label="Schedule"
+          label=${localizeTerm(this, "merchelloDiscounts_tabSchedule", "Schedule")}
           href=${this._getTabHref("schedule")}
           ?active=${activeTab === "schedule"}>
-          Schedule
+          ${localizeTerm(this, "merchelloDiscounts_tabSchedule", "Schedule")}
         </uui-tab>
         <uui-tab
-          label="Advanced"
+          label=${localizeTerm(this, "merchelloDiscounts_tabAdvanced", "Advanced")}
           href=${this._getTabHref("advanced")}
           ?active=${activeTab === "advanced"}>
-          Advanced
+          ${localizeTerm(this, "merchelloDiscounts_tabAdvanced", "Advanced")}
         </uui-tab>
         ${!this._isNew
           ? html`
               <uui-tab
-                label="Performance"
+                label=${localizeTerm(this, "merchelloDiscounts_tabPerformance", "Performance")}
                 href=${this._getTabHref("performance")}
                 ?active=${activeTab === "performance"}>
-                Performance
+                ${localizeTerm(this, "merchelloDiscounts_tabPerformance", "Performance")}
               </uui-tab>
             `
           : nothing}
@@ -2017,15 +2126,17 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
     if (this._loadError || !this._discount) {
       return html`
-        <umb-body-layout headline="Discount">
-          <uui-box headline="Could not load discount" class="load-error-box">
-            <p class="error-message">${this._loadError ?? "The requested discount could not be found."}</p>
+        <umb-body-layout headline=${localizeTerm(this, "merchelloCommon_discount", "Discount")}>
+          <uui-box headline=${localizeTerm(this, "merchelloDiscounts_couldNotLoadOne", "Could not load discount")} class="load-error-box">
+            <p class="error-message">
+              ${this._loadError ?? localizeTerm(this, "merchelloDiscounts_notFoundMessage", "The requested discount could not be found.")}
+            </p>
             <div class="load-error-actions">
-              <uui-button look="secondary" label="Retry" @click=${() => this.#workspaceContext?.reload()}>
-                Retry
+              <uui-button look="secondary" label=${localizeTerm(this, "merchelloCommon_retry", "Retry")} @click=${() => this.#workspaceContext?.reload()}>
+                ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
               </uui-button>
-              <uui-button look="primary" label="Back to Discounts" href=${getDiscountsListHref()}>
-                Back to Discounts
+              <uui-button look="primary" label=${localizeTerm(this, "merchelloDiscounts_backToDiscounts", "Back to Discounts")} href=${getDiscountsListHref()}>
+                ${localizeTerm(this, "merchelloDiscounts_backToDiscounts", "Back to Discounts")}
               </uui-button>
             </div>
           </uui-box>
@@ -2033,7 +2144,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       `;
     }
 
-    const statusLabel = this._discount.statusLabel ?? "";
+    const statusLabel = localizeStatusLabel(this, this._discount.statusLabel, this._discount.statusColor);
     const statusColor = this._discount.statusColor ?? "default";
     const canDeactivate =
       this._discount.status === DiscountStatus.Active ||
@@ -2046,7 +2157,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           slot="header"
           compact
           href=${getDiscountsListHref()}
-          label="Back to Discounts"
+          label=${localizeTerm(this, "merchelloDiscounts_backToDiscounts", "Back to Discounts")}
           class="back-button"
           @click=${this._handleBackClick}>
           <uui-icon name="icon-arrow-left"></uui-icon>
@@ -2069,31 +2180,31 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                   ? html`
                       <uui-button
                         look="secondary"
-                        label="Deactivate"
+                        label=${localizeTerm(this, "merchelloCommon_deactivate", "Deactivate")}
                         ?disabled=${this._isTogglingStatus || this._isSaving}
                         @click=${this._handleDeactivate}
                       >
-                        Deactivate
+                        ${localizeTerm(this, "merchelloCommon_deactivate", "Deactivate")}
                       </uui-button>
                     `
                   : html`
                       <uui-button
                         look="secondary"
                         color="positive"
-                        label="Activate"
+                        label=${localizeTerm(this, "merchelloCommon_activate", "Activate")}
                         ?disabled=${this._isTogglingStatus || this._isSaving}
                         @click=${this._handleActivate}
                       >
-                        Activate
+                        ${localizeTerm(this, "merchelloCommon_activate", "Activate")}
                       </uui-button>
                     `}
                 <uui-button
                   look="secondary"
                   color="danger"
-                  label="Delete"
+                  label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                   ?disabled=${this._isTogglingStatus || this._isSaving}
                   @click=${this._handleDelete}>
-                  Delete
+                  ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                 </uui-button>
               </div>
             `
@@ -2136,13 +2247,17 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                   slot="actions"
                   look="primary"
                   color="positive"
-                  label=${this._isNew ? "Create" : "Save"}
+                  label=${this._isNew ? localizeTerm(this, "merchelloCommon_create", "Create") : localizeTerm(this, "merchelloCommon_save", "Save")}
                   ?disabled=${this._isSaving}
                   @click=${this._handleSave}
                 >
                   ${this._isSaving
-                    ? this._isNew ? "Creating..." : "Saving..."
-                    : this._isNew ? "Create" : "Save"}
+                    ? this._isNew
+                      ? localizeTerm(this, "merchelloCommon_creating", "Creating...")
+                      : localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                    : this._isNew
+                      ? localizeTerm(this, "merchelloCommon_create", "Create")
+                      : localizeTerm(this, "merchelloCommon_save", "Save")}
                 </uui-button>
               </umb-footer-layout>
             `

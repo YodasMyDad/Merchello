@@ -12,6 +12,7 @@ import type {
   McpOAuthConsentModalValue,
 } from "@mcp/modals/mcp-oauth-consent-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-mcp-oauth-consent-modal")
 export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
@@ -47,7 +48,11 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
   private async _loadRequest(): Promise<void> {
     const requestId = this.data?.requestId;
     if (!requestId) {
-      this._errorMessage = "Authorization request ID is missing.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloMcp_authRequestIdMissing",
+        "Authorisation request ID is missing.",
+      );
       this._isLoading = false;
       return;
     }
@@ -60,7 +65,13 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
     this._isLoading = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to load authorization request.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(
+          this,
+          "merchelloMcp_failedToLoadAuthRequest",
+          "Failed to load authorisation request.",
+        );
       return;
     }
 
@@ -150,7 +161,13 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
     this._isSubmitting = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to approve authorization request.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(
+          this,
+          "merchelloMcp_failedToApproveAuthRequest",
+          "Failed to approve authorisation request.",
+        );
       return;
     }
 
@@ -176,7 +193,13 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
     this._isSubmitting = false;
 
     if (error) {
-      this._errorMessage = error.message || "Failed to deny authorization request.";
+      this._errorMessage =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloMcp_failedToDenyAuthRequest",
+          "Failed to deny authorisation request.",
+        );
       return;
     }
 
@@ -191,8 +214,11 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
   override render() {
     const request = this._request;
 
+    const denyLabel = localizeTerm(this, "merchelloMcp_denyButton", "Deny");
+    const approveAccessLabel = localizeTerm(this, "merchelloMcp_approveAccessButton", "Approve Access");
+
     return html`
-      <umb-body-layout headline="Authorize AI Application">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloMcp_authoriseAppHeadline", "Authorise AI Application")}>
         <div id="main">
           ${this._isLoading
             ? html`<div class="loading-center"><uui-loader></uui-loader></div>`
@@ -209,26 +235,30 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
 
           ${request
             ? html`
-                <uui-box headline="Connection Request">
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_connectionRequestHeadline", "Connection Request")}>
                   <div class="app-summary">
                     <div class="summary-row">
-                      <span class="summary-label">Application</span>
+                      <span class="summary-label">${localizeTerm(this, "merchelloMcp_colApplication", "Application")}</span>
                       <strong>${request.clientName}</strong>
                     </div>
                     <div class="summary-row">
-                      <span class="summary-label">Redirect Origin</span>
+                      <span class="summary-label">${localizeTerm(this, "merchelloMcp_redirectOriginLabel", "Redirect Origin")}</span>
                       <code>${request.redirectOrigin || request.redirectUri}</code>
                     </div>
                     <div class="summary-row">
-                      <span class="summary-label">Expires</span>
+                      <span class="summary-label">${localizeTerm(this, "merchelloCommon_expires", "Expires")}</span>
                       <span>${formatDateTime(request.expiresAtUtc)}</span>
                     </div>
                   </div>
                 </uui-box>
 
-                <uui-box headline="Read &amp; Diagnostic Permissions">
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_readPermissionsHeadline", "Read & Diagnostic Permissions")}>
                   ${this._eligibleReadScopes.length === 0
-                    ? html`<p class="muted-note">No eligible read scopes are requested for your user permissions.</p>`
+                    ? html`<p class="muted-note">${localizeTerm(
+                        this,
+                        "merchelloMcp_noEligibleReadScopes",
+                        "No eligible read scopes are requested for your user permissions.",
+                      )}</p>`
                     : html`
                         <div class="scope-list">
                           ${this._eligibleReadScopes.map((scope) => html`
@@ -249,8 +279,19 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
                   ${this._excludedScopeCount > 0
                     ? html`
                         <p class="excluded-note">
-                          ${this._excludedScopeCount} requested scope${this._excludedScopeCount === 1 ? " was" : "s were"}
-                          hidden because your Umbraco user group does not hold the required permissions.
+                          ${this._excludedScopeCount === 1
+                            ? localizeTerm(
+                                this,
+                                "merchelloMcp_excludedScopesSingular",
+                                "%0% requested scope was hidden because your Umbraco user group does not hold the required permissions.",
+                                String(this._excludedScopeCount),
+                              )
+                            : localizeTerm(
+                                this,
+                                "merchelloMcp_excludedScopesPlural",
+                                "%0% requested scopes were hidden because your Umbraco user group does not hold the required permissions.",
+                                String(this._excludedScopeCount),
+                              )}
                         </p>
                       `
                     : nothing}
@@ -258,15 +299,23 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
 
                 ${request.allowWriteProposalsEnabled && this._eligibleWriteScopes.length > 0
                   ? html`
-                      <uui-box headline="Guarded Write Proposals (Optional)">
+                      <uui-box headline=${localizeTerm(this, "merchelloMcp_guardedWriteProposalsHeadline", "Guarded Write Proposals (Optional)")}>
                         <div class="write-optin">
                           <uui-checkbox
                             id="oauth-write-optin"
-                            label="Allow this AI app to stage guarded write proposals"
+                            label=${localizeTerm(
+                              this,
+                              "merchelloMcp_allowStagingWriteAria",
+                              "Allow this AI app to stage guarded write proposals",
+                            )}
                             .checked=${this._allowWriteProposals}
                             @change=${(e: Event) =>
                               this._toggleWriteOptIn((e.target as HTMLInputElement).checked)}>
-                            Allow staging guarded write proposals (still requires your Backoffice confirmation before any data changes)
+                            ${localizeTerm(
+                              this,
+                              "merchelloMcp_allowStagingWriteLabel",
+                              "Allow staging guarded write proposals (still requires your Backoffice confirmation before any data changes)",
+                            )}
                           </uui-checkbox>
                         </div>
 
@@ -299,19 +348,19 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
           <uui-button
             look="secondary"
             color="danger"
-            label="Deny"
+            label=${denyLabel}
             ?disabled=${this._isSubmitting}
             @click=${this._handleDeny}>
-            Deny
+            ${denyLabel}
           </uui-button>
           <uui-button
             look="primary"
             color="positive"
-            label="Approve Access"
+            label=${approveAccessLabel}
             .state=${this._isSubmitting ? "waiting" : undefined}
             ?disabled=${this._isLoading || this._isSubmitting || !request || this._approvedScopes.length === 0}
             @click=${this._handleApprove}>
-            Approve Access
+            ${approveAccessLabel}
           </uui-button>
         </div>
       </umb-body-layout>

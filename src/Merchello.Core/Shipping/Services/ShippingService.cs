@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
@@ -374,6 +375,9 @@ public class ShippingService(
                 string.Join("; ", groupingResult.Errors));
         }
 
+        // Apply localized flat-rate shipping option display names for the basket/request culture
+        await ApplyShippingOptionTranslationsAsync(groupingResult, basket.Culture, cancellationToken);
+
         // Publish modifying notification - handlers can modify the result
         var modifyingNotification = new OrderGroupingModifyingNotification(context, groupingResult, strategy.Metadata.Key);
         if (await notificationPublisher.PublishCancelableAsync(modifyingNotification, cancellationToken))
@@ -419,6 +423,80 @@ public class ShippingService(
             Tax = groupingResult.Tax,
             Total = groupingResult.Total
         };
+    }
+
+    private async Task ApplyShippingOptionTranslationsAsync(
+        OrderGroupingResult groupingResult,
+        string? basketCulture,
+        CancellationToken cancellationToken)
+    {
+        var effectiveCulture = !string.IsNullOrWhiteSpace(basketCulture)
+            ? basketCulture.Trim()
+            : CultureInfo.CurrentUICulture.Name;
+        if (string.IsNullOrWhiteSpace(effectiveCulture))
+        {
+            return;
+        }
+
+        var flatRateOptionIds = groupingResult.Groups
+            .SelectMany(g => g.AvailableShippingOptions)
+            .Where(o => o.ShippingOptionId != Guid.Empty)
+            .Select(o => o.ShippingOptionId)
+            .Distinct()
+            .ToList();
+
+        if (flatRateOptionIds.Count == 0)
+        {
+            return;
+        }
+
+        var neutralCulture = effectiveCulture.Split('-')[0];
+        var neutralPrefix = neutralCulture + "-";
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var translations = await scope.ExecuteWithContextAsync(async db =>
+            await db.ShippingOptionTranslations
+                .AsNoTracking()
+                .Where(t => flatRateOptionIds.Contains(t.ShippingOptionId) &&
+                            (t.Culture == effectiveCulture ||
+                             t.Culture == neutralCulture ||
+                             t.Culture.StartsWith(neutralPrefix)))
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        if (translations.Count == 0)
+        {
+            return;
+        }
+
+        var localizedNames = new Dictionary<Guid, string>();
+        foreach (var group in translations.GroupBy(t => t.ShippingOptionId))
+        {
+            var winner = group.FirstOrDefault(t =>
+                    string.Equals(t.Culture, effectiveCulture, StringComparison.OrdinalIgnoreCase))
+                ?? group.First();
+            if (!string.IsNullOrWhiteSpace(winner.Name))
+            {
+                localizedNames[group.Key] = winner.Name;
+            }
+        }
+
+        if (localizedNames.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var group in groupingResult.Groups)
+        {
+            foreach (var option in group.AvailableShippingOptions)
+            {
+                if (option.ShippingOptionId != Guid.Empty &&
+                    localizedNames.TryGetValue(option.ShippingOptionId, out var translatedName))
+                {
+                    option.Name = translatedName;
+                }
+            }
+        }
     }
 
     public async Task<OrderShippingSummary> GetShippingSummaryForReview(

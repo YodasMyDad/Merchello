@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@product-feed/components/product-feeds-list.element.js"),
     weight: 100,
     meta: {
-      label: "Product Feeds",
+      label: "#merchello_productFeeds",
       pathname: "product-feeds",
       icon: "icon-rss",
     },

@@ -17,6 +17,8 @@ import {
   hasPermission,
   subscribePermissions,
 } from "@permissions/services/permissions.store.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+import { localizeBalanceStatusLabel } from "@orders/utils/order-localization.js";
 
 @customElement("merchello-payment-panel")
 export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
@@ -136,7 +138,10 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     } catch (err) {
       // Prevent state updates if component was disconnected or superseded during async operation
       if (!this.#isConnected || requestId !== this.#loadRequestId) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load payments";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloOrders_failedToLoadPayments", "Failed to load payments");
     }
 
     if (this.#isConnected && requestId === this.#loadRequestId) {
@@ -164,7 +169,14 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     if (result?.recorded) {
       await this._loadPayments();
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Payment Recorded", message: "Manual payment recorded successfully." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_paymentRecorded", "Payment Recorded"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_manualPaymentRecordedMessage",
+            "Manual payment recorded successfully.",
+          ),
+        },
       });
       this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
         detail: { invoiceId: this.invoiceId },
@@ -201,7 +213,10 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     if (result?.refunded) {
       await this._loadPayments();
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Refund Processed", message: "Refund processed successfully." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_refundProcessed", "Refund Processed"),
+          message: localizeTerm(this, "merchelloOrders_refundProcessedMessage", "Refund processed successfully."),
+        },
       });
       this.dispatchEvent(new CustomEvent<RefundProcessedDetail>("refund-processed", {
         detail: { invoiceId: this.invoiceId },
@@ -233,7 +248,14 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       }, 2000);
     } catch {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Copy Failed", message: "Unable to copy transaction ID to clipboard." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_copyFailed", "Copy failed"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_unableToCopyTransactionId",
+            "Unable to copy transaction ID to clipboard.",
+          ),
+        },
       });
     }
   }
@@ -254,8 +276,13 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > maxAmount) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Invalid Capture Amount",
-          message: `Enter an amount greater than 0 and up to ${formatCurrency(maxAmount, payment.currencyCode, payment.currencySymbol)}.`,
+          headline: localizeTerm(this, "merchelloOrders_invalidCaptureAmount", "Invalid Capture Amount"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_invalidCaptureAmountMessage",
+            "Enter an amount greater than 0 and up to %0%.",
+            formatCurrency(maxAmount, payment.currencyCode, payment.currencySymbol),
+          ),
         },
       });
       return;
@@ -272,7 +299,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Capture Failed", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloOrders_captureFailed", "Capture Failed"), message: error.message },
       });
       return;
     }
@@ -282,8 +309,13 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     await this._loadPayments();
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Payment Captured",
-        message: `${formatCurrency(parsedAmount, payment.currencyCode, payment.currencySymbol)} captured successfully.`,
+        headline: localizeTerm(this, "merchelloOrders_paymentCaptured", "Payment Captured"),
+        message: localizeTerm(
+          this,
+          "merchelloOrders_paymentCapturedMessage",
+          "%0% captured successfully.",
+          formatCurrency(parsedAmount, payment.currencyCode, payment.currencySymbol),
+        ),
       },
     });
     this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
@@ -298,9 +330,14 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Void Payment Authorization",
-        content: `Release the authorized hold of ${formatCurrency(payment.authorizedAmount ?? payment.amount, payment.currencyCode, payment.currencySymbol)}? Funds will not be captured and this cannot be undone.`,
-        confirmLabel: "Void Authorization",
+        headline: localizeTerm(this, "merchelloOrders_voidAuthorisationHeadline", "Void Payment Authorisation"),
+        content: localizeTerm(
+          this,
+          "merchelloOrders_voidAuthorisationConfirm",
+          "Release the authorised hold of %0%? Funds will not be captured and this cannot be undone.",
+          formatCurrency(payment.authorizedAmount ?? payment.amount, payment.currencyCode, payment.currencySymbol),
+        ),
+        confirmLabel: localizeTerm(this, "merchelloOrders_voidAuthorisationConfirmButton", "Void Authorisation"),
         color: "danger",
       },
     });
@@ -322,14 +359,21 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Void Failed", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"), message: error.message },
       });
       return;
     }
 
     await this._loadPayments();
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Authorization Voided", message: "The payment authorization has been released." },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_authorisationVoided", "Authorisation Voided"),
+        message: localizeTerm(
+          this,
+          "merchelloOrders_authorisationVoidedMessage",
+          "The payment authorisation has been released.",
+        ),
+      },
     });
     this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
       detail: { invoiceId: this.invoiceId },
@@ -354,9 +398,14 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       payment.currencyCode &&
       payment.currencyCode.toUpperCase() !== storeCurrencyCode.toUpperCase()
     );
+    const refundTypeLabel =
+      payment.paymentType === PaymentType.PartialRefund
+        ? localizeTerm(this, "merchelloOrders_partialRefund", "Partial Refund")
+        : localizeTerm(this, "merchelloOrders_fullRefund", "Full Refund");
     const titleText = isRefund
-      ? `${payment.paymentType === PaymentType.PartialRefund ? "Partial Refund" : "Full Refund"}${payment.paymentMethod ? ` (${payment.paymentMethod})` : ""}`
-      : (payment.paymentMethod ?? "Payment");
+      ? `${refundTypeLabel}${payment.paymentMethod ? ` (${payment.paymentMethod})` : ""}`
+      : (payment.paymentMethod ?? localizeTerm(this, "merchelloOrders_payment", "Payment"));
+    const refundLabel = localizeTerm(this, "merchelloOrders_refund", "Refund");
 
     return html`
       <div class="payment-item ${isRefund ? 'refund' : ''} ${isFailed || isVoided ? 'failed' : ''} ${isAuthorized ? 'authorized-item' : ''} ${payment.isDisputed ? 'disputed-item' : ''}">
@@ -371,39 +420,71 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                 ? html`<span class="provider-badge">${payment.paymentProviderAlias}</span>`
                 : nothing}
               ${isAuthorized
-                ? html`<span class="authorized-badge">${payment.captureStatusLabel ?? "Authorized"}</span>`
+                ? html`<span class="authorized-badge">
+                    ${payment.captureStatusLabel
+                      ? localizeStatusLabel(this, payment.captureStatusLabel)
+                      : localizeTerm(this, "merchelloStatus_authorised", "Authorised")}
+                  </span>`
                 : nothing}
               ${isVoided
-                ? html`<span class="voided-badge">${payment.captureStatusLabel ?? "Voided"}</span>`
+                ? html`<span class="voided-badge">
+                    ${payment.captureStatusLabel
+                      ? localizeStatusLabel(this, payment.captureStatusLabel)
+                      : localizeTerm(this, "merchelloStatus_voided", "Voided")}
+                  </span>`
                 : nothing}
               ${isFailed
-                ? html`<span class="failed-badge">Failed</span>`
+                ? html`<span class="failed-badge">${localizeTerm(this, "merchelloStatus_failed", "Failed")}</span>`
                 : nothing}
               ${payment.isDisputed
-                ? html`<span class="failed-badge">Disputed</span>`
+                ? html`<span class="failed-badge">${localizeTerm(this, "merchelloOrders_disputed", "Disputed")}</span>`
                 : payment.disputeStatus
-                  ? html`<span class="provider-badge">Dispute: ${payment.disputeStatus}</span>`
+                  ? html`<span class="provider-badge">
+                      ${localizeTerm(this, "merchelloOrders_disputeLabel", "Dispute: %0%", payment.disputeStatus)}
+                    </span>`
                   : nothing}
             </div>
             <div class="payment-date">${formatDateTime(payment.dateCreated)}</div>
             ${payment.dateCapturedUtc && !isRefund && payment.authorizedAmount != null
               ? html`<div class="payment-date">
-                  Captured ${formatDateTime(payment.dateCapturedUtc)}
-                  (authorized ${formatCurrency(payment.authorizedAmount, payment.currencyCode, payment.currencySymbol)})
+                  ${localizeTerm(
+                    this,
+                    "merchelloOrders_capturedMeta",
+                    "Captured %0% (authorised %1%)",
+                    formatDateTime(payment.dateCapturedUtc),
+                    formatCurrency(payment.authorizedAmount, payment.currencyCode, payment.currencySymbol),
+                  )}
                 </div>`
               : nothing}
             ${payment.isDisputed || payment.disputeReason
               ? html`<div class="dispute-detail">
-                  Dispute (${payment.disputeStatus ?? "open"})${payment.disputeReason ? `: ${payment.disputeReason}` : ""}
+                  ${payment.disputeReason
+                    ? localizeTerm(
+                        this,
+                        "merchelloOrders_disputeDetailWithReason",
+                        "Dispute (%0%): %1%",
+                        payment.disputeStatus ?? localizeTerm(this, "merchelloOrders_disputeStatusOpen", "open"),
+                        payment.disputeReason,
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloOrders_disputeDetail",
+                        "Dispute (%0%)",
+                        payment.disputeStatus ?? localizeTerm(this, "merchelloOrders_disputeStatusOpen", "open"),
+                      )}
                 </div>`
               : nothing}
             ${payment.transactionId
               ? html`<div class="transaction-id-row">
-                  <span class="transaction-id">ID: <code>${payment.transactionId}</code></span>
+                  <span class="transaction-id">
+                    ${localizeTerm(this, "merchelloOrders_idPrefix", "ID:")} <code>${payment.transactionId}</code>
+                  </span>
                   <uui-button
                     look="secondary"
                     compact
-                    label=${this._copiedTransactionId === payment.transactionId ? "Copied transaction ID" : "Copy transaction ID"}
+                    label=${this._copiedTransactionId === payment.transactionId
+                      ? localizeTerm(this, "merchelloOrders_copiedTransactionIdLabel", "Copied transaction ID")
+                      : localizeTerm(this, "merchelloOrders_copyTransactionIdLabel", "Copy transaction ID")}
                     @click=${() => this._copyTransactionId(payment.transactionId!)}
                   >
                     <uui-icon name=${this._copiedTransactionId === payment.transactionId ? "icon-check" : "icon-documents"}></uui-icon>
@@ -412,15 +493,31 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
               : nothing}
             ${payment.settlementAmount != null && payment.settlementCurrencyCode
               ? html`<div class="settlement-info">
-                  Settled: ${formatCurrency(Math.abs(payment.settlementAmount), payment.settlementCurrencyCode)}
+                  ${localizeTerm(this, "merchelloOrders_settledPrefix", "Settled:")}
+                  ${formatCurrency(Math.abs(payment.settlementAmount), payment.settlementCurrencyCode)}
                   ${payment.settlementExchangeRate != null
-                    ? html` <span>(rate: ${payment.settlementExchangeRate}${payment.settlementExchangeRateSource ? `, ${payment.settlementExchangeRateSource}` : ""})</span>`
+                    ? html` <span>
+                        ${payment.settlementExchangeRateSource
+                          ? localizeTerm(
+                              this,
+                              "merchelloOrders_rateMetaWithSource",
+                              "(rate: %0%, %1%)",
+                              payment.settlementExchangeRate,
+                              payment.settlementExchangeRateSource,
+                            )
+                          : localizeTerm(
+                              this,
+                              "merchelloOrders_rateMeta",
+                              "(rate: %0%)",
+                              payment.settlementExchangeRate,
+                            )}
+                      </span>`
                     : nothing}
                 </div>`
               : nothing}
             ${payment.riskScore != null
               ? html`<div class="risk-score ${payment.riskLevel ? `${payment.riskLevel}-risk` : 'minimal-risk'}">
-                  Risk: ${payment.riskScore}%
+                  ${localizeTerm(this, "merchelloOrders_riskScore", "Risk: %0%%", payment.riskScore)}
                   ${payment.riskScoreSource ? html`<span class="risk-source">(${payment.riskScoreSource})</span>` : nothing}
                 </div>`
               : nothing}
@@ -428,7 +525,9 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
               ? html`<div class="payment-description">${payment.description}</div>`
               : nothing}
             ${payment.refundReason
-              ? html`<div class="refund-reason">Reason: ${payment.refundReason}</div>`
+              ? html`<div class="refund-reason">
+                  ${localizeTerm(this, "merchelloOrders_reasonPrefix", "Reason: %0%", payment.refundReason)}
+                </div>`
               : nothing}
           </div>
           <div class="payment-amount-col">
@@ -447,20 +546,20 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Capture payment"
+                    label=${localizeTerm(this, "merchelloOrders_capturePaymentLabel", "Capture payment")}
                     ?disabled=${isBusy}
                     @click=${() => this._startCapture(payment)}
                   >
-                    Capture
+                    ${localizeTerm(this, "merchelloOrders_capture", "Capture")}
                   </uui-button>
                   <uui-button
                     look="secondary"
                     color="danger"
-                    label="Void authorization"
+                    label=${localizeTerm(this, "merchelloOrders_voidAuthorisationLabel", "Void authorisation")}
                     ?disabled=${isBusy}
                     @click=${() => this._voidAuthorization(payment)}
                   >
-                    Void
+                    ${localizeTerm(this, "merchelloOrders_void", "Void")}
                   </uui-button>
                 `
               : nothing}
@@ -468,10 +567,10 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Refund"
+                    label=${refundLabel}
                     @click=${() => this._openRefundModal(payment)}
                   >
-                    Refund
+                    ${refundLabel}
                   </uui-button>
                 `
               : nothing}
@@ -490,37 +589,41 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                     @input=${(e: Event) => {
                       this._captureAmountInput = (e.target as HTMLInputElement).value;
                     }}
-                    label="Capture amount"
+                    label=${localizeTerm(this, "merchelloOrders_captureAmountLabel", "Capture amount")}
                   ></uui-input>
                   <uui-button
                     look="secondary"
-                    label="Cancel capture"
+                    label=${localizeTerm(this, "merchelloOrders_cancelCaptureLabel", "Cancel capture")}
                     ?disabled=${isBusy}
                     @click=${this._cancelCapture}
                   >
-                    Cancel
+                    ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                   </uui-button>
                   ${payment.canCaptureViaProvider
                     ? html`
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Confirm provider capture"
+                          label=${localizeTerm(this, "merchelloOrders_confirmProviderCaptureLabel", "Confirm provider capture")}
                           ?disabled=${isBusy}
                           @click=${() => this._confirmCapture(payment, false)}
                         >
-                          ${isBusy ? "Capturing..." : "Capture via Provider"}
+                          ${isBusy
+                            ? localizeTerm(this, "merchelloOrders_capturing", "Capturing...")
+                            : localizeTerm(this, "merchelloOrders_captureViaProvider", "Capture via Provider")}
                         </uui-button>
                       `
                     : html`
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Record manual capture"
+                          label=${localizeTerm(this, "merchelloOrders_recordManualCaptureLabel", "Record manual capture")}
                           ?disabled=${isBusy}
                           @click=${() => this._confirmCapture(payment, true)}
                         >
-                          ${isBusy ? "Capturing..." : "Mark Captured"}
+                          ${isBusy
+                            ? localizeTerm(this, "merchelloOrders_capturing", "Capturing...")
+                            : localizeTerm(this, "merchelloOrders_markCaptured", "Mark Captured")}
                         </uui-button>
                       `}
                 </div>
@@ -544,7 +647,11 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   override render() {
     if (this._isLoading) {
       return html`
-        <div class="loading" role="status" aria-label="Loading payments">
+        <div
+          class="loading"
+          role="status"
+          aria-label=${localizeTerm(this, "merchelloOrders_loadingPayments", "Loading payments")}
+        >
           <uui-loader></uui-loader>
         </div>
       `;
@@ -555,8 +662,13 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         <div class="error" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" compact label="Retry loading payments" @click=${this._loadPayments}>
-            Retry
+          <uui-button
+            look="secondary"
+            compact
+            label=${localizeTerm(this, "merchelloOrders_retryLoadingPayments", "Retry loading payments")}
+            @click=${this._loadPayments}
+          >
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
@@ -568,6 +680,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       status?.currencyCode &&
       status.currencyCode.toUpperCase() !== status.storeCurrencyCode.toUpperCase()
     );
+    const recordPaymentLabel = localizeTerm(this, "merchelloOrders_recordPayment", "Record Payment");
+    const issueRefundLabel = localizeTerm(this, "merchelloOrders_issueRefund", "Issue Refund");
 
     return html`
       <div class="payment-panel">
@@ -576,15 +690,25 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
           <div class="status-header">
             <div class="status-badges">
               <span class="status-badge ${status?.statusCssClass ?? 'unpaid'}">
-                ${status?.statusDisplay ?? "Unknown"}
+                ${status?.statusDisplay
+                  ? localizeStatusLabel(this, status.statusDisplay, status.statusCssClass)
+                  : localizeTerm(this, "merchelloCommon_unknown", "Unknown")}
               </span>
               ${status?.isCancelled
-                ? html`<span class="status-badge refunded">Cancelled</span>`
+                ? html`<span class="status-badge refunded">${localizeTerm(this, "merchelloStatus_cancelled", "Cancelled")}</span>`
                 : nothing}
               ${status?.maxRiskScore != null
                 ? html`<span class="risk-badge ${status.riskLevel ? `${status.riskLevel}-risk` : 'minimal-risk'}">
                     <uui-icon name="icon-alert"></uui-icon>
-                    Risk: ${status.maxRiskScore}%${status.maxRiskScoreSource ? ` (${status.maxRiskScoreSource})` : ""}
+                    ${status.maxRiskScoreSource
+                      ? localizeTerm(
+                          this,
+                          "merchelloOrders_riskScoreWithSource",
+                          "Risk: %0%% (%1%)",
+                          status.maxRiskScore,
+                          status.maxRiskScoreSource,
+                        )
+                      : localizeTerm(this, "merchelloOrders_riskScore", "Risk: %0%%", status.maxRiskScore)}
                   </span>`
                 : nothing}
             </div>
@@ -593,11 +717,11 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Record Payment"
+                  label=${recordPaymentLabel}
                   @click=${this._openManualPaymentModal}
                 >
                     <uui-icon name="icon-add"></uui-icon>
-                    Record Payment
+                    ${recordPaymentLabel}
                   </uui-button>
                 `
               : nothing}
@@ -608,7 +732,11 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                 <div class="dispute-alert" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>
-                    An active payment dispute / chargeback is open on this invoice. Unshipped orders have been placed on hold pending review.
+                    ${localizeTerm(
+                      this,
+                      "merchelloOrders_activeDisputeAlert",
+                      "An active payment dispute / chargeback is open on this invoice. Unshipped orders have been placed on hold pending review.",
+                    )}
                   </span>
                 </div>
               `
@@ -619,13 +747,25 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                 const refundablePayment = this._payments.find(
                   (p) => p.paymentType === PaymentType.Payment && p.isPaymentSuccessful && p.refundableAmount > 0,
                 );
+                const creditDueFormatted = formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol);
                 return html`
                   <div class="overpaid-alert" role="status">
                     <uui-icon name="icon-alert"></uui-icon>
                     <span class="overpaid-alert-text">
-                      This invoice has been overpaid by ${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}${isMultiCurrencyStatus && status.creditDueInStoreCurrency != null
-                        ? ` (≈ ${formatCurrency(status.creditDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)})`
-                        : ""}. A refund is recommended.
+                      ${isMultiCurrencyStatus && status.creditDueInStoreCurrency != null
+                        ? localizeTerm(
+                            this,
+                            "merchelloOrders_overpaidAlertWithStore",
+                            "This invoice has been overpaid by %0% (≈ %1%). A refund is recommended.",
+                            creditDueFormatted,
+                            formatCurrency(status.creditDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol),
+                          )
+                        : localizeTerm(
+                            this,
+                            "merchelloOrders_overpaidAlert",
+                            "This invoice has been overpaid by %0%. A refund is recommended.",
+                            creditDueFormatted,
+                          )}
                     </span>
                     ${this._canRefund && refundablePayment
                       ? html`
@@ -633,10 +773,10 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                             look="primary"
                             color="warning"
                             compact
-                            label="Issue Refund"
+                            label=${issueRefundLabel}
                             @click=${() => this._openRefundModal(refundablePayment)}
                           >
-                            Issue Refund
+                            ${issueRefundLabel}
                           </uui-button>
                         `
                       : nothing}
@@ -655,7 +795,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                 return html`
                 <div class="status-details">
                   <div class="status-row">
-                    <span>Invoice Total</span>
+                    <span>${localizeTerm(this, "merchelloOrders_invoiceTotal", "Invoice Total")}</span>
                     <span class="status-amount-stack">
                       <span>${formatCurrency(status.invoiceTotal, status.currencyCode, status.currencySymbol)}</span>
                       ${isMultiCurrency && status.invoiceTotalInStoreCurrency != null
@@ -664,7 +804,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                     </span>
                   </div>
                   <div class="status-row">
-                    <span>Total Paid</span>
+                    <span>${localizeTerm(this, "merchelloOrders_totalPaid", "Total Paid")}</span>
                     <span class="status-amount-stack">
                       <span class="positive">${formatCurrency(status.totalPaid, status.currencyCode, status.currencySymbol)}</span>
                       ${isMultiCurrency && status.totalPaidInStoreCurrency != null
@@ -675,7 +815,13 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   ${(status.totalAuthorized ?? 0) > 0
                     ? html`
                         <div class="status-row">
-                          <span>Total Authorized (Awaiting Capture)</span>
+                          <span>
+                            ${localizeTerm(
+                              this,
+                              "merchelloOrders_totalAuthorisedAwaitingCapture",
+                              "Total Authorised (Awaiting Capture)",
+                            )}
+                          </span>
                           <span class="status-amount-stack">
                             <span class="warning">${formatCurrency(status.totalAuthorized ?? 0, status.currencyCode, status.currencySymbol)}</span>
                             ${isMultiCurrency && status.totalAuthorizedInStoreCurrency != null
@@ -688,7 +834,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   ${status.totalRefunded > 0
                     ? html`
                         <div class="status-row">
-                          <span>Total Refunded</span>
+                          <span>${localizeTerm(this, "merchelloOrders_totalRefunded", "Total Refunded")}</span>
                           <span class="status-amount-stack">
                             <span class="negative">-${formatCurrency(status.totalRefunded, status.currencyCode, status.currencySymbol)}</span>
                             ${isMultiCurrency && status.totalRefundedInStoreCurrency != null
@@ -701,7 +847,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   ${status.creditDue > 0
                     ? html`
                         <div class="status-row total overpaid">
-                          <span>${status.balanceStatusLabel}</span>
+                          <span>${localizeBalanceStatusLabel(this, status.balanceStatusLabel)}</span>
                           <span class="status-amount-stack">
                             <span class="warning">${formatCurrency(status.creditDue, status.currencyCode, status.currencySymbol)}</span>
                             ${isMultiCurrency && status.creditDueInStoreCurrency != null
@@ -712,7 +858,11 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                       `
                     : html`
                         <div class="status-row total">
-                          <span>${status.balanceStatusLabel || 'Balance Due'}</span>
+                          <span>
+                            ${status.balanceStatusLabel
+                              ? localizeBalanceStatusLabel(this, status.balanceStatusLabel)
+                              : localizeTerm(this, "merchelloOrders_statusBalanceDue", "Balance Due")}
+                          </span>
                           <span class="status-amount-stack">
                             <span class="${status.balanceStatusCssClass === 'underpaid' ? 'negative' : ''}">
                               ${formatCurrency(status.balanceDue, status.currencyCode, status.currencySymbol)}
@@ -731,9 +881,9 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
         <!-- Payments List -->
         <div class="payments-section">
-          <h3>Payment History</h3>
+          <h3>${localizeTerm(this, "merchelloOrders_paymentHistory", "Payment History")}</h3>
           ${this._payments.length === 0
-            ? html`<p class="no-payments">No payments recorded yet.</p>`
+            ? html`<p class="no-payments">${localizeTerm(this, "merchelloOrders_noPaymentsRecorded", "No payments recorded yet.")}</p>`
             : html`
                 <div class="payments-list">
                   ${this._payments.map((payment) => this._renderPayment(payment))}

@@ -13,6 +13,7 @@ import type {
   UmbPropertyEditorUiElement,
 } from "@umbraco-cms/backoffice/property-editor";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { ActionDto } from "@shared/types/action.types.js";
 import { automatePickerStyles } from "@automate/styles/automate-picker.styles.js";
 import {
@@ -46,17 +47,13 @@ export class MerchelloAutomateServerSideActionPickerElement
   private _allowEmpty = false;
 
   @state()
-  private _emptyLabel = "Select a Merchello server-side action...";
+  private _emptyLabel = "";
 
   #isConnected = false;
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
     this._allowEmpty = readBooleanConfig(config, "allowEmpty", false);
-    this._emptyLabel = readStringConfig(
-      config,
-      "emptyLabel",
-      "Select a Merchello server-side action..."
-    );
+    this._emptyLabel = readStringConfig(config, "emptyLabel", "");
   }
 
   override connectedCallback(): void {
@@ -82,7 +79,13 @@ export class MerchelloAutomateServerSideActionPickerElement
     this._isLoading = false;
 
     if (error) {
-      this._errorMessage = error.message || "Unable to load Merchello server-side actions.";
+      this._errorMessage =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloAutomate_unableToLoadServerSideActions",
+          "Unable to load Merchello server-side actions.",
+        );
       return;
     }
 
@@ -105,7 +108,7 @@ export class MerchelloAutomateServerSideActionPickerElement
       return html`
         <div class="picker-loading" role="status" aria-live="polite">
           <uui-loader-circle></uui-loader-circle>
-          <span>Loading server-side actions...</span>
+          <span>${localizeTerm(this, "merchelloAutomate_loadingServerSideActions", "Loading server-side actions...")}</span>
         </div>
       `;
     }
@@ -117,10 +120,10 @@ export class MerchelloAutomateServerSideActionPickerElement
           <uui-button
             compact
             look="secondary"
-            label="Retry loading server-side actions"
+            label=${localizeTerm(this, "merchelloAutomate_retryLoadingServerSideActions", "Retry loading server-side actions")}
             @click=${() => void this.#loadActions()}
           >
-            Retry
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
@@ -131,12 +134,17 @@ export class MerchelloAutomateServerSideActionPickerElement
       name: `[${action.category}] ${action.displayName} (${action.key})`,
     }));
 
+    const placeholderLabel = localizeTerm(
+      this,
+      "merchelloAutomate_selectServerSideAction",
+      "Select a Merchello server-side action...",
+    );
     const options = buildSelectOptions({
       items,
       currentValue: this.value,
       allowEmpty: this._allowEmpty,
-      emptyLabel: this._emptyLabel,
-      placeholderLabel: "Select a Merchello server-side action...",
+      emptyLabel: this._emptyLabel || placeholderLabel,
+      placeholderLabel,
     });
 
     const selectedAction = this._actions.find(
@@ -146,7 +154,7 @@ export class MerchelloAutomateServerSideActionPickerElement
     return html`
       <div class="picker-container">
         <uui-select
-          label="Merchello server-side action"
+          label=${localizeTerm(this, "merchelloAutomate_serverSideActionLabel", "Merchello server-side action")}
           .options=${options}
           ?disabled=${this.readonly}
           @change=${this.#onSelectionChange}
@@ -155,7 +163,11 @@ export class MerchelloAutomateServerSideActionPickerElement
           ? html`<p class="picker-hint">${selectedAction.description}</p>`
           : nothing}
         ${this._actions.length === 0
-          ? html`<p class="picker-hint">No server-side Merchello actions are registered in this site.</p>`
+          ? html`<p class="picker-hint">${localizeTerm(
+              this,
+              "merchelloAutomate_noServerSideActions",
+              "No server-side Merchello actions are registered in this site.",
+            )}</p>`
           : nothing}
       </div>
     `;

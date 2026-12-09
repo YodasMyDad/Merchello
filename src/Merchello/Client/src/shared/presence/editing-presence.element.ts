@@ -3,6 +3,7 @@ import { customElement, property, state } from "@umbraco-cms/backoffice/external
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloPresenceContext } from "./presence.context.js";
 import type { PresenceUser } from "./presence.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const MAX_VISIBLE_AVATARS = 3;
 
@@ -123,9 +124,15 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
     const overflowTitle = hiddenUsers.map((u) => u.displayName).filter(Boolean).join(", ");
 
     return html`
-      <div class="presence-container" aria-label="Users currently editing">
+      <div
+        class="presence-container"
+        aria-label=${localizeTerm(this, "merchelloShared_usersCurrentlyEditing", "Users currently editing")}
+      >
         ${overflow > 0
-          ? html`<div class="avatar overflow" title=${overflowTitle || `${overflow} more`}>+${overflow}</div>`
+          ? html`<div
+              class="avatar overflow"
+              title=${overflowTitle || localizeTerm(this, "merchelloShared_moreCount", "%0% more", overflow)}
+            >+${overflow}</div>`
           : nothing}
         ${visible.map((user) => this.#renderAvatar(user, currentUserKey))}
       </div>
@@ -135,7 +142,7 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
   #renderAvatar(user: PresenceUser, currentUserKey?: string) {
     const isCurrentUser = Boolean(currentUserKey && user.userKey === currentUserKey);
     const avatarUrl = this._failedAvatarKeys.has(user.userKey) ? undefined : user.avatarUrls?.[0];
-    const title = isCurrentUser ? "You" : user.displayName;
+    const title = isCurrentUser ? localizeTerm(this, "merchelloShared_you", "You") : user.displayName;
     const youClass = isCurrentUser ? " you" : "";
 
     if (avatarUrl) {

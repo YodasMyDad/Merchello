@@ -17,6 +17,7 @@ import type {
   MerchelloSaveHandler,
 } from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_EMAILS_WORKSPACE_ALIAS = "Merchello.Emails.Workspace";
 
@@ -77,7 +78,9 @@ export class MerchelloEmailsWorkspaceContext
           this.#loadError.setValue(null);
           const empty = this._createEmptyEmail();
           this.#email.setValue(empty);
-          this.#name.setValue("New Email Configuration");
+          this.#name.setValue(
+            lookupLocalizedTerm("merchelloEmail_newEmailConfiguration") ?? "New Email Configuration",
+          );
           this.#entityContext.setUnique(null);
           this.#unique.setValue("new");
         },
@@ -137,7 +140,10 @@ export class MerchelloEmailsWorkspaceContext
   }
 
   getName(): string {
-    return this.#draftEmail?.name || this.#email.getValue()?.name || (this.#isNew ? "New Email" : "Untitled Email");
+    const fallbackName = this.#isNew
+      ? (lookupLocalizedTerm("merchelloEmail_newEmail") ?? "New Email")
+      : (lookupLocalizedTerm("merchelloEmail_untitledEmail") ?? "Untitled Email");
+    return this.#draftEmail?.name || this.#email.getValue()?.name || fallbackName;
   }
 
   hasActiveEmail(): boolean {
@@ -156,7 +162,10 @@ export class MerchelloEmailsWorkspaceContext
   syncDraft(emailDraft: Partial<EmailConfigurationDetailDto>): void {
     this.#draftEmail = { ...emailDraft };
     if (typeof emailDraft.name === "string") {
-      this.#name.setValue(emailDraft.name || (this.#isNew ? "New Email" : "Untitled Email"));
+      const fallbackName = this.#isNew
+        ? (lookupLocalizedTerm("merchelloEmail_newEmail") ?? "New Email")
+        : (lookupLocalizedTerm("merchelloEmail_untitledEmail") ?? "Untitled Email");
+      this.#name.setValue(emailDraft.name || fallbackName);
     }
   }
 
@@ -177,7 +186,12 @@ export class MerchelloEmailsWorkspaceContext
 
     const current = this.getData();
     if (!current) {
-      return { success: false, error: "No email configuration is currently open." };
+      return {
+        success: false,
+        error:
+          lookupLocalizedTerm("merchelloEmail_noActiveEmailConfig") ??
+          "No email configuration is currently open.",
+      };
     }
 
     if (
@@ -194,17 +208,27 @@ export class MerchelloEmailsWorkspaceContext
       this.#email.setValue(updated);
       this.#draftEmail = updated;
       if (path === "name") {
-        this.#name.setValue(updated.name || "Untitled Email");
+        this.#name.setValue(
+          updated.name || (lookupLocalizedTerm("merchelloEmail_untitledEmail") ?? "Untitled Email"),
+        );
       }
       return { success: true };
     }
 
-    return { success: false, error: `Unsupported email field "${path}".` };
+    return {
+      success: false,
+      error:
+        lookupLocalizedTerm("merchelloEmail_unsupportedEmailField", path) ??
+        `Unsupported email field "${path}".`,
+    };
   }
 
   async requestSubmit(): Promise<void> {
     if (!this.#saveHandler) {
-      throw new Error("Email editor is not mounted and cannot be saved.");
+      throw new Error(
+        lookupLocalizedTerm("merchelloEmail_editorNotMounted") ??
+          "Email editor is not mounted and cannot be saved.",
+      );
     }
     await this.#saveHandler();
   }
@@ -220,13 +244,18 @@ export class MerchelloEmailsWorkspaceContext
 
     const { data, error } = await MerchelloApi.getEmailConfiguration(unique);
     if (error || !data) {
-      this.#loadError.setValue(error?.message ?? "Email configuration not found.");
+      this.#loadError.setValue(
+        error?.message ??
+          (lookupLocalizedTerm("merchelloEmail_notFoundPeriod") ?? "Email configuration not found."),
+      );
       this.#isLoading.setValue(false);
       return;
     }
 
     this.#email.setValue(data);
-    this.#name.setValue(data.name || "Untitled Email");
+    this.#name.setValue(
+      data.name || (lookupLocalizedTerm("merchelloEmail_untitledEmail") ?? "Untitled Email"),
+    );
     this.#isLoading.setValue(false);
   }
 
@@ -239,7 +268,9 @@ export class MerchelloEmailsWorkspaceContext
   updateEmail(email: EmailConfigurationDetailDto): void {
     this.#email.setValue(email);
     this.#draftEmail = { ...email };
-    this.#name.setValue(email.name || "Untitled Email");
+    this.#name.setValue(
+      email.name || (lookupLocalizedTerm("merchelloEmail_untitledEmail") ?? "Untitled Email"),
+    );
     this.#isLoading.setValue(false);
     this.#loadError.setValue(null);
     if (email.id && (this.#isNew || this.#emailId !== email.id)) {

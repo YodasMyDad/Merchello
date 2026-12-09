@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 export interface MiniCartSelectedOption {
@@ -46,11 +46,18 @@ export class MerchelloMiniCartElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _open = false;
   @state() private _loading = false;
   @state() private _basket: MiniCartBasket = { items: [], itemCount: 0, isEmpty: true };
   @state() private _discountCode = "";
   @state() private _message = "";
+  @state() private _strings: Record<string, string> = {};
+
+  private _loadedLocalizationCulture: string | null = null;
+  private _localizationPromise: Promise<void> | null = null;
 
   private readonly _onExternalCartUpdated = (e: Event): void => {
     const customEvent = e as CustomEvent<{ source?: string }>;
@@ -96,10 +103,80 @@ export class MerchelloMiniCartElement extends LitElement {
     return `/api/merchello/checkout${path}`;
   }
 
+  private _resolveCulture(): string {
+    const explicit = this.culture?.trim();
+    if (explicit) return explicit;
+    if (typeof document !== "undefined") {
+      const docLang = document.documentElement?.lang?.trim();
+      if (docLang) return docLang;
+    }
+    return "";
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    const raw = this._strings[key];
+    let result = typeof raw === "string" && raw.trim().length > 0 ? raw : fallback;
+    for (let i = 0; i < args.length; i++) {
+      result = result.split(`{${i}}`).join(String(args[i]));
+    }
+    return result;
+  }
+
+  private async _ensureLocalizationLoaded(): Promise<void> {
+    const targetCulture = this._resolveCulture();
+    if (this._loadedLocalizationCulture === targetCulture) {
+      if (this._localizationPromise) {
+        await this._localizationPromise;
+      }
+      return;
+    }
+
+    this._loadedLocalizationCulture = targetCulture;
+    const base = this.apiBase.replace(/\/+$/, "");
+    const query = targetCulture ? `?culture=${encodeURIComponent(targetCulture)}` : "";
+    const url = `${base}/localization${query}`;
+    const headers = this._buildHeaders();
+
+    const loadTask = (async () => {
+      try {
+        const res = await fetch(url, {
+          credentials: this.credentials,
+          ...(headers ? { headers } : {}),
+        });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as { strings?: unknown } | null;
+        if (
+          data &&
+          typeof data === "object" &&
+          data.strings &&
+          typeof data.strings === "object" &&
+          !Array.isArray(data.strings)
+        ) {
+          this._strings = data.strings as Record<string, string>;
+        }
+      } catch {
+        // Gracefully fall back to built-in English strings when /localization is unavailable
+      }
+    })();
+
+    this._localizationPromise = loadTask;
+    await loadTask;
+    if (this._localizationPromise === loadTask) {
+      this._localizationPromise = null;
+    }
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:cart-updated", this._onExternalCartUpdated);
     void this.refresh();
+  }
+
+  protected override updated(changedProperties: PropertyValues): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("culture")) {
+      void this._ensureLocalizationLoaded();
+    }
   }
 
   override disconnectedCallback(): void {
@@ -128,10 +205,13 @@ export class MerchelloMiniCartElement extends LitElement {
     this._loading = true;
     try {
       const headers = this._buildHeaders();
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, {
-        credentials: this.credentials,
-        ...(headers ? { headers } : {}),
-      });
+      const [, res] = await Promise.all([
+        this._ensureLocalizationLoaded(),
+        fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, {
+          credentials: this.credentials,
+          ...(headers ? { headers } : {}),
+        }),
+      ]);
       if (res.ok) {
         const data = (await res.json()) as {
           items?: MiniCartItem[];
@@ -175,13 +255,13 @@ export class MerchelloMiniCartElement extends LitElement {
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
-        this._message = data.errorMessage || data.message || "Unable to update quantity.";
+        this._message = data.errorMessage || data.message || this._t("cart.updateQuantityError", "Unable to update quantity.");
         return;
       }
       await this.refresh();
       window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
     } catch {
-      this._message = "Unable to update quantity right now.";
+      this._message = this._t("cart.updateQuantityNetworkError", "Unable to update quantity right now.");
     }
   }
 
@@ -196,13 +276,13 @@ export class MerchelloMiniCartElement extends LitElement {
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
-        this._message = data.errorMessage || data.message || "Unable to remove item.";
+        this._message = data.errorMessage || data.message || this._t("cart.removeItemError", "Unable to remove item.");
         return;
       }
       await this.refresh();
       window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
     } catch {
-      this._message = "Unable to remove item right now.";
+      this._message = this._t("cart.removeItemNetworkError", "Unable to remove item right now.");
     }
   }
 
@@ -224,15 +304,15 @@ export class MerchelloMiniCartElement extends LitElement {
         errorMessage?: string;
       };
       this._message = data.success
-        ? `Applied ${code.toUpperCase()}`
-        : data.errorMessage || data.message || "Invalid code";
+        ? this._t("cart.discountApplied", "Applied {0}", code.toUpperCase())
+        : data.errorMessage || data.message || this._t("cart.invalidCode", "Invalid code");
       if (data.success) {
         this._discountCode = "";
         await this.refresh();
         window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
       }
     } catch {
-      this._message = "Unable to apply discount code right now.";
+      this._message = this._t("cart.applyDiscountNetworkError", "Unable to apply discount code right now.");
     }
   }
 
@@ -243,10 +323,10 @@ export class MerchelloMiniCartElement extends LitElement {
             <button
               type="button"
               class="trigger"
-              aria-label="Open shopping cart"
+              aria-label=${this._t("cart.openAriaLabel", "Open shopping cart")}
               @click=${() => this.toggle()}
             >
-              Cart (${this._basket.itemCount})
+              ${this._t("cart.trigger", "Cart ({0})", this._basket.itemCount)}
             </button>
           `
         : nothing}
@@ -254,17 +334,17 @@ export class MerchelloMiniCartElement extends LitElement {
       ${this._open
         ? html`
             <div class="backdrop" @click=${() => this.close()}></div>
-            <aside class="drawer" role="dialog" aria-label="Shopping cart">
+            <aside class="drawer" role="dialog" aria-label=${this._t("cart.drawerAriaLabel", "Shopping cart")}>
               <header class="drawer-header">
-                <h3>Your Cart (${this._basket.itemCount})</h3>
-                <button type="button" class="close-btn" aria-label="Close cart" @click=${() => this.close()}>×</button>
+                <h3>${this._t("cart.title", "Your Cart")} (${this._basket.itemCount})</h3>
+                <button type="button" class="close-btn" aria-label=${this._t("cart.closeAriaLabel", "Close cart")} @click=${() => this.close()}>×</button>
               </header>
 
               <div class="drawer-body">
                 ${this._loading && this._basket.items.length === 0
-                  ? html`<p class="muted">Loading cart...</p>`
+                  ? html`<p class="muted">${this._t("cart.loading", "Loading cart...")}</p>`
                   : this._basket.isEmpty
-                    ? html`<p class="muted">Your cart is empty.</p>`
+                    ? html`<p class="muted">${this._t("cart.empty", "Your cart is empty.")}</p>`
                     : html`
                         <ul class="items">
                           ${this._basket.items.map(
@@ -283,10 +363,10 @@ export class MerchelloMiniCartElement extends LitElement {
                                   <span>${item.formattedDisplayLineTotal || item.formattedLineTotal || ""}</span>
                                 </div>
                                 <div class="qty-row">
-                                  <button type="button" aria-label="Decrease quantity" @click=${() => void this._updateQty(item.id, item.quantity - 1)}>−</button>
+                                  <button type="button" aria-label=${this._t("cart.decreaseQuantity", "Decrease quantity")} @click=${() => void this._updateQty(item.id, item.quantity - 1)}>−</button>
                                   <span>${item.quantity}</span>
-                                  <button type="button" aria-label="Increase quantity" @click=${() => void this._updateQty(item.id, item.quantity + 1)}>+</button>
-                                  <button type="button" class="remove" @click=${() => void this._removeItem(item.id)}>Remove</button>
+                                  <button type="button" aria-label=${this._t("cart.increaseQuantity", "Increase quantity")} @click=${() => void this._updateQty(item.id, item.quantity + 1)}>+</button>
+                                  <button type="button" class="remove" @click=${() => void this._removeItem(item.id)}>${this._t("cart.remove", "Remove")}</button>
                                 </div>
                               </li>
                             `,
@@ -295,11 +375,11 @@ export class MerchelloMiniCartElement extends LitElement {
 
                         <form class="promo-row" @submit=${(e: Event) => void this._applyDiscount(e)}>
                           <input
-                            placeholder="Discount code"
+                            placeholder=${this._t("cart.discountCodePlaceholder", "Discount code")}
                             .value=${this._discountCode}
                             @input=${(e: Event) => (this._discountCode = (e.target as HTMLInputElement).value)}
                           />
-                          <button type="submit">Apply</button>
+                          <button type="submit">${this._t("cart.apply", "Apply")}</button>
                         </form>
                         ${this._message ? html`<p class="muted">${this._message}</p>` : nothing}
                       `}
@@ -309,10 +389,10 @@ export class MerchelloMiniCartElement extends LitElement {
                 ? html`
                     <footer class="drawer-footer">
                       <div class="total-row">
-                        <span>Total</span>
+                        <span>${this._t("cart.total", "Total")}</span>
                         <strong>${this._basket.formattedDisplayTotal || this._basket.formattedTotal || ""}</strong>
                       </div>
-                      <a class="checkout-btn" href=${this._resolveCheckoutUrl()}>Proceed to Checkout</a>
+                      <a class="checkout-btn" href=${this._resolveCheckoutUrl()}>${this._t("cart.checkout", "Proceed to Checkout")}</a>
                     </footer>
                   `
                 : nothing}

@@ -12,6 +12,7 @@ import { MERCHELLO_ORDERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { OrderDetailDto } from "@orders/types/order.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_ORDERS_WORKSPACE_ALIAS = "Merchello.Orders.Workspace";
 
@@ -109,7 +110,9 @@ export class MerchelloOrdersWorkspaceContext
 
   getName(): string {
     const order = this.#order.getValue();
-    return order?.invoiceNumber ? `Order ${order.invoiceNumber}` : "Order";
+    return order?.invoiceNumber
+      ? localizeTerm(this, "merchelloOrders_orderNumberTitle", "Order %0%", order.invoiceNumber)
+      : localizeTerm(this, "merchelloOrders_orderSingular", "Order");
   }
 
   hasActiveOrder(): boolean {
@@ -142,7 +145,9 @@ export class MerchelloOrdersWorkspaceContext
     }
 
     if (error) {
-      this.#loadError.setValue(error.message || "Failed to load order");
+      this.#loadError.setValue(
+        error.message || localizeTerm(this, "merchelloOrders_failedToLoadOrder", "Failed to load order"),
+      );
       this.#isLoading.setValue(false);
       return;
     }
@@ -150,7 +155,11 @@ export class MerchelloOrdersWorkspaceContext
     this.#order.setValue(data);
     this.#loadError.setValue(undefined);
     this.#isLoading.setValue(false);
-    this.#name.setValue(data?.invoiceNumber ? `Order ${data.invoiceNumber}` : "Order");
+    this.#name.setValue(
+      data?.invoiceNumber
+        ? localizeTerm(this, "merchelloOrders_orderNumberTitle", "Order %0%", data.invoiceNumber)
+        : localizeTerm(this, "merchelloOrders_orderSingular", "Order"),
+    );
   }
 
   async reload(): Promise<void> {

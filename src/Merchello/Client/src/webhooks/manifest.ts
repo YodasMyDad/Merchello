@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@webhooks/components/webhooks-list.element.js"),
     weight: 100,
     meta: {
-      label: "Webhooks",
+      label: "#merchello_webhooks",
       pathname: "list",
       icon: "icon-link",
     },

@@ -13,6 +13,7 @@ import type { FilterPickerModalData, FilterPickerModalValue } from "@filters/mod
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ProductFilterGroupDto } from "@filters/types/filters.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface FilterOption {
   id: string;
@@ -128,9 +129,9 @@ export class MerchelloFilterPickerModalElement extends UmbModalBaseElement<
 
   private get _tableColumns(): Array<UmbTableColumn> {
     return [
-      { name: "Filter", alias: "filterName" },
-      { name: "Group", alias: "groupName", width: "200px" },
-      { name: "Products", alias: "productCount", width: "120px", align: "right" },
+      { name: localizeTerm(this, "merchelloFilters_columnFilter", "Filter"), alias: "filterName" },
+      { name: localizeTerm(this, "merchelloCommon_group", "Group"), alias: "groupName", width: "200px" },
+      { name: localizeTerm(this, "merchello_products", "Products"), alias: "productCount", width: "120px", align: "right" },
     ];
   }
 
@@ -220,19 +221,26 @@ export class MerchelloFilterPickerModalElement extends UmbModalBaseElement<
         <div class="error-banner" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" label="Retry" @click=${() => this._loadFilterGroups()}>
-            Retry
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+            @click=${() => this._loadFilterGroups()}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
     }
 
     if (this._filterOptions.length === 0) {
-      return html`<p class="empty-state">No product filters available.</p>`;
+      return html`<p class="empty-state">
+        ${localizeTerm(this, "merchelloFilters_noFiltersAvailable", "No product filters available.")}
+      </p>`;
     }
 
     if (this._filteredFilterOptions.length === 0) {
-      return html`<p class="empty-state">No product filters match your search.</p>`;
+      return html`<p class="empty-state">
+        ${localizeTerm(this, "merchelloFilters_noFiltersMatchSearch", "No product filters match your search.")}
+      </p>`;
     }
 
     return html`
@@ -249,16 +257,22 @@ export class MerchelloFilterPickerModalElement extends UmbModalBaseElement<
 
   override render() {
     const selectedCount = this._selectedFilterIds.length;
-    const submitLabel = this._isMultiSelect ? `Add Selected (${selectedCount})` : "Add Filter";
+    const submitLabel = this._isMultiSelect
+      ? localizeTerm(this, "merchelloFilters_addSelectedCount", "Add selected (%0%)", selectedCount)
+      : localizeTerm(this, "merchelloFilters_addFilter", "Add filter");
 
     return html`
-      <umb-body-layout headline="Select Product Filters">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloFilters_selectFiltersHeadline", "Select product filters")}>
         <div id="main">
           <div class="toolbar">
             <uui-input
               type="search"
-              label="Search filters"
-              placeholder="Search by filter name, group, or color"
+              label=${localizeTerm(this, "merchelloFilters_searchFiltersLabel", "Search filters")}
+              placeholder=${localizeTerm(
+                this,
+                "merchelloFilters_searchFiltersPlaceholder",
+                "Search by filter name, group, or colour",
+              )}
               .value=${this._searchTerm}
               @input=${this._handleSearchInput}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -268,7 +282,7 @@ export class MerchelloFilterPickerModalElement extends UmbModalBaseElement<
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear search"
+                      label=${localizeTerm(this, "merchelloFilters_clearSearch", "Clear search")}
                       @click=${this._handleSearchClear}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
@@ -279,8 +293,12 @@ export class MerchelloFilterPickerModalElement extends UmbModalBaseElement<
           <div class="results-container">${this._renderContent()}</div>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"

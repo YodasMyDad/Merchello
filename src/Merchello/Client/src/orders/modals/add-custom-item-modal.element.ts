@@ -14,11 +14,11 @@ import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { WarehouseListDto, WarehouseShippingOptionDto } from "@warehouses/types/warehouses.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type ModalStep = "details" | "shipping";
 type AutocompleteField = "name" | "sku";
 const NO_SHIPPING_OPTION_VALUE = "__no-shipping__";
-const NO_SHIPPING_OPTION_NAME = "No Shipping";
 const PRODUCT_AUTOCOMPLETE_MIN_QUERY_LENGTH = 2;
 const PRODUCT_AUTOCOMPLETE_DEBOUNCE_MS = 250;
 
@@ -124,26 +124,26 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
     // UX: Required field indicators
     if (!this._name.trim()) {
-      errors.name = "Item name is required";
+      errors.name = localizeTerm(this, "merchelloOrders_itemNameRequiredError", "Item name is required");
     }
 
     if (!this._sku.trim()) {
-      errors.sku = "SKU is required";
+      errors.sku = localizeTerm(this, "merchelloOrders_skuRequiredError", "SKU is required");
     }
 
     const parsedPrice = parseFloat(this._priceInput);
     if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
-      errors.price = "Price cannot be negative";
+      errors.price = localizeTerm(this, "merchelloOrders_priceNegativeError", "Price cannot be negative");
     }
 
     const parsedCost = parseFloat(this._costInput);
     if (this._costInput.trim() !== "" && (!Number.isFinite(parsedCost) || parsedCost < 0)) {
-      errors.cost = "Cost cannot be negative";
+      errors.cost = localizeTerm(this, "merchelloOrders_costNegativeError", "Cost cannot be negative");
     }
 
     const parsedQty = parseInt(this._quantityInput, 10);
     if (!Number.isFinite(parsedQty) || parsedQty < 1) {
-      errors.quantity = "Quantity must be at least 1";
+      errors.quantity = localizeTerm(this, "merchelloOrders_quantityMinError", "Quantity must be at least 1");
     }
 
     this._addons.forEach((addon, index) => {
@@ -160,10 +160,10 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       }
 
       if (!addon.key.trim()) {
-        errors[`addon-key-${index}`] = "Key is required";
+        errors[`addon-key-${index}`] = localizeTerm(this, "merchelloOrders_keyRequiredError", "Key is required");
       }
       if (!addon.value.trim()) {
-        errors[`addon-value-${index}`] = "Value is required";
+        errors[`addon-value-${index}`] = localizeTerm(this, "merchelloOrders_valueRequiredError", "Value is required");
       }
     });
 
@@ -175,11 +175,15 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
   private _validateShipping(): boolean {
     if (!this._selectedWarehouseId) {
-      this._shippingError = "Please select a warehouse";
+      this._shippingError = localizeTerm(this, "merchelloOrders_selectWarehouseError", "Please select a warehouse");
       return false;
     }
     if (!this._selectedShippingOptionId) {
-      this._shippingError = "Please select a shipping option";
+      this._shippingError = localizeTerm(
+        this,
+        "merchelloOrders_selectShippingOptionError",
+        "Please select a shipping option",
+      );
       return false;
     }
     this._shippingError = null;
@@ -229,25 +233,43 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       if (!this.isConnected || requestId !== this._shippingOptionsRequestId) return;
 
       if (error || !data) {
-        this._shippingError = "Failed to load shipping options";
+        this._shippingError = localizeTerm(
+          this,
+          "merchelloOrders_failedToLoadShippingOptions",
+          "Failed to load shipping options",
+        );
         return;
       }
 
       if (!data.canShipToDestination) {
-        this._shippingError = data.message ?? "This warehouse cannot ship to the order destination";
+        this._shippingError =
+          data.message ??
+          localizeTerm(
+            this,
+            "merchelloOrders_warehouseCannotShipError",
+            "This warehouse cannot ship to the order destination",
+          );
         return;
       }
 
       this._shippingOptions = data.availableOptions;
       if (this._shippingOptions.length === 0) {
-        this._shippingError = "No shipping options available for this destination";
+        this._shippingError = localizeTerm(
+          this,
+          "merchelloOrders_noShippingOptionsForDestination",
+          "No shipping options available for this destination",
+        );
       } else if (this._shippingOptions.length === 1) {
         // Auto-select if only one option
         this._selectedShippingOptionId = this._shippingOptions[0].id;
       }
     } catch {
       if (!this.isConnected || requestId !== this._shippingOptionsRequestId) return;
-      this._shippingError = "Failed to load shipping options";
+      this._shippingError = localizeTerm(
+        this,
+        "merchelloOrders_failedToLoadShippingOptions",
+        "Failed to load shipping options",
+      );
     } finally {
       if (this.isConnected && requestId === this._shippingOptionsRequestId) {
         this._isLoadingShippingOptions = false;
@@ -617,7 +639,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           : undefined,
         shippingOptionName: this._isPhysicalProduct
           ? noShippingSelected
-            ? NO_SHIPPING_OPTION_NAME
+            ? localizeTerm(this, "merchelloOrders_noShipping", "No Shipping")
             : selectedShippingOption?.name ?? undefined
           : undefined,
       },
@@ -640,9 +662,13 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     if (this._isDirty() && this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Discard Custom Item",
-          content: "Discard the custom item details you entered?",
-          confirmLabel: "Discard",
+          headline: localizeTerm(this, "merchelloOrders_discardCustomItemHeadline", "Discard Custom Item"),
+          content: localizeTerm(
+            this,
+            "merchelloOrders_discardCustomItemConfirm",
+            "Discard the custom item details you entered?",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloOrders_discard", "Discard"),
           color: "danger",
         },
       });
@@ -741,7 +767,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
   private _getTaxGroupOptions(): Array<{ name: string; value: string; selected: boolean }> {
     const taxGroups = this.data?.taxGroups ?? [];
     return [
-      { name: "Not taxable", value: "", selected: !this._selectedTaxGroupId },
+      { name: localizeTerm(this, "merchelloOrders_notTaxable", "Not taxable"), value: "", selected: !this._selectedTaxGroupId },
       ...taxGroups.map(tg => ({
         name: `${tg.name} (${tg.taxPercentage}%)`,
         value: tg.id,
@@ -752,8 +778,8 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
   override render() {
     const headline = this._step === "details"
-      ? "Add custom item"
-      : "Select shipping";
+      ? localizeTerm(this, "merchelloOrders_addCustomItemHeadline", "Add custom item")
+      : localizeTerm(this, "merchelloOrders_selectShippingHeadline", "Select shipping");
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -786,10 +812,10 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         ${this._isSearchingProducts ? html`
           <div class="autocomplete-status">
             <uui-loader-circle></uui-loader-circle>
-            <span>Searching products...</span>
+            <span>${localizeTerm(this, "merchelloOrders_searchingProducts", "Searching products...")}</span>
           </div>
         ` : this._productAutocompleteResults.length === 0 ? html`
-          <div class="autocomplete-status">No products found</div>
+          <div class="autocomplete-status">${localizeTerm(this, "merchelloCommon_noProductsFound", "No products found")}</div>
         ` : this._productAutocompleteResults.map((product) => html`
           <button
             type="button"
@@ -801,7 +827,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           >
             <span class="autocomplete-option-name">${this._getAutocompleteProductDisplayName(product)}</span>
             <span class="autocomplete-option-meta">
-              ${product.sku || "No SKU"} | ${formatCurrency(product.price, storeCurrencyCode, storeCurrencySymbol)}${hasConversion
+              ${product.sku || localizeTerm(this, "merchelloOrders_noSku", "No SKU")} | ${formatCurrency(product.price, storeCurrencyCode, storeCurrencySymbol)}${hasConversion
                 ? ` (≈ ${formatCurrency(this._convertStoreToInvoiceCurrency(product.price), invoiceCurrencyCode, invoiceCurrencySymbol)})`
                 : ""}
             </span>
@@ -825,19 +851,36 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     const taxAmount = this._taxPreview?.taxAmount;
     const total = this._taxPreview?.total;
 
+    const itemNameLabel = localizeTerm(this, "merchelloOrders_itemNameLabel", "Item name");
+    const skuLabel = localizeTerm(this, "merchelloCommon_sku", "SKU");
+    const clearProductLabel = localizeTerm(this, "merchelloOrders_clearProductSelection", "Clear product selection");
+    const priceLabel = localizeTerm(this, "merchelloCommon_price", "Price");
+    const costLabel = localizeTerm(this, "merchelloOrders_costLabel", "Cost");
+    const quantityLabel = localizeTerm(this, "merchelloCommon_quantity", "Quantity");
+    const taxLabel = localizeTerm(this, "merchelloCommon_tax", "Tax");
+    const addAddonLabel = localizeTerm(this, "merchelloOrders_addAddon", "Add add-on");
+    const keyLabel = localizeTerm(this, "merchelloCommon_key", "Key");
+    const valueLabel = localizeTerm(this, "merchelloCommon_value", "Value");
+    const reorderAddonLabel = localizeTerm(this, "merchelloOrders_reorderAddon", "Reorder add-on");
+    const removeAddonLabel = localizeTerm(this, "merchelloOrders_removeAddon", "Remove add-on");
+    const priceAdjustmentLabel = localizeTerm(this, "merchelloOrders_priceAdjustment", "Price adjustment");
+    const costAdjustmentLabel = localizeTerm(this, "merchelloOrders_costAdjustment", "Cost adjustment");
+    const skuSuffixLabel = localizeTerm(this, "merchelloOrders_skuSuffix", "SKU suffix");
+    const signedAddonsPerUnit = `${addonsTotalPerUnit > 0 ? "+" : ""}${formatCurrency(addonsTotalPerUnit, currencyCode, currencySymbol)}`;
+
     return html`
       <div class="form-row-group identity-fields">
         <div class="form-row autocomplete-group">
-          <label for="item-name">Item name</label>
+          <label for="item-name">${itemNameLabel}</label>
           <div class="autocomplete-field">
             <uui-input
               id="item-name"
-              label="Item name"
+              label=${itemNameLabel}
               .value=${this._name}
               @input=${this._handleNameInput}
               @focus=${() => this._handleProductAutocompleteFocus("name")}
               @blur=${this._handleProductAutocompleteBlur}
-              placeholder="Enter item name"
+              placeholder=${localizeTerm(this, "merchelloOrders_enterItemNamePlaceholder", "Enter item name")}
               autocomplete="off"
             ></uui-input>
             ${this._renderProductAutocompleteDropdown("name")}
@@ -846,16 +889,16 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="form-row autocomplete-group">
-          <label for="item-sku">SKU</label>
+          <label for="item-sku">${skuLabel}</label>
           <div class="autocomplete-field">
             <uui-input
               id="item-sku"
-              label="SKU"
+              label=${skuLabel}
               .value=${this._sku}
               @input=${this._handleSkuInput}
               @focus=${() => this._handleProductAutocompleteFocus("sku")}
               @blur=${this._handleProductAutocompleteBlur}
-              placeholder="Enter SKU"
+              placeholder=${localizeTerm(this, "merchelloOrders_enterSkuPlaceholder", "Enter SKU")}
               autocomplete="off"
             ></uui-input>
             ${this._renderProductAutocompleteDropdown("sku")}
@@ -868,16 +911,16 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         <div class="selected-product-chip">
           <uui-icon name="icon-check"></uui-icon>
           <span>
-            Based on existing product:
+            ${localizeTerm(this, "merchelloOrders_basedOnExistingProduct", "Based on existing product:")}
             <strong>${this._getAutocompleteProductDisplayName(this._selectedAutocompleteProduct)}</strong>
             ${this._selectedAutocompleteProduct.sku ? ` (${this._selectedAutocompleteProduct.sku})` : ""}
           </span>
           <uui-button
             compact
             look="secondary"
-            label="Clear product selection"
+            label=${clearProductLabel}
             @click=${() => (this._selectedAutocompleteProduct = null)}
-            title="Clear product selection"
+            title=${clearProductLabel}
           >
             <uui-icon name="icon-delete"></uui-icon>
           </uui-button>
@@ -886,12 +929,12 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
       <div class="form-row-group">
         <div class="form-row">
-          <label for="item-price">Price (${currencyCode})</label>
+          <label for="item-price">${localizeTerm(this, "merchelloOrders_priceCurrencyLabel", "Price (%0%)", currencyCode)}</label>
           <div class="input-with-prefix">
             <span class="prefix">${currencySymbol}</span>
             <uui-input
               id="item-price"
-              label="Price"
+              label=${priceLabel}
               type="number"
               .value=${this._priceInput}
               @input=${this._handlePriceInput}
@@ -903,12 +946,12 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="form-row">
-          <label for="item-cost">Cost (${currencyCode})</label>
+          <label for="item-cost">${localizeTerm(this, "merchelloOrders_costCurrencyLabel", "Cost (%0%)", currencyCode)}</label>
           <div class="input-with-prefix">
             <span class="prefix">${currencySymbol}</span>
             <uui-input
               id="item-cost"
-              label="Cost"
+              label=${costLabel}
               type="number"
               .value=${this._costInput}
               @input=${this._handleCostInput}
@@ -921,10 +964,10 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       </div>
 
       <div class="form-row">
-        <label for="item-quantity">Quantity</label>
+        <label for="item-quantity">${quantityLabel}</label>
         <uui-input
           id="item-quantity"
-          label="Quantity"
+          label=${quantityLabel}
           type="number"
           .value=${this._quantityInput}
           @input=${this._handleQuantityInput}
@@ -934,28 +977,34 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       </div>
 
       <div class="form-row">
-        <label for="tax-group">Tax</label>
+        <label for="tax-group">${taxLabel}</label>
         <uui-select
           id="tax-group"
-          label="Tax group"
+          label=${localizeTerm(this, "merchelloOrders_taxGroupLabel", "Tax group")}
           .options=${this._getTaxGroupOptions()}
           @change=${this._handleTaxGroupChange}
         ></uui-select>
         ${this._selectedTaxGroupId && (this._price > 0 || addonsTotalPerUnit !== 0) ? html`
           <span class="tax-info">
             ${hasTaxPreview && taxAmount !== undefined && taxRate !== undefined
-              ? `Tax: ${formatCurrency(taxAmount, currencyCode, currencySymbol)} at ${taxRate}%`
-              : html`<span class="calculating">Calculating tax...</span>`}
+              ? localizeTerm(
+                  this,
+                  "merchelloOrders_taxAmountAtRate",
+                  "Tax: %0% at %1%%",
+                  formatCurrency(taxAmount, currencyCode, currencySymbol),
+                  taxRate,
+                )
+              : html`<span class="calculating">${localizeTerm(this, "merchelloOrders_calculatingTax", "Calculating tax...")}</span>`}
           </span>
         ` : nothing}
       </div>
 
       <div class="addons-section">
         <div class="addons-header">
-          <h4>Add-ons</h4>
-          <uui-button look="secondary" compact label="Add add-on" @click=${this._addAddonRow}>
+          <h4>${localizeTerm(this, "merchelloOrders_addonsHeading", "Add-ons")}</h4>
+          <uui-button look="secondary" compact label=${addAddonLabel} @click=${this._addAddonRow}>
             <uui-icon name="icon-add"></uui-icon>
-            Add add-on
+            ${addAddonLabel}
           </uui-button>
         </div>
 
@@ -963,20 +1012,24 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         <div class="addons-list">
           ${this._addons.length === 0 ? html`
             <div class="addons-empty">
-              Add key/value rows such as "Drawers: Left side", with optional price, cost, and SKU suffix.
+              ${localizeTerm(
+                this,
+                "merchelloOrders_addonsEmptyHint",
+                'Add key/value rows such as "Drawers: Left side", with optional price, cost, and SKU suffix.',
+              )}
             </div>
           ` : this._addons.map((addon, index) => html`
             <div class="addon-row" data-addon-id=${addon.id}>
               <div class="addon-fields-top">
                 <div class="form-row">
-                  <label for=${`addon-key-${index}`}>Key</label>
+                  <label for=${`addon-key-${index}`}>${keyLabel}</label>
                   <uui-input
                     id=${`addon-key-${index}`}
-                    label="Add-on key"
+                    label=${localizeTerm(this, "merchelloOrders_addonKeyLabel", "Add-on key")}
                     .value=${addon.key}
                     @input=${(e: Event) =>
                       this._updateAddonStringField(index, "key", (e.target as HTMLInputElement).value)}
-                    placeholder="e.g. Drawers"
+                    placeholder=${localizeTerm(this, "merchelloOrders_addonKeyPlaceholder", "e.g. Drawers")}
                   ></uui-input>
                   ${this._errors[`addon-key-${index}`]
                     ? html`<span class="error">${this._errors[`addon-key-${index}`]}</span>`
@@ -984,14 +1037,14 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                 </div>
 
                 <div class="form-row">
-                  <label for=${`addon-value-${index}`}>Value</label>
+                  <label for=${`addon-value-${index}`}>${valueLabel}</label>
                   <uui-input
                     id=${`addon-value-${index}`}
-                    label="Add-on value"
+                    label=${localizeTerm(this, "merchelloOrders_addonValueLabel", "Add-on value")}
                     .value=${addon.value}
                     @input=${(e: Event) =>
                       this._updateAddonStringField(index, "value", (e.target as HTMLInputElement).value)}
-                    placeholder="e.g. Left side"
+                    placeholder=${localizeTerm(this, "merchelloOrders_addonValuePlaceholder", "e.g. Left side")}
                   ></uui-input>
                   ${this._errors[`addon-value-${index}`]
                     ? html`<span class="error">${this._errors[`addon-value-${index}`]}</span>`
@@ -1002,8 +1055,8 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                   <button
                     type="button"
                     class="addon-drag-handle"
-                    title="Reorder add-on"
-                    aria-label="Reorder add-on"
+                    title=${reorderAddonLabel}
+                    aria-label=${reorderAddonLabel}
                   >
                     <uui-icon name="icon-navigation"></uui-icon>
                   </button>
@@ -1011,9 +1064,9 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                     compact
                     look="secondary"
                     color="danger"
-                    label="Remove add-on"
+                    label=${removeAddonLabel}
                     @click=${() => this._removeAddonRow(index)}
-                    title="Remove add-on"
+                    title=${removeAddonLabel}
                   >
                     <uui-icon name="icon-delete"></uui-icon>
                   </uui-button>
@@ -1022,12 +1075,12 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
               <div class="addon-fields-bottom">
                 <div class="form-row">
-                  <label for=${`addon-price-${index}`}>Price adjustment</label>
+                  <label for=${`addon-price-${index}`}>${priceAdjustmentLabel}</label>
                   <div class="input-with-prefix">
                     <span class="prefix">${currencySymbol}</span>
                     <uui-input
                       id=${`addon-price-${index}`}
-                      label="Price adjustment"
+                      label=${priceAdjustmentLabel}
                       type="number"
                       .value=${addon.priceAdjustmentInput}
                       @input=${(e: Event) =>
@@ -1038,12 +1091,12 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                 </div>
 
                 <div class="form-row">
-                  <label for=${`addon-cost-${index}`}>Cost adjustment</label>
+                  <label for=${`addon-cost-${index}`}>${costAdjustmentLabel}</label>
                   <div class="input-with-prefix">
                     <span class="prefix">${currencySymbol}</span>
                     <uui-input
                       id=${`addon-cost-${index}`}
-                      label="Cost adjustment"
+                      label=${costAdjustmentLabel}
                       type="number"
                       .value=${addon.costAdjustmentInput}
                       @input=${(e: Event) =>
@@ -1054,14 +1107,14 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
                 </div>
 
                 <div class="form-row">
-                  <label for=${`addon-sku-${index}`}>SKU suffix</label>
+                  <label for=${`addon-sku-${index}`}>${skuSuffixLabel}</label>
                   <uui-input
                     id=${`addon-sku-${index}`}
-                    label="SKU suffix"
+                    label=${skuSuffixLabel}
                     .value=${addon.skuSuffix}
                     @input=${(e: Event) =>
                       this._updateAddonStringField(index, "skuSuffix", (e.target as HTMLInputElement).value)}
-                    placeholder="e.g. DRAWER-L"
+                    placeholder=${localizeTerm(this, "merchelloOrders_skuSuffixPlaceholder", "e.g. DRAWER-L")}
                   ></uui-input>
                 </div>
               </div>
@@ -1072,14 +1125,20 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
       <div class="form-row checkbox-row">
         <uui-checkbox
-          label="Physical product"
+          label=${localizeTerm(this, "merchelloOrders_physicalProductLabel", "Physical product")}
           .checked=${this._isPhysicalProduct}
           @change=${(e: Event) => (this._isPhysicalProduct = (e.target as HTMLInputElement).checked)}
         >
-          Item is a physical product
+          ${localizeTerm(this, "merchelloOrders_itemIsPhysicalProduct", "Item is a physical product")}
         </uui-checkbox>
         ${this._isPhysicalProduct ? html`
-          <span class="checkbox-hint">Physical products require warehouse and shipping selection</span>
+          <span class="checkbox-hint">
+            ${localizeTerm(
+              this,
+              "merchelloOrders_physicalProductHint",
+              "Physical products require warehouse and shipping selection",
+            )}
+          </span>
         ` : nothing}
       </div>
 
@@ -1087,12 +1146,19 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         <div class="summary ${this._isLoadingTaxPreview || !hasTaxPreview ? "loading" : ""}">
           ${addonsTotalPerUnit !== 0 ? html`
             <div class="summary-row">
-              <span>Add-ons (${addonsTotalPerUnit > 0 ? "+" : ""}${formatCurrency(addonsTotalPerUnit, currencyCode, currencySymbol)} per unit)</span>
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_addonsPerUnitSummary",
+                  "Add-ons (%0% per unit)",
+                  signedAddonsPerUnit,
+                )}
+              </span>
               <span>${addonsTotal > 0 ? "+" : ""}${formatCurrency(addonsTotal, currencyCode, currencySymbol)}</span>
             </div>
           ` : nothing}
           <div class="summary-row">
-            <span>Subtotal</span>
+            <span>${localizeTerm(this, "merchelloCommon_subtotal", "Subtotal")}</span>
             <span>
               ${hasTaxPreview && subtotal !== undefined
                 ? formatCurrency(subtotal, currencyCode, currencySymbol)
@@ -1101,7 +1167,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           </div>
           ${this._selectedTaxGroupId ? html`
             <div class="summary-row">
-              <span>Tax${hasTaxPreview && taxRate !== undefined ? ` (${taxRate}%)` : ''}</span>
+              <span>${taxLabel}${hasTaxPreview && taxRate !== undefined ? ` (${taxRate}%)` : ''}</span>
               <span>
                 ${hasTaxPreview && taxAmount !== undefined
                   ? formatCurrency(taxAmount, currencyCode, currencySymbol)
@@ -1110,7 +1176,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
             </div>
           ` : nothing}
           <div class="summary-row total">
-            <span>Total</span>
+            <span>${localizeTerm(this, "merchelloCommon_total", "Total")}</span>
             <span>
               ${hasTaxPreview && total !== undefined
                 ? formatCurrency(total, currencyCode, currencySymbol)
@@ -1127,6 +1193,11 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     const currencySymbol = this._getInvoiceCurrencySymbol();
     const destination = this.data?.shippingDestination;
     const addonsTotalPerUnit = this._getAddonsTotalPerUnit();
+    const warehouseLabel = localizeTerm(this, "merchelloOrders_warehouseLabel", "Warehouse");
+    const shippingOptionLabel = localizeTerm(this, "merchelloOrders_shippingOptionLabel", "Shipping option");
+    const destinationText = destination
+      ? `${destination.regionCode ? `${destination.regionCode}, ` : ""}${destination.countryCode}`
+      : "";
 
     return html`
       <div class="shipping-step">
@@ -1136,7 +1207,14 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
             <span>${this._sku}</span>
             <span>${formatCurrency(this._price, currencyCode, currencySymbol)} x ${this._quantity}</span>
             ${addonsTotalPerUnit > 0
-              ? html`<span>Add-ons +${formatCurrency(addonsTotalPerUnit, currencyCode, currencySymbol)} each</span>`
+              ? html`<span>
+                  ${localizeTerm(
+                    this,
+                    "merchelloOrders_addonsEachSummary",
+                    "Add-ons +%0% each",
+                    formatCurrency(addonsTotalPerUnit, currencyCode, currencySymbol),
+                  )}
+                </span>`
               : nothing}
           </div>
         </div>
@@ -1144,26 +1222,34 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         ${destination ? html`
           <div class="destination-info">
             <uui-icon name="icon-navigation"></uui-icon>
-            <span>Shipping to: ${destination.regionCode ? `${destination.regionCode}, ` : ''}${destination.countryCode}</span>
+            <span>
+              ${localizeTerm(this, "merchelloOrders_shippingToDestination", "Shipping to: %0%", destinationText)}
+            </span>
           </div>
         ` : html`
           <div class="shipping-error">
             <uui-icon name="icon-alert"></uui-icon>
-            <span>No shipping destination configured for this order</span>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloOrders_noShippingDestinationError",
+                "No shipping destination configured for this order",
+              )}
+            </span>
           </div>
         `}
 
         <div class="form-row">
-          <label for="warehouse">Warehouse</label>
+          <label for="warehouse">${warehouseLabel}</label>
           ${this._isLoadingWarehouses ? html`
             <div class="loading-indicator">
               <uui-loader-circle></uui-loader-circle>
-              <span>Loading warehouses...</span>
+              <span>${localizeTerm(this, "merchelloOrders_loadingWarehouses", "Loading warehouses...")}</span>
             </div>
           ` : html`
             <uui-select
               id="warehouse"
-              label="Warehouse"
+              label=${warehouseLabel}
               .options=${this._getWarehouseOptions()}
               @change=${this._handleWarehouseChange}
             ></uui-select>
@@ -1172,16 +1258,16 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
         ${this._selectedWarehouseId ? html`
           <div class="form-row">
-            <label for="shipping-option">Shipping option</label>
+            <label for="shipping-option">${shippingOptionLabel}</label>
             ${this._isLoadingShippingOptions ? html`
               <div class="loading-indicator">
                 <uui-loader-circle></uui-loader-circle>
-                <span>Loading shipping options...</span>
+                <span>${localizeTerm(this, "merchelloOrders_loadingShippingOptions", "Loading shipping options...")}</span>
               </div>
             ` : html`
               <uui-select
                 id="shipping-option"
-                label="Shipping option"
+                label=${shippingOptionLabel}
                 .options=${this._getShippingOptionOptions()}
                 @change=${this._handleShippingOptionChange}
               ></uui-select>
@@ -1211,6 +1297,10 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     const invoiceCurrencyCode = this._getInvoiceCurrencyCode();
     const invoiceCurrencySymbol = this._getInvoiceCurrencySymbol();
     const hasConversion = this._isMultiCurrency() && (this.data?.pricingExchangeRate ?? 0) > 0;
+    const formattedStoreCost =
+      option.estimatedCost !== null && option.estimatedCost !== undefined
+        ? formatCurrency(option.estimatedCost, storeCurrencyCode, storeCurrencySymbol)
+        : "";
 
     return html`
       <div class="shipping-details">
@@ -1222,7 +1312,9 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           <div class="shipping-detail-row">
             <uui-icon name="icon-coins"></uui-icon>
             <span>
-              ${option.isEstimate ? "Est. " : ""}${formatCurrency(option.estimatedCost, storeCurrencyCode, storeCurrencySymbol)}${hasConversion
+              ${option.isEstimate
+                ? localizeTerm(this, "merchelloOrders_estimatedAmount", "Est. %0%", formattedStoreCost)
+                : formattedStoreCost}${hasConversion
                 ? ` (≈ ${formatCurrency(this._convertStoreToInvoiceCurrency(option.estimatedCost), invoiceCurrencyCode, invoiceCurrencySymbol)})`
                 : ""}
             </span>
@@ -1231,7 +1323,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         ${option.isNextDay ? html`
           <div class="shipping-detail-row next-day">
             <uui-icon name="icon-bolt"></uui-icon>
-            <span>Next day delivery</span>
+            <span>${localizeTerm(this, "merchelloOrders_nextDayDelivery", "Next day delivery")}</span>
           </div>
         ` : nothing}
       </div>
@@ -1240,9 +1332,13 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
 
   private _getWarehouseOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Select a warehouse...", value: "", selected: !this._selectedWarehouseId },
+      {
+        name: localizeTerm(this, "merchelloOrders_selectWarehousePlaceholder", "Select a warehouse..."),
+        value: "",
+        selected: !this._selectedWarehouseId,
+      },
       ...this._warehouses.map(w => ({
-        name: w.name ?? w.code ?? "Unnamed",
+        name: w.name ?? w.code ?? localizeTerm(this, "merchelloOrders_unnamed", "Unnamed"),
         value: w.id,
         selected: this._selectedWarehouseId === w.id
       }))
@@ -1257,7 +1353,11 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     const hasConversion = this._isMultiCurrency() && (this.data?.pricingExchangeRate ?? 0) > 0;
 
     return [
-      { name: "Select shipping option...", value: "", selected: !this._selectedShippingOptionId },
+      {
+        name: localizeTerm(this, "merchelloOrders_selectShippingOptionPlaceholder", "Select shipping option..."),
+        value: "",
+        selected: !this._selectedShippingOptionId,
+      },
       ...this._shippingOptions.map((o) => {
         let label = o.name;
         if (o.estimatedCost !== null && o.estimatedCost !== undefined) {
@@ -1273,7 +1373,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
         };
       }),
       {
-        name: NO_SHIPPING_OPTION_NAME,
+        name: localizeTerm(this, "merchelloOrders_noShipping", "No Shipping"),
         value: NO_SHIPPING_OPTION_VALUE,
         selected: this._selectedShippingOptionId === NO_SHIPPING_OPTION_VALUE,
       },
@@ -1285,38 +1385,42 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     const showContinue = isDetailsStep && this._isPhysicalProduct;
     const showAdd = !isDetailsStep || !this._isPhysicalProduct;
     const showBack = !isDetailsStep;
+    const backLabel = localizeTerm(this, "merchelloCommon_back", "Back");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const continueLabel = localizeTerm(this, "merchelloCommon_continue", "Continue");
+    const addItemLabel = localizeTerm(this, "merchelloOrders_addItem", "Add item");
 
     return html`
       <div slot="actions">
         ${showBack ? html`
-          <uui-button label="Back" look="secondary" @click=${this._handleBackToDetails}>
-            Back
+          <uui-button label=${backLabel} look="secondary" @click=${this._handleBackToDetails}>
+            ${backLabel}
           </uui-button>
         ` : html`
-          <uui-button label="Cancel" look="secondary" @click=${this._handleCancel}>
-            Cancel
+          <uui-button label=${cancelLabel} look="secondary" @click=${this._handleCancel}>
+            ${cancelLabel}
           </uui-button>
         `}
         ${showContinue ? html`
           <uui-button
-            label="Continue"
+            label=${continueLabel}
             look="primary"
             color="positive"
             ?disabled=${this._isLoadingWarehouses}
             @click=${this._handleAdd}
           >
-            ${this._isLoadingWarehouses ? html`<uui-loader-circle></uui-loader-circle>` : "Continue"}
+            ${this._isLoadingWarehouses ? html`<uui-loader-circle></uui-loader-circle>` : continueLabel}
           </uui-button>
         ` : nothing}
         ${showAdd ? html`
           <uui-button
-            label="Add item"
+            label=${addItemLabel}
             look="primary"
             color="positive"
             @click=${this._handleAdd}
             ?disabled=${this._step === "shipping" && (!this._selectedWarehouseId || !this._selectedShippingOptionId)}
           >
-            Add item
+            ${addItemLabel}
           </uui-button>
         ` : nothing}
       </div>

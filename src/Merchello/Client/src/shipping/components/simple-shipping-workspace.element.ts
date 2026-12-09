@@ -22,6 +22,7 @@ import { MERCHELLO_SERVICE_REGION_MODAL } from "@warehouses/modals/service-regio
 import { MERCHELLO_SHIPPING_OPTION_DETAIL_MODAL } from "@shipping/modals/shipping-option-detail-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 function createEmptyAddress(): AddressDto {
   return {
@@ -124,7 +125,9 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     if (!this.#isConnected) return;
 
     if (detailResult.error || !detailResult.data) {
-      this._errorMessage = detailResult.error?.message ?? "Failed to load shipping configuration.";
+      this._errorMessage =
+        detailResult.error?.message ??
+        localizeTerm(this, "merchelloShipping_failedToLoadConfig", "Failed to load shipping configuration.");
       this._isLoading = false;
       return;
     }
@@ -146,7 +149,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     const countryCode = settings.defaultShippingCountry || "US";
 
     const { data, error } = await MerchelloApi.createWarehouse({
-      name: "Primary Location",
+      name: localizeTerm(this, "merchelloShipping_primaryLocation", "Primary Location"),
       code: "MAIN",
       address: {
         ...createEmptyAddress(),
@@ -159,7 +162,16 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Setup failed", message: error?.message ?? "Could not initialize shipping location." },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_setupFailed", "Setup failed"),
+          message:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloShipping_couldNotInitialiseLocation",
+              "Could not initialise shipping location.",
+            ),
+        },
       });
       return;
     }
@@ -188,9 +200,14 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
   private async _deleteShippingOption(option: ShippingOptionDto): Promise<void> {
     const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Shipping Rate",
-        content: `Delete "${option.name}" and all of its configured destination rates and rules.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloShipping_deleteRateHeadline", "Delete Shipping Rate"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_deleteRateConfirm",
+          'Delete "%0%" and all of its configured destination rates and rules.',
+          option.name ?? "",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -208,13 +225,19 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Shipping rate deleted", message: `"${option.name}" has been removed.` },
+      data: {
+        headline: localizeTerm(this, "merchelloShipping_rateDeletedHeadline", "Shipping rate deleted"),
+        message: localizeTerm(this, "merchelloShipping_namedItemRemoved", '"%0%" has been removed.', option.name ?? ""),
+      },
     });
     await this._loadData();
   }
@@ -239,12 +262,20 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
   private async _deleteRegion(region: ServiceRegionDto): Promise<void> {
     if (!this._location) return;
 
-    const label = region.countryCode === "*" ? "Worldwide" : (region.regionDisplay || region.countryCode);
+    const label =
+      region.countryCode === "*"
+        ? localizeTerm(this, "merchelloShipping_worldwide", "Worldwide")
+        : (region.regionDisplay || region.countryCode);
     const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Remove Shipping Destination",
-        content: `Remove "${label}" from your shipping destinations.`,
-        confirmLabel: "Remove",
+        headline: localizeTerm(this, "merchelloShipping_removeDestinationHeadline", "Remove Shipping Destination"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_removeDestinationConfirm",
+          'Remove "%0%" from your shipping destinations.',
+          label,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_remove", "Remove"),
         color: "danger",
       },
     });
@@ -262,13 +293,19 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to remove destination", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_failedToRemoveDestination", "Failed to remove destination"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Destination removed", message: `"${label}" was removed.` },
+      data: {
+        headline: localizeTerm(this, "merchelloShipping_destinationRemovedHeadline", "Destination removed"),
+        message: localizeTerm(this, "merchelloShipping_namedItemRemoved", '"%0%" has been removed.', label),
+      },
     });
     await this._loadData();
   }
@@ -295,26 +332,50 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to save", message: error?.message ?? "Could not save dispatch address." },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToSave", "Failed to save changes"),
+          message:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloShipping_couldNotSaveDispatchAddress",
+              "Could not save dispatch address.",
+            ),
+        },
       });
       return;
     }
 
     this._location = data;
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Dispatch address saved", message: "Your ship-from address has been updated." },
+      data: {
+        headline: localizeTerm(this, "merchelloShipping_dispatchAddressSavedHeadline", "Dispatch address saved"),
+        message: localizeTerm(
+          this,
+          "merchelloShipping_dispatchAddressSavedMessage",
+          "Your ship-from address has been updated.",
+        ),
+      },
     });
   }
 
   private _formatDeliveryWindow(option: ShippingOptionDto): string {
-    if (option.isNextDay) return "Next day";
-    if (option.daysFrom === option.daysTo) return `${option.daysFrom} day${option.daysFrom === 1 ? "" : "s"}`;
-    return `${option.daysFrom}–${option.daysTo} days`;
+    if (option.isNextDay) return localizeTerm(this, "merchelloShipping_nextDay", "Next Day");
+    if (option.daysFrom === option.daysTo) {
+      return option.daysFrom === 1
+        ? localizeTerm(this, "merchelloShipping_daySingular", "%0% day", option.daysFrom)
+        : localizeTerm(this, "merchelloShipping_dayPlural", "%0% days", option.daysFrom);
+    }
+    return localizeTerm(this, "merchelloShipping_daysRange", "%0%–%1% days", option.daysFrom, option.daysTo);
   }
 
   private _getCountryOptions(): SelectOption[] {
     return [
-      { name: "Select country...", value: "", selected: !this._addressForm.countryCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_selectCountry", "Select country..."),
+        value: "",
+        selected: !this._addressForm.countryCode,
+      },
       ...this._countries.map((c) => ({
         name: c.name,
         value: c.code,
@@ -333,7 +394,13 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
         <div class="error-banner" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" compact label="Retry" @click=${this._loadData}>Retry</uui-button>
+          <uui-button
+            look="secondary"
+            compact
+            label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+            @click=${this._loadData}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+          </uui-button>
         </div>
       `;
     }
@@ -342,20 +409,24 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
     if (!this._location) {
       return html`
-        <uui-box headline="Set Up Shipping">
+        <uui-box headline=${localizeTerm(this, "merchelloShipping_setupShippingHeadline", "Set Up Shipping")}>
           <p class="section-description">
-            Initialize your store's shipping location so you can define where you ship and configure delivery rates.
+            ${localizeTerm(
+              this,
+              "merchelloShipping_setupShippingDescription",
+              "Initialise your store's shipping location so you can define where you ship and configure delivery rates.",
+            )}
           </p>
           ${canWriteSettings
             ? html`
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Initialize Shipping Location"
+                  label=${localizeTerm(this, "merchelloShipping_initialiseLocation", "Initialise Shipping Location")}
                   .state=${this._isInitializingLocation ? "waiting" : undefined}
                   ?disabled=${this._isInitializingLocation}
                   @click=${this._initializeDefaultLocation}>
-                  Initialize Shipping Location
+                  ${localizeTerm(this, "merchelloShipping_initialiseLocation", "Initialise Shipping Location")}
                 </uui-button>
               `
             : nothing}
@@ -366,39 +437,46 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     const regions = this._location.serviceRegions ?? [];
 
     return html`
-      <uui-box headline="Shipping Rates">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_shippingRates", "Shipping Rates")}>
         <div slot="header-actions" class="box-header-actions">
-          <uui-button look="secondary" label="Carrier Providers" href=${getProvidersViewHref("shipping")}>
-            Carrier Providers
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloShipping_carrierProviders", "Carrier Providers")}
+            href=${getProvidersViewHref("shipping")}>
+            ${localizeTerm(this, "merchelloShipping_carrierProviders", "Carrier Providers")}
           </uui-button>
           ${canWriteSettings
             ? html`
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Add Shipping Rate"
+                  label=${localizeTerm(this, "merchelloShipping_addShippingRate", "Add Shipping Rate")}
                   @click=${() => this._openShippingOptionModal()}>
-                  Add Shipping Rate
+                  ${localizeTerm(this, "merchelloShipping_addShippingRate", "Add Shipping Rate")}
                 </uui-button>
               `
             : nothing}
         </div>
         <p class="section-description">
-          Configure flat-rate delivery methods, country price overrides, weight tiers, and postcode rules. Live carrier quotes (FedEx, UPS) can also be enabled under Carrier Providers.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_shippingRatesDescription",
+            "Configure flat-rate delivery methods, country price overrides, weight tiers, and postcode rules. Live carrier quotes (FedEx, UPS) can also be enabled under Carrier Providers.",
+          )}
         </p>
 
         ${this._shippingOptions.length === 0
-          ? html`<p class="empty-hint">No shipping rates configured yet. Add a rate so customers can check out.</p>`
+          ? html`<p class="empty-hint">${localizeTerm(this, "merchelloShipping_noShippingRatesYet", "No shipping rates configured yet. Add a rate so customers can check out.")}</p>`
           : html`
               <div class="table-wrap">
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Name</uui-table-head-cell>
-                    <uui-table-head-cell>Delivery</uui-table-head-cell>
-                    <uui-table-head-cell>Base Rate</uui-table-head-cell>
-                    <uui-table-head-cell>Rules</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_delivery", "Delivery")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_baseRate", "Base Rate")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_rules", "Rules")}</uui-table-head-cell>
                     ${canWriteSettings
-                      ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>`
+                      ? html`<uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
                       : nothing}
                   </uui-table-head>
                   ${this._shippingOptions.map(
@@ -407,32 +485,49 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                         <uui-table-cell>
                           <div class="option-name-cell">
                             <strong>${opt.name}</strong>
-                            ${opt.isNextDay ? html`<uui-tag look="secondary">Next Day</uui-tag>` : nothing}
+                            ${opt.isNextDay
+                              ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloShipping_nextDay", "Next Day")}</uui-tag>`
+                              : nothing}
                           </div>
                         </uui-table-cell>
                         <uui-table-cell>${this._formatDeliveryWindow(opt)}</uui-table-cell>
                         <uui-table-cell>
                           ${opt.fixedCost === 0
-                            ? html`<uui-tag color="positive" look="secondary">Free</uui-tag>`
+                            ? html`<uui-tag color="positive" look="secondary">${localizeTerm(this, "merchelloShipping_free", "Free")}</uui-tag>`
                             : opt.fixedCost != null
                               ? formatCurrency(opt.fixedCost)
-                              : "Regional"}
+                              : localizeTerm(this, "merchelloShipping_regional", "Regional")}
                         </uui-table-cell>
                         <uui-table-cell>
                           <span class="meta-text">
-                            ${opt.costCount} rate${opt.costCount === 1 ? "" : "s"} ·
-                            ${opt.weightTierCount} tier${opt.weightTierCount === 1 ? "" : "s"} ·
-                            ${opt.exclusionCount} exclusion${opt.exclusionCount === 1 ? "" : "s"}
+                            ${opt.costCount === 1
+                              ? localizeTerm(this, "merchelloShipping_rateCountSingular", "%0% rate", opt.costCount)
+                              : localizeTerm(this, "merchelloShipping_rateCountPlural", "%0% rates", opt.costCount)} ·
+                            ${opt.weightTierCount === 1
+                              ? localizeTerm(this, "merchelloShipping_tierCountSingular", "%0% tier", opt.weightTierCount)
+                              : localizeTerm(this, "merchelloShipping_tierCountPlural", "%0% tiers", opt.weightTierCount)} ·
+                            ${opt.exclusionCount === 1
+                              ? localizeTerm(this, "merchelloShipping_exclusionCountSingular", "%0% exclusion", opt.exclusionCount)
+                              : localizeTerm(this, "merchelloShipping_exclusionCountPlural", "%0% exclusions", opt.exclusionCount)}
                           </span>
                         </uui-table-cell>
                         ${canWriteSettings
                           ? html`
                               <uui-table-cell class="actions-col">
                                 <div class="row-actions">
-                                  <uui-button look="secondary" compact label="Edit ${opt.name}" @click=${() => this._openShippingOptionModal(opt)}>
-                                    Edit
+                                  <uui-button
+                                    look="secondary"
+                                    compact
+                                    label=${localizeTerm(this, "merchelloShipping_editNamedItem", "Edit %0%", opt.name ?? "")}
+                                    @click=${() => this._openShippingOptionModal(opt)}>
+                                    ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                                   </uui-button>
-                                  <uui-button look="secondary" color="danger" compact label="Delete ${opt.name}" @click=${() => this._deleteShippingOption(opt)}>
+                                  <uui-button
+                                    look="secondary"
+                                    color="danger"
+                                    compact
+                                    label=${localizeTerm(this, "merchelloShipping_deleteNamedItem", "Delete %0%", opt.name ?? "")}
+                                    @click=${() => this._deleteShippingOption(opt)}>
                                     <uui-icon name="icon-trash"></uui-icon>
                                   </uui-button>
                                 </div>
@@ -447,49 +542,73 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
             `}
       </uui-box>
 
-      <uui-box headline="Shipping Destinations">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_shippingDestinations", "Shipping Destinations")}>
         ${canWriteSettings
           ? html`
-              <uui-button slot="header-actions" look="primary" color="positive" label="Add Destination" @click=${() => this._openRegionModal()}>
-                Add Destination
+              <uui-button
+                slot="header-actions"
+                look="primary"
+                color="positive"
+                label=${localizeTerm(this, "merchelloShipping_addDestination", "Add Destination")}
+                @click=${() => this._openRegionModal()}>
+                ${localizeTerm(this, "merchelloShipping_addDestination", "Add Destination")}
               </uui-button>
             `
           : nothing}
         <p class="section-description">
-          Control which countries and states/provinces you deliver to. You can include countries broadly and add state-level exclusions (for example, exclude remote regions).
+          ${localizeTerm(
+            this,
+            "merchelloShipping_shippingDestinationsDescription",
+            "Control which countries and counties/states you deliver to. You can include countries broadly and add region-level exclusions (for example, exclude remote areas).",
+          )}
         </p>
 
         ${regions.length === 0
-          ? html`<p class="empty-hint">No destinations restricted. Currently ships everywhere; add specific countries to restrict delivery zones.</p>`
+          ? html`<p class="empty-hint">${localizeTerm(this, "merchelloShipping_noDestinationsRestricted", "No destinations restricted. Currently ships everywhere; add specific countries to restrict delivery zones.")}</p>`
           : html`
               <div class="table-wrap">
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Destination</uui-table-head-cell>
-                    <uui-table-head-cell>Rule</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_destination", "Destination")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloShipping_rule", "Rule")}</uui-table-head-cell>
                     ${canWriteSettings
-                      ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>`
+                      ? html`<uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
                       : nothing}
                   </uui-table-head>
                   ${regions.map(
                     (region) => html`
                       <uui-table-row>
                         <uui-table-cell>
-                          <strong>${region.countryCode === "*" ? "Worldwide (All Countries)" : (region.regionDisplay || region.countryCode)}</strong>
+                          <strong>
+                            ${region.countryCode === "*"
+                              ? localizeTerm(this, "merchelloShipping_worldwideAllCountries", "Worldwide (All Countries)")
+                              : (region.regionDisplay || region.countryCode)}
+                          </strong>
                         </uui-table-cell>
                         <uui-table-cell>
                           <uui-tag color=${region.isExcluded ? "danger" : "positive"} look="secondary">
-                            ${region.isExcluded ? "Excluded" : "Included"}
+                            ${region.isExcluded
+                              ? localizeTerm(this, "merchelloShipping_excluded", "Excluded")
+                              : localizeTerm(this, "merchelloShipping_included", "Included")}
                           </uui-tag>
                         </uui-table-cell>
                         ${canWriteSettings
                           ? html`
                               <uui-table-cell class="actions-col">
                                 <div class="row-actions">
-                                  <uui-button look="secondary" compact label="Edit ${region.regionDisplay || region.countryCode}" @click=${() => this._openRegionModal(region)}>
-                                    Edit
+                                  <uui-button
+                                    look="secondary"
+                                    compact
+                                    label=${localizeTerm(this, "merchelloShipping_editNamedItem", "Edit %0%", region.regionDisplay || region.countryCode)}
+                                    @click=${() => this._openRegionModal(region)}>
+                                    ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                                   </uui-button>
-                                  <uui-button look="secondary" color="danger" compact label="Remove ${region.regionDisplay || region.countryCode}" @click=${() => this._deleteRegion(region)}>
+                                  <uui-button
+                                    look="secondary"
+                                    color="danger"
+                                    compact
+                                    label=${localizeTerm(this, "merchelloShipping_removeNamedItem", "Remove %0%", region.regionDisplay || region.countryCode)}
+                                    @click=${() => this._deleteRegion(region)}>
                                     <uui-icon name="icon-trash"></uui-icon>
                                   </uui-button>
                                 </div>
@@ -504,65 +623,69 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
             `}
       </uui-box>
 
-      <uui-box headline="Dispatch Address">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_dispatchAddress", "Dispatch Address")}>
         <p class="section-description">
-          The ship-from origin address used for shipping labels and live carrier rate quotes.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_dispatchAddressDescription",
+            "The ship-from origin address used for shipping labels and live carrier rate quotes.",
+          )}
         </p>
 
-        <umb-property-layout label="Address Line 1">
+        <umb-property-layout label=${localizeTerm(this, "merchelloShipping_addressLine1", "Address Line 1")}>
           <div slot="editor">
             <uui-input
-              label="Address Line 1"
+              label=${localizeTerm(this, "merchelloShipping_addressLine1", "Address Line 1")}
               .value=${this._addressForm.addressOne ?? ""}
               @input=${(e: Event) => this._updateAddressField("addressOne", (e.target as HTMLInputElement).value)}>
             </uui-input>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Address Line 2">
+        <umb-property-layout label=${localizeTerm(this, "merchelloShipping_addressLine2", "Address Line 2")}>
           <div slot="editor">
             <uui-input
-              label="Address Line 2"
+              label=${localizeTerm(this, "merchelloShipping_addressLine2", "Address Line 2")}
               .value=${this._addressForm.addressTwo ?? ""}
               @input=${(e: Event) => this._updateAddressField("addressTwo", (e.target as HTMLInputElement).value)}>
             </uui-input>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Town / City">
+        <umb-property-layout label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}>
           <div slot="editor">
             <uui-input
-              label="Town or City"
+              label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
               .value=${this._addressForm.townCity ?? ""}
               @input=${(e: Event) => this._updateAddressField("townCity", (e.target as HTMLInputElement).value)}>
             </uui-input>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="County / State">
+        <umb-property-layout label=${localizeTerm(this, "merchelloCommon_region", "County / State")}>
           <div slot="editor">
             <uui-input
-              label="County or State"
+              label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
               .value=${this._addressForm.countyState ?? ""}
               @input=${(e: Event) => this._updateAddressField("countyState", (e.target as HTMLInputElement).value)}>
             </uui-input>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Postcode / ZIP">
+        <umb-property-layout label=${localizeTerm(this, "merchelloCommon_postcode", "Postcode")}>
           <div slot="editor">
             <uui-input
-              label="Postcode or ZIP"
+              label=${localizeTerm(this, "merchelloCommon_postcode", "Postcode")}
               .value=${this._addressForm.postalCode ?? ""}
               @input=${(e: Event) => this._updateAddressField("postalCode", (e.target as HTMLInputElement).value)}>
             </uui-input>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Country">
+        <umb-property-layout label=${localizeTerm(this, "merchelloCommon_country", "Country")}>
           <div slot="editor">
             <uui-select
-              label="Dispatch Country"
+              label=${localizeTerm(this, "merchelloShipping_dispatchCountry", "Dispatch Country")}
               .options=${this._getCountryOptions()}
               @change=${(e: Event) => this._updateAddressField("countryCode", (e.target as HTMLSelectElement).value)}>
             </uui-select>
@@ -575,11 +698,11 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Save Dispatch Address"
+                  label=${localizeTerm(this, "merchelloShipping_saveDispatchAddress", "Save Dispatch Address")}
                   .state=${this._isSavingAddress ? "waiting" : undefined}
                   ?disabled=${this._isSavingAddress}
                   @click=${this._saveDispatchAddress}>
-                  Save Dispatch Address
+                  ${localizeTerm(this, "merchelloShipping_saveDispatchAddress", "Save Dispatch Address")}
                 </uui-button>
               </div>
             `
@@ -590,7 +713,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
 
   override render() {
     return html`
-      <umb-workspace-editor headline="Shipping" .enforceNoFooter=${true}>
+      <umb-workspace-editor headline=${localizeTerm(this, "merchello_shipping", "Shipping")} .enforceNoFooter=${true}>
         <div class="content">
           ${this._renderBody()}
         </div>

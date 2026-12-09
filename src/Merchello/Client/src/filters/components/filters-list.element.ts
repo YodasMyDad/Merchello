@@ -14,6 +14,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-filters-list")
 export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
@@ -169,7 +170,10 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
 
         if (error) {
           this.#notificationContext?.peek("danger", {
-            data: { headline: "Reorder failed", message: error.message },
+            data: {
+              headline: localizeTerm(this, "merchelloFilters_reorderFailedHeadline", "Reorder failed"),
+              message: error.message,
+            },
           });
           this.#pendingGroupReorderIds = null;
           await this._loadFilterGroups();
@@ -232,7 +236,10 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
 
           if (error) {
             this.#notificationContext?.peek("danger", {
-              data: { headline: "Reorder failed", message: error.message },
+              data: {
+                headline: localizeTerm(this, "merchelloFilters_reorderFailedHeadline", "Reorder failed"),
+                message: error.message,
+              },
             });
             this.#pendingFilterReorderByGroup.clear();
             await this._loadFilterGroups();
@@ -255,8 +262,13 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     if (result?.isCreated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Filter group created",
-          message: `"${result.filterGroup?.name}" has been created successfully`,
+          headline: localizeTerm(this, "merchelloFilters_groupCreatedHeadline", "Filter group created"),
+          message: localizeTerm(
+            this,
+            "merchelloFilters_groupCreatedMessage",
+            '"%0%" has been created successfully',
+            result.filterGroup?.name ?? "",
+          ),
         },
       });
       this._loadFilterGroups();
@@ -273,8 +285,13 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Filter group updated",
-          message: `"${result.filterGroup?.name}" has been updated successfully`,
+          headline: localizeTerm(this, "merchelloFilters_groupUpdatedHeadline", "Filter group updated"),
+          message: localizeTerm(
+            this,
+            "merchelloFilters_groupUpdatedMessage",
+            '"%0%" has been updated successfully',
+            result.filterGroup?.name ?? "",
+          ),
         },
       });
       this._loadFilterGroups();
@@ -286,15 +303,34 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     e.stopPropagation();
 
     const filterCount = filterGroup.filters?.length || 0;
-    const warningText = filterCount > 0
-      ? ` This also deletes ${filterCount} filter${filterCount > 1 ? "s" : ""} in this group.`
-      : "";
+    const content = filterCount > 0
+      ? filterCount === 1
+        ? localizeTerm(
+            this,
+            "merchelloFilters_deleteGroupConfirmWithFiltersSingular",
+            'Delete "%0%"? This also deletes %1% filter in this group. This permanently removes the group and cannot be undone.',
+            filterGroup.name,
+            filterCount,
+          )
+        : localizeTerm(
+            this,
+            "merchelloFilters_deleteGroupConfirmWithFiltersPlural",
+            'Delete "%0%"? This also deletes %1% filters in this group. This permanently removes the group and cannot be undone.',
+            filterGroup.name,
+            filterCount,
+          )
+      : localizeTerm(
+          this,
+          "merchelloFilters_deleteGroupConfirm",
+          'Delete "%0%"? This permanently removes the group and cannot be undone.',
+          filterGroup.name,
+        );
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Filter Group",
-        content: `Delete "${filterGroup.name}"?${warningText} This permanently removes the group and cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloFilters_deleteGroupHeadline", "Delete filter group"),
+        content,
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -316,13 +352,19 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Filter group deleted", message: "The filter group has been deleted successfully" },
+      data: {
+        headline: localizeTerm(this, "merchelloFilters_groupDeletedHeadline", "Filter group deleted"),
+        message: localizeTerm(this, "merchelloFilters_groupDeletedMessage", "The filter group has been deleted successfully"),
+      },
     });
     this._loadFilterGroups();
   }
@@ -337,8 +379,13 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     if (result?.isCreated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Filter created",
-          message: `"${result.filter?.name}" has been created successfully`,
+          headline: localizeTerm(this, "merchelloFilters_filterCreatedHeadline", "Filter created"),
+          message: localizeTerm(
+            this,
+            "merchelloFilters_filterCreatedMessage",
+            '"%0%" has been created successfully',
+            result.filter?.name ?? "",
+          ),
         },
       });
       this._loadFilterGroups();
@@ -355,14 +402,22 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Filter updated",
-          message: `"${result.filter?.name}" has been updated successfully`,
+          headline: localizeTerm(this, "merchelloFilters_filterUpdatedHeadline", "Filter updated"),
+          message: localizeTerm(
+            this,
+            "merchelloFilters_filterUpdatedMessage",
+            '"%0%" has been updated successfully',
+            result.filter?.name ?? "",
+          ),
         },
       });
       this._loadFilterGroups();
     } else if (result?.isDeleted) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Filter deleted", message: "The filter has been deleted successfully" },
+        data: {
+          headline: localizeTerm(this, "merchelloFilters_filterDeletedHeadline", "Filter deleted"),
+          message: localizeTerm(this, "merchelloFilters_filterDeletedMessage", "The filter has been deleted successfully"),
+        },
       });
       this._loadFilterGroups();
     }
@@ -437,7 +492,11 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
 
   private _renderLoadingState(): unknown {
     return html`
-      <div class="loading" role="status" aria-live="polite" aria-label="Loading filter groups">
+      <div
+        class="loading"
+        role="status"
+        aria-live="polite"
+        aria-label=${localizeTerm(this, "merchelloFilters_loadingGroups", "Loading filter groups")}>
         <uui-loader></uui-loader>
       </div>
     `;
@@ -448,8 +507,11 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
-        <uui-button look="secondary" label="Retry loading filter groups" @click=${() => this._loadFilterGroups()}>
-          Retry
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloFilters_retryLoadingGroups", "Retry loading filter groups")}
+          @click=${() => this._loadFilterGroups()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -459,8 +521,12 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-filter"
-        headline="No filter groups configured"
-        message="Create filter groups to organize product attributes like Color, Size, or Material. Then add filter values that can be assigned to products.">
+        headline=${localizeTerm(this, "merchelloFilters_emptyHeadline", "No filter groups configured")}
+        message=${localizeTerm(
+          this,
+          "merchelloFilters_emptyMessage",
+          "Create filter groups to organise product attributes like Colour, Size, or Material. Then add filter values that can be assigned to products.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -469,10 +535,18 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-search"
-        headline="No filters match your search"
-        message="Try a different search term or clear the search to view all filter groups.">
-        <uui-button slot="actions" look="secondary" label="Clear search" @click=${this._clearSearch}>
-          Clear search
+        headline=${localizeTerm(this, "merchelloFilters_noMatchHeadline", "No filters match your search")}
+        message=${localizeTerm(
+          this,
+          "merchelloFilters_noMatchMessage",
+          "Try a different search term or clear the search to view all filter groups.",
+        )}>
+        <uui-button
+          slot="actions"
+          look="secondary"
+          label=${localizeTerm(this, "merchelloFilters_clearSearch", "Clear search")}
+          @click=${this._clearSearch}>
+          ${localizeTerm(this, "merchelloFilters_clearSearch", "Clear search")}
         </uui-button>
       </merchello-empty-state>
     `;
@@ -480,7 +554,10 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
 
   private _renderFilterItem(filter: ProductFilterDto, filterGroupId: string): unknown {
     const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
-    const editLabel = `Edit filter ${filter.name}`;
+    const editLabel = localizeTerm(this, "merchelloFilters_editFilterAria", "Edit filter %0%", filter.name);
+    const productCountLabel = filter.productCount === 1
+      ? localizeTerm(this, "merchelloFilters_productCountSingular", "%0% product", filter.productCount)
+      : localizeTerm(this, "merchelloFilters_productCountPlural", "%0% products", filter.productCount);
 
     return html`
       <div class="filter-item" data-filter-id=${filter.id}>
@@ -504,7 +581,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                   : nothing}
                 <span class="filter-name">${filter.name}</span>
                 ${filter.productCount > 0
-                  ? html`<span class="filter-product-count">${filter.productCount} product${filter.productCount > 1 ? "s" : ""}</span>`
+                  ? html`<span class="filter-product-count">${productCountLabel}</span>`
                   : nothing}
               </button>
             `
@@ -515,7 +592,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                   : nothing}
                 <span class="filter-name">${filter.name}</span>
                 ${filter.productCount > 0
-                  ? html`<span class="filter-product-count">${filter.productCount} product${filter.productCount > 1 ? "s" : ""}</span>`
+                  ? html`<span class="filter-product-count">${productCountLabel}</span>`
                   : nothing}
               </div>
             `}
@@ -530,8 +607,11 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     const isDeletingGroup = this._isDeletingGroup === filterGroup.id;
     const filterCount = filterGroup.filters?.length || 0;
     const toggleLabel = isExpanded
-      ? `Collapse ${filterGroup.name}`
-      : `Expand ${filterGroup.name}`;
+      ? localizeTerm(this, "merchelloFilters_collapseGroupAria", "Collapse %0%", filterGroup.name)
+      : localizeTerm(this, "merchelloFilters_expandGroupAria", "Expand %0%", filterGroup.name);
+    const filterCountLabel = filterCount === 1
+      ? localizeTerm(this, "merchelloFilters_filterCountSingular", "%0% filter", filterCount)
+      : localizeTerm(this, "merchelloFilters_filterCountPlural", "%0% filters", filterCount);
     const groupContentId = `filter-group-content-${filterGroup.id}`;
 
     return html`
@@ -563,7 +643,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
             aria-label=${toggleLabel}
             title=${toggleLabel}>
             <span class="filter-group-name">${filterGroup.name}</span>
-            <span class="filter-group-count">${filterCount} filter${filterCount !== 1 ? "s" : ""}</span>
+            <span class="filter-group-count">${filterCountLabel}</span>
           </button>
           ${canWriteCatalog || canDeleteCatalog
             ? html`
@@ -573,7 +653,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                         <uui-button
                           look="secondary"
                           compact
-                          label="Add filter"
+                          label=${localizeTerm(this, "merchelloFilters_addFilter", "Add filter")}
                           @click=${(e: Event) => {
                             e.stopPropagation();
                             this._handleAddFilter(filterGroup);
@@ -583,7 +663,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                         <uui-button
                           look="secondary"
                           compact
-                          label="Edit group"
+                          label=${localizeTerm(this, "merchelloFilters_editGroup", "Edit group")}
                           @click=${(e: Event) => {
                             e.stopPropagation();
                             this._handleEditFilterGroup(filterGroup);
@@ -598,7 +678,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                           look="secondary"
                           color="danger"
                           compact
-                          label="Delete group"
+                          label=${localizeTerm(this, "merchelloFilters_deleteGroup", "Delete group")}
                           ?disabled=${isDeletingGroup}
                           @click=${(e: Event) => this._handleDeleteFilterGroup(e, filterGroup)}>
                           <uui-icon name=${isDeletingGroup ? "icon-hourglass" : "icon-trash"}></uui-icon>
@@ -617,14 +697,14 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                     ? filterGroup.filters.map((filter) => this._renderFilterItem(filter, filterGroup.id))
                     : html`
                         <div class="empty-filters">
-                          <span>No filters in this group.</span>
+                          <span>${localizeTerm(this, "merchelloFilters_noFiltersInGroup", "No filters in this group.")}</span>
                           ${canWriteCatalog
                             ? html`
                                 <uui-button
                                   look="placeholder"
-                                  label="Add your first filter"
+                                  label=${localizeTerm(this, "merchelloFilters_addFirstFilterAria", "Add your first filter")}
                                   @click=${() => this._handleAddFilter(filterGroup)}>
-                                  Add Filter
+                                  ${localizeTerm(this, "merchelloFilters_addFilter", "Add filter")}
                                 </uui-button>
                               `
                             : nothing}
@@ -659,8 +739,8 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
               <div class="search-box">
                 <uui-input
                   type="search"
-                  label="Search filter groups and filters"
-                  placeholder="Search groups or filters"
+                  label=${localizeTerm(this, "merchelloFilters_searchLabel", "Search filter groups and filters")}
+                  placeholder=${localizeTerm(this, "merchelloFilters_searchPlaceholder", "Search groups or filters")}
                   .value=${this._searchQuery}
                   @input=${this._handleSearchInput}>
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -670,7 +750,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                           slot="append"
                           compact
                           look="secondary"
-                          label="Clear search"
+                          label=${localizeTerm(this, "merchelloFilters_clearSearch", "Clear search")}
                           @click=${this._clearSearch}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
@@ -679,16 +759,26 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
                 </uui-input>
               </div>
               <div class="header-actions">
-                <uui-button look="secondary" label="Expand all groups" @click=${this._expandAllGroups}>
-                  Expand all
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloFilters_expandAllAria", "Expand all groups")}
+                  @click=${this._expandAllGroups}>
+                  ${localizeTerm(this, "merchelloFilters_expandAll", "Expand all")}
                 </uui-button>
-                <uui-button look="secondary" label="Collapse all groups" @click=${this._collapseAllGroups}>
-                  Collapse all
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloFilters_collapseAllAria", "Collapse all groups")}
+                  @click=${this._collapseAllGroups}>
+                  ${localizeTerm(this, "merchelloFilters_collapseAll", "Collapse all")}
                 </uui-button>
                 ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
                   ? html`
-                      <uui-button look="primary" color="positive" label="Add filter group" @click=${this._handleAddFilterGroup}>
-                        Add Filter Group
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        label=${localizeTerm(this, "merchelloFilters_addGroup", "Add filter group")}
+                        @click=${this._handleAddFilterGroup}>
+                        ${localizeTerm(this, "merchelloFilters_addGroup", "Add filter group")}
                       </uui-button>
                     `
                   : nothing}
@@ -699,16 +789,32 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
           <div class="info-banner">
             <uui-icon name="icon-info"></uui-icon>
             <span>
-              Filter groups organize product attributes (like Color, Size, Material). Add filters to each group, then
-              assign them to products. Drag to reorder groups or filters within a group.
+              ${localizeTerm(
+                this,
+                "merchelloFilters_infoBanner",
+                "Filter groups organise product attributes (like Colour, Size, Material). Add filters to each group, then assign them to products. Drag to reorder groups or filters within a group.",
+              )}
             </span>
           </div>
 
           ${this._isSearchActive()
             ? html`
                 <p class="search-summary">
-                  Showing ${visibleFilterGroups.length} group${visibleFilterGroups.length === 1 ? "" : "s"} matching
-                  "${this._searchQuery.trim()}". Reordering is paused while search is active.
+                  ${visibleFilterGroups.length === 1
+                    ? localizeTerm(
+                        this,
+                        "merchelloFilters_searchSummarySingular",
+                        'Showing %0% group matching "%1%". Reordering is paused while search is active.',
+                        visibleFilterGroups.length,
+                        this._searchQuery.trim(),
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloFilters_searchSummaryPlural",
+                        'Showing %0% groups matching "%1%". Reordering is paused while search is active.',
+                        visibleFilterGroups.length,
+                        this._searchQuery.trim(),
+                      )}
                 </p>
               `
             : nothing}

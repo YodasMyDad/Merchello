@@ -9,6 +9,7 @@ import type {
   ExchangeRateProviderConfigModalData,
   ExchangeRateProviderConfigModalValue,
 } from "@exchange-rate-providers/modals/exchange-rate-provider-config-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-exchange-rate-provider-config-modal")
 export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBaseElement<
@@ -43,7 +44,11 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
     const provider = this.data?.provider;
 
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       this._isLoading = false;
       return;
     }
@@ -109,7 +114,12 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
-        this._errorMessage = `${field.label} is required`;
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloProviders_fieldIsRequired",
+          "%0% is required",
+          field.label,
+        );
         this._isSaving = false;
         return;
       }
@@ -133,7 +143,14 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
       this.modalContext?.submit();
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to save configuration";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(
+              this,
+              "merchelloProviders_failedToSaveConfiguration",
+              "Failed to save configuration",
+            );
       this._isSaving = false;
     }
   }
@@ -182,7 +199,13 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                placeholder=${hasSavedSecret
+                  ? localizeTerm(
+                      this,
+                      "merchelloProviders_leaveBlankKeepSecret",
+                      "Leave blank to keep existing secret",
+                    )
+                  : (field.placeholder ?? "")}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -190,7 +213,9 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
               <uui-button
                 compact
                 look="secondary"
-                label="${isVisible ? "Hide" : "Show"}"
+                label=${isVisible
+                  ? localizeTerm(this, "merchelloProviders_hide", "Hide")
+                  : localizeTerm(this, "merchelloProviders_show", "Show")}
                 ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
@@ -198,9 +223,21 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
               </uui-button>
             </div>
             ${hasSavedSecret && !value
-              ? html`<small class="sensitive-note">Saved securely — leave blank to keep existing value, or enter a new value to replace.</small>`
+              ? html`<small class="sensitive-note">
+                  ${localizeTerm(
+                    this,
+                    "merchelloProviders_savedSecurelyNote",
+                    "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+                  )}
+                </small>`
               : field.isSensitive && value
-                ? html`<small class="sensitive-note">New value will be encrypted when saved.</small>`
+                ? html`<small class="sensitive-note">
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_newValueEncryptedNote",
+                      "New value will be encrypted when saved.",
+                    )}
+                  </small>`
                 : nothing}
           </div>
         `;
@@ -297,15 +334,34 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
 
   override render() {
     const provider = this.data?.provider;
+    const providerName =
+      provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
+    const providerTarget =
+      provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_thisProviderFallback", "this provider");
 
     return html`
-      <umb-body-layout headline="Configure ${provider?.displayName ?? "Provider"}">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloProviders_configureNamed",
+          "Configure %0%",
+          providerName,
+        )}
+      >
         <div id="main">
           ${this._isLoading
             ? html`
                 <div class="loading">
                   <uui-loader></uui-loader>
-                  <span>Loading configuration...</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_loadingConfiguration",
+                      "Loading configuration...",
+                    )}
+                  </span>
                 </div>
               `
             : html`
@@ -321,13 +377,22 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
                 ${this._fields.length > 0
                   ? html`
                       <p class="section-description">
-                        Configure the settings for ${provider?.displayName ?? "this provider"}.
+                        ${localizeTerm(
+                          this,
+                          "merchelloProviders_configureSettingsFor",
+                          "Configure the settings for %0%.",
+                          providerTarget,
+                        )}
                       </p>
                       ${this._fields.map((field) => this._renderField(field))}
                     `
                   : html`
                       <p class="no-fields">
-                        This provider does not require any configuration.
+                        ${localizeTerm(
+                          this,
+                          "merchelloProviders_noConfigurationRequired",
+                          "This provider does not require any configuration.",
+                        )}
                       </p>
                     `}
               `}
@@ -335,22 +400,22 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
 
         <div slot="actions">
           <uui-button
-            label="Cancel"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Cancel
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
           <uui-button
-            label="Save"
+            label=${localizeTerm(this, "merchelloCommon_save", "Save")}
             look="primary"
             color="positive"
             @click=${this._handleSave}
             ?disabled=${this._isLoading || this._isSaving || this._fields.length === 0}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            Save
+            ${localizeTerm(this, "merchelloCommon_save", "Save")}
           </uui-button>
         </div>
       </umb-body-layout>

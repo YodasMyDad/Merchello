@@ -21,6 +21,7 @@ import { navigateToDiscountDetail, navigateToDiscountCreate } from "@shared/util
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-discounts-list")
 export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
@@ -203,9 +204,22 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete selected discounts",
-        content: `Delete ${count} discount${count !== 1 ? "s" : ""}. This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloDiscounts_deleteSelectedHeadline", "Delete selected discounts"),
+        content:
+          count === 1
+            ? localizeTerm(
+                this,
+                "merchelloDiscounts_deleteSelectedConfirmSingular",
+                "Delete %0% discount. This action cannot be undone.",
+                count,
+              )
+            : localizeTerm(
+                this,
+                "merchelloDiscounts_deleteSelectedConfirmPlural",
+                "Delete %0% discounts. This action cannot be undone.",
+                count,
+              ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -238,11 +252,36 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
     if (errorCount > 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Partial success", message: `Deleted ${successCount} of ${count} discounts` }
+        data: {
+          headline: localizeTerm(this, "merchelloDiscounts_partialSuccess", "Partial success"),
+          message: localizeTerm(
+            this,
+            "merchelloDiscounts_deletedPartialMessage",
+            "Deleted %0% of %1% discounts",
+            successCount,
+            count,
+          ),
+        },
       });
     } else {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Discounts deleted", message: `${count} discount${count !== 1 ? "s" : ""} deleted successfully` }
+        data: {
+          headline: localizeTerm(this, "merchelloDiscounts_discountsDeleted", "Discounts deleted"),
+          message:
+            count === 1
+              ? localizeTerm(
+                  this,
+                  "merchelloDiscounts_deletedSuccessSingular",
+                  "%0% discount deleted successfully",
+                  count,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloDiscounts_deletedSuccessPlural",
+                  "%0% discounts deleted successfully",
+                  count,
+                ),
+        },
       });
     }
 
@@ -276,10 +315,12 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
   private _renderErrorState(): unknown {
     return html`
-      <uui-box class="error-box" headline="Could not load discounts" role="alert">
+      <uui-box class="error-box" headline=${localizeTerm(this, "merchelloDiscounts_couldNotLoad", "Could not load discounts")} role="alert">
         <div class="error-content">
           <p>${this._errorMessage}</p>
-          <uui-button look="secondary" label="Retry" @click=${this._loadDiscounts}>Retry</uui-button>
+          <uui-button look="secondary" label=${localizeTerm(this, "merchelloCommon_retry", "Retry")} @click=${this._loadDiscounts}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+          </uui-button>
         </div>
       </uui-box>
     `;
@@ -291,15 +332,15 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No matching discounts"
-          message="No discounts match your current search or status filter.">
+          headline=${localizeTerm(this, "merchelloDiscounts_noMatchingHeadline", "No matching discounts")}
+          message=${localizeTerm(this, "merchelloDiscounts_noMatchingMessage", "No discounts match your current search or status filter.")}>
           <uui-button
             slot="actions"
             look="secondary"
-            label="Clear filters"
+            label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
             @click=${this._handleResetFilters}
           >
-            Clear filters
+            ${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
           </uui-button>
         </merchello-empty-state>
       `;
@@ -308,8 +349,8 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-tag"
-        headline="No discounts found"
-        message="Create your first discount to offer promotions to your customers.">
+        headline=${localizeTerm(this, "merchelloDiscounts_emptyHeadline", "No discounts found")}
+        message=${localizeTerm(this, "merchelloDiscounts_emptyMessage", "Create your first discount to offer promotions to your customers.")}>
       </merchello-empty-state>
     `;
   }
@@ -357,10 +398,10 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
               <div class="search-box">
                 <uui-input
                   type="search"
-                  placeholder="Search discounts by name or code..."
+                  placeholder=${localizeTerm(this, "merchelloDiscounts_searchPlaceholder", "Search discounts by name or code...")}
                   .value=${this._searchTerm}
                   @input=${this._handleSearchInput}
-                  label="Search discounts"
+                  label=${localizeTerm(this, "merchelloDiscounts_searchLabel", "Search discounts")}
                 >
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
                   ${this._searchTerm
@@ -369,7 +410,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
                           slot="append"
                           compact
                           look="secondary"
-                          label="Clear search"
+                          label=${localizeTerm(this, "merchelloDiscounts_clearSearch", "Clear search")}
                           @click=${this._handleSearchClear}
                         >
                           <uui-icon name="icon-wrong"></uui-icon>
@@ -384,18 +425,25 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
                       <uui-button
                         look="primary"
                         color="danger"
-                        label="Delete"
+                        label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                         ?disabled=${this._isDeleting}
                         @click=${this._handleDeleteSelected}
                       >
-                        ${this._isDeleting ? "Deleting..." : `Delete (${this._selectedDiscounts.size})`}
+                        ${this._isDeleting
+                          ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                          : localizeTerm(this, "merchelloDiscounts_deleteCount", "Delete (%0%)", this._selectedDiscounts.size)}
                       </uui-button>
                     `
                   : ""}
                 ${this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
                   ? html`
-                      <uui-button look="primary" color="positive" label="Create discount" @click=${this._handleCreateDiscount}>
-                        Create discount
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        label=${localizeTerm(this, "merchelloDiscounts_createDiscount", "Create discount")}
+                        @click=${this._handleCreateDiscount}
+                      >
+                        ${localizeTerm(this, "merchelloDiscounts_createDiscount", "Create discount")}
                       </uui-button>
                     `
                   : ""}
@@ -404,46 +452,46 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
             <uui-tab-group class="tabs">
               <uui-tab
-                label="All"
+                label=${localizeTerm(this, "merchelloCommon_all", "All")}
                 ?active=${this._activeTab === "all"}
                 @click=${() => this._handleTabClick("all")}
               >
-                All
+                ${localizeTerm(this, "merchelloCommon_all", "All")}
               </uui-tab>
               <uui-tab
-                label="Active"
+                label=${localizeTerm(this, "merchelloStatus_active", "Active")}
                 ?active=${this._activeTab === "active"}
                 @click=${() => this._handleTabClick("active")}
               >
-                Active
+                ${localizeTerm(this, "merchelloStatus_active", "Active")}
               </uui-tab>
               <uui-tab
-                label="Scheduled"
+                label=${localizeTerm(this, "merchelloStatus_scheduled", "Scheduled")}
                 ?active=${this._activeTab === "scheduled"}
                 @click=${() => this._handleTabClick("scheduled")}
               >
-                Scheduled
+                ${localizeTerm(this, "merchelloStatus_scheduled", "Scheduled")}
               </uui-tab>
               <uui-tab
-                label="Expired"
+                label=${localizeTerm(this, "merchelloStatus_expired", "Expired")}
                 ?active=${this._activeTab === "expired"}
                 @click=${() => this._handleTabClick("expired")}
               >
-                Expired
+                ${localizeTerm(this, "merchelloStatus_expired", "Expired")}
               </uui-tab>
               <uui-tab
-                label="Draft"
+                label=${localizeTerm(this, "merchelloStatus_draft", "Draft")}
                 ?active=${this._activeTab === "draft"}
                 @click=${() => this._handleTabClick("draft")}
               >
-                Draft
+                ${localizeTerm(this, "merchelloStatus_draft", "Draft")}
               </uui-tab>
               <uui-tab
-                label="Disabled"
+                label=${localizeTerm(this, "merchelloStatus_disabled", "Disabled")}
                 ?active=${this._activeTab === "disabled"}
                 @click=${() => this._handleTabClick("disabled")}
               >
-                Disabled
+                ${localizeTerm(this, "merchelloStatus_disabled", "Disabled")}
               </uui-tab>
             </uui-tab-group>
           </div>

@@ -11,6 +11,7 @@ import type {
   CustomerDsarModalValue,
 } from "@customers/modals/customer-dsar-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-customer-dsar-modal")
 export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
@@ -48,7 +49,7 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
   private async _loadSummary(): Promise<void> {
     const customerId = this.data?.customer?.id;
     if (!customerId) {
-      this._errorMessage = "Customer ID is missing.";
+      this._errorMessage = localizeTerm(this, "merchelloCustomers_customerIdMissing", "Customer ID is missing.");
       this._isLoading = false;
       return;
     }
@@ -59,7 +60,9 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
     if (!this.#isConnected) return;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to load customer privacy summary.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloCustomers_failedToLoadPrivacySummary", "Failed to load customer privacy summary.");
       this._isLoading = false;
       return;
     }
@@ -85,7 +88,9 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
     this._isDownloading = false;
 
     if (error || !blob) {
-      this._errorMessage = error?.message || "Failed to download DSAR data export.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloCustomers_failedToDownloadDsar", "Failed to download DSAR data export.");
       return;
     }
 
@@ -102,8 +107,12 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "DSAR Export Downloaded",
-        message: "The customer's portable JSON data package has been generated and downloaded.",
+        headline: localizeTerm(this, "merchelloCustomers_dsarDownloadedHeadline", "DSAR export downloaded"),
+        message: localizeTerm(
+          this,
+          "merchelloCustomers_dsarDownloadedMessage",
+          "The customer's portable JSON data package has been generated and downloaded.",
+        ),
       },
     });
 
@@ -120,7 +129,7 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
     const summary = this._summary;
 
     return html`
-      <umb-body-layout headline="Export Customer Data (DSAR)">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloCustomers_exportCustomerDataDsar", "Export customer data (DSAR)")}>
         <div id="main">
           ${this._isLoading
             ? html`<div class="loading" role="status"><uui-loader></uui-loader></div>`
@@ -134,30 +143,37 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
                     `
                   : nothing}
 
-                <uui-box headline="Data Subject">
+                <uui-box headline=${localizeTerm(this, "merchelloCustomers_dataSubject", "Data subject")}>
                   <div class="summary-grid">
                     <div class="summary-item">
-                      <span class="label">Customer</span>
-                      <strong>${summary?.fullName || customer?.email || "Unknown"}</strong>
+                      <span class="label">${localizeTerm(this, "merchelloCustomers_customer", "Customer")}</span>
+                      <strong>${summary?.fullName || customer?.email || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</strong>
                     </div>
                     <div class="summary-item">
-                      <span class="label">Email</span>
+                      <span class="label">${localizeTerm(this, "merchelloCommon_email", "Email")}</span>
                       <span>${summary?.email || customer?.email || "—"}</span>
                     </div>
                     <div class="summary-item">
-                      <span class="label">Linked Umbraco Member</span>
+                      <span class="label">${localizeTerm(this, "merchelloCustomers_linkedUmbracoMember", "Linked Umbraco member")}</span>
                       <span>
                         ${summary?.hasLinkedMember
                           ? `${summary.linkedMember?.username || summary.linkedMember?.email || summary.linkedMemberKey}`
-                          : "None"}
+                          : localizeTerm(this, "merchelloCommon_none", "None")}
                       </span>
                     </div>
                     ${summary?.isAnonymized
                       ? html`
                           <div class="summary-item">
-                            <span class="label">Privacy Status</span>
+                            <span class="label">${localizeTerm(this, "merchelloCustomers_privacyStatus", "Privacy status")}</span>
                             <span class="status-chip warning">
-                              Anonymized${summary.dateAnonymizedUtc ? ` on ${formatDateTime(summary.dateAnonymizedUtc)}` : ""}
+                              ${summary.dateAnonymizedUtc
+                                ? localizeTerm(
+                                    this,
+                                    "merchelloCustomers_anonymisedOnDate",
+                                    "Anonymised on %0%",
+                                    formatDateTime(summary.dateAnonymizedUtc),
+                                  )
+                                : localizeTerm(this, "merchelloCustomers_anonymisedBadge", "Anonymised")}
                             </span>
                           </div>
                         `
@@ -167,74 +183,86 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
 
                 ${summary
                   ? html`
-                      <uui-box headline="Records Included in Export">
+                      <uui-box headline=${localizeTerm(this, "merchelloCustomers_recordsIncludedInExport", "Records included in export")}>
                         <div class="counts-grid">
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.invoiceCount)}</span>
-                            <span class="count-label">Invoices &amp; Orders</span>
+                            <span class="count-label">${localizeTerm(this, "merchelloCustomers_invoicesAndOrders", "Invoices & orders")}</span>
                           </div>
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.addressCount)}</span>
-                            <span class="count-label">Saved Addresses</span>
+                            <span class="count-label">${localizeTerm(this, "merchelloCustomers_savedAddresses", "Saved addresses")}</span>
                           </div>
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.savedPaymentMethodCount)}</span>
-                            <span class="count-label">Saved Payment Methods</span>
+                            <span class="count-label">${localizeTerm(this, "merchelloCustomers_savedPaymentMethods", "Saved payment methods")}</span>
                           </div>
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.segmentMembershipCount)}</span>
-                            <span class="count-label">Segments</span>
+                            <span class="count-label">${localizeTerm(this, "merchello_segments", "Segments")}</span>
                           </div>
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.basketCount + summary.abandonedCheckoutCount)}</span>
-                            <span class="count-label">Baskets &amp; Checkouts</span>
+                            <span class="count-label">${localizeTerm(this, "merchelloCustomers_basketsAndCheckouts", "Baskets & checkouts")}</span>
                           </div>
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.downloadLinkCount)}</span>
-                            <span class="count-label">Digital Downloads</span>
+                            <span class="count-label">${localizeTerm(this, "merchelloCustomers_digitalDownloads", "Digital downloads")}</span>
                           </div>
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.returnCount + summary.subscriptionCount + summary.giftCardCount)}</span>
-                            <span class="count-label">Returns, Subs &amp; Gift Cards</span>
+                            <span class="count-label">${localizeTerm(this, "merchelloCustomers_returnsSubsGiftCards", "Returns, subscriptions & gift cards")}</span>
                           </div>
                           <div class="count-card">
                             <span class="count-value">${formatNumber(summary.outboundCommunicationCount)}</span>
-                            <span class="count-label">Outbound Emails</span>
+                            <span class="count-label">${localizeTerm(this, "merchelloCustomers_outboundEmails", "Outbound emails")}</span>
                           </div>
                         </div>
                         <p class="hint security-note">
-                          Security secrets are automatically excluded: raw payment vault tokens, recovery tokens, HMAC download signatures, and webhook payloads are never exported.
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_dsarSecurityNote",
+                            "Security secrets are automatically excluded: raw payment vault tokens, recovery tokens, HMAC download signatures, and webhook payloads are never exported.",
+                          )}
                         </p>
                       </uui-box>
                     `
                   : nothing}
 
-                <uui-box headline="Export Options">
+                <uui-box headline=${localizeTerm(this, "merchelloCustomers_exportOptions", "Export options")}>
                   <div class="option-list">
                     <div class="option-row">
                       <uui-checkbox
                         id="dsar-include-logs"
-                        label="Include operational logs"
+                        label=${localizeTerm(this, "merchelloCustomers_includeOperationalLogsLabel", "Include operational logs")}
                         .checked=${this._includeOperationalLogs}
                         @change=${(e: Event) => {
                           this._includeOperationalLogs = (e.target as HTMLInputElement).checked;
                         }}>
-                        Include operational logs (abandoned checkouts, outbound communications, discount usages, and upsell events)
+                        ${localizeTerm(
+                          this,
+                          "merchelloCustomers_includeOperationalLogsText",
+                          "Include operational logs (abandoned checkouts, outbound communications, discount usages, and upsell events)",
+                        )}
                       </uui-checkbox>
                     </div>
 
                     <div class="option-row">
                       <uui-checkbox
                         id="dsar-include-internal-notes"
-                        label="Include internal merchant notes"
+                        label=${localizeTerm(this, "merchelloCustomers_includeInternalNotes", "Include internal merchant notes")}
                         .checked=${this._includeInternalNotes}
                         @change=${(e: Event) => {
                           this._includeInternalNotes = (e.target as HTMLInputElement).checked;
                         }}>
-                        Include internal merchant notes
+                        ${localizeTerm(this, "merchelloCustomers_includeInternalNotes", "Include internal merchant notes")}
                       </uui-checkbox>
                       <p class="hint">
-                        Disabled by default under GDPR Art. 15(4) to avoid inadvertently disclosing third-party or internal staff notes unless reviewed and explicitly requested.
+                        ${localizeTerm(
+                          this,
+                          "merchelloCustomers_includeInternalNotesHint",
+                          "Disabled by default under GDPR Art. 15(4) to avoid inadvertently disclosing third-party or internal staff notes unless reviewed and explicitly requested.",
+                        )}
                       </p>
                     </div>
                   </div>
@@ -244,20 +272,22 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
 
         <uui-button
           slot="actions"
-          label="Close"
+          label=${localizeTerm(this, "merchelloCommon_close", "Close")}
           look="secondary"
           ?disabled=${this._isDownloading}
           @click=${this._handleClose}>
-          Close
+          ${localizeTerm(this, "merchelloCommon_close", "Close")}
         </uui-button>
         <uui-button
           slot="actions"
-          label="Download JSON Export"
+          label=${localizeTerm(this, "merchelloCustomers_downloadJsonExport", "Download JSON export")}
           look="primary"
           color="positive"
           ?disabled=${this._isLoading || this._isDownloading || !summary}
           @click=${this._handleDownload}>
-          ${this._isDownloading ? "Generating export..." : "Download JSON Export"}
+          ${this._isDownloading
+            ? localizeTerm(this, "merchelloCustomers_generatingExport", "Generating export...")
+            : localizeTerm(this, "merchelloCustomers_downloadJsonExport", "Download JSON export")}
         </uui-button>
       </umb-body-layout>
     `;

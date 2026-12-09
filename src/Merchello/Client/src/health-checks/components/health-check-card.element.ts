@@ -11,6 +11,7 @@ import type {
   HealthCheckMetadataDto,
   HealthCheckResultDto,
 } from "@health-checks/types/health-check.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-health-check-card")
 export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement) {
@@ -71,12 +72,18 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
   }
 
   private _getStatusLabel(): string {
-    if (!this.result) return "Not checked";
+    if (!this.result) {
+      return localizeTerm(this, "merchelloHealthChecks_notChecked", "Not checked");
+    }
     switch (this.result.status) {
-      case "error": return "Error";
-      case "warning": return "Warning";
-      case "success": return "Healthy";
-      default: return "Unknown";
+      case "error":
+        return localizeTerm(this, "merchelloStatus_error", "Error");
+      case "warning":
+        return localizeTerm(this, "merchelloStatus_warning", "Warning");
+      case "success":
+        return localizeTerm(this, "merchelloStatus_healthy", "Healthy");
+      default:
+        return localizeTerm(this, "merchelloCommon_unknown", "Unknown");
     }
   }
 
@@ -111,7 +118,7 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
                       <span class="status-label">${this._getStatusLabel()}</span>
                     </div>
                   `
-                : html`<span class="status-idle">Not checked</span>`
+                : html`<span class="status-idle">${localizeTerm(this, "merchelloHealthChecks_notChecked", "Not checked")}</span>`
             }
           </div>
         </div>
@@ -132,7 +139,7 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
                   <uui-button
                     compact
                     look="secondary"
-                    label=${`Re-run ${this.metadata.name}`}
+                    label=${localizeTerm(this, "merchelloHealthChecks_rerunCheck", "Re-run %0%", this.metadata.name)}
                     @click=${this._onRerun}>
                     <uui-icon name="icon-refresh"></uui-icon>
                   </uui-button>

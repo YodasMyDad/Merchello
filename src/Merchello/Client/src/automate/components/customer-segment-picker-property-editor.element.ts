@@ -13,6 +13,7 @@ import type {
   UmbPropertyEditorUiElement,
 } from "@umbraco-cms/backoffice/property-editor";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
 import { automatePickerStyles } from "@automate/styles/automate-picker.styles.js";
 import {
@@ -46,7 +47,7 @@ export class MerchelloAutomateCustomerSegmentPickerElement
   private _allowEmpty = false;
 
   @state()
-  private _emptyLabel = "Any customer segment";
+  private _emptyLabel = "";
 
   @state()
   private _manualOnly = false;
@@ -55,7 +56,7 @@ export class MerchelloAutomateCustomerSegmentPickerElement
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
     this._allowEmpty = readBooleanConfig(config, "allowEmpty", false);
-    this._emptyLabel = readStringConfig(config, "emptyLabel", "Any customer segment");
+    this._emptyLabel = readStringConfig(config, "emptyLabel", "");
     this._manualOnly = readBooleanConfig(config, "manualOnly", false);
   }
 
@@ -82,7 +83,13 @@ export class MerchelloAutomateCustomerSegmentPickerElement
     this._isLoading = false;
 
     if (error) {
-      this._errorMessage = error.message || "Unable to load Merchello customer segments.";
+      this._errorMessage =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloAutomate_unableToLoadCustomerSegments",
+          "Unable to load Merchello customer segments.",
+        );
       return;
     }
 
@@ -105,7 +112,7 @@ export class MerchelloAutomateCustomerSegmentPickerElement
       return html`
         <div class="picker-loading" role="status" aria-live="polite">
           <uui-loader-circle></uui-loader-circle>
-          <span>Loading customer segments...</span>
+          <span>${localizeTerm(this, "merchelloAutomate_loadingCustomerSegments", "Loading customer segments...")}</span>
         </div>
       `;
     }
@@ -117,10 +124,10 @@ export class MerchelloAutomateCustomerSegmentPickerElement
           <uui-button
             compact
             look="secondary"
-            label="Retry loading customer segments"
+            label=${localizeTerm(this, "merchelloAutomate_retryLoadingCustomerSegments", "Retry loading customer segments")}
             @click=${() => void this.#loadSegments()}
           >
-            Retry
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
@@ -130,8 +137,9 @@ export class MerchelloAutomateCustomerSegmentPickerElement
       ? this._segments.filter((s) => s.segmentType === "Manual")
       : this._segments;
 
+    const inactiveBadge = localizeTerm(this, "merchelloAutomate_inactiveTag", "[Inactive]");
     const items = visibleSegments.map((segment) => {
-      const inactiveTag = segment.isActive ? "" : " [Inactive]";
+      const inactiveTag = segment.isActive ? "" : ` ${inactiveBadge}`;
       return {
         value: segment.id,
         name: `${segment.name} (${segment.segmentType})${inactiveTag}`,
@@ -142,16 +150,26 @@ export class MerchelloAutomateCustomerSegmentPickerElement
       items,
       currentValue: this.value,
       allowEmpty: this._allowEmpty,
-      emptyLabel: this._emptyLabel,
+      emptyLabel:
+        this._emptyLabel ||
+        localizeTerm(this, "merchelloAutomate_anyCustomerSegment", "Any customer segment"),
       placeholderLabel: this._manualOnly
-        ? "Select a manual customer segment..."
-        : "Select a customer segment...",
+        ? localizeTerm(
+            this,
+            "merchelloAutomate_selectManualCustomerSegment",
+            "Select a manual customer segment...",
+          )
+        : localizeTerm(
+            this,
+            "merchelloAutomate_selectCustomerSegment",
+            "Select a customer segment...",
+          ),
     });
 
     return html`
       <div class="picker-container">
         <uui-select
-          label="Merchello customer segment"
+          label=${localizeTerm(this, "merchelloAutomate_customerSegmentLabel", "Merchello customer segment")}
           .options=${options}
           ?disabled=${this.readonly}
           @change=${this.#onSelectionChange}
@@ -160,8 +178,16 @@ export class MerchelloAutomateCustomerSegmentPickerElement
           ? html`
               <p class="picker-hint">
                 ${this._manualOnly
-                  ? "No manual customer segments configured yet."
-                  : "No customer segments configured yet."}
+                  ? localizeTerm(
+                      this,
+                      "merchelloAutomate_noManualCustomerSegments",
+                      "No manual customer segments configured yet.",
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloAutomate_noCustomerSegments",
+                      "No customer segments configured yet.",
+                    )}
               </p>
             `
           : nothing}

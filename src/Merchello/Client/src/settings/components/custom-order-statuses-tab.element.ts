@@ -11,18 +11,39 @@ import {
 } from "@orders/types/order.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
-const ORDER_STATUS_OPTIONS: Array<{ value: OrderStatus; label: string }> = [
-  { value: OrderStatus.Pending, label: "Pending" },
-  { value: OrderStatus.AwaitingStock, label: "Awaiting Stock" },
-  { value: OrderStatus.ReadyToFulfill, label: "Ready to Fulfill" },
-  { value: OrderStatus.Processing, label: "Processing" },
-  { value: OrderStatus.PartiallyShipped, label: "Partially Shipped" },
-  { value: OrderStatus.Shipped, label: "Shipped" },
-  { value: OrderStatus.Completed, label: "Completed" },
-  { value: OrderStatus.OnHold, label: "On Hold" },
-  { value: OrderStatus.Cancelled, label: "Cancelled" },
-  { value: OrderStatus.FulfilmentFailed, label: "Fulfilment Failed" },
+const ORDER_STATUS_DEFINITIONS: Array<{
+  value: OrderStatus;
+  key: string;
+  fallback: string;
+}> = [
+  { value: OrderStatus.Pending, key: "merchelloStatus_pending", fallback: "Pending" },
+  {
+    value: OrderStatus.AwaitingStock,
+    key: "merchelloSettings_orderStatusAwaitingStock",
+    fallback: "Awaiting Stock",
+  },
+  {
+    value: OrderStatus.ReadyToFulfill,
+    key: "merchelloStatus_readyToFulfil",
+    fallback: "Ready to Fulfil",
+  },
+  { value: OrderStatus.Processing, key: "merchelloStatus_processing", fallback: "Processing" },
+  {
+    value: OrderStatus.PartiallyShipped,
+    key: "merchelloSettings_orderStatusPartiallyShipped",
+    fallback: "Partially Shipped",
+  },
+  { value: OrderStatus.Shipped, key: "merchelloStatus_shipped", fallback: "Shipped" },
+  { value: OrderStatus.Completed, key: "merchelloStatus_completed", fallback: "Completed" },
+  { value: OrderStatus.OnHold, key: "merchelloStatus_onHold", fallback: "On Hold" },
+  { value: OrderStatus.Cancelled, key: "merchelloStatus_cancelled", fallback: "Cancelled" },
+  {
+    value: OrderStatus.FulfilmentFailed,
+    key: "merchelloSettings_orderStatusFulfilmentFailed",
+    fallback: "Fulfilment Failed",
+  },
 ];
 
 @customElement("merchello-custom-order-statuses-tab")
@@ -81,7 +102,7 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     const { data, error } = await MerchelloApi.getCustomOrderStatuses();
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
     } else if (data) {
       this._statuses = data;
@@ -118,7 +139,14 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     if (this._isSaving || !this._canWrite) return;
     if (!this._alias.trim() || !this._name.trim()) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Both Alias and Name are required." },
+        data: {
+          headline: localizeTerm(this, "merchelloSettings_validationHeadline", "Validation"),
+          message: localizeTerm(
+            this,
+            "merchelloSettings_aliasAndNameRequired",
+            "Both Alias and Name are required.",
+          ),
+        },
       });
       return;
     }
@@ -143,15 +171,17 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Saved",
-        message: this._editingId ? "Custom order status updated." : "Custom order status created.",
+        headline: localizeTerm(this, "merchelloSettings_savedHeadline", "Saved"),
+        message: this._editingId
+          ? localizeTerm(this, "merchelloSettings_customStatusUpdated", "Custom order status updated.")
+          : localizeTerm(this, "merchelloSettings_customStatusCreated", "Custom order status created."),
       },
     });
     this._showForm = false;
@@ -163,9 +193,18 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     if (!this._canWrite) return;
     const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Custom Order Status",
-        content: `Delete "${status.name}"? Orders currently assigned this stage will remain intact and revert to their core order status.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_deleteCustomStatusHeadline",
+          "Delete Custom Order Status",
+        ),
+        content: localizeTerm(
+          this,
+          "merchelloSettings_deleteCustomStatusContent",
+          'Delete "%0%"? Orders currently assigned this stage will remain intact and revert to their core order status.',
+          status.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -179,7 +218,7 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     const { error } = await MerchelloApi.deleteCustomOrderStatus(status.id);
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
       return;
     }
@@ -187,26 +226,56 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     await this._loadStatuses();
   }
 
+  private _getOrderStatusLabel(status: OrderStatus, fallback: string): string {
+    const def = ORDER_STATUS_DEFINITIONS.find((item) => item.value === status);
+    if (def) {
+      return localizeTerm(this, def.key, def.fallback);
+    }
+    return localizeStatusLabel(this, fallback);
+  }
+
   override render() {
-    const mappedOptions = ORDER_STATUS_OPTIONS.map((o) => ({
-      name: o.label,
+    const mappedOptions = ORDER_STATUS_DEFINITIONS.map((o) => ({
+      name: localizeTerm(this, o.key, o.fallback),
       value: String(o.value),
       selected: o.value === this._mappedOrderStatus,
     }));
 
     return html`
-      <uui-box headline="Custom Order Sub-Statuses">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_customStatusesHeadline",
+          "Custom Order Sub-Statuses",
+        )}>
         <p class="intro">
-          Layer custom operational workflow stages (such as <em>Awaiting Engraving</em>, <em>Quality Check</em>, or
-          <em>Ready for Courier</em>) on top of Merchello's core order lifecycle without breaking fulfilment or reporting state machines.
+          ${localizeTerm(
+            this,
+            "merchelloSettings_customStatusesIntroPrefix",
+            "Layer custom operational workflow stages (such as",
+          )}
+          <em>${localizeTerm(this, "merchelloSettings_customStatusesExample1", "Awaiting Engraving")}</em>,
+          <em>${localizeTerm(this, "merchelloSettings_customStatusesExample2", "Quality Check")}</em>${localizeTerm(
+            this,
+            "merchelloSettings_customStatusesIntroOr",
+            ", or",
+          )}
+          <em>${localizeTerm(this, "merchelloSettings_customStatusesExample3", "Ready for Courier")}</em>${localizeTerm(
+            this,
+            "merchelloSettings_customStatusesIntroSuffix",
+            ") on top of Merchello's core order lifecycle without breaking fulfilment or reporting state machines.",
+          )}
         </p>
 
         ${this._canWrite
           ? html`
               <div class="toolbar">
-                <uui-button look="primary" label="Add Custom Status" @click=${() => this._openForm()}>
+                <uui-button
+                  look="primary"
+                  label=${localizeTerm(this, "merchelloSettings_addCustomStatus", "Add Custom Status")}
+                  @click=${() => this._openForm()}>
                   <uui-icon name="icon-add"></uui-icon>
-                  Add Custom Status
+                  ${localizeTerm(this, "merchelloSettings_addCustomStatus", "Add Custom Status")}
                 </uui-button>
               </div>
             `
@@ -215,73 +284,131 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
         ${this._showForm && this._canWrite
           ? html`
               <div class="editor-card">
-                <h4>${this._editingId ? "Edit Custom Order Status" : "New Custom Order Status"}</h4>
+                <h4>
+                  ${this._editingId
+                    ? localizeTerm(
+                        this,
+                        "merchelloSettings_editCustomStatusTitle",
+                        "Edit Custom Order Status",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloSettings_newCustomStatusTitle",
+                        "New Custom Order Status",
+                      )}
+                </h4>
                 <div class="form-grid">
                   <uui-form-layout-item>
-                    <uui-label slot="label" required>Display Name</uui-label>
+                    <uui-label slot="label" required>
+                      ${localizeTerm(this, "merchelloSettings_displayNameLabel", "Display Name")}
+                    </uui-label>
                     <uui-input
-                      label="Display name"
+                      label=${localizeTerm(this, "merchelloSettings_displayNameLabel", "Display Name")}
                       .value=${this._name}
-                      placeholder="Awaiting Engraving"
+                      placeholder=${localizeTerm(
+                        this,
+                        "merchelloSettings_customStatusesExample1",
+                        "Awaiting Engraving",
+                      )}
                       @input=${this._handleNameInput}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label" required>Alias</uui-label>
+                    <uui-label slot="label" required>
+                      ${localizeTerm(this, "merchelloCommon_alias", "Alias")}
+                    </uui-label>
                     <uui-input
-                      label="Status alias"
+                      label=${localizeTerm(this, "merchelloSettings_statusAliasAria", "Status alias")}
                       .value=${this._alias}
                       placeholder="awaiting-engraving"
                       @input=${(e: Event) => (this._alias = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Mapped Core Status</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloSettings_mappedCoreStatusLabel", "Mapped Core Status")}
+                    </uui-label>
                     <uui-select
-                      label="Mapped core order status"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloSettings_mappedCoreStatusAria",
+                        "Mapped core order status",
+                      )}
                       .options=${mappedOptions}
                       @change=${(e: Event) =>
                         (this._mappedOrderStatus = Number((e.target as HTMLSelectElement).value) as OrderStatus)}
                     ></uui-select>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Badge Color</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloSettings_badgeColorLabel", "Badge Colour")}
+                    </uui-label>
                     <div class="color-row">
                       <input
                         type="color"
-                        aria-label="Badge color picker"
+                        aria-label=${localizeTerm(
+                          this,
+                          "merchelloSettings_badgeColorPickerAria",
+                          "Badge colour picker",
+                        )}
                         .value=${this._colorHex}
                         @input=${(e: Event) => (this._colorHex = (e.target as HTMLInputElement).value)}
                       />
                       <uui-input
-                        label="Badge color hex"
+                        label=${localizeTerm(
+                          this,
+                          "merchelloSettings_badgeColorHexAria",
+                          "Badge colour hex",
+                        )}
                         .value=${this._colorHex}
                         @input=${(e: Event) => (this._colorHex = (e.target as HTMLInputElement).value)}
                       ></uui-input>
                     </div>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Sort Order</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloCommon_sortOrder", "Sort order")}
+                    </uui-label>
                     <uui-input
-                      label="Sort order"
+                      label=${localizeTerm(this, "merchelloCommon_sortOrder", "Sort order")}
                       type="number"
                       .value=${this._sortOrder}
                       @input=${(e: Event) => (this._sortOrder = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Optional Email Topic</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_optionalEmailTopicLabel",
+                        "Optional Email Topic",
+                      )}
+                    </uui-label>
                     <uui-input
-                      label="Trigger email topic"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloSettings_triggerEmailTopicAria",
+                        "Trigger email topic",
+                      )}
                       .value=${this._triggerEmailTopic}
                       placeholder="order.custom_status_changed"
                       @input=${(e: Event) => (this._triggerEmailTopic = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Optional Webhook Topic</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_optionalWebhookTopicLabel",
+                        "Optional Webhook Topic",
+                      )}
+                    </uui-label>
                     <uui-input
-                      label="Trigger webhook topic"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloSettings_triggerWebhookTopicAria",
+                        "Trigger webhook topic",
+                      )}
                       .value=${this._triggerWebhookTopic}
                       placeholder="order.custom_status_changed"
                       @input=${(e: Event) => (this._triggerWebhookTopic = (e.target as HTMLInputElement).value)}
@@ -290,22 +417,31 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
                 </div>
                 <div class="editor-footer">
                   <uui-toggle
-                    label="Active"
+                    label=${localizeTerm(this, "merchelloCommon_active", "Active")}
                     .checked=${this._isActive}
                     @change=${(e: Event) => (this._isActive = (e.target as HTMLInputElement).checked)}
                   ></uui-toggle>
                   <div class="editor-buttons">
-                    <uui-button look="secondary" label="Cancel" @click=${() => (this._showForm = false)}>
-                      Cancel
+                    <uui-button
+                      look="secondary"
+                      label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                      @click=${() => (this._showForm = false)}>
+                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                     </uui-button>
                     <uui-button
                       look="primary"
                       color="positive"
-                      label="Save Custom Status"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloSettings_saveCustomStatusAria",
+                        "Save Custom Status",
+                      )}
                       ?disabled=${this._isSaving}
                       @click=${this._saveStatus}
                     >
-                      ${this._editingId ? "Update Status" : "Create Status"}
+                      ${this._editingId
+                        ? localizeTerm(this, "merchelloSettings_updateStatusButton", "Update Status")
+                        : localizeTerm(this, "merchelloSettings_createStatusButton", "Create Status")}
                     </uui-button>
                   </div>
                 </div>
@@ -316,15 +452,25 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
         ${this._isLoading
           ? html`<uui-loader></uui-loader>`
           : this._statuses.length === 0
-            ? html`<p class="empty">No custom order statuses defined yet.</p>`
+            ? html`<p class="empty">${localizeTerm(
+                this,
+                "merchelloSettings_noCustomStatuses",
+                "No custom order statuses defined yet.",
+              )}</p>`
             : html`
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Badge</uui-table-head-cell>
-                    <uui-table-head-cell>Alias</uui-table-head-cell>
-                    <uui-table-head-cell>Mapped Core Status</uui-table-head-cell>
-                    <uui-table-head-cell>Active</uui-table-head-cell>
-                    ${this._canWrite ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>` : nothing}
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colBadge", "Badge")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_alias", "Alias")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_mappedCoreStatusLabel", "Mapped Core Status")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_active", "Active")}</uui-table-head-cell>
+                    ${this._canWrite
+                      ? html`<uui-table-head-cell class="actions-col">${localizeTerm(
+                          this,
+                          "merchelloCommon_actions",
+                          "Actions",
+                        )}</uui-table-head-cell>`
+                      : nothing}
                   </uui-table-head>
                   ${this._statuses.map(
                     (status) => html`
@@ -336,15 +482,28 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
                           </span>
                         </uui-table-cell>
                         <uui-table-cell><code>${status.alias}</code></uui-table-cell>
-                        <uui-table-cell>${status.mappedOrderStatusLabel}</uui-table-cell>
-                        <uui-table-cell>${status.isActive ? "Active" : "Inactive"}</uui-table-cell>
+                        <uui-table-cell>${this._getOrderStatusLabel(status.mappedOrderStatus, status.mappedOrderStatusLabel)}</uui-table-cell>
+                        <uui-table-cell>
+                          ${status.isActive
+                            ? localizeTerm(this, "merchelloCommon_active", "Active")
+                            : localizeTerm(this, "merchelloCommon_inactive", "Inactive")}
+                        </uui-table-cell>
                         ${this._canWrite
                           ? html`
                               <uui-table-cell class="actions-col">
-                                <uui-button compact look="secondary" label="Edit" @click=${() => this._openForm(status)}>
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                                  @click=${() => this._openForm(status)}>
                                   <uui-icon name="icon-edit"></uui-icon>
                                 </uui-button>
-                                <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteStatus(status)}>
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  color="danger"
+                                  label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                  @click=${() => this._deleteStatus(status)}>
                                   <uui-icon name="icon-trash"></uui-icon>
                                 </uui-button>
                               </uui-table-cell>

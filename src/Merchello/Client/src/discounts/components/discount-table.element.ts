@@ -4,10 +4,11 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import type { DiscountListItemDto } from "@discounts/types/discount.types.js";
-import { DiscountMethod } from "@discounts/types/discount.types.js";
+import { DiscountMethod, getDiscountCategoryLabel } from "@discounts/types/discount.types.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
 import { getDiscountDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 /** Event detail for discount click */
 export interface DiscountClickEventDetail {
@@ -84,11 +85,22 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
         this._copiedCodeId = null;
       }, 2000);
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Code copied", message: `Discount code "${discount.code}" copied to clipboard.` },
+        data: {
+          headline: localizeTerm(this, "merchelloDiscounts_codeCopied", "Code copied"),
+          message: localizeTerm(
+            this,
+            "merchelloDiscounts_codeCopiedMessage",
+            "Discount code \"%0%\" copied to clipboard.",
+            discount.code,
+          ),
+        },
       });
     } catch {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Copy failed", message: "Unable to copy discount code." },
+        data: {
+          headline: localizeTerm(this, "merchelloDiscounts_copyFailed", "Copy failed"),
+          message: localizeTerm(this, "merchelloDiscounts_copyFailedMessage", "Unable to copy discount code."),
+        },
       });
     }
   }
@@ -204,7 +216,7 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
             ? html`
                 <uui-table-head-cell class="checkbox-col">
                   <uui-checkbox
-                    aria-label="Select all discounts"
+                    aria-label=${localizeTerm(this, "merchelloDiscounts_selectAll", "Select all discounts")}
                     @change=${this._handleSelectAll}
                     .checked=${allSelected}
                     .indeterminate=${partiallySelected}
@@ -213,13 +225,13 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
                 </uui-table-head-cell>
               `
             : nothing}
-          <uui-table-head-cell>Name</uui-table-head-cell>
-          <uui-table-head-cell>Type</uui-table-head-cell>
-          <uui-table-head-cell>Method</uui-table-head-cell>
-          <uui-table-head-cell>Value</uui-table-head-cell>
-          <uui-table-head-cell>Status</uui-table-head-cell>
-          <uui-table-head-cell>Usage</uui-table-head-cell>
-          <uui-table-head-cell>Created</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloDiscounts_method", "Method")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloDiscounts_usage", "Usage")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_created", "Created")}</uui-table-head-cell>
         </uui-table-head>
 
         ${this.discounts.map(
@@ -234,7 +246,12 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
                 ? html`
                     <uui-table-cell class="checkbox-col">
                       <uui-checkbox
-                        aria-label="Select discount ${discount.name || discount.id}"
+                        aria-label=${localizeTerm(
+                          this,
+                          "merchelloDiscounts_selectDiscount",
+                          "Select discount %0%",
+                          discount.name || discount.id,
+                        )}
                         .checked=${this.selectedIds.includes(discount.id)}
                         @change=${(e: Event) => this._handleSelectDiscount(discount.id, e)}
                         @click=${(e: Event) => e.stopPropagation()}
@@ -254,8 +271,8 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
                         <uui-button
                           look="secondary"
                           compact
-                          label=${`Copy discount code ${discount.code}`}
-                          title="Copy discount code"
+                          label=${localizeTerm(this, "merchelloDiscounts_copyCodeLabel", "Copy discount code %0%", discount.code)}
+                          title=${localizeTerm(this, "merchelloDiscounts_copyCodeTitle", "Copy discount code")}
                           @click=${(e: Event) => void this._handleCopyCode(e, discount)}
                         >
                           <uui-icon name=${this._copiedCodeId === discount.id ? "icon-check" : "icon-documents"}></uui-icon>
@@ -266,12 +283,14 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
               </uui-table-cell>
 
               <uui-table-cell>
-                ${discount.categoryLabel}
+                ${getDiscountCategoryLabel(this, discount.category, discount.categoryLabel)}
               </uui-table-cell>
 
               <uui-table-cell class="method-cell">
                 <uui-icon name="${this._getMethodIcon(discount.method)}"></uui-icon>
-                ${discount.method === DiscountMethod.Automatic ? "Auto" : "Code"}
+                ${discount.method === DiscountMethod.Automatic
+                  ? localizeTerm(this, "merchelloDiscounts_methodAuto", "Auto")
+                  : localizeTerm(this, "merchelloCommon_code", "Code")}
               </uui-table-cell>
 
               <uui-table-cell class="value-cell">
@@ -280,7 +299,7 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
 
               <uui-table-cell>
                 <span class="badge ${discount.statusColor}">
-                  ${discount.statusLabel}
+                  ${localizeStatusLabel(this, discount.statusLabel, discount.statusColor)}
                 </span>
               </uui-table-cell>
 

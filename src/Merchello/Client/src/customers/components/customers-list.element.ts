@@ -24,6 +24,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-customers-list")
 export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
@@ -189,11 +190,17 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     try {
       await navigator.clipboard.writeText(email);
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Copied", message: `Copied ${email} to clipboard.` },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_copied", "Copied"),
+          message: localizeTerm(this, "merchelloCustomers_copiedEmailMessage", "Copied %0% to clipboard.", email),
+        },
       });
     } catch {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Copy failed", message: "Unable to copy email address." },
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_copyFailedHeadline", "Copy failed"),
+          message: localizeTerm(this, "merchelloCustomers_copyEmailFailedMessage", "Unable to copy email address."),
+        },
       });
     }
   }
@@ -239,7 +246,10 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
     if (result?.isCreated) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Customer created", message: "The customer record has been created." },
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_customerCreatedHeadline", "Customer created"),
+          message: localizeTerm(this, "merchelloCustomers_customerCreatedMessage", "The customer record has been created."),
+        },
       });
       this._loadCustomers();
     }
@@ -256,8 +266,12 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     if (result?.isMerged) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Customers merged",
-          message: "Customer records have been merged into the surviving profile.",
+          headline: localizeTerm(this, "merchelloCustomers_customersMergedHeadline", "Customers merged"),
+          message: localizeTerm(
+            this,
+            "merchelloCustomers_customersMergedDetailMessage",
+            "Customer records have been merged into the surviving profile.",
+          ),
         },
       });
       this._loadCustomers();
@@ -274,22 +288,42 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Customer updated", message: "Customer details have been updated." },
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_customerUpdatedHeadline", "Customer updated"),
+          message: localizeTerm(this, "merchelloCustomers_customerUpdatedMessage", "Customer details have been updated."),
+        },
       });
       this._loadCustomers();
     } else if (result?.isDeleted) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Customer deleted", message: "The customer record has been permanently deleted." },
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_customerDeletedHeadline", "Customer deleted"),
+          message: localizeTerm(
+            this,
+            "merchelloCustomers_customerDeletedMessage",
+            "The customer record has been permanently deleted.",
+          ),
+        },
       });
       this._loadCustomers();
     } else if (result?.isErased) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Customer anonymized", message: "Customer PII has been scrubbed and financial totals preserved." },
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_customerAnonymisedHeadline", "Customer anonymised"),
+          message: localizeTerm(
+            this,
+            "merchelloCustomers_customerAnonymisedMessage",
+            "Customer PII has been scrubbed and financial totals preserved.",
+          ),
+        },
       });
       this._loadCustomers();
     } else if (result?.isMerged) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Customers merged", message: "Customer records have been merged." },
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_customersMergedHeadline", "Customers merged"),
+          message: localizeTerm(this, "merchelloCustomers_customersMergedMessage", "Customer records have been merged."),
+        },
       });
       this._loadCustomers();
     }
@@ -297,7 +331,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
   private _getCustomerName(customer: CustomerListItemDto): string {
     const name = [customer.firstName, customer.lastName].filter(Boolean).join(" ");
-    return name || "N/A";
+    return name || localizeTerm(this, "merchelloCustomers_notAvailable", "N/A");
   }
 
   private _renderLoadingState(): unknown {
@@ -311,9 +345,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         <span>${this._errorMessage}</span>
         <uui-button
           look="secondary"
-          label="Retry loading customers"
+          label=${localizeTerm(this, "merchelloCustomers_retryLoadingCustomers", "Retry loading customers")}
           @click=${() => this._loadCustomers()}>
-          Retry
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -324,8 +358,8 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No customers found"
-          message="Try adjusting your search term.">
+          headline=${localizeTerm(this, "merchelloCustomers_noCustomersFound", "No customers found")}
+          message=${localizeTerm(this, "merchelloCustomers_tryAdjustingSearch", "Try adjusting your search term.")}>
         </merchello-empty-state>
       `;
     }
@@ -333,8 +367,12 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-users"
-        headline="No customers yet"
-        message="Customers are created automatically when orders are placed.">
+        headline=${localizeTerm(this, "merchelloCustomers_noCustomersYet", "No customers yet")}
+        message=${localizeTerm(
+          this,
+          "merchelloCustomers_noCustomersYetDescription",
+          "Customers are created automatically when orders are placed.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -346,10 +384,10 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           <div class="search-box">
             <uui-input
               type="search"
-              placeholder="Search by name or email"
+              placeholder=${localizeTerm(this, "merchelloCustomers_searchByNameOrEmail", "Search by name or email")}
               .value=${this._pendingSearchTerm}
               @input=${this._handleSearchInput}
-              label="Search customers">
+              label=${localizeTerm(this, "merchelloCustomers_searchCustomers", "Search customers")}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
               ${this._pendingSearchTerm
                 ? html`
@@ -357,7 +395,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear search"
+                      label=${localizeTerm(this, "merchelloCustomers_clearSearch", "Clear search")}
                       @click=${this._handleSearchClear}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
@@ -376,30 +414,30 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
               }}
             ></merchello-bulk-actions-slot>
             <uui-toggle
-              label="Show anonymized customers"
+              label=${localizeTerm(this, "merchelloCustomers_showAnonymisedCustomers", "Show anonymised customers")}
               .checked=${this._includeAnonymized}
               @change=${(e: Event) => {
                 this._includeAnonymized = (e.target as HTMLInputElement).checked;
                 this._page = 1;
                 this._loadCustomers();
               }}>
-              Show anonymized
+              ${localizeTerm(this, "merchelloCustomers_showAnonymised", "Show anonymised")}
             </uui-toggle>
             ${this._canWriteCustomers
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Merge customers"
+                    label=${localizeTerm(this, "merchelloCustomers_mergeCustomers", "Merge customers")}
                     @click=${this._handleMergeCustomers}>
-                    Merge customers
+                    ${localizeTerm(this, "merchelloCustomers_mergeCustomers", "Merge customers")}
                   </uui-button>
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Add customer"
+                    label=${localizeTerm(this, "merchelloCustomers_addCustomer", "Add customer")}
                     @click=${this._handleCreateCustomer}>
                     <uui-icon name="icon-add"></uui-icon>
-                    Add customer
+                    ${localizeTerm(this, "merchelloCustomers_addCustomer", "Add customer")}
                   </uui-button>
                 `
               : nothing}
@@ -439,7 +477,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, customer)}>
         <uui-table-cell class="select-cell" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
-            label=${`Select ${customerName}`}
+            label=${localizeTerm(this, "merchelloCustomers_selectNamedItem", "Select %0%", customerName)}
             .checked=${isSelected}
             @change=${(e: Event) =>
               this._toggleCustomerSelection(customer.id, (e.target as HTMLInputElement).checked)}
@@ -451,12 +489,14 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
               <button
                 type="button"
                 class="customer-name-link"
-                aria-label=${`${this._canWriteCustomers && !customer.isAnonymized ? "Edit" : "View"} ${customerName}`}
+                aria-label=${this._canWriteCustomers && !customer.isAnonymized
+                  ? localizeTerm(this, "merchelloCustomers_editNamedItem", "Edit %0%", customerName)
+                  : localizeTerm(this, "merchelloCustomers_viewNamedItem", "View %0%", customerName)}
                 @click=${() => this._handleEditCustomer(customer)}>
                 ${customerName}
               </button>
               ${customer.isAnonymized
-                ? html`<span class="anonymized-badge">Anonymized</span>`
+                ? html`<span class="anonymized-badge">${localizeTerm(this, "merchelloCustomers_anonymisedBadge", "Anonymised")}</span>`
                 : nothing}
             </div>
           </div>
@@ -469,8 +509,8 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
                   <uui-button
                     look="secondary"
                     compact
-                    label=${`Copy email ${customer.email}`}
-                    title="Copy email"
+                    label=${localizeTerm(this, "merchelloCustomers_copyEmailAddress", "Copy email %0%", customer.email)}
+                    title=${localizeTerm(this, "merchelloCustomers_copyEmail", "Copy email")}
                     @click=${(e: Event) => void this._handleCopyEmail(e, customer.email!)}>
                     <uui-icon name="icon-documents"></uui-icon>
                   </uui-button>
@@ -478,7 +518,13 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
               : nothing}
           </div>
         </uui-table-cell>
-        <uui-table-cell class="center" title="Active and completed orders (click orders icon to view all including cancelled)">
+        <uui-table-cell
+          class="center"
+          title=${localizeTerm(
+            this,
+            "merchelloCustomers_ordersCellTooltip",
+            "Active and completed orders (click orders icon to view all including cancelled)",
+          )}>
           ${customer.orderCount}
         </uui-table-cell>
         <uui-table-cell>${formatShortDate(customer.dateCreated)}</uui-table-cell>
@@ -487,7 +533,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label=${`${this._canWriteCustomers && !customer.isAnonymized ? "Edit" : "View"} ${customerName}`}
+              label=${this._canWriteCustomers && !customer.isAnonymized
+                ? localizeTerm(this, "merchelloCustomers_editNamedItem", "Edit %0%", customerName)
+                : localizeTerm(this, "merchelloCustomers_viewNamedItem", "View %0%", customerName)}
               @click=${() => this._handleEditCustomer(customer)}>
               <uui-icon name=${this._canWriteCustomers && !customer.isAnonymized ? "icon-edit" : "icon-eye"}></uui-icon>
             </uui-button>
@@ -497,8 +545,12 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
                     look="secondary"
                     compact
                     ?disabled=${!customer.email}
-                    title=${customer.email ? `View orders for ${customerName}` : "Customer has no email address"}
-                    label=${customer.email ? `View orders for ${customerName}` : "No email address on file"}
+                    title=${customer.email
+                      ? localizeTerm(this, "merchelloCustomers_viewOrdersForCustomer", "View orders for %0%", customerName)
+                      : localizeTerm(this, "merchelloCustomers_noEmailAddress", "Customer has no email address")}
+                    label=${customer.email
+                      ? localizeTerm(this, "merchelloCustomers_viewOrdersForCustomer", "View orders for %0%", customerName)
+                      : localizeTerm(this, "merchelloCustomers_noEmailOnFile", "No email address on file")}
                     @click=${() => this._handleViewOrders(customer)}>
                     <uui-icon name="icon-receipt-dollar"></uui-icon>
                   </uui-button>
@@ -519,16 +571,24 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           <uui-table-head>
             <uui-table-head-cell class="select-cell">
               <uui-checkbox
-                label="Select all customers"
+                label=${localizeTerm(this, "merchelloCustomers_selectAllCustomers", "Select all customers")}
                 .checked=${allSelected}
                 @change=${(e: Event) => this._toggleAllCustomers((e.target as HTMLInputElement).checked)}
               ></uui-checkbox>
             </uui-table-head-cell>
-            <uui-table-head-cell>Name</uui-table-head-cell>
-            <uui-table-head-cell>Email</uui-table-head-cell>
-            <uui-table-head-cell class="center" title="Active and completed orders (excludes cancelled)">Orders</uui-table-head-cell>
-            <uui-table-head-cell>Created</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
+            <uui-table-head-cell
+              class="center"
+              title=${localizeTerm(
+                this,
+                "merchelloCustomers_ordersHeaderTooltip",
+                "Active and completed orders (excludes cancelled)",
+              )}>
+              ${localizeTerm(this, "merchello_orders", "Orders")}
+            </uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_created", "Created")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._customers.map((customer) => this._renderCustomerRow(customer))}
         </uui-table>

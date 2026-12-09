@@ -1,5 +1,6 @@
 // Discount types matching the API DTOs
 // All enums use string values to match C# JsonStringEnumConverter serialization
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // ============================================
 // Enums
@@ -440,6 +441,60 @@ export const DISCOUNT_CATEGORIES: DiscountCategoryInfo[] = [
     icon: "icon-truck",
   },
 ];
+
+export function getDiscountCategoryLabel(
+  host: object | undefined,
+  category: DiscountCategory,
+  fallback?: string,
+): string {
+  switch (category) {
+    case DiscountCategory.AmountOffProducts:
+      return localizeTerm(host, "merchelloDiscounts_categoryAmountOffProducts", "Amount off products");
+    case DiscountCategory.BuyXGetY:
+      return localizeTerm(host, "merchelloDiscounts_categoryBuyXGetY", "Buy X get Y");
+    case DiscountCategory.AmountOffOrder:
+      return localizeTerm(host, "merchelloDiscounts_categoryAmountOffOrder", "Amount off order");
+    case DiscountCategory.FreeShipping:
+      return localizeTerm(host, "merchelloDiscounts_categoryFreeShipping", "Free shipping");
+    default:
+      return fallback ?? String(category);
+  }
+}
+
+export function getDiscountCategoryDescription(
+  host: object | undefined,
+  category: DiscountCategory,
+  fallback?: string,
+): string {
+  switch (category) {
+    case DiscountCategory.AmountOffProducts:
+      return localizeTerm(
+        host,
+        "merchelloDiscounts_categoryAmountOffProductsDescription",
+        "Discount specific products or collections",
+      );
+    case DiscountCategory.BuyXGetY:
+      return localizeTerm(
+        host,
+        "merchelloDiscounts_categoryBuyXGetYDescription",
+        "Buy a set of products and get others discounted",
+      );
+    case DiscountCategory.AmountOffOrder:
+      return localizeTerm(
+        host,
+        "merchelloDiscounts_categoryAmountOffOrderDescription",
+        "Discount the entire order total",
+      );
+    case DiscountCategory.FreeShipping:
+      return localizeTerm(
+        host,
+        "merchelloDiscounts_categoryFreeShippingDescription",
+        "Offer free shipping on qualifying orders",
+      );
+    default:
+      return fallback ?? "";
+  }
+}
 
 
 /** Entity types for workspace routing */

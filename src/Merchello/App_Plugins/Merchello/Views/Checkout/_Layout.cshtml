@@ -1,18 +1,33 @@
 @model CheckoutViewModel
+@using System.Globalization
 @using System.Text.Json
 @using Merchello.Extensions
 @using Merchello.Models
 @using Merchello.Core.Checkout.Extensions
 @using Merchello.Core.Checkout.Models
 @using Merchello.Core.Accounting.Models
+@using Merchello.Core.Localization.Services.Interfaces
 @using Merchello.Core.Shared.Extensions
 @{
     Layout = null;
     var settings = Model.Settings;
     var store = Model.Store;
 
+    var effectiveCulture = Model.LocalizedStrings.Count > 0 && !string.IsNullOrWhiteSpace(Model.Culture)
+        ? Model.Culture
+        : (!string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
+            ? CultureInfo.CurrentUICulture.Name
+            : (string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture));
+
+    var localizedStrings = Model.LocalizedStrings;
+    if (localizedStrings.Count == 0 &&
+        Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) is ICheckoutLocalizationService localizationService)
+    {
+        localizedStrings = await localizationService.GetLocalizedStringsAsync(effectiveCulture, Context.RequestAborted);
+    }
+
     string T(string key, string fallback) =>
-        Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+        localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
 
     var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";
     var headingFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.HeadingFontFamily);
@@ -34,11 +49,11 @@
     var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
 }
 <!DOCTYPE html>
-<html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)">
+<html lang="@effectiveCulture">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>@(store.Name ?? "Checkout") - @Model.Step</title>
+    <title>@(store.Name ?? T("checkout.title", "Checkout")) - @T($"checkout.step.{Model.Step}", Model.Step.ToString())</title>
 
     @if (!string.IsNullOrWhiteSpace(Model.StoreKey))
     {
@@ -128,7 +143,7 @@
                 {
                     <a href="@Model.StoreHomeUrl" class="block">
                         <img src="/App_Plugins/Merchello/img/merchello-tag.png"
-                             alt="Powered by Merchello"
+                             alt="@T("checkout.poweredByMerchello", "Powered by Merchello")"
                              class="h-8 w-auto" />
                     </a>
                 }

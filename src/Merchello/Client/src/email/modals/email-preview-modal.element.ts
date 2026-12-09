@@ -9,6 +9,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-email-preview-modal")
 export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
@@ -39,7 +40,11 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
 
   private async _loadPreview(): Promise<void> {
     if (!this.data?.draft && !this.data?.configurationId) {
-      this._errorMessage = "No email configuration or draft provided for preview.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloEmail_noConfigOrDraftForPreview",
+        "No email configuration or draft provided for preview.",
+      );
       this._isLoading = false;
       return;
     }
@@ -83,20 +88,36 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Test failed", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloEmail_testFailedHeadline", "Test failed"),
+          message: error.message,
+        },
       });
       return;
     }
 
     if (data?.success) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Test sent", message: `Test email sent to ${data.recipient}` },
+        data: {
+          headline: localizeTerm(this, "merchelloEmail_testSentHeadline", "Test sent"),
+          message: localizeTerm(
+            this,
+            "merchelloEmail_testSentMessage",
+            "Test email sent to %0%",
+            data.recipient,
+          ),
+        },
       });
       this.value = { testSent: true };
       this._testRecipient = "";
     } else {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Test failed", message: data?.errorMessage || "Unknown error" },
+        data: {
+          headline: localizeTerm(this, "merchelloEmail_testFailedHeadline", "Test failed"),
+          message:
+            data?.errorMessage ||
+            localizeTerm(this, "merchelloEmail_unknownError", "Unknown error"),
+        },
       });
     }
   }
@@ -109,7 +130,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
     return html`
       <div class="loading">
         <uui-loader></uui-loader>
-        <span>Loading preview...</span>
+        <span>${localizeTerm(this, "merchelloEmail_loadingPreview", "Loading preview...")}</span>
       </div>
     `;
   }
@@ -128,7 +149,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
 
     return html`
       <div class="warnings">
-        <strong>Warnings:</strong>
+        <strong>${localizeTerm(this, "merchelloEmail_warningsLabel", "Warnings:")}</strong>
         <ul>
           ${this._preview.warnings.map((warning) => html`<li>${warning}</li>`)}
         </ul>
@@ -142,25 +163,25 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
     return html`
       <div class="email-headers">
         <div class="header-row">
-          <span class="header-label">From:</span>
+          <span class="header-label">${localizeTerm(this, "merchelloEmail_fromLabel", "From")}:</span>
           <span class="header-value">${this._preview.from || "—"}</span>
         </div>
         ${this._preview.replyTo
           ? html`
               <div class="header-row">
-                <span class="header-label">Reply-To:</span>
+                <span class="header-label">${localizeTerm(this, "merchelloEmail_replyToLabel", "Reply-To")}:</span>
                 <span class="header-value">${this._preview.replyTo}</span>
               </div>
             `
           : nothing}
         <div class="header-row">
-          <span class="header-label">To:</span>
+          <span class="header-label">${localizeTerm(this, "merchelloEmail_toLabel", "To")}:</span>
           <span class="header-value">${this._preview.to || "—"}</span>
         </div>
         ${this._preview.cc
           ? html`
               <div class="header-row">
-                <span class="header-label">CC:</span>
+                <span class="header-label">${localizeTerm(this, "merchelloEmail_ccLabel", "CC")}:</span>
                 <span class="header-value">${this._preview.cc}</span>
               </div>
             `
@@ -168,13 +189,13 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
         ${this._preview.bcc
           ? html`
               <div class="header-row">
-                <span class="header-label">BCC:</span>
+                <span class="header-label">${localizeTerm(this, "merchelloEmail_bccLabel", "BCC")}:</span>
                 <span class="header-value">${this._preview.bcc}</span>
               </div>
             `
           : nothing}
         <div class="header-row">
-          <span class="header-label">Subject:</span>
+          <span class="header-label">${localizeTerm(this, "merchelloEmail_subjectLabel", "Subject")}:</span>
           <span class="header-value subject">${this._preview.subject || "—"}</span>
         </div>
       </div>
@@ -185,28 +206,33 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
     if (!this._preview?.body) {
       return html`
         <div class="no-body">
-          <p>No email body available for preview.</p>
+          <p>${localizeTerm(this, "merchelloEmail_noBodyForPreview", "No email body available for preview.")}</p>
         </div>
       `;
     }
 
     return html`
       <div class="preview-toolbar">
-        <span class="preview-toolbar-label">Preview Viewport</span>
-        <div class="viewport-toggle" role="group" aria-label="Preview viewport size">
+        <span class="preview-toolbar-label">
+          ${localizeTerm(this, "merchelloEmail_previewViewportLabel", "Preview Viewport")}
+        </span>
+        <div
+          class="viewport-toggle"
+          role="group"
+          aria-label=${localizeTerm(this, "merchelloEmail_previewViewportAria", "Preview viewport size")}>
           <uui-button
             compact
             look=${this._viewport === "desktop" ? "primary" : "secondary"}
-            label="Desktop preview"
+            label=${localizeTerm(this, "merchelloEmail_desktopPreviewAria", "Desktop preview")}
             @click=${() => { this._viewport = "desktop"; }}>
-            Desktop
+            ${localizeTerm(this, "merchelloEmail_desktopLabel", "Desktop")}
           </uui-button>
           <uui-button
             compact
             look=${this._viewport === "mobile" ? "primary" : "secondary"}
-            label="Mobile preview"
+            label=${localizeTerm(this, "merchelloEmail_mobilePreviewAria", "Mobile preview")}
             @click=${() => { this._viewport = "mobile"; }}>
-            Mobile (375px)
+            ${localizeTerm(this, "merchelloEmail_mobileLabel", "Mobile (375px)")}
           </uui-button>
         </div>
       </div>
@@ -214,7 +240,7 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
         <iframe
           sandbox=""
           .srcdoc=${this._preview.body}
-          title="Email Preview">
+          title=${localizeTerm(this, "merchelloEmail_emailPreviewIframeTitle", "Email Preview")}>
         </iframe>
       </div>
     `;
@@ -228,16 +254,26 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
     if (!this.data?.configurationId) {
       return html`
         <div class="test-section">
-          <span class="draft-hint">Save this email configuration first to send a live test email.</span>
+          <span class="draft-hint">
+            ${localizeTerm(
+              this,
+              "merchelloEmail_saveFirstToSendTest",
+              "Save this email configuration first to send a live test email.",
+            )}
+          </span>
         </div>
       `;
     }
 
     return html`
       <div class="test-section">
-        <h4>Send Test Email</h4>
+        <h4>${localizeTerm(this, "merchelloEmail_sendTestEmailHeadline", "Send Test Email")}</h4>
         ${this.data?.draft
-          ? html`<p class="draft-hint">Note: Test emails use the last saved configuration. Save your unsaved changes before sending a test.</p>`
+          ? html`<p class="draft-hint">${localizeTerm(
+              this,
+              "merchelloEmail_testUsesLastSavedNote",
+              "Note: Test emails use the last saved configuration. Save your unsaved changes before sending a test.",
+            )}</p>`
           : nothing}
         <div class="test-row">
           <uui-input
@@ -246,15 +282,21 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
             @input=${(e: Event) => {
               this._testRecipient = (e.target as HTMLInputElement).value;
             }}
-            placeholder="Enter recipient email..."
-            label="Test recipient">
+            placeholder=${localizeTerm(
+              this,
+              "merchelloEmail_enterRecipientPlaceholder",
+              "Enter recipient email...",
+            )}
+            label=${localizeTerm(this, "merchelloEmail_testRecipientAria", "Test recipient")}>
           </uui-input>
           <uui-button
             look="secondary"
-            label="Send test email"
+            label=${localizeTerm(this, "merchelloEmail_sendTestEmailAria", "Send test email")}
             ?disabled=${!this._testRecipient.trim() || this._isSendingTest}
             @click=${this._handleSendTest}>
-            ${this._isSendingTest ? "Sending..." : "Send Test"}
+            ${this._isSendingTest
+              ? localizeTerm(this, "merchelloCommon_sending", "Sending...")
+              : localizeTerm(this, "merchelloEmail_sendTest", "Send Test")}
           </uui-button>
         </div>
       </div>
@@ -276,15 +318,19 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
   }
 
   override render() {
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
     return html`
-      <umb-body-layout headline=${this.data?.draft ? "Email Draft Preview" : "Email Preview"}>
+      <umb-body-layout
+        headline=${this.data?.draft
+          ? localizeTerm(this, "merchelloEmail_draftPreviewHeadline", "Email Draft Preview")
+          : localizeTerm(this, "merchelloEmail_previewHeadline", "Email Preview")}>
         <div id="main">
           ${this._renderContent()}
         </div>
 
         <div slot="actions">
-          <uui-button look="secondary" label="Close" @click=${this._handleClose}>
-            Close
+          <uui-button look="secondary" label=${closeLabel} @click=${this._handleClose}>
+            ${closeLabel}
           </uui-button>
         </div>
       </umb-body-layout>

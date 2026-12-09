@@ -7,20 +7,35 @@ import { DiscountEligibilityType } from "@discounts/types/discount.types.js";
 import { MERCHELLO_CUSTOMER_PICKER_MODAL } from "@customers/modals/customer-picker-modal.token.js";
 import { MERCHELLO_SEGMENT_PICKER_MODAL } from "@customers/modals/segment-picker-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
-/** Eligibility type options for the dropdown */
-const ELIGIBILITY_TYPE_OPTIONS = [
-  { value: DiscountEligibilityType.AllCustomers, label: "Everyone" },
-  { value: DiscountEligibilityType.CustomerSegments, label: "Customer segments" },
-  { value: DiscountEligibilityType.SpecificCustomers, label: "Specific customers" },
-];
+/** Get localized label for an eligibility type */
+function getEligibilityTypeLabel(host: object | undefined, eligibilityType: DiscountEligibilityType): string {
+  switch (eligibilityType) {
+    case DiscountEligibilityType.AllCustomers:
+      return localizeTerm(host, "merchelloDiscounts_eligibilityEveryone", "Everyone");
+    case DiscountEligibilityType.CustomerSegments:
+      return localizeTerm(host, "merchelloDiscounts_eligibilityCustomerSegments", "Customer segments");
+    case DiscountEligibilityType.SpecificCustomers:
+      return localizeTerm(host, "merchelloDiscounts_eligibilitySpecificCustomers", "Specific customers");
+    default:
+      return localizeTerm(host, "merchelloCommon_unknown", "Unknown");
+  }
+}
 
 /** Get select options for eligibility type dropdown with selected state */
-function getEligibilityTypeSelectOptions(currentValue: DiscountEligibilityType): Array<{ name: string; value: string; selected: boolean }> {
-  return ELIGIBILITY_TYPE_OPTIONS.map((opt) => ({
-    name: opt.label,
-    value: String(opt.value),
-    selected: opt.value === currentValue,
+function getEligibilityTypeSelectOptions(
+  host: object | undefined,
+  currentValue: DiscountEligibilityType,
+): Array<{ name: string; value: string; selected: boolean }> {
+  return [
+    DiscountEligibilityType.AllCustomers,
+    DiscountEligibilityType.CustomerSegments,
+    DiscountEligibilityType.SpecificCustomers,
+  ].map((value) => ({
+    name: getEligibilityTypeLabel(host, value),
+    value: String(value),
+    selected: value === currentValue,
   }));
 }
 
@@ -122,7 +137,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
   }
 
   private _getEligibilityTypeLabel(eligibilityType: DiscountEligibilityType): string {
-    return ELIGIBILITY_TYPE_OPTIONS.find((opt) => opt.value === eligibilityType)?.label ?? "Unknown";
+    return getEligibilityTypeLabel(this, eligibilityType);
   }
 
   private _getTypeIcon(eligibilityType: DiscountEligibilityType): string {
@@ -158,7 +173,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
           if (data) {
             return [data.firstName, data.lastName].filter(Boolean).join(" ") || data.email || customerId;
           }
-          return "Unknown Customer";
+          return localizeTerm(this, "merchelloDiscounts_unknownCustomer", "Unknown Customer");
         }),
       );
       if (!this.isConnected) return;
@@ -202,11 +217,11 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
   private _getPickerButtonLabel(eligibilityType: DiscountEligibilityType): string {
     switch (eligibilityType) {
       case DiscountEligibilityType.SpecificCustomers:
-        return "Select customers";
+        return localizeTerm(this, "merchelloDiscounts_selectCustomers", "Select customers");
       case DiscountEligibilityType.CustomerSegments:
-        return "Select segments";
+        return localizeTerm(this, "merchelloDiscounts_selectSegments", "Select segments");
       default:
-        return "Select items";
+        return localizeTerm(this, "merchelloDiscounts_selectItems", "Select items");
     }
   }
 
@@ -238,13 +253,19 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
                   <uui-button
                     look="secondary"
                     compact
-                    label=${isEditing ? "Done" : "Edit"}
+                    label=${isEditing ? localizeTerm(this, "merchelloCommon_done", "Done") : localizeTerm(this, "merchelloCommon_edit", "Edit")}
                     @click=${() => (this._editingRule = isEditing ? undefined : { index, rule })}
                   >
-                    ${isEditing ? "Done" : "Edit"}
+                    ${isEditing ? localizeTerm(this, "merchelloCommon_done", "Done") : localizeTerm(this, "merchelloCommon_edit", "Edit")}
                   </uui-button>
-                  <uui-button look="secondary" color="danger" compact label="Remove" @click=${() => this._handleRemoveRule(index)}>
-                    Remove
+                  <uui-button
+                    look="secondary"
+                    color="danger"
+                    compact
+                    label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                    @click=${() => this._handleRemoveRule(index)}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   </uui-button>
                 </div>
               `
@@ -255,10 +276,10 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
           ? html`
               <div class="rule-edit-form">
                 <uui-form-layout-item>
-                  <uui-label slot="label">Who can use this discount?</uui-label>
+                  <uui-label slot="label">${localizeTerm(this, "merchelloDiscounts_whoCanUse", "Who can use this discount?")}</uui-label>
                   <uui-select
-                    label="Who can use this discount?"
-                    .options=${getEligibilityTypeSelectOptions(rule.eligibilityType)}
+                    label=${localizeTerm(this, "merchelloDiscounts_whoCanUse", "Who can use this discount?")}
+                    .options=${getEligibilityTypeSelectOptions(this, rule.eligibilityType)}
                     @change=${(e: Event) =>
                       this._handleEligibilityTypeChange(index, (e.target as HTMLSelectElement).value as DiscountEligibilityType)}
                   ></uui-select>
@@ -281,24 +302,24 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
                                       <uui-icon slot="icon" name=${this._getTypeIcon(rule.eligibilityType)}></uui-icon>
                                       <uui-action-bar slot="actions">
                                         <uui-button
-                                          label="Remove ${name}"
+                                          label=${localizeTerm(this, "merchelloDiscounts_removeItem", "Remove %0%", name)}
                                           @click=${(e: Event) => {
                                             e.stopPropagation();
                                             this._removeEligibilityItemById(index, rule, id);
-                                          }}>Remove</uui-button>
+                                          }}>${localizeTerm(this, "merchelloCommon_remove", "Remove")}</uui-button>
                                       </uui-action-bar>
                                     </uui-ref-node>
                                   `;
                                 })}
                               </uui-ref-list>
                             `
-                          : html`<small class="no-selection">No items selected</small>`}
+                          : html`<small class="no-selection">${localizeTerm(this, "merchelloDiscounts_noItemsSelected", "No items selected")}</small>`}
                       </div>
                     `
                   : html`
                       <div class="info-message">
                         <uui-icon name="icon-info"></uui-icon>
-                        <span>This discount will be available to all customers.</span>
+                        <span>${localizeTerm(this, "merchelloDiscounts_availableToAll", "This discount will be available to all customers.")}</span>
                       </div>
                     `}
               </div>
@@ -306,10 +327,14 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
           : html`
               <div class="rule-summary">
                 ${rule.eligibilityType === DiscountEligibilityType.AllCustomers
-                  ? html`<span>Available to everyone</span>`
+                  ? html`<span>${localizeTerm(this, "merchelloDiscounts_availableToEveryone", "Available to everyone")}</span>`
                   : html`
                       <span>
-                        ${hasSelection ? `${rule.eligibilityIds?.length} item(s) selected` : "No items selected"}
+                        ${hasSelection
+                          ? rule.eligibilityIds?.length === 1
+                            ? localizeTerm(this, "merchelloDiscounts_itemsSelectedSingular", "%0% item selected", rule.eligibilityIds.length)
+                            : localizeTerm(this, "merchelloDiscounts_itemsSelectedPlural", "%0% items selected", rule.eligibilityIds?.length ?? 0)
+                          : localizeTerm(this, "merchelloDiscounts_noItemsSelected", "No items selected")}
                       </span>
                     `}
               </div>
@@ -326,15 +351,27 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
     return html`
       <div class="eligibility-rule-builder">
         <div class="builder-header">
-          <span class="builder-title">Customer Eligibility</span>
-          <span class="builder-description">Define who can use this discount (customers matching any rule are eligible)</span>
+          <span class="builder-title">${localizeTerm(this, "merchelloDiscounts_customerEligibility", "Customer Eligibility")}</span>
+          <span class="builder-description">
+            ${localizeTerm(
+              this,
+              "merchelloDiscounts_customerEligibilityDescription",
+              "Define who can use this discount (customers matching any rule are eligible)",
+            )}
+          </span>
         </div>
 
         ${hasEveryoneAndRestricted
           ? html`
               <div class="info-message warning-message" role="alert">
                 <uui-icon name="icon-alert"></uui-icon>
-                <span>An "Everyone" rule overrides more specific customer or segment restrictions. Remove the "Everyone" rule to restrict access.</span>
+                <span>
+                  ${localizeTerm(
+                    this,
+                    "merchelloDiscounts_everyoneOverrideWarning",
+                    "An \"Everyone\" rule overrides more specific customer or segment restrictions. Remove the \"Everyone\" rule to restrict access.",
+                  )}
+                </span>
               </div>
             `
           : nothing}
@@ -343,7 +380,13 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
           ? html`
               <div class="empty-state">
                 <uui-icon name="icon-users"></uui-icon>
-                <p>No eligibility rules defined. By default, the discount is available to everyone.</p>
+                <p>
+                  ${localizeTerm(
+                    this,
+                    "merchelloDiscounts_noEligibilityRules",
+                    "No eligibility rules defined. By default, the discount is available to everyone.",
+                  )}
+                </p>
               </div>
             `
           : html`
@@ -354,9 +397,13 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
 
         ${!this.readonly
           ? html`
-              <uui-button look="secondary" label="Add eligibility rule" @click=${this._handleAddRule}>
+              <uui-button
+                look="secondary"
+                label=${localizeTerm(this, "merchelloDiscounts_addEligibilityRule", "Add eligibility rule")}
+                @click=${this._handleAddRule}
+              >
                 <uui-icon name="icon-add"></uui-icon>
-                Add eligibility rule
+                ${localizeTerm(this, "merchelloDiscounts_addEligibilityRule", "Add eligibility rule")}
               </uui-button>
             `
           : nothing}

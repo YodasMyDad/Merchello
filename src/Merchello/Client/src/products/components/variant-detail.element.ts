@@ -30,6 +30,7 @@ import type { PackagesChangeDetail } from "@products/components/product-packages
 import type { FiltersChangeDetail } from "@products/components/product-filters.element.js";
 import type { ShippingExclusionsChangeDetail } from "@products/components/product-shipping-exclusions.element.js";
 import "@shared/components/actions-dropdown.element.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // ============================================
 // Component
@@ -162,7 +163,11 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
       this._variant = null;
       this._formData = {};
       this._isLoading = false;
-      this._errorMessage = "Variant not found for this product.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProducts_variantNotFoundForProduct",
+        "Variant not found for this product.",
+      );
       return;
     }
 
@@ -315,7 +320,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   private _getSiblingVariantOptions(): SelectOption[] {
     const variants = this._product?.variants ?? [];
     return variants.map((v, idx) => {
-      const label = v.name || v.sku || `Variant ${idx + 1}`;
+      const label = v.name || v.sku || localizeTerm(this, "merchelloProducts_variantNumber", "Variant %0%", idx + 1);
       const suffix = v.name && v.sku && v.sku.length <= 14 ? ` (${v.sku})` : "";
       return {
         name: `${label}${suffix}`,
@@ -356,10 +361,16 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
     const validation = validateVariant(this._formData);
     if (!validation.isValid) {
-      const firstError = Object.values(validation.errors)[0] || "Please fix the validation errors before saving.";
+      const firstError =
+        Object.values(validation.errors)[0] ||
+        localizeTerm(
+          this,
+          "merchelloProducts_fixValidationErrorsBeforeSaving",
+          "Please fix the validation errors before saving.",
+        );
       this._errorMessage = firstError;
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Validation failed", message: firstError },
+        data: { headline: localizeTerm(this, "merchelloProducts_validationFailed", "Validation failed"), message: firstError },
       });
       return;
     }
@@ -408,7 +419,9 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
       if (error) {
         this._errorMessage = error.message;
-        this.#notificationContext?.peek("danger", { data: { headline: "Failed to save variant", message: error.message } });
+        this.#notificationContext?.peek("danger", {
+          data: { headline: localizeTerm(this, "merchelloProducts_failedToSaveVariant", "Failed to save variant"), message: error.message },
+        });
         return;
       }
 
@@ -418,14 +431,24 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
       // Save shipping exclusions
       await this._saveShippingExclusions();
 
-      this.#notificationContext?.peek("positive", { data: { headline: "Variant saved", message: "Changes have been saved successfully" } });
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_variantSaved", "Variant saved"),
+          message: localizeTerm(this, "merchelloProducts_changesSavedSuccessfully", "Changes have been saved successfully"),
+        },
+      });
 
       // Reload the product to get updated variant data
       this.#workspaceContext?.reload();
     } catch (error) {
       if (!this.#isConnected) return;
-      this._errorMessage = error instanceof Error ? error.message : "An unexpected error occurred";
-      this.#notificationContext?.peek("danger", { data: { headline: "Error", message: this._errorMessage } });
+      this._errorMessage =
+        error instanceof Error
+          ? error.message
+          : localizeTerm(this, "merchelloProducts_unexpectedError", "An unexpected error occurred");
+      this.#notificationContext?.peek("danger", {
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: this._errorMessage },
+      });
     } finally {
       this._isSaving = false;
     }
@@ -433,29 +456,36 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
   private _renderTabs(): unknown {
     const activeTab = this._getActiveTab();
+    const basicInfoLabel = localizeTerm(this, "merchelloProducts_tabBasicInfo", "Basic Info");
+    const mediaLabel = localizeTerm(this, "merchelloProducts_tabMedia", "Media");
+    const shippingLabel = localizeTerm(this, "merchello_shipping", "Shipping");
+    const seoLabel = localizeTerm(this, "merchelloProducts_tabSeo", "SEO");
+    const shoppingFeedLabel = localizeTerm(this, "merchelloProducts_tabShoppingFeed", "Shopping Feed");
+    const stockLabel = localizeTerm(this, "merchelloProducts_stock", "Stock");
+    const filtersLabel = localizeTerm(this, "merchello_filters", "Filters");
 
     return html`
       <uui-tab-group slot="header">
-        <uui-tab label="Basic Info" href="${this._routerPath}/tab/basic" ?active=${activeTab === "basic"}>
-          Basic Info
+        <uui-tab label=${basicInfoLabel} href="${this._routerPath}/tab/basic" ?active=${activeTab === "basic"}>
+          ${basicInfoLabel}
         </uui-tab>
-        <uui-tab label="Media" href="${this._routerPath}/tab/media" ?active=${activeTab === "media"}>
-          Media
+        <uui-tab label=${mediaLabel} href="${this._routerPath}/tab/media" ?active=${activeTab === "media"}>
+          ${mediaLabel}
         </uui-tab>
-        <uui-tab label="Shipping" href="${this._routerPath}/tab/packages" ?active=${activeTab === "packages"}>
-          Shipping
+        <uui-tab label=${shippingLabel} href="${this._routerPath}/tab/packages" ?active=${activeTab === "packages"}>
+          ${shippingLabel}
         </uui-tab>
-        <uui-tab label="SEO" href="${this._routerPath}/tab/seo" ?active=${activeTab === "seo"}>
-          SEO
+        <uui-tab label=${seoLabel} href="${this._routerPath}/tab/seo" ?active=${activeTab === "seo"}>
+          ${seoLabel}
         </uui-tab>
-        <uui-tab label="Shopping Feed" href="${this._routerPath}/tab/feed" ?active=${activeTab === "feed"}>
-          Shopping Feed
+        <uui-tab label=${shoppingFeedLabel} href="${this._routerPath}/tab/feed" ?active=${activeTab === "feed"}>
+          ${shoppingFeedLabel}
         </uui-tab>
-        <uui-tab label="Stock" href="${this._routerPath}/tab/stock" ?active=${activeTab === "stock"}>
-          Stock
+        <uui-tab label=${stockLabel} href="${this._routerPath}/tab/stock" ?active=${activeTab === "stock"}>
+          ${stockLabel}
         </uui-tab>
-        <uui-tab label="Filters" href="${this._routerPath}/tab/filters" ?active=${activeTab === "filters"}>
-          Filters
+        <uui-tab label=${filtersLabel} href="${this._routerPath}/tab/filters" ?active=${activeTab === "filters"}>
+          ${filtersLabel}
         </uui-tab>
       </uui-tab-group>
     `;
@@ -482,33 +512,60 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
           <div class="info-content">
             <uui-icon name="icon-info"></uui-icon>
             <div>
-              <strong>Variant Media</strong>
+              <strong>${localizeTerm(this, "merchelloProducts_variantMedia", "Variant Media")}</strong>
               <p>
-                Add variant-specific images (such as colour or material shots).
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_variantMediaIntro",
+                  "Add variant-specific images (such as colour or material shots).",
+                )}
                 ${rootImageCount > 0
-                  ? `By default, this variant also displays ${rootImageCount} shared image${rootImageCount === 1 ? "" : "s"} from the parent product.`
-                  : "No shared parent product images are currently configured."}
+                  ? rootImageCount === 1
+                    ? localizeTerm(
+                        this,
+                        "merchelloProducts_sharedRootImageSingle",
+                        "By default, this variant also displays 1 shared image from the parent product.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloProducts_sharedRootImagesPlural",
+                        "By default, this variant also displays %0% shared images from the parent product.",
+                        rootImageCount,
+                      )
+                  : localizeTerm(
+                      this,
+                      "merchelloProducts_noSharedRootImages",
+                      "No shared parent product images are currently configured.",
+                    )}
               </p>
             </div>
           </div>
         </uui-box>
 
-        <uui-box headline="Variant Images">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_variantImages", "Variant Images")}>
           <umb-property-dataset
             .value=${this._getMediaDatasetValue()}
             @change=${this._handleMediaDatasetChange}>
             <umb-property
               alias="images"
-              label="Images"
-              description="Select media items specific to this variant."
+              label=${localizeTerm(this, "merchelloProducts_images", "Images")}
+              description=${localizeTerm(
+                this,
+                "merchelloProducts_variantImagesDescription",
+                "Select media items specific to this variant.",
+              )}
               property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
               .config=${[{ alias: "multiple", value: true }]}>
             </umb-property>
 
             <umb-property
               alias="excludeRootProductImages"
-              label="Exclude Parent Product Images"
-              description="When enabled, only this variant's images are shown instead of combining with the parent product's images."
+              label=${localizeTerm(this, "merchelloProducts_excludeParentImages", "Exclude Parent Product Images")}
+              description=${localizeTerm(
+                this,
+                "merchelloProducts_excludeParentImagesDescription",
+                "When enabled, only this variant's images are shown instead of combining with the parent product's images.",
+              )}
               property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
             </umb-property>
           </umb-property-dataset>
@@ -568,22 +625,32 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
           <div class="info-content">
             <uui-icon name="icon-info"></uui-icon>
             <div>
-              <strong>Shipping</strong>
-              <p>Define package configurations for shipping rate calculations. Products can ship in multiple packages.</p>
+              <strong>${localizeTerm(this, "merchello_shipping", "Shipping")}</strong>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_variantShippingDescription",
+                  "Define package configurations for shipping rate calculations. Products can ship in multiple packages.",
+                )}
+              </p>
             </div>
           </div>
         </uui-box>
 
         ${hasRootPackages
           ? html`
-              <uui-box headline="Package Settings">
+              <uui-box headline=${localizeTerm(this, "merchelloProducts_packageSettings", "Package Settings")}>
                 <umb-property-dataset
                   .value=${this._getPackageSettingsDatasetValue()}
                   @change=${this._handlePackageSettingsDatasetChange}>
                   <umb-property
                     alias="overridePackageConfigurations"
-                    label="Override Product Packages"
-                    description="By default, this variant inherits packages from the product. Enable to define variant-specific packages."
+                    label=${localizeTerm(this, "merchelloProducts_overrideProductPackages", "Override Product Packages")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloProducts_overrideProductPackagesDescription",
+                      "By default, this variant inherits packages from the product. Enable to define variant-specific packages.",
+                    )}
                     property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
                   </umb-property>
                 </umb-property-dataset>
@@ -591,7 +658,12 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
             `
           : nothing}
 
-        <uui-box headline=${isOverriding ? "Variant Packages" : hasRootPackages ? "Inherited from Product" : "Packages"}>
+        <uui-box
+          headline=${isOverriding
+            ? localizeTerm(this, "merchelloProducts_variantPackages", "Variant Packages")
+            : hasRootPackages
+              ? localizeTerm(this, "merchelloProducts_inheritedFromProduct", "Inherited from Product")
+              : localizeTerm(this, "merchelloProducts_packages", "Packages")}>
           <merchello-product-packages
             .packages=${effectivePackages}
             .editable=${isOverriding || !hasRootPackages}
@@ -652,14 +724,18 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   private _renderSeoTab(): unknown {
     return html`
       <div class="tab-content">
-        <uui-box headline="Search Engine Optimization">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_seoHeadline", "Search Engine Optimisation")}>
           <umb-property-dataset
             .value=${this._getSeoDatasetValue()}
             @change=${this._handleSeoDatasetChange}>
             <umb-property
               alias="url"
-              label="URL Slug"
-              description="Custom URL path for this variant"
+              label=${localizeTerm(this, "merchelloProducts_urlSlug", "URL Slug")}
+              description=${localizeTerm(
+                this,
+                "merchelloProducts_variantUrlSlugDescription",
+                "Custom URL path for this variant",
+              )}
               property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
               .config=${[{ alias: "maxChars", value: 1000 }]}>
             </umb-property>
@@ -725,7 +801,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to save filters", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloProducts_failedToSaveFilters", "Failed to save filters"), message: error.message },
       });
       return;
     }
@@ -746,21 +822,28 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Shipping exclusions not saved", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_shippingExclusionsNotSaved", "Shipping exclusions not saved"),
+          message: error.message,
+        },
       });
     }
   }
 
   private _renderFooter(): unknown {
+    const saveLabel = this._isSaving
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : localizeTerm(this, "merchelloCommon_saveChanges", "Save changes");
+
     return html`
       <umb-footer-layout slot="footer">
         <!-- Breadcrumb in default slot -->
         <uui-breadcrumbs>
           <uui-breadcrumb-item href=${getProductVariantsTabHref(this._product?.id || "")}>
-            ${this._product?.rootName || "Product"}
+            ${this._product?.rootName || localizeTerm(this, "merchelloProducts_columnProduct", "Product")}
           </uui-breadcrumb-item>
           <uui-breadcrumb-item>
-            ${this._variant?.name || this._formData.name || "Variant"}
+            ${this._variant?.name || this._formData.name || localizeTerm(this, "merchelloProducts_variant", "Variant")}
           </uui-breadcrumb-item>
         </uui-breadcrumbs>
 
@@ -773,8 +856,8 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
                 color="positive"
                 @click=${this._handleSave}
                 ?disabled=${this._isSaving}
-                label=${this._isSaving ? "Saving..." : "Save Changes"}>
-                ${this._isSaving ? "Saving..." : "Save Changes"}
+                label=${saveLabel}>
+                ${saveLabel}
               </uui-button>
             `
           : nothing}
@@ -803,26 +886,28 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     const hasPrev = currentIndex > 0;
     const hasNext = currentIndex >= 0 && currentIndex < variants.length - 1;
 
+    const switchVariantLabel = localizeTerm(this, "merchelloProducts_switchVariant", "Switch variant");
+
     return html`
-      <div class="variant-switcher" aria-label="Switch variant">
+      <div class="variant-switcher" aria-label=${switchVariantLabel}>
         <uui-button
           compact
           look="secondary"
-          label="Previous variant"
+          label=${localizeTerm(this, "merchelloProducts_previousVariant", "Previous variant")}
           ?disabled=${!hasPrev}
           @click=${() => this._navigateAdjacentVariant(-1)}>
           <uui-icon name="icon-arrow-left"></uui-icon>
         </uui-button>
         <uui-select
           class="variant-switcher-select"
-          label="Switch variant"
+          label=${switchVariantLabel}
           .options=${this._getSiblingVariantOptions()}
           @change=${(e: Event) => this._navigateToSiblingVariant((e.target as HTMLSelectElement).value)}>
         </uui-select>
         <uui-button
           compact
           look="secondary"
-          label="Next variant"
+          label=${localizeTerm(this, "merchelloProducts_nextVariant", "Next variant")}
           ?disabled=${!hasNext}
           @click=${() => this._navigateAdjacentVariant(1)}>
           <uui-icon name="icon-arrow-right"></uui-icon>
@@ -843,16 +928,17 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     }
 
     const backHref = this._product?.id ? getProductVariantsTabHref(this._product.id) : "";
+    const backToProductLabel = localizeTerm(this, "merchelloProducts_backToProduct", "Back to Product");
     if (!this._variant) {
       return html`
         <umb-body-layout header-fit-height main-no-padding>
-          <uui-button slot="header" compact href=${backHref} label="Back to Product" class="back-button">
+          <uui-button slot="header" compact href=${backHref} label=${backToProductLabel} class="back-button">
             <uui-icon name="icon-arrow-left"></uui-icon>
           </uui-button>
           <uui-box class="error-box">
             <div class="error-message">
               <uui-icon name="icon-alert"></uui-icon>
-              <span>${this._errorMessage || "Variant not found."}</span>
+              <span>${this._errorMessage || localizeTerm(this, "merchelloProducts_variantNotFound", "Variant not found.")}</span>
             </div>
           </uui-box>
         </umb-body-layout>
@@ -860,11 +946,12 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     }
 
     const activeTab = this._getActiveTab();
+    const variantNameLabel = localizeTerm(this, "merchelloProducts_variantName", "Variant Name");
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <!-- Header: back button + icon + name input -->
-        <uui-button slot="header" compact href=${backHref} label="Back to Product" class="back-button">
+        <uui-button slot="header" compact href=${backHref} label=${backToProductLabel} class="back-button">
           <uui-icon name="icon-arrow-left"></uui-icon>
         </uui-button>
 
@@ -872,11 +959,11 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
           <umb-icon name="icon-layers"></umb-icon>
           <uui-input
             id="name-input"
-            label="Variant name"
+            label=${variantNameLabel}
             .value=${this._formData.name || ""}
             @input=${(e: Event) => (this._formData = { ...this._formData, name: (e.target as HTMLInputElement).value })}
-            placeholder="Variant name"
-            aria-label="Variant name">
+            placeholder=${variantNameLabel}
+            aria-label=${variantNameLabel}>
           </uui-input>
           ${this._renderSiblingVariantSwitcher()}
           <merchello-actions-dropdown

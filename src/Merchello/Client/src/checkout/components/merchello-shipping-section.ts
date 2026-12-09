@@ -93,14 +93,14 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                 <div
                   class="absolute inset-0 bg-white/70 backdrop-blur-[1px] z-10 flex items-center justify-center rounded-lg"
                   role="status"
-                  aria-label="Updating shipping options"
+                  aria-label=${this.engine.t("checkout.updatingShippingOptions", "Updating shipping options")}
                 >
                   <div class="flex items-center gap-2 text-sm text-gray-600 bg-white px-3 py-1.5 rounded-full shadow-sm border border-gray-200">
                     <svg class="animate-spin h-4 w-4 text-accent" viewBox="0 0 24 24">
                       <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
                       <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                     </svg>
-                    <span>Updating shipping rates...</span>
+                    <span>${this.engine.t("checkout.updatingShippingRates", "Updating shipping rates...")}</span>
                   </div>
                 </div>
               `
@@ -117,7 +117,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             : nothing}
 
           ${s.isShippingLoading && s.showSlowShippingMessage
-            ? html`<p class="text-xs text-gray-500 text-center py-2">Calculating live carrier rates, taking a little longer than usual...</p>`
+            ? html`<p class="text-xs text-gray-500 text-center py-2">${this.engine.t("checkout.slowShippingMessage", "Calculating live carrier rates, taking a little longer than usual...")}</p>`
             : nothing}
 
           <div class="${s.isShippingLoading && s.shippingGroups.length > 0 ? "opacity-50 pointer-events-none select-none" : ""} transition-opacity">
@@ -125,7 +125,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             ${!s.isShippingLoading && !s.shippingAddress.countryCode && s.shippingGroups.length === 0
               ? html`
                   <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
-                    Enter your delivery address above to view available shipping methods.
+                    ${this.engine.t("checkout.enterDeliveryAddressPrompt", "Enter your delivery address above to view available shipping methods.")}
                   </div>
                 `
               : nothing}
@@ -140,7 +140,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                       @click=${() => void this.engine.recalculateShipping()}
                       class="mt-2 text-xs font-medium text-red-700 underline hover:text-red-900"
                     >
-                      Try again
+                      ${this.engine.t("checkout.tryAgain", "Try again")}
                     </button>
                   </div>
                 `
@@ -155,7 +155,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                         <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.168 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 6a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 6zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/>
                       </svg>
                       <div>
-                        <p class="text-sm font-semibold text-amber-900">Some items are out of stock or unavailable</p>
+                        <p class="text-sm font-semibold text-amber-900">${this.engine.t("checkout.outOfStockHeading", "Some items are out of stock or unavailable")}</p>
                         <ul class="mt-1.5 space-y-1">
                           ${stockErrors.map((err) => html`<li class="text-xs text-amber-800">${err.message}</li>`)}
                         </ul>
@@ -174,7 +174,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                         <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.168 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 6a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 6zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/>
                       </svg>
                       <div>
-                        <p class="text-sm font-semibold text-amber-900">Some items cannot ship to this address</p>
+                        <p class="text-sm font-semibold text-amber-900">${this.engine.t("checkout.cannotShipHeading", "Some items cannot ship to this address")}</p>
                         <ul class="mt-1.5 space-y-1">
                           ${shippingErrors.map((err) => html`<li class="text-xs text-amber-800">${err.message}</li>`)}
                         </ul>
@@ -188,7 +188,11 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             ${!s.isShippingLoading && s.shippingGroups.length > 1
               ? html`
                   <div class="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 mb-3 text-xs text-blue-900">
-                    Your order will ship in ${s.shippingGroups.length} separate shipments with individual tracking.
+                    ${this.engine.t(
+                      "checkout.multiWarehouseBanner",
+                      "Your order will ship in {0} separate shipments with individual tracking.",
+                      s.shippingGroups.length,
+                    )}
                   </div>
                 `
               : nothing}
@@ -196,7 +200,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             ${!s.isShippingLoading && !s.shippingError && hasMissingGroupOptions
               ? html`
                   <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3.5 mb-3 text-sm text-red-800">
-                    No shipping methods are available for part of your order to this destination.
+                    ${this.engine.t("checkout.noShippingForPartOfOrder", "No shipping methods are available for part of your order to this destination.")}
                   </div>
                 `
               : nothing}
@@ -234,7 +238,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
               <div class="bg-gray-50 px-4 py-2.5 border-b border-gray-200">
                 <div class="flex items-center justify-between gap-2">
                   <p class="text-sm font-semibold text-gray-900">
-                    Shipment ${index + 1} of ${totalGroups}
+                    ${this.engine.t("checkout.shipmentOf", "Shipment {0} of {1}", index + 1, totalGroups)}
                     ${group.groupName ? html`<span class="font-normal text-gray-500"> — ${group.groupName}</span>` : nothing}
                   </p>
                 </div>
@@ -251,7 +255,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             `
           : nothing}
 
-        <div class="p-2.5 space-y-2" role="radiogroup" aria-label=${showGroupHeader ? group.groupName : "Shipping methods"}>
+        <div class="p-2.5 space-y-2" role="radiogroup" aria-label=${showGroupHeader ? group.groupName : this.engine.t("checkout.shippingMethods", "Shipping methods")}>
           ${group.rateError
             ? html`<p class="px-2 text-xs text-amber-700">${group.rateError}</p>`
             : nothing}
@@ -259,7 +263,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
           ${group.shippingOptions.length === 0
             ? html`
                 <div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                  No shipping methods are available for this shipment.
+                  ${this.engine.t("checkout.noShippingForShipment", "No shipping methods are available for this shipment.")}
                 </div>
               `
             : group.shippingOptions.map((option) => this._renderOptionCard(group.groupId, option, selectedKey))}
@@ -296,19 +300,19 @@ export class MerchelloShippingSectionElement extends LightDomElement {
           <div class="flex flex-wrap items-center gap-1.5">
             <span class="text-sm font-medium text-gray-900">${option.name}</span>
             ${option.isNextDay
-              ? html`<span class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-green-100 text-green-800">Next Day</span>`
+              ? html`<span class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-green-100 text-green-800">${this.engine.t("checkout.nextDay", "Next Day")}</span>`
               : nothing}
           </div>
           ${option.deliveryDescription
             ? html`<p class="text-xs text-gray-500 mt-0.5">${option.deliveryDescription}</p>`
             : nothing}
           ${option.isFallbackRate
-            ? html`<p class="text-xs text-amber-700 mt-0.5">Estimated carrier rate (confirmed at payment)</p>`
+            ? html`<p class="text-xs text-amber-700 mt-0.5">${this.engine.t("checkout.estimatedCarrierRate", "Estimated carrier rate (confirmed at payment)")}</p>`
             : nothing}
         </div>
         <div class="flex-shrink-0 text-right">
           ${option.cost === 0
-            ? html`<span class="inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-800">FREE</span>`
+            ? html`<span class="inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-800">${this.engine.t("checkout.free", "FREE")}</span>`
             : html`<span class="text-sm font-semibold text-gray-900">${option.formattedCost}</span>`}
         </div>
       </label>
@@ -328,15 +332,19 @@ export class MerchelloShippingSectionElement extends LightDomElement {
       <div class="mt-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
         <div class="flex items-center justify-between gap-2 mb-1.5">
           <label for="delivery-date-${groupId}" class="text-xs font-medium text-gray-700">
-            ${option.isDeliveryDateGuaranteed ? "Guaranteed delivery date" : "Preferred delivery date"}
-            <span class="text-gray-400 font-normal">(optional)</span>
+            ${option.isDeliveryDateGuaranteed
+              ? this.engine.t("checkout.guaranteedDeliveryDate", "Guaranteed delivery date")
+              : this.engine.t("checkout.preferredDeliveryDate", "Preferred delivery date")}
+            <span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>
           </label>
           <span
             class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${option.isDeliveryDateGuaranteed
               ? "bg-green-100 text-green-800"
               : "bg-gray-200 text-gray-700"}"
           >
-            ${option.isDeliveryDateGuaranteed ? "Guaranteed" : "Estimated"}
+            ${option.isDeliveryDateGuaranteed
+              ? this.engine.t("checkout.guaranteed", "Guaranteed")
+              : this.engine.t("checkout.estimated", "Estimated")}
           </span>
         </div>
         <input

@@ -251,7 +251,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                   <button
                     type="button"
                     @click=${() => this.engine!.dismissRecoveryNotice()}
-                    aria-label="Dismiss recovery notice"
+                    aria-label=${this.engine.t("checkout.dismissRecoveryNotice", "Dismiss recovery notice")}
                     class="flex-shrink-0 text-gray-500 hover:text-gray-800"
                   >
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -318,7 +318,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                     ${s.savedAddresses.map(
                                       (addr) => html`
                                         <option value=${addr.id}>
-                                          ${addr.label || addr.name || addr.addressOne || "Saved address"} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
+                                          ${addr.label || addr.name || addr.addressOne || this.engine!.t("checkout.savedAddress", "Saved address")} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
                                         </option>
                                       `,
                                     )}
@@ -404,7 +404,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
     );
 
     return html`
-      <section class="space-y-6" aria-label="Before you checkout">
+      <section class="space-y-6" aria-label=${this.engine!.t("checkout.beforeYouCheckout", "Before you checkout")}>
         ${visibleSuggestions.map((suggestion) => {
           const surface = suggestion.displayStyles?.checkoutInterstitial;
           const containerStyle = buildUpsellElementStyle(surface?.container);
@@ -423,7 +423,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
             >
               <div>
                 <h2 class="font-heading text-xl font-semibold text-gray-900" style=${headingStyle || nothing}>
-                  ${suggestion.heading || "Before you checkout"}
+                  ${suggestion.heading || this.engine!.t("checkout.beforeYouCheckout", "Before you checkout")}
                 </h2>
                 ${suggestion.message
                   ? html`<p class="text-sm text-gray-600 mt-1" style=${messageStyle || nothing}>${suggestion.message}</p>`
@@ -476,7 +476,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                               ${product.hasVariants && product.variants && product.variants.length > 0
                                 ? html`
                                     <select
-                                      aria-label=${`Select option for ${product.name}`}
+                                      aria-label=${this.engine!.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
                                       class="checkout-input-compact mt-2 text-xs"
                                       style=${selectStyle || nothing}
                                       .value=${selectedVariant}
@@ -486,11 +486,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                           (e.target as HTMLSelectElement).value,
                                         )}
                                     >
-                                      <option value="">Select option</option>
+                                      <option value="">${this.engine!.t("checkout.selectOption", "Select option")}</option>
                                       ${product.variants.map(
                                         (v) => html`
                                           <option value=${v.productId} ?disabled=${!v.availableForPurchase}>
-                                            ${v.name} — ${v.formattedPrice}${v.availableForPurchase ? "" : " (Out of stock)"}
+                                            ${v.name} — ${v.formattedPrice}${v.availableForPurchase ? "" : ` (${this.engine!.t("checkout.outOfStock", "Out of stock")})`}
                                           </option>
                                         `,
                                       )}
@@ -505,7 +505,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
                               style=${!isAdded && buttonStyle ? buttonStyle : nothing}
                               class="w-full checkout-button-primary py-2 text-sm"
                             >
-                              ${isAdded ? "Added to order" : isAdding ? "Adding..." : "Add to order"}
+                              ${isAdded
+                                ? this.engine!.t("checkout.addedToOrder", "Added to order")
+                                : isAdding
+                                  ? this.engine!.t("checkout.adding", "Adding...")
+                                  : this.engine!.t("checkout.addToOrder", "Add to order")}
                             </button>
                           </div>
                         `;
@@ -524,7 +528,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
             style=${firstSecondaryStyle || nothing}
             class="w-full checkout-button-secondary py-3 text-sm"
           >
-            Continue to checkout
+            ${this.engine!.t("checkout.continueToCheckout", "Continue to checkout")}
           </button>
         </div>
       </section>

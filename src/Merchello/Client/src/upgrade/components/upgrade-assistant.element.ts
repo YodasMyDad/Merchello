@@ -15,8 +15,11 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { hasPermission } from "@permissions/services/permissions.store.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getStoreSettingsHref } from "@shared/utils/navigation.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import {
+  PERMISSION_PRESET_LOCALIZATION_KEYS,
   PERMISSION_PRESET_OPTIONS,
+  UPGRADE_STEP_LOCALIZATION_KEYS,
   UPGRADE_WIZARD_STEPS,
   calculateReadinessPercent,
   getChecksForStep,
@@ -122,7 +125,13 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._isRefreshing = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to run the v1-to-v2 upgrade audit.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloUpgrade_failedToRunAudit",
+          "Failed to run the v1-to-v2 upgrade audit.",
+        );
       return;
     }
 
@@ -157,9 +166,17 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
           this._copiedKey = null;
         }
       }, 2000);
-      this._notify("positive", "Copied", "Copied to clipboard.");
+      this._notify(
+        "positive",
+        localizeTerm(this, "merchelloCommon_copied", "Copied"),
+        localizeTerm(this, "merchelloUpgrade_copiedToClipboard", "Copied to clipboard."),
+      );
     } catch {
-      this._notify("warning", "Copy failed", "Select the text manually to copy it.");
+      this._notify(
+        "warning",
+        localizeTerm(this, "merchelloUpgrade_copyFailedHeadline", "Copy failed"),
+        localizeTerm(this, "merchelloUpgrade_copyManuallyHint", "Select the text manually to copy it."),
+      );
     }
   }
 
@@ -186,16 +203,31 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._isGrantingGroups = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to update Umbraco user groups.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloUpgrade_failedToUpdateUserGroups",
+          "Failed to update Umbraco user groups.",
+        );
       return;
     }
 
     this._notify(
       "positive",
-      "User Groups Updated",
+      localizeTerm(this, "merchelloUpgrade_userGroupsUpdatedHeadline", "User Groups Updated"),
       data.updatedCount > 0
-        ? `Granted Merchello access to ${data.updatedGroupNames.join(", ")}.`
-        : "Selected groups already had the requested Merchello permissions.",
+        ? localizeTerm(
+            this,
+            "merchelloUpgrade_grantedAccessMessage",
+            "Granted Merchello access to %0%.",
+            data.updatedGroupNames.join(", "),
+          )
+        : localizeTerm(
+            this,
+            "merchelloUpgrade_groupsAlreadyHadPermissions",
+            "Selected groups already had the requested Merchello permissions.",
+          ),
     );
     this._selectedGroupKeys = [];
     await this._loadAudit(true);
@@ -213,12 +245,22 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._isImportingSettings = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to import appsettings.json store settings.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloUpgrade_failedToImportAppSettings",
+          "Failed to import appsettings.json store settings.",
+        );
       return;
     }
 
     this._lastImportResult = data;
-    this._notify("positive", "Store Settings Saved", data.message);
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloUpgrade_storeSettingsSavedHeadline", "Store Settings Saved"),
+      data.message,
+    );
     await this._loadAudit(true);
   }
 
@@ -232,14 +274,25 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._isEncryptingSecrets = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to encrypt legacy secrets.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloUpgrade_failedToEncryptSecrets",
+          "Failed to encrypt legacy secrets.",
+        );
       return;
     }
 
     this._notify(
       data.warnings.length > 0 ? "warning" : "positive",
-      "Secrets Encrypted",
-      `Protected ${data.totalEncrypted} legacy secret record(s) with ASP.NET Core Data Protection.`,
+      localizeTerm(this, "merchelloUpgrade_secretsEncryptedHeadline", "Secrets Encrypted"),
+      localizeTerm(
+        this,
+        "merchelloUpgrade_secretsEncryptedMessage",
+        "Protected %0% legacy secret record(s) with ASP.NET Core Data Protection.",
+        String(data.totalEncrypted),
+      ),
     );
     await this._loadAudit(true);
   }
@@ -254,11 +307,25 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._isHandlingUnpaidInvoices = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to update legacy unpaid invoice handling.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloUpgrade_failedToUpdateUnpaidInvoices",
+          "Failed to update legacy unpaid invoice handling.",
+        );
       return;
     }
 
-    this._notify("positive", "Unpaid Invoice Policy Applied", data.message);
+    this._notify(
+      "positive",
+      localizeTerm(
+        this,
+        "merchelloUpgrade_unpaidInvoicePolicyAppliedHeadline",
+        "Unpaid Invoice Policy Applied",
+      ),
+      data.message,
+    );
     await this._loadAudit(true);
   }
 
@@ -272,7 +339,13 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._isGeneratingSecret = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to generate DownloadTokenSecret.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloUpgrade_failedToGenerateDownloadSecret",
+          "Failed to generate DownloadTokenSecret.",
+        );
       return;
     }
 
@@ -297,7 +370,15 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     }
 
     this._worldPaySecret = "";
-    this._notify("positive", "WorldPay Secret Saved", "WorldPay webhookSecret has been encrypted and saved.");
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloUpgrade_worldPaySecretSavedHeadline", "WorldPay Secret Saved"),
+      localizeTerm(
+        this,
+        "merchelloUpgrade_worldPaySecretSavedMessage",
+        "WorldPay webhookSecret has been encrypted and saved.",
+      ),
+    );
     await this._loadAudit(true);
   }
 
@@ -311,7 +392,9 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._probingSupplierId = null;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to probe SFTP server host key.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(this, "merchelloUpgrade_failedToProbeSftp", "Failed to probe SFTP server host key.");
       return;
     }
 
@@ -319,8 +402,15 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     this._sftpFingerprints = { ...this._sftpFingerprints, [supplierId]: data.sha256Fingerprint };
     this._notify(
       "default",
-      "Host Key Retrieved",
-      `Observed ${data.keyAlgorithm || "SSH"} fingerprint for ${data.host}:${data.port}. Verify with your supplier before pinning.`,
+      localizeTerm(this, "merchelloUpgrade_hostKeyRetrievedHeadline", "Host Key Retrieved"),
+      localizeTerm(
+        this,
+        "merchelloUpgrade_hostKeyRetrievedMessage",
+        "Observed %0% fingerprint for %1%:%2%. Verify with your supplier before pinning.",
+        data.keyAlgorithm || "SSH",
+        data.host,
+        String(data.port),
+      ),
     );
   }
 
@@ -342,7 +432,15 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
       return;
     }
 
-    this._notify("positive", "SFTP Fingerprint Pinned", "Supplier Direct SFTP host key fingerprint saved.");
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloUpgrade_sftpFingerprintPinnedHeadline", "SFTP Fingerprint Pinned"),
+      localizeTerm(
+        this,
+        "merchelloUpgrade_sftpFingerprintPinnedMessage",
+        "Supplier Direct SFTP host key fingerprint saved.",
+      ),
+    );
     await this._loadAudit(true);
   }
 
@@ -381,24 +479,28 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
       return;
     }
 
-    this._notify("positive", "Upgrade Completed", "Your store is ready on Merchello v2.");
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloUpgrade_upgradeCompletedHeadline", "Upgrade Completed"),
+      localizeTerm(this, "merchelloUpgrade_upgradeCompletedMessage", "Your store is ready on Merchello v2."),
+    );
     this.dispatchEvent(new CustomEvent("upgrade-completed", { bubbles: true, composed: true }));
   }
 
   private _renderSeverityPill(check: UpgradeCheckItemDto) {
     if (check.status === "passed" && check.severity === "passed") {
-      return html`<span class="status-pill passed"><uui-icon name="icon-check"></uui-icon> Passed</span>`;
+      return html`<span class="status-pill passed"><uui-icon name="icon-check"></uui-icon> ${localizeTerm(this, "merchelloUpgrade_pillPassed", "Passed")}</span>`;
     }
 
     if (check.severity === "blocker") {
-      return html`<span class="status-pill blocker"><uui-icon name="icon-alert"></uui-icon> Blocker</span>`;
+      return html`<span class="status-pill blocker"><uui-icon name="icon-alert"></uui-icon> ${localizeTerm(this, "merchelloUpgrade_pillBlocker", "Blocker")}</span>`;
     }
 
     if (check.severity === "warning") {
-      return html`<span class="status-pill warning"><uui-icon name="icon-alert"></uui-icon> Action Needed</span>`;
+      return html`<span class="status-pill warning"><uui-icon name="icon-alert"></uui-icon> ${localizeTerm(this, "merchelloUpgrade_pillActionNeeded", "Action Needed")}</span>`;
     }
 
-    return html`<span class="status-pill info">Info</span>`;
+    return html`<span class="status-pill info">${localizeTerm(this, "merchelloUpgrade_pillInfo", "Info")}</span>`;
   }
 
   private _renderGenericCheckCard(check: UpgradeCheckItemDto) {
@@ -428,10 +530,10 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                       <uui-button
                         look="default"
                         compact
-                        label="Upgrade Docs"
+                        label=${localizeTerm(this, "merchelloUpgrade_upgradeDocsAria", "Upgrade Docs")}
                         href=${getUpgradeDocsUrl(check.docAnchor)}
                         target="_blank">
-                        Docs
+                        ${localizeTerm(this, "merchelloUpgrade_docsButton", "Docs")}
                       </uui-button>
                     `
                   : nothing}
@@ -450,15 +552,21 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                       <div class="affected-main">
                         <div class="affected-title">
                           <strong>${item.filePath ?? item.name}</strong>
-                          ${item.lineNumber ? html`<span class="line-pill">Line ${item.lineNumber}</span>` : nothing}
+                          ${item.lineNumber
+                            ? html`<span class="line-pill">${localizeTerm(this, "merchelloUpgrade_lineNumberPill", "Line %0%", String(item.lineNumber))}</span>`
+                            : nothing}
                           ${item.matchedPattern ? html`<code class="pattern-pill">${item.matchedPattern}</code>` : nothing}
                         </div>
                         <div class="affected-detail">${item.detail}</div>
                       </div>
                       ${item.editPath
                         ? html`
-                            <uui-button look="secondary" compact label="Open ${item.name}" href=${item.editPath}>
-                              Open
+                            <uui-button
+                              look="secondary"
+                              compact
+                              label=${localizeTerm(this, "merchelloUpgrade_openNamedAria", "Open %0%", item.name)}
+                              href=${item.editPath}>
+                              ${localizeTerm(this, "merchelloUpgrade_openButton", "Open")}
                             </uui-button>
                           `
                         : nothing}
@@ -481,13 +589,15 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
           ? html`
               <div class="snippet-block">
                 <div class="snippet-header">
-                  <span>Recommended v2 pattern</span>
+                  <span>${localizeTerm(this, "merchelloUpgrade_recommendedV2Pattern", "Recommended v2 pattern")}</span>
                   <uui-button
                     look="secondary"
                     compact
-                    label="Copy snippet"
+                    label=${localizeTerm(this, "merchelloUpgrade_copySnippetAria", "Copy snippet")}
                     @click=${() => void this._copyText(`snippet:${check.key}`, check.codeSnippet!)}>
-                    ${this._copiedKey === `snippet:${check.key}` ? "Copied" : "Copy"}
+                    ${this._copiedKey === `snippet:${check.key}`
+                      ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+                      : localizeTerm(this, "merchelloCommon_copy", "Copy")}
                   </uui-button>
                 </div>
                 <pre><code>${check.codeSnippet}</code></pre>
@@ -504,22 +614,36 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     const userGroupCheck = stepChecks.find((c) => c.key === "user-groups-access");
     const storeModeCheck = stepChecks.find((c) => c.key === "store-mode-review");
     const nonAdminGroups = audit.userGroups.filter((g) => !g.isAdminGroup);
+    const presetLabel = localizeTerm(this, "merchelloUpgrade_permissionPresetLabel", "Permission preset");
+    const selectedPresetKeys = PERMISSION_PRESET_LOCALIZATION_KEYS[this._permissionPreset];
+    const selectedPresetFallback = getPermissionPresetDescription(this._permissionPreset);
 
     return html`
       <div class="step-stack">
         <uui-box>
           <div slot="headline" class="check-headline">
-            <span>Backoffice &amp; SignalR Section Permissions</span>
+            <span>${localizeTerm(this, "merchelloUpgrade_sectionPermissionsHeadline", "Backoffice & SignalR Section Permissions")}</span>
             ${userGroupCheck ? this._renderSeverityPill(userGroupCheck) : nothing}
           </div>
           <p class="check-description">
-            Merchello v2 enforces a dedicated <code>SectionAccessMerchello</code> policy instead of
-            <code>SectionAccessContent</code>. The <strong>Administrators</strong> group is granted access automatically,
-            but editors, store managers, and API service groups need explicit Merchello access below.
+            ${localizeTerm(this, "merchelloUpgrade_sectionPermissionsDescPart1", "Merchello v2 enforces a dedicated")}
+            <code>SectionAccessMerchello</code>
+            ${localizeTerm(this, "merchelloUpgrade_sectionPermissionsDescPart2", "policy instead of")}
+            <code>SectionAccessContent</code>${localizeTerm(this, "merchelloUpgrade_sectionPermissionsDescPart3", ". The")}
+            <strong>${localizeTerm(this, "merchelloUpgrade_sectionPermissionsDescAdminGroup", "Administrators")}</strong>
+            ${localizeTerm(
+              this,
+              "merchelloUpgrade_sectionPermissionsDescPart4",
+              "group is granted access automatically, but editors, store managers, and API service groups need explicit Merchello access below.",
+            )}
           </p>
 
           ${nonAdminGroups.length === 0
-            ? html`<p class="muted-note">No non-Administrator Umbraco user groups were found.</p>`
+            ? html`<p class="muted-note">${localizeTerm(
+                this,
+                "merchelloUpgrade_noNonAdminGroups",
+                "No non-Administrator Umbraco user groups were found.",
+              )}</p>`
             : html`
                 <div class="group-list">
                   ${nonAdminGroups.map((group) => {
@@ -527,7 +651,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                     return html`
                       <label class="group-row ${group.recommendedForAccess ? "recommended" : ""}">
                         <uui-checkbox
-                          aria-label="Select user group ${group.name}"
+                          aria-label=${localizeTerm(this, "merchelloUpgrade_selectUserGroupAria", "Select user group %0%", group.name)}
                           .checked=${isChecked}
                           ?disabled=${!audit.canManageUserGroups || this._isGrantingGroups}
                           @change=${(e: Event) =>
@@ -538,14 +662,28 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                             <strong>${group.name}</strong>
                             <code class="alias-pill">${group.alias}</code>
                             ${group.recommendedForAccess
-                              ? html`<span class="status-pill warning">Needs v2 Access</span>`
+                              ? html`<span class="status-pill warning">${localizeTerm(this, "merchelloUpgrade_needsV2Access", "Needs v2 Access")}</span>`
                               : nothing}
                           </div>
                           <div class="group-meta">
-                            ${group.hasContentAccess ? "Has Content section" : "No Content section"} ·
+                            ${group.hasContentAccess
+                              ? localizeTerm(this, "merchelloUpgrade_hasContentSection", "Has Content section")
+                              : localizeTerm(this, "merchelloUpgrade_noContentSection", "No Content section")} ·
                             ${group.hasMerchelloAccess
-                              ? `Has Merchello (${group.merchelloPermissionCount} granular permission${group.merchelloPermissionCount === 1 ? "" : "s"})`
-                              : "No Merchello section access"}
+                              ? group.merchelloPermissionCount === 1
+                                ? localizeTerm(
+                                    this,
+                                    "merchelloUpgrade_hasMerchelloSingular",
+                                    "Has Merchello (%0% granular permission)",
+                                    String(group.merchelloPermissionCount),
+                                  )
+                                : localizeTerm(
+                                    this,
+                                    "merchelloUpgrade_hasMerchelloPlural",
+                                    "Has Merchello (%0% granular permissions)",
+                                    String(group.merchelloPermissionCount),
+                                  )
+                              : localizeTerm(this, "merchelloUpgrade_noMerchelloAccess", "No Merchello section access")}
                           </div>
                         </div>
                       </label>
@@ -557,12 +695,16 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                   ? html`
                       <div class="inline-action-bar">
                         <div class="preset-picker">
-                          <uui-label for="upgrade-permission-preset">Permission preset</uui-label>
+                          <uui-label for="upgrade-permission-preset">${presetLabel}</uui-label>
                           <uui-select
                             id="upgrade-permission-preset"
-                            label="Permission preset"
+                            label=${presetLabel}
                             .options=${PERMISSION_PRESET_OPTIONS.map((p) => ({
-                              name: p.name,
+                              name: localizeTerm(
+                                this,
+                                PERMISSION_PRESET_LOCALIZATION_KEYS[p.value].nameKey,
+                                p.name,
+                              ),
                               value: p.value,
                               selected: p.value === this._permissionPreset,
                             }))}
@@ -570,22 +712,35 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                               this._permissionPreset = (e.target as HTMLSelectElement).value as PermissionPreset;
                             }}>
                           </uui-select>
-                          <span class="preset-hint">${getPermissionPresetDescription(this._permissionPreset)}</span>
+                          <span class="preset-hint">
+                            ${selectedPresetKeys
+                              ? localizeTerm(this, selectedPresetKeys.descriptionKey, selectedPresetFallback)
+                              : selectedPresetFallback}
+                          </span>
                         </div>
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Grant Merchello Access"
+                          label=${localizeTerm(this, "merchelloUpgrade_grantMerchelloAccessAria", "Grant Merchello Access")}
                           .state=${this._isGrantingGroups ? "waiting" : undefined}
                           ?disabled=${this._isGrantingGroups || this._selectedGroupKeys.length === 0}
                           @click=${this._handleGrantUserGroups}>
-                          Grant Access (${this._selectedGroupKeys.length})
+                          ${localizeTerm(
+                            this,
+                            "merchelloUpgrade_grantAccessCount",
+                            "Grant Access (%0%)",
+                            String(this._selectedGroupKeys.length),
+                          )}
                         </uui-button>
                       </div>
                     `
                   : html`
                       <p class="muted-note">
-                        Sign in as an Umbraco Administrator to grant Merchello section access directly from this wizard.
+                        ${localizeTerm(
+                          this,
+                          "merchelloUpgrade_signInAsAdminHint",
+                          "Sign in as an Umbraco Administrator to grant Merchello section access directly from this wizard.",
+                        )}
                       </p>
                     `}
               `}
@@ -605,24 +760,37 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     const sm = audit.settingsMigration;
     const ps = audit.plaintextSecrets;
     const ui = audit.legacyUnpaidInvoices;
+    const importToBackofficeLabel = localizeTerm(
+      this,
+      "merchelloUpgrade_importToBackofficeSettings",
+      "Import to Backoffice Settings",
+    );
 
     return html`
       <div class="step-stack">
         <!-- 1. appsettings.json migration -->
         <uui-box class="check-box ${appSettingsCheck?.status === "passed" ? "is-passed" : ""}">
           <div slot="headline" class="check-headline">
-            <span>Store Settings Ownership (appsettings.json → Backoffice)</span>
+            <span>${localizeTerm(this, "merchelloUpgrade_settingsOwnershipHeadline", "Store Settings Ownership (appsettings.json → Backoffice)")}</span>
             ${appSettingsCheck ? this._renderSeverityPill(appSettingsCheck) : nothing}
           </div>
           <div slot="header-actions">
-            <uui-button look="secondary" compact label="Open Store Settings" href=${getStoreSettingsHref()}>
-              Store Settings
+            <uui-button
+              look="secondary"
+              compact
+              label=${localizeTerm(this, "merchelloUpgrade_openStoreSettingsAria", "Open Store Settings")}
+              href=${getStoreSettingsHref()}>
+              ${localizeTerm(this, "merchello_storeSettings", "Store Settings")}
             </uui-button>
           </div>
 
           <p class="check-description">
             ${appSettingsCheck?.description ??
-            "Merchant store settings now live in Backoffice (Merchello > Settings)."}
+            localizeTerm(
+              this,
+              "merchelloUpgrade_settingsOwnershipFallbackDesc",
+              "Merchant store settings now live in Backoffice (Merchello > Settings).",
+            )}
           </p>
 
           ${sm.lingeringAppSettingsKeys.length > 0
@@ -632,7 +800,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                     (key) => html`
                       <div class="key-row">
                         <code>${key}</code>
-                        <span>${sm.previewValues[key] ?? "Configured"}</span>
+                        <span>${sm.previewValues[key] ?? localizeTerm(this, "merchelloUpgrade_configuredFallback", "Configured")}</span>
                       </div>
                     `,
                   )}
@@ -644,12 +812,20 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                         ${sm.hasPersistedStoreRow
                           ? html`
                               <uui-checkbox
-                                label="Overwrite existing Backoffice settings with these appsettings.json values"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloUpgrade_overwriteExistingSettingsAria",
+                                  "Overwrite existing Backoffice settings with these appsettings.json values",
+                                )}
                                 .checked=${this._overwriteSettings}
                                 @change=${(e: Event) => {
                                   this._overwriteSettings = (e.target as HTMLInputElement).checked;
                                 }}>
-                                Overwrite existing Backoffice settings
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloUpgrade_overwriteExistingSettingsLabel",
+                                  "Overwrite existing Backoffice settings",
+                                )}
                               </uui-checkbox>
                             `
                           : nothing}
@@ -659,20 +835,22 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                                 <uui-button
                                   look="primary"
                                   color="positive"
-                                  label="Import to Backoffice Settings"
+                                  label=${importToBackofficeLabel}
                                   .state=${this._isImportingSettings ? "waiting" : undefined}
                                   ?disabled=${this._isImportingSettings}
                                   @click=${this._handleImportAppSettings}>
-                                  Import to Backoffice Settings
+                                  ${importToBackofficeLabel}
                                 </uui-button>
                               `
                             : nothing}
                           <uui-button
                             look="secondary"
-                            label="Copy keys to remove"
+                            label=${localizeTerm(this, "merchelloUpgrade_copyKeysToRemoveAria", "Copy keys to remove")}
                             @click=${() =>
                               void this._copyText("appsettings-keys", sm.lingeringAppSettingsKeys.join("\n"))}>
-                            ${this._copiedKey === "appsettings-keys" ? "Copied Keys" : "Copy Removable Keys"}
+                            ${this._copiedKey === "appsettings-keys"
+                              ? localizeTerm(this, "merchelloUpgrade_copiedKeys", "Copied Keys")
+                              : localizeTerm(this, "merchelloUpgrade_copyRemovableKeys", "Copy Removable Keys")}
                           </uui-button>
                         </div>
                       </div>
@@ -694,7 +872,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
         <!-- 2. Legacy plaintext secrets -->
         <uui-box class="check-box ${secretsCheck?.status === "passed" ? "is-passed" : ""}">
           <div slot="headline" class="check-headline">
-            <span>Encrypt Legacy v1 Plaintext Secrets</span>
+            <span>${localizeTerm(this, "merchelloUpgrade_encryptSecretsHeadline", "Encrypt Legacy v1 Plaintext Secrets")}</span>
             ${secretsCheck ? this._renderSeverityPill(secretsCheck) : nothing}
           </div>
           <p class="check-description">${secretsCheck?.description}</p>
@@ -704,19 +882,19 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                 <div class="mini-stat-row">
                   <div class="mini-stat">
                     <strong>${formatNumber(ps.providerConfigCount)}</strong>
-                    <span>Provider Configs</span>
+                    <span>${localizeTerm(this, "merchelloUpgrade_statProviderConfigs", "Provider Configs")}</span>
                   </div>
                   <div class="mini-stat">
                     <strong>${formatNumber(ps.webhookSubscriptionCount)}</strong>
-                    <span>Webhooks</span>
+                    <span>${localizeTerm(this, "merchello_webhooks", "Webhooks")}</span>
                   </div>
                   <div class="mini-stat">
                     <strong>${formatNumber(ps.supplierProfileCount)}</strong>
-                    <span>Supplier FTP/SFTP</span>
+                    <span>${localizeTerm(this, "merchelloUpgrade_statSupplierFtpSftp", "Supplier FTP/SFTP")}</span>
                   </div>
                   <div class="mini-stat">
                     <strong>${formatNumber(ps.signingKeyCount)}</strong>
-                    <span>UCP Signing Keys</span>
+                    <span>${localizeTerm(this, "merchelloUpgrade_statUcpSigningKeys", "UCP Signing Keys")}</span>
                   </div>
                 </div>
 
@@ -724,22 +902,41 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                   ? html`
                       <div class="inline-action-bar">
                         <span class="muted-note">
-                          Values are encrypted in-place using ASP.NET Core Data Protection (<code>dp::v1::</code>) without changing credentials.
+                          ${localizeTerm(
+                            this,
+                            "merchelloUpgrade_encryptInPlaceHintPrefix",
+                            "Values are encrypted in-place using ASP.NET Core Data Protection (",
+                          )}<code>dp::v1::</code>${localizeTerm(
+                            this,
+                            "merchelloUpgrade_encryptInPlaceHintSuffix",
+                            ") without changing credentials.",
+                          )}
                         </span>
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Encrypt All Secrets Now"
+                          label=${localizeTerm(this, "merchelloUpgrade_encryptAllSecretsAria", "Encrypt All Secrets Now")}
                           .state=${this._isEncryptingSecrets ? "waiting" : undefined}
                           ?disabled=${this._isEncryptingSecrets || !ps.dataProtectionAvailable}
                           @click=${this._handleEncryptSecrets}>
-                          Encrypt ${formatNumber(ps.totalPlaintextCount)} Secret(s) Now
+                          ${localizeTerm(
+                            this,
+                            "merchelloUpgrade_encryptCountSecretsNow",
+                            "Encrypt %0% Secret(s) Now",
+                            formatNumber(ps.totalPlaintextCount),
+                          )}
                         </uui-button>
                       </div>
                     `
                   : html`
                       <p class="muted-note">
-                        Requires the <code>Merchello.Providers.Manage</code> permission to re-encrypt provider secrets.
+                        ${localizeTerm(this, "merchelloUpgrade_requiresProvidersManagePrefix", "Requires the")}
+                        <code>Merchello.Providers.Manage</code>
+                        ${localizeTerm(
+                          this,
+                          "merchelloUpgrade_requiresProvidersManageSuffix",
+                          "permission to re-encrypt provider secrets.",
+                        )}
                       </p>
                     `}
               `
@@ -749,7 +946,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
         <!-- 3. Legacy unpaid checkout invoices -->
         <uui-box class="check-box ${unpaidCheck?.status === "passed" ? "is-passed" : ""}">
           <div slot="headline" class="check-headline">
-            <span>Legacy Unpaid Checkout Invoices</span>
+            <span>${localizeTerm(this, "merchelloUpgrade_legacyUnpaidHeadline", "Legacy Unpaid Checkout Invoices")}</span>
             ${unpaidCheck ? this._renderSeverityPill(unpaidCheck) : nothing}
           </div>
           <p class="check-description">${unpaidCheck?.description}</p>
@@ -761,25 +958,40 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                       <div class="mini-stat-row">
                         <div class="mini-stat">
                           <strong>${formatNumber(ui.count)}</strong>
-                          <span>Unpaid Checkout Invoices</span>
+                          <span>${localizeTerm(this, "merchelloUpgrade_statUnpaidCheckoutInvoices", "Unpaid Checkout Invoices")}</span>
                         </div>
                         <div class="mini-stat">
                           <strong>${formatCurrency(ui.totalAmount, ui.currencyCode, ui.currencySymbol)}</strong>
-                          <span>Combined Value</span>
+                          <span>${localizeTerm(this, "merchelloUpgrade_statCombinedValue", "Combined Value")}</span>
                         </div>
                         <div class="mini-stat">
                           <strong>${ui.oldestDateUtc ? new Date(ui.oldestDateUtc).toLocaleDateString() : "—"}</strong>
-                          <span>Oldest Created</span>
+                          <span>${localizeTerm(this, "merchelloUpgrade_statOldestCreated", "Oldest Created")}</span>
                         </div>
                         <div class="mini-stat">
-                          <strong>${ui.isJobPaused ? "Paused" : `${ui.configuredExpirationHours}h`}</strong>
-                          <span>Expiration Job</span>
+                          <strong>${ui.isJobPaused
+                            ? localizeTerm(this, "merchelloStatus_paused", "Paused")
+                            : localizeTerm(this, "merchelloUpgrade_hoursShort", "%0%h", String(ui.configuredExpirationHours))}</strong>
+                          <span>${localizeTerm(this, "merchelloUpgrade_statExpirationJob", "Expiration Job")}</span>
                         </div>
                       </div>
                       ${ui.sampleInvoiceNumbers.length > 0
                         ? html`
                             <p class="muted-note">
-                              Examples: ${ui.sampleInvoiceNumbers.join(", ")}${ui.count > ui.sampleInvoiceNumbers.length ? ` (+${ui.count - ui.sampleInvoiceNumbers.length} more)` : ""}
+                              ${ui.count > ui.sampleInvoiceNumbers.length
+                                ? localizeTerm(
+                                    this,
+                                    "merchelloUpgrade_examplesMore",
+                                    "Examples: %0% (+%1% more)",
+                                    ui.sampleInvoiceNumbers.join(", "),
+                                    String(ui.count - ui.sampleInvoiceNumbers.length),
+                                  )
+                                : localizeTerm(
+                                    this,
+                                    "merchelloUpgrade_examplesList",
+                                    "Examples: %0%",
+                                    ui.sampleInvoiceNumbers.join(", "),
+                                  )}
                             </p>
                           `
                         : nothing}
@@ -792,20 +1004,38 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Protect Legacy Invoices and Resume Job"
+                          label=${localizeTerm(
+                            this,
+                            "merchelloUpgrade_protectInvoicesAria",
+                            "Protect Legacy Invoices and Resume Job",
+                          )}
                           .state=${this._isHandlingUnpaidInvoices ? "waiting" : undefined}
                           ?disabled=${this._isHandlingUnpaidInvoices}
                           @click=${() => void this._handleUnpaidInvoices("exempt")}>
-                          ${ui.count > 0 ? "Protect Legacy Invoices & Resume Job" : "Resume Expiration Job"}
+                          ${ui.count > 0
+                            ? localizeTerm(
+                                this,
+                                "merchelloUpgrade_protectInvoicesButton",
+                                "Protect Legacy Invoices & Resume Job",
+                              )
+                            : localizeTerm(this, "merchelloUpgrade_resumeExpirationJob", "Resume Expiration Job")}
                         </uui-button>
                         ${ui.count > 0
                           ? html`
                               <uui-button
                                 look="secondary"
-                                label="Allow Auto-Expiration and Resume Job"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloUpgrade_allowAutoExpirationAria",
+                                  "Allow Auto-Expiration and Resume Job",
+                                )}
                                 ?disabled=${this._isHandlingUnpaidInvoices}
                                 @click=${() => void this._handleUnpaidInvoices("allow-expiration")}>
-                                Allow Auto-Expiration &amp; Resume
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloUpgrade_allowAutoExpirationButton",
+                                  "Allow Auto-Expiration & Resume",
+                                )}
                               </uui-button>
                             `
                           : nothing}
@@ -850,11 +1080,11 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Generate Secure 64-Character Secret"
+                          label=${localizeTerm(this, "merchelloUpgrade_generateSecretAria", "Generate Secure 64-Character Secret")}
                           .state=${this._isGeneratingSecret ? "waiting" : undefined}
                           ?disabled=${this._isGeneratingSecret}
                           @click=${this._handleGenerateDownloadSecret}>
-                          Generate Secure 64-Char Secret
+                          ${localizeTerm(this, "merchelloUpgrade_generateSecretButton", "Generate Secure 64-Char Secret")}
                         </uui-button>
                       </div>
 
@@ -862,25 +1092,29 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                         ? html`
                             <div class="snippet-block">
                               <div class="snippet-header">
-                                <span>Environment Variable (<code>${this._generatedSecret.environmentVariableName}</code>)</span>
+                                <span>${localizeTerm(this, "merchelloUpgrade_envVarHeaderPrefix", "Environment Variable (")}<code>${this._generatedSecret.environmentVariableName}</code>)</span>
                                 <uui-button
                                   look="secondary"
                                   compact
-                                  label="Copy secret value"
+                                  label=${localizeTerm(this, "merchelloUpgrade_copySecretValueAria", "Copy secret value")}
                                   @click=${() => void this._copyText("dl-secret", this._generatedSecret!.secret)}>
-                                  ${this._copiedKey === "dl-secret" ? "Copied" : "Copy Secret"}
+                                  ${this._copiedKey === "dl-secret"
+                                    ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+                                    : localizeTerm(this, "merchelloUpgrade_copySecretButton", "Copy Secret")}
                                 </uui-button>
                               </div>
                               <pre><code>${this._generatedSecret.secret}</code></pre>
                               <div class="snippet-header">
-                                <span>Local Development (dotnet user-secrets)</span>
+                                <span>${localizeTerm(this, "merchelloUpgrade_localDevUserSecrets", "Local Development (dotnet user-secrets)")}</span>
                                 <uui-button
                                   look="secondary"
                                   compact
-                                  label="Copy user-secrets command"
+                                  label=${localizeTerm(this, "merchelloUpgrade_copyUserSecretsAria", "Copy user-secrets command")}
                                   @click=${() =>
                                     void this._copyText("dl-user-secrets", this._generatedSecret!.userSecretsCommand)}>
-                                  ${this._copiedKey === "dl-user-secrets" ? "Copied" : "Copy Command"}
+                                  ${this._copiedKey === "dl-user-secrets"
+                                    ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+                                    : localizeTerm(this, "merchelloUpgrade_copyCommandButton", "Copy Command")}
                                 </uui-button>
                               </div>
                               <pre><code>${this._generatedSecret.userSecretsCommand}</code></pre>
@@ -908,8 +1142,8 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                       <div class="inline-form-row">
                         <uui-input
                           type="password"
-                          label="WorldPay webhook secret"
-                          placeholder="Paste WorldPay webhookSecret..."
+                          label=${localizeTerm(this, "merchelloUpgrade_worldPaySecretAria", "WorldPay webhook secret")}
+                          placeholder=${localizeTerm(this, "merchelloUpgrade_worldPaySecretPlaceholder", "Paste WorldPay webhookSecret...")}
                           .value=${this._worldPaySecret}
                           @input=${(e: Event) => {
                             this._worldPaySecret = (e.target as HTMLInputElement).value;
@@ -918,11 +1152,11 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Save WorldPay Secret"
+                          label=${localizeTerm(this, "merchelloUpgrade_saveWorldPaySecretAria", "Save WorldPay Secret")}
                           .state=${this._isSavingWorldPay ? "waiting" : undefined}
                           ?disabled=${this._isSavingWorldPay || !this._worldPaySecret.trim()}
                           @click=${this._handleSaveWorldPaySecret}>
-                          Save Secret
+                          ${localizeTerm(this, "merchelloUpgrade_saveSecretButton", "Save Secret")}
                         </uui-button>
                       </div>
                     `
@@ -962,11 +1196,18 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                                       <uui-button
                                         look="secondary"
                                         compact
-                                        label="Fetch SFTP fingerprint for ${supplier.supplierName}"
+                                        label=${localizeTerm(
+                                          this,
+                                          "merchelloUpgrade_fetchSftpAria",
+                                          "Fetch SFTP fingerprint for %0%",
+                                          supplier.supplierName,
+                                        )}
                                         .state=${isProbing ? "waiting" : undefined}
                                         ?disabled=${Boolean(this._probingSupplierId)}
                                         @click=${() => void this._handleProbeSftp(supplier.supplierId)}>
-                                        ${isProbing ? "Probing..." : "Fetch Fingerprint"}
+                                        ${isProbing
+                                          ? localizeTerm(this, "merchelloUpgrade_probingLabel", "Probing...")
+                                          : localizeTerm(this, "merchelloUpgrade_fetchFingerprintButton", "Fetch Fingerprint")}
                                       </uui-button>
                                     `
                                   : nothing}
@@ -975,7 +1216,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                               ${probe
                                 ? html`
                                     <div class="probe-result">
-                                      <div><strong>Observed SHA-256:</strong> <code>${probe.sha256Fingerprint}</code></div>
+                                      <div><strong>${localizeTerm(this, "merchelloUpgrade_observedSha256Label", "Observed SHA-256:")}</strong> <code>${probe.sha256Fingerprint}</code></div>
                                       <div><strong>MD5:</strong> <code>${probe.md5Fingerprint}</code> (${probe.keyAlgorithm})</div>
                                     </div>
                                   `
@@ -985,8 +1226,17 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                                 ? html`
                                     <div class="inline-form-row">
                                       <uui-input
-                                        label="Host fingerprint for ${supplier.supplierName}"
-                                        placeholder="SHA256:... or MD5:aa:bb:..."
+                                        label=${localizeTerm(
+                                          this,
+                                          "merchelloUpgrade_hostFingerprintAria",
+                                          "Host fingerprint for %0%",
+                                          supplier.supplierName,
+                                        )}
+                                        placeholder=${localizeTerm(
+                                          this,
+                                          "merchelloUpgrade_hostFingerprintPlaceholder",
+                                          "SHA256:... or MD5:aa:bb:...",
+                                        )}
                                         .value=${fpValue}
                                         @input=${(e: Event) => {
                                           this._sftpFingerprints = {
@@ -998,11 +1248,16 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                                       <uui-button
                                         look="primary"
                                         color="positive"
-                                        label="Pin fingerprint for ${supplier.supplierName}"
+                                        label=${localizeTerm(
+                                          this,
+                                          "merchelloUpgrade_pinFingerprintAria",
+                                          "Pin fingerprint for %0%",
+                                          supplier.supplierName,
+                                        )}
                                         .state=${isSaving ? "waiting" : undefined}
                                         ?disabled=${Boolean(this._savingSupplierId) || !fpValue.trim()}
                                         @click=${() => void this._handleSaveSftpFingerprint(supplier.supplierId)}>
-                                        Pin Fingerprint
+                                        ${localizeTerm(this, "merchelloUpgrade_pinFingerprintButton", "Pin Fingerprint")}
                                       </uui-button>
                                     </div>
                                   `
@@ -1031,36 +1286,58 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
       <div class="step-stack">
         ${stepChecks.map((check) => this._renderGenericCheckCard(check))}
 
-        <uui-box headline="Pre-Flight Source Code &amp; C# API Check (Optional)">
+        <uui-box headline=${localizeTerm(this, "merchelloUpgrade_preflightHeadline", "Pre-Flight Source Code & C# API Check (Optional)")}>
           <p class="check-description">
-            If your solution contains custom C# providers, mocks, or Razor checkout overrides, you can also run
-            Merchello's local pre-flight scanner against your repository to inspect <code>.csproj</code> dependencies,
-            C# API signature changes, and checkout templates before deploying:
+            ${localizeTerm(
+              this,
+              "merchelloUpgrade_preflightDescPrefix",
+              "If your solution contains custom C# providers, mocks, or Razor checkout overrides, you can also run Merchello's local pre-flight scanner against your repository to inspect",
+            )}
+            <code>.csproj</code>
+            ${localizeTerm(
+              this,
+              "merchelloUpgrade_preflightDescSuffix",
+              "dependencies, C# API signature changes, and checkout templates before deploying:",
+            )}
           </p>
           <div class="snippet-block">
             <div class="snippet-header">
-              <span>PowerShell Pre-Flight Upgrade Scanner</span>
+              <span>${localizeTerm(this, "merchelloUpgrade_preflightScannerTitle", "PowerShell Pre-Flight Upgrade Scanner")}</span>
               <uui-button
                 look="secondary"
                 compact
-                label="Copy pre-flight command"
+                label=${localizeTerm(this, "merchelloUpgrade_copyPreflightAria", "Copy pre-flight command")}
                 @click=${() => void this._copyText("cli-cmd", cliCommand)}>
-                ${this._copiedKey === "cli-cmd" ? "Copied" : "Copy"}
+                ${this._copiedKey === "cli-cmd"
+                  ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+                  : localizeTerm(this, "merchelloCommon_copy", "Copy")}
               </uui-button>
             </div>
             <pre><code>${cliCommand}</code></pre>
           </div>
         </uui-box>
 
-        <uui-box headline="Ready to Finish Upgrading?">
+        <uui-box headline=${localizeTerm(this, "merchelloUpgrade_readyToFinishHeadline", "Ready to Finish Upgrading?")}>
           ${audit.status.blockerCount > 0
             ? html`
                 <div class="warning-callout">
                   <uui-icon name="icon-alert"></uui-icon>
                   <div>
-                    <strong>${audit.status.blockerCount} blocker(s) remain unresolved.</strong>
-                    You can resolve them above and click <em>Re-run Audit</em>, or complete the wizard now and revisit
-                    anytime from <strong>Overview</strong> or <strong>Health Checks</strong>.
+                    <strong>${localizeTerm(
+                      this,
+                      "merchelloUpgrade_blockersRemainTitle",
+                      "%0% blocker(s) remain unresolved.",
+                      String(audit.status.blockerCount),
+                    )}</strong>
+                    ${localizeTerm(this, "merchelloUpgrade_blockersRemainBodyPart1", "You can resolve them above and click")}
+                    <em>${localizeTerm(this, "merchelloUpgrade_rerunAudit", "Re-run Audit")}</em>${localizeTerm(
+                      this,
+                      "merchelloUpgrade_blockersRemainBodyPart2",
+                      ", or complete the wizard now and revisit anytime from",
+                    )}
+                    <strong>${localizeTerm(this, "merchello_overview", "Overview")}</strong>
+                    ${localizeTerm(this, "merchelloUpgrade_blockersRemainBodyOr", "or")}
+                    <strong>${localizeTerm(this, "merchello_healthChecks", "Health Checks")}</strong>.
                   </div>
                 </div>
               `
@@ -1068,8 +1345,13 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                 <div class="success-callout">
                   <uui-icon name="icon-check"></uui-icon>
                   <span>
-                    Zero blockers remain! Clicking <strong>Complete Upgrade</strong> will mark your v1 → v2 review complete
-                    and resume any paused upgrade guards.
+                    ${localizeTerm(this, "merchelloUpgrade_zeroBlockersPart1", "Zero blockers remain! Clicking")}
+                    <strong>${localizeTerm(this, "merchelloUpgrade_completeUpgrade", "Complete Upgrade")}</strong>
+                    ${localizeTerm(
+                      this,
+                      "merchelloUpgrade_zeroBlockersPart2",
+                      "will mark your v1 → v2 review complete and resume any paused upgrade guards.",
+                    )}
                   </span>
                 </div>
               `}
@@ -1082,10 +1364,11 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     const checks = this._audit?.checks ?? [];
 
     return html`
-      <nav class="stepper" aria-label="Upgrade steps">
+      <nav class="stepper" aria-label=${localizeTerm(this, "merchelloUpgrade_upgradeStepsNavAria", "Upgrade steps")}>
         ${UPGRADE_WIZARD_STEPS.map((meta) => {
           const summary = getStepIssueSummary(checks, meta.step);
           const isCurrent = this._step === meta.step;
+          const stepKeys = UPGRADE_STEP_LOCALIZATION_KEYS[meta.step];
 
           return html`
             <button
@@ -1099,13 +1382,17 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                 ${summary.allPassed ? html`<uui-icon name="icon-check"></uui-icon>` : meta.step}
               </span>
               <span class="step-copy">
-                <span class="step-title">${meta.title}</span>
+                <span class="step-title">${localizeTerm(this, stepKeys.titleKey, meta.title)}</span>
                 <span class="step-meta">
                   ${summary.blockerCount > 0
-                    ? `${summary.blockerCount} blocker${summary.blockerCount === 1 ? "" : "s"}`
+                    ? summary.blockerCount === 1
+                      ? localizeTerm(this, "merchelloUpgrade_blockerCountSingular", "%0% blocker", String(summary.blockerCount))
+                      : localizeTerm(this, "merchelloUpgrade_blockerCountPlural", "%0% blockers", String(summary.blockerCount))
                     : summary.warningCount > 0
-                      ? `${summary.warningCount} warning${summary.warningCount === 1 ? "" : "s"}`
-                      : "All checks passed"}
+                      ? summary.warningCount === 1
+                        ? localizeTerm(this, "merchelloUpgrade_warningCountSingular", "%0% warning", String(summary.warningCount))
+                        : localizeTerm(this, "merchelloUpgrade_warningCountPlural", "%0% warnings", String(summary.warningCount))
+                      : localizeTerm(this, "merchelloUpgrade_allChecksPassed", "All checks passed")}
                 </span>
               </span>
             </button>
@@ -1135,7 +1422,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
           <div class="wizard-shell">
             <div class="loading-center">
               <uui-loader></uui-loader>
-              <p>Auditing your store for v1 → v2 breaking changes...</p>
+              <p>${localizeTerm(this, "merchelloUpgrade_auditingMessage", "Auditing your store for v1 → v2 breaking changes...")}</p>
             </div>
           </div>
         </umb-body-layout>
@@ -1144,16 +1431,17 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
 
     const audit = this._audit;
     if (!audit) {
+      const retryAuditLabel = localizeTerm(this, "merchelloUpgrade_retryAudit", "Retry Audit");
       return html`
         <umb-body-layout header-fit-height main-no-padding>
           <div class="wizard-shell">
             <div class="error-banner" role="alert">
               <uui-icon name="icon-alert"></uui-icon>
-              <span>${this._errorMessage ?? "Unable to load upgrade audit."}</span>
+              <span>${this._errorMessage ?? localizeTerm(this, "merchelloUpgrade_unableToLoadAudit", "Unable to load upgrade audit.")}</span>
             </div>
             <div>
-              <uui-button look="primary" label="Retry Audit" @click=${() => void this._loadAudit(false)}>
-                Retry Audit
+              <uui-button look="primary" label=${retryAuditLabel} @click=${() => void this._loadAudit(false)}>
+                ${retryAuditLabel}
               </uui-button>
             </div>
           </div>
@@ -1162,6 +1450,12 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     }
 
     const readinessPercent = calculateReadinessPercent(audit.status);
+    const rerunAuditLabel = localizeTerm(this, "merchelloUpgrade_rerunAudit", "Re-run Audit");
+    const deferLabel = this.allowClose
+      ? localizeTerm(this, "merchelloUpgrade_backToDashboard", "Back to Dashboard")
+      : localizeTerm(this, "merchelloUpgrade_remindMeLater", "Remind me later");
+    const continueLabel = localizeTerm(this, "merchelloCommon_continue", "Continue");
+    const completeUpgradeLabel = localizeTerm(this, "merchelloUpgrade_completeUpgrade", "Complete Upgrade");
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
@@ -1173,33 +1467,36 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
               </div>
               <div>
                 <div class="title-row">
-                  <h1>Merchello Upgrade Assistant</h1>
+                  <h1>${localizeTerm(this, "merchelloUpgrade_assistantTitle", "Merchello Upgrade Assistant")}</h1>
                   <uui-tag color="positive" look="secondary">
                     ${audit.status.sourceVersionLabel ?? "v1.x"} → v${audit.merchelloVersion}
                   </uui-tag>
-                  <uui-tag look="outline">Umbraco ${audit.umbracoVersion}</uui-tag>
+                  <uui-tag look="outline">${localizeTerm(this, "merchelloUpgrade_umbracoVersionTag", "Umbraco %0%", audit.umbracoVersion)}</uui-tag>
                 </div>
                 <p>
-                  Your database migrations ran automatically. Walk through these site-specific checks to fix permissions,
-                  settings, secrets, and breaking changes safely.
+                  ${localizeTerm(
+                    this,
+                    "merchelloUpgrade_assistantSubtitle",
+                    "Your database migrations ran automatically. Walk through these site-specific checks to fix permissions, settings, secrets, and breaking changes safely.",
+                  )}
                 </p>
               </div>
             </div>
             <div class="header-actions">
               <uui-button
                 look="secondary"
-                label="Re-run Audit"
+                label=${rerunAuditLabel}
                 .state=${this._isRefreshing ? "waiting" : undefined}
                 ?disabled=${this._isRefreshing}
                 @click=${() => void this._loadAudit(true)}>
-                Re-run Audit
+                ${rerunAuditLabel}
               </uui-button>
               <uui-button
                 look="default"
-                label=${this.allowClose ? "Back to Dashboard" : "Remind me later"}
+                label=${deferLabel}
                 ?disabled=${this._isDeferring || this._isCompleting}
                 @click=${this._handleDefer}>
-                ${this.allowClose ? "Back to Dashboard" : "Remind me later"}
+                ${deferLabel}
               </uui-button>
             </div>
           </div>
@@ -1208,8 +1505,15 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
           <div class="scoreboard">
             <div class="score-progress">
               <div class="score-progress-top">
-                <strong>Upgrade Readiness</strong>
-                <span>${audit.status.passedCount} of ${audit.status.totalChecks} checks passed (${readinessPercent}%)</span>
+                <strong>${localizeTerm(this, "merchelloUpgrade_upgradeReadiness", "Upgrade Readiness")}</strong>
+                <span>${localizeTerm(
+                  this,
+                  "merchelloUpgrade_checksPassedSummary",
+                  "%0% of %1% checks passed (%2%%)",
+                  String(audit.status.passedCount),
+                  String(audit.status.totalChecks),
+                  String(readinessPercent),
+                )}</span>
               </div>
               <div class="progress-track" role="progressbar" aria-valuenow=${readinessPercent} aria-valuemin="0" aria-valuemax="100">
                 <div class="progress-fill" style="width: ${readinessPercent}%"></div>
@@ -1218,15 +1522,15 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
             <div class="score-metrics">
               <div class="score-chip ${audit.status.blockerCount > 0 ? "blocker" : "passed"}">
                 <strong>${formatNumber(audit.status.blockerCount)}</strong>
-                <span>Blockers</span>
+                <span>${localizeTerm(this, "merchelloUpgrade_metricBlockers", "Blockers")}</span>
               </div>
               <div class="score-chip ${audit.status.warningCount > 0 ? "warning" : "passed"}">
                 <strong>${formatNumber(audit.status.warningCount)}</strong>
-                <span>Warnings</span>
+                <span>${localizeTerm(this, "merchelloUpgrade_metricWarnings", "Warnings")}</span>
               </div>
               <div class="score-chip info">
                 <strong>${formatNumber(audit.status.autoFixableCount)}</strong>
-                <span>1-Click Fixes</span>
+                <span>${localizeTerm(this, "merchelloUpgrade_metricOneClickFixes", "1-Click Fixes")}</span>
               </div>
             </div>
           </div>
@@ -1236,8 +1540,12 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                 <div class="pause-callout" role="status">
                   <uui-icon name="icon-lock"></uui-icon>
                   <span>
-                    <strong>Safety Guard Active:</strong> Automatic unpaid checkout invoice expiration is paused so
-                    pre-upgrade v1 invoices cannot be cancelled before you review Step 2.
+                    <strong>${localizeTerm(this, "merchelloUpgrade_safetyGuardActive", "Safety Guard Active:")}</strong>
+                    ${localizeTerm(
+                      this,
+                      "merchelloUpgrade_safetyGuardMessage",
+                      "Automatic unpaid checkout invoice expiration is paused so pre-upgrade v1 invoices cannot be cancelled before you review Step 2.",
+                    )}
                   </span>
                 </div>
               `
@@ -1264,11 +1572,11 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                 ? html`
                     <uui-button
                       look="secondary"
-                      label="Previous Step"
+                      label=${localizeTerm(this, "merchelloUpgrade_previousStepAria", "Previous Step")}
                       @click=${() => {
                         this._step = (this._step - 1) as UpgradeWizardStep;
                       }}>
-                      Back
+                      ${localizeTerm(this, "merchelloCommon_back", "Back")}
                     </uui-button>
                   `
                 : nothing}
@@ -1278,22 +1586,24 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                 ? html`
                     <uui-button
                       look="primary"
-                      label="Continue"
+                      label=${continueLabel}
                       @click=${() => {
                         this._step = (this._step + 1) as UpgradeWizardStep;
                       }}>
-                      Continue
+                      ${continueLabel}
                     </uui-button>
                   `
                 : html`
                     <uui-button
                       look="primary"
                       color="positive"
-                      label="Complete Upgrade"
+                      label=${completeUpgradeLabel}
                       .state=${this._isCompleting ? "waiting" : undefined}
                       ?disabled=${this._isCompleting || !this._canWriteSettings}
                       @click=${this._handleCompleteUpgrade}>
-                      ${this._isCompleting ? "Completing..." : "Complete Upgrade"}
+                      ${this._isCompleting
+                        ? localizeTerm(this, "merchelloUpgrade_completingUpgrade", "Completing...")
+                        : completeUpgradeLabel}
                     </uui-button>
                   `}
             </div>

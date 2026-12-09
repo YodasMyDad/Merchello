@@ -13,6 +13,7 @@ import type { CollectionPickerModalData, CollectionPickerModalValue } from "@col
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ProductCollectionDto } from "@products/types/product.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-collection-picker-modal")
 export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
@@ -79,8 +80,8 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
 
   private get _tableColumns(): Array<UmbTableColumn> {
     return [
-      { name: "Collection", alias: "collectionName" },
-      { name: "Products", alias: "productCount", width: "120px", align: "right" },
+      { name: localizeTerm(this, "merchelloCollections_columnCollection", "Collection"), alias: "collectionName" },
+      { name: localizeTerm(this, "merchello_products", "Products"), alias: "productCount", width: "120px", align: "right" },
     ];
   }
 
@@ -167,19 +168,26 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
         <div class="error-banner" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" label="Retry" @click=${() => this._loadCollections()}>
-            Retry
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+            @click=${() => this._loadCollections()}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
     }
 
     if (this._collections.length === 0) {
-      return html`<p class="empty-state">No collections available.</p>`;
+      return html`<p class="empty-state">
+        ${localizeTerm(this, "merchelloCollections_noneAvailable", "No collections available.")}
+      </p>`;
     }
 
     if (this._filteredCollections.length === 0) {
-      return html`<p class="empty-state">No collections match your search.</p>`;
+      return html`<p class="empty-state">
+        ${localizeTerm(this, "merchelloCollections_noneMatchSearch", "No collections match your search.")}
+      </p>`;
     }
 
     return html`
@@ -198,13 +206,13 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
     const selectedCount = this._selectedIds.length;
 
     return html`
-      <umb-body-layout headline="Select Collections">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloCollections_selectHeadline", "Select collections")}>
         <div id="main">
           <div class="toolbar">
             <uui-input
               type="search"
-              label="Search collections"
-              placeholder="Search collections"
+              label=${localizeTerm(this, "merchelloCollections_searchPlaceholder", "Search collections")}
+              placeholder=${localizeTerm(this, "merchelloCollections_searchPlaceholder", "Search collections")}
               .value=${this._searchTerm}
               @input=${this._handleSearchInput}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -214,7 +222,7 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear search"
+                      label=${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
                       @click=${this._handleSearchClear}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
@@ -225,17 +233,21 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
           <div class="results-container">${this._renderContent()}</div>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"
-          label="Add selected collections"
+          label=${localizeTerm(this, "merchelloCollections_addSelectedAria", "Add selected collections")}
           look="primary"
           color="positive"
           ?disabled=${selectedCount === 0}
           @click=${this._handleSubmit}>
-          Add Selected (${selectedCount})
+          ${localizeTerm(this, "merchelloCollections_addSelectedCount", "Add selected (%0%)", selectedCount)}
         </uui-button>
       </umb-body-layout>
     `;

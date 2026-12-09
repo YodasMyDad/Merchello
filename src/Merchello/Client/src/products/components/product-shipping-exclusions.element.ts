@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { ShippingOptionExclusionDto } from "@products/types/product.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // ============================================
 // Event Types
@@ -69,10 +70,16 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
     // Handle new/unsaved product state
     if (this.isNewProduct) {
       return html`
-        <uui-box headline="Shipping Exclusions">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_shippingExclusions", "Shipping Exclusions")}>
           <div class="empty-state">
             <uui-icon name="icon-info"></uui-icon>
-            <p>Save the product before configuring shipping exclusions.</p>
+            <p>
+              ${localizeTerm(
+                this,
+                "merchelloProducts_saveBeforeShippingExclusions",
+                "Save the product before configuring shipping exclusions.",
+              )}
+            </p>
           </div>
         </uui-box>
       `;
@@ -81,11 +88,17 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
     // Handle no shipping options available
     if (this.shippingOptions.length === 0) {
       return html`
-        <uui-box headline="Shipping Exclusions">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_shippingExclusions", "Shipping Exclusions")}>
           <div class="empty-state">
             <uui-icon name="icon-truck"></uui-icon>
-            <p>No shipping options available.</p>
-            <p class="hint">Assign warehouses with shipping options configured on the Details tab.</p>
+            <p>${localizeTerm(this, "merchelloProducts_noShippingOptionsAvailable", "No shipping options available.")}</p>
+            <p class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloProducts_assignWarehousesHint",
+                "Assign warehouses with shipping options configured on the Details tab.",
+              )}
+            </p>
           </div>
         </uui-box>
       `;
@@ -94,12 +107,20 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
     const excludedCount = this.shippingOptions.filter((o) => o.isExcluded).length;
 
     return html`
-      <uui-box headline="Shipping Exclusions">
+      <uui-box headline=${localizeTerm(this, "merchelloProducts_shippingExclusions", "Shipping Exclusions")}>
         <p class="description">
-          Check options to <strong>exclude</strong> them from checkout.
+          ${localizeTerm(
+            this,
+            "merchelloProducts_checkOptionsToExclude",
+            "Check options to exclude them from checkout.",
+          )}
           ${excludedCount > 0
-            ? html`<span class="excluded-count">${excludedCount} excluded</span>`
-            : html`<span class="all-available">All options available</span>`}
+            ? html`<span class="excluded-count">
+                ${localizeTerm(this, "merchelloProducts_excludedCount", "%0% excluded", excludedCount)}
+              </span>`
+            : html`<span class="all-available">
+                ${localizeTerm(this, "merchelloProducts_allOptionsAvailable", "All options available")}
+              </span>`}
         </p>
 
         ${this.variantMode && this.inheritedExclusionIds.length > 0
@@ -117,7 +138,13 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
     return html`
       <div class="inherited-note">
         <uui-icon name="icon-info"></uui-icon>
-        <span>Some exclusions are inherited from the product level and cannot be changed here.</span>
+        <span>
+          ${localizeTerm(
+            this,
+            "merchelloProducts_inheritedExclusionsNote",
+            "Some exclusions are inherited from the product level and cannot be changed here.",
+          )}
+        </span>
       </div>
     `;
   }
@@ -125,34 +152,49 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
   private _renderOption(option: ShippingOptionExclusionDto): unknown {
     const isInherited = this.inheritedExclusionIds.includes(option.id);
     const hasPartialState = option.isPartiallyExcluded && !this.variantMode;
+    const optionName = option.name ?? localizeTerm(this, "merchelloProducts_unnamed", "Unnamed");
 
     return html`
       <div class="option-item ${isInherited ? "inherited" : ""} ${hasPartialState ? "partial" : ""}">
         <uui-checkbox
-          label="${option.name ?? "Unnamed"}"
+          label=${optionName}
           ?checked=${option.isExcluded || option.isPartiallyExcluded}
           .indeterminate=${hasPartialState}
           ?disabled=${this.disabled || isInherited}
           @change=${(e: Event) =>
             this._handleExclusionToggle(option.id, (e.target as HTMLInputElement).checked)}>
           <span class="option-label">
-            <span class="option-name">${option.name ?? "Unnamed"}</span>
+            <span class="option-name">${optionName}</span>
             <span class="option-meta">
-              ${option.warehouseName ?? "Unknown warehouse"}${option.providerKey !== "flat-rate"
+              ${option.warehouseName ?? localizeTerm(this, "merchelloProducts_unknownWarehouse", "Unknown warehouse")}${option.providerKey !== "flat-rate"
                 ? ` - ${option.providerKey}`
                 : ""}
               ${hasPartialState
                 ? html` -
-                    <em class="partial-count"
-                      >${option.excludedVariantCount}/${option.totalVariantCount} variants excluded</em
-                    >`
+                    <em class="partial-count">
+                      ${localizeTerm(
+                        this,
+                        "merchelloProducts_variantsExcludedRatio",
+                        "%0%/%1% variants excluded",
+                        option.excludedVariantCount,
+                        option.totalVariantCount,
+                      )}
+                    </em>`
                 : nothing}
             </span>
           </span>
         </uui-checkbox>
         <div class="badges">
-          ${isInherited ? html`<span class="status-pill status-pill--default">Inherited</span>` : nothing}
-          ${hasPartialState ? html`<span class="status-pill status-pill--warning">Mixed</span>` : nothing}
+          ${isInherited
+            ? html`<span class="status-pill status-pill--default">
+                ${localizeTerm(this, "merchelloProducts_inherited", "Inherited")}
+              </span>`
+            : nothing}
+          ${hasPartialState
+            ? html`<span class="status-pill status-pill--warning">
+                ${localizeTerm(this, "merchelloProducts_mixed", "Mixed")}
+              </span>`
+            : nothing}
         </div>
       </div>
     `;

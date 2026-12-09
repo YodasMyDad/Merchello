@@ -7,6 +7,7 @@ import type {
   CriteriaFieldMetadataDto,
 } from "@customers/types/segment.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CriteriaRow extends SegmentCriteriaDto {
   id: string; // Unique ID for tracking in UI
@@ -77,23 +78,64 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
     return metadata?.supportedOperators ?? [];
   }
 
+  private _getFieldLabel(field: CriteriaFieldMetadataDto): string {
+    switch (field.field) {
+      case "OrderCount":
+        return localizeTerm(this, "merchelloCustomers_fieldOrderCount", field.label);
+      case "TotalSpend":
+        return localizeTerm(this, "merchelloCustomers_fieldTotalSpend", field.label);
+      case "AverageOrderValue":
+        return localizeTerm(this, "merchelloCustomers_fieldAverageOrderValue", field.label);
+      case "FirstOrderDate":
+        return localizeTerm(this, "merchelloCustomers_fieldFirstOrderDate", field.label);
+      case "LastOrderDate":
+        return localizeTerm(this, "merchelloCustomers_fieldLastOrderDate", field.label);
+      case "DaysSinceLastOrder":
+        return localizeTerm(this, "merchelloCustomers_fieldDaysSinceLastOrder", field.label);
+      case "DateCreated":
+        return localizeTerm(this, "merchelloCustomers_fieldCustomerSince", field.label);
+      case "Email":
+        return localizeTerm(this, "merchelloCommon_email", field.label);
+      case "Country":
+        return localizeTerm(this, "merchelloCommon_country", field.label);
+      case "Tag":
+        return localizeTerm(this, "merchelloCustomers_fieldCustomerTag", field.label);
+      default:
+        return field.label;
+    }
+  }
+
   private _getOperatorLabel(operator: string): string {
-    const labels: Record<string, string> = {
-      Equals: "equals",
-      NotEquals: "does not equal",
-      GreaterThan: "is greater than",
-      GreaterThanOrEqual: "is at least",
-      LessThan: "is less than",
-      LessThanOrEqual: "is at most",
-      Between: "is between",
-      Contains: "contains",
-      NotContains: "does not contain",
-      StartsWith: "starts with",
-      EndsWith: "ends with",
-      IsEmpty: "is empty",
-      IsNotEmpty: "is not empty",
-    };
-    return labels[operator] ?? operator;
+    switch (operator) {
+      case "Equals":
+        return localizeTerm(this, "merchelloCustomers_operatorEquals", "equals");
+      case "NotEquals":
+        return localizeTerm(this, "merchelloCustomers_operatorNotEquals", "does not equal");
+      case "GreaterThan":
+        return localizeTerm(this, "merchelloCustomers_operatorGreaterThan", "is greater than");
+      case "GreaterThanOrEqual":
+        return localizeTerm(this, "merchelloCustomers_operatorGreaterThanOrEqual", "is at least");
+      case "LessThan":
+        return localizeTerm(this, "merchelloCustomers_operatorLessThan", "is less than");
+      case "LessThanOrEqual":
+        return localizeTerm(this, "merchelloCustomers_operatorLessThanOrEqual", "is at most");
+      case "Between":
+        return localizeTerm(this, "merchelloCustomers_operatorBetween", "is between");
+      case "Contains":
+        return localizeTerm(this, "merchelloCustomers_operatorContains", "contains");
+      case "NotContains":
+        return localizeTerm(this, "merchelloCustomers_operatorNotContains", "does not contain");
+      case "StartsWith":
+        return localizeTerm(this, "merchelloCustomers_operatorStartsWith", "starts with");
+      case "EndsWith":
+        return localizeTerm(this, "merchelloCustomers_operatorEndsWith", "ends with");
+      case "IsEmpty":
+        return localizeTerm(this, "merchelloCustomers_operatorIsEmpty", "is empty");
+      case "IsNotEmpty":
+        return localizeTerm(this, "merchelloCustomers_operatorIsNotEmpty", "is not empty");
+      default:
+        return operator;
+    }
   }
 
   private _addCriterion(): void {
@@ -162,9 +204,9 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
   private _renderFieldSelect(row: CriteriaRow, rowIndex: number): unknown {
     return html`
       <uui-select
-        label=${`Criterion ${rowIndex + 1} field`}
+        label=${localizeTerm(this, "merchelloCustomers_criterionFieldLabel", "Criterion %0% field", rowIndex + 1)}
         .options=${this._availableFields.map((f) => ({
-          name: f.label,
+          name: this._getFieldLabel(f),
           value: f.field,
           selected: f.field === row.field,
         }))}
@@ -181,7 +223,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
 
     return html`
       <uui-select
-        label=${`Criterion ${rowIndex + 1} operator`}
+        label=${localizeTerm(this, "merchelloCustomers_criterionOperatorLabel", "Criterion %0% operator", rowIndex + 1)}
         .options=${operators.map((op) => ({
           name: this._getOperatorLabel(op),
           value: op,
@@ -206,6 +248,13 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
 
     const inputType = valueType === "Number" || valueType === "Currency" ? "number" : valueType === "Date" ? "date" : "text";
 
+    const placeholder =
+      valueType === "Currency"
+        ? localizeTerm(this, "merchelloCommon_amount", "Amount")
+        : valueType === "Date"
+          ? localizeTerm(this, "merchelloCustomers_selectDate", "Select date")
+          : localizeTerm(this, "merchelloCommon_value", "Value");
+
     const renderInput = (
       value: unknown,
       onInput: (val: unknown) => void,
@@ -223,7 +272,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
           }
           onInput(val);
         }}
-        placeholder=${valueType === "Currency" ? "Amount" : valueType === "Date" ? "Select date" : "Value"}>
+        placeholder=${placeholder}>
       </uui-input>
     `;
 
@@ -233,13 +282,13 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
           ${renderInput(
             row.value,
             (val) => this._updateCriterion(row.id, { value: val }),
-            `Criterion ${rowIndex + 1} value from`
+            localizeTerm(this, "merchelloCustomers_criterionValueFromLabel", "Criterion %0% value from", rowIndex + 1)
           )}
-          <span class="between-and">and</span>
+          <span class="between-and">${localizeTerm(this, "merchelloCustomers_betweenAnd", "and")}</span>
           ${renderInput(
             row.value2,
             (val) => this._updateCriterion(row.id, { value2: val }),
-            `Criterion ${rowIndex + 1} value to`
+            localizeTerm(this, "merchelloCustomers_criterionValueToLabel", "Criterion %0% value to", rowIndex + 1)
           )}
         </div>
       `;
@@ -248,14 +297,20 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
     return renderInput(
       row.value,
       (val) => this._updateCriterion(row.id, { value: val }),
-      `Criterion ${rowIndex + 1} value`
+      localizeTerm(this, "merchelloCustomers_criterionValueLabel", "Criterion %0% value", rowIndex + 1)
     );
   }
 
   private _renderCriterionRow(row: CriteriaRow, index: number): unknown {
     return html`
       <div class="criterion-row">
-        <span class="row-prefix">${index === 0 ? "Where" : this.matchMode === "All" ? "AND" : "OR"}</span>
+        <span class="row-prefix">
+          ${index === 0
+            ? localizeTerm(this, "merchelloCustomers_criteriaWhere", "Where")
+            : this.matchMode === "All"
+              ? localizeTerm(this, "merchelloCustomers_criteriaAnd", "AND")
+              : localizeTerm(this, "merchelloCustomers_criteriaOr", "OR")}
+        </span>
         <div class="row-inputs">
           ${this._renderFieldSelect(row, index)}
           ${this._renderOperatorSelect(row, index)}
@@ -264,7 +319,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
         <uui-button
           compact
           look="secondary"
-          label="Remove"
+          label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
           @click=${() => this._removeCriterion(row.id)}>
           <uui-icon name="icon-delete"></uui-icon>
         </uui-button>
@@ -279,33 +334,40 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
 
     if (this._fieldLoadError) {
       return html`
-        <uui-box headline="Criteria rules">
+        <uui-box headline=${localizeTerm(this, "merchelloCustomers_criteriaRules", "Criteria rules")}>
           <div class="error-banner" role="alert">
             <uui-icon name="icon-alert"></uui-icon>
             <span>${this._fieldLoadError}</span>
           </div>
           <uui-button
             look="secondary"
-            label="Retry loading fields"
+            label=${localizeTerm(this, "merchelloCustomers_retryLoadingFields", "Retry loading fields")}
             @click=${() => this._loadAvailableFields()}>
-            Retry
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </uui-box>
       `;
     }
 
     return html`
-      <uui-box headline="Criteria Rules">
+      <uui-box headline=${localizeTerm(this, "merchelloCustomers_criteriaRules", "Criteria rules")}>
         <div class="criteria-builder">
           <p class="description">
-            Define the conditions that customers must match to be included in this segment.
             ${this.matchMode === "All"
-              ? "All conditions must be met (AND)."
-              : "Any condition can be met (OR)."}
+              ? localizeTerm(
+                  this,
+                  "merchelloCustomers_criteriaDescriptionAll",
+                  "Define the conditions that customers must match to be included in this segment. All conditions must be met (AND).",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloCustomers_criteriaDescriptionAny",
+                  "Define the conditions that customers must match to be included in this segment. Any condition can be met (OR).",
+                )}
           </p>
 
           ${this._criteriaRows.length === 0
-            ? html`<p class="empty-hint">No criteria defined. Add conditions to filter customers.</p>`
+            ? html`<p class="empty-hint">${localizeTerm(this, "merchelloCustomers_noCriteriaDefined", "No criteria defined. Add conditions to filter customers.")}</p>`
             : html`
                 <div class="criteria-list">
                   ${this._criteriaRows.map((row, index) => this._renderCriterionRow(row, index))}
@@ -315,11 +377,11 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
           <div class="add-criterion">
             <uui-button
               look="primary"
-              label="Add Condition"
+              label=${localizeTerm(this, "merchelloCustomers_addCondition", "Add condition")}
               ?disabled=${this._availableFields.length === 0}
               @click=${this._addCriterion}>
               <uui-icon name="icon-add"></uui-icon>
-              Add Condition
+              ${localizeTerm(this, "merchelloCustomers_addCondition", "Add condition")}
             </uui-button>
           </div>
         </div>

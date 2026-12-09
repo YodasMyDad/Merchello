@@ -8,6 +8,7 @@ import {
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { InstallSeedDataResultDto } from "@seed-data/types/seed-data.types.js";
 
 @customElement("merchello-seed-data-workspace")
@@ -36,7 +37,9 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
 
     if (error || !data) {
       this._hasError = true;
-      this._message = error?.message ?? "Seed data installation failed.";
+      this._message =
+        error?.message ??
+        localizeTerm(this, "merchelloSeedData_installFailed", "Seed data installation failed.");
       return;
     }
 
@@ -62,15 +65,21 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
   }
 
   private _renderReady() {
+    const headline = localizeTerm(this, "merchelloSeedData_headline", "Install Sample Data");
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
+
     return html`
       <uui-box>
         <div class="header">
           <uui-icon name="icon-wand"></uui-icon>
           <div>
-            <h3>Install Sample Data</h3>
+            <h3>${headline}</h3>
             <p>
-              Populate your store with sample products, warehouses, customers,
-              and invoices to explore Merchello's features.
+              ${localizeTerm(
+                this,
+                "merchelloSeedData_description",
+                "Populate your store with sample products, warehouses, customers, and invoices to explore Merchello's features.",
+              )}
             </p>
           </div>
         </div>
@@ -85,26 +94,29 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Retry"
+                  label=${retryLabel}
                   @click=${this._installSeedData}
-                >Retry</uui-button>
+                >${retryLabel}</uui-button>
               </div>
             `
           : html`
               <div class="notice info-notice">
                 <uui-icon name="icon-info"></uui-icon>
                 <span>
-                  Installation typically takes about a minute. Please don't
-                  navigate away during installation.
+                  ${localizeTerm(
+                    this,
+                    "merchelloSeedData_installDurationNotice",
+                    "Installation typically takes about a minute. Please don't navigate away during installation.",
+                  )}
                 </span>
               </div>
               <div class="actions">
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Install Sample Data"
+                  label=${headline}
                   @click=${this._installSeedData}
-                >Install Sample Data</uui-button>
+                >${headline}</uui-button>
               </div>
             `}
       </uui-box>
@@ -116,10 +128,13 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
       <uui-box>
         <div class="installing">
           <uui-loader-bar></uui-loader-bar>
-          <h3>Installing Sample Data...</h3>
+          <h3>${localizeTerm(this, "merchelloSeedData_installingHeadline", "Installing Sample Data...")}</h3>
           <p>
-            Creating products, warehouses, customers, and invoices. This may
-            take up to a minute.
+            ${localizeTerm(
+              this,
+              "merchelloSeedData_installingDescription",
+              "Creating products, warehouses, customers, and invoices. This may take up to a minute.",
+            )}
           </p>
         </div>
       </uui-box>
@@ -131,12 +146,14 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
       <uui-box>
         <div class="complete">
           <uui-icon name="icon-check" class="success-icon"></uui-icon>
-          <h3>Sample Data Installed</h3>
+          <h3>${localizeTerm(this, "merchelloSeedData_installedHeadline", "Sample Data Installed")}</h3>
           ${this._message ? html`<p>${this._message}</p>` : nothing}
           <p class="next-steps">
-            Explore your store by navigating to
-            <strong>Products</strong>, <strong>Orders</strong>, or
-            <strong>Customers</strong> in the sidebar.
+            ${localizeTerm(this, "merchelloSeedData_nextStepsPrefix", "Explore your store by navigating to")}
+            <strong>${localizeTerm(this, "merchello_products", "Products")}</strong>,
+            <strong>${localizeTerm(this, "merchello_orders", "Orders")}</strong>${localizeTerm(this, "merchelloSeedData_nextStepsOr", ", or")}
+            <strong>${localizeTerm(this, "merchello_customers", "Customers")}</strong>
+            ${localizeTerm(this, "merchelloSeedData_nextStepsSuffix", "in the sidebar.")}
           </p>
         </div>
       </uui-box>

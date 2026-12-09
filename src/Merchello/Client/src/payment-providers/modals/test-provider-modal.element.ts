@@ -15,6 +15,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
 import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const STORAGE_KEY = "merchello-test-payment-provider-form";
 
@@ -25,11 +26,11 @@ interface SavedFormValues {
   activeTab?: TabType;
 }
 
-// Test card information for different providers
-const TEST_CARDS: Record<string, { card: string; expiry: string; cvv: string }> = {
-  stripe: { card: "4242 4242 4242 4242", expiry: "Any future date", cvv: "Any 3 digits" },
-  braintree: { card: "4111 1111 1111 1111", expiry: "Any future date", cvv: "Any 3 digits" },
-  default: { card: "4242 4242 4242 4242", expiry: "Any future date", cvv: "Any 3 digits" },
+// Test card numbers for different providers
+const TEST_CARD_NUMBERS: Record<string, string> = {
+  stripe: "4242 4242 4242 4242",
+  braintree: "4111 1111 1111 1111",
+  default: "4242 4242 4242 4242",
 };
 
 @customElement("merchello-test-payment-provider-modal")
@@ -330,7 +331,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     const settingId = this.data?.setting.id;
     if (!settingId) {
-      this._errorMessage = "Setting ID missing.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloPayments_settingIdMissing",
+        "Setting ID missing.",
+      );
       this._isTesting = false;
       return;
     }
@@ -374,7 +379,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     const settingId = this.data?.setting.id;
     if (!settingId) {
-      this._paymentFormError = "Setting ID missing.";
+      this._paymentFormError = localizeTerm(
+        this,
+        "merchelloPayments_settingIdMissing",
+        "Setting ID missing.",
+      );
       this._isLoadingPaymentForm = false;
       return;
     }
@@ -389,7 +398,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     if (!this.#isConnected) return;
 
     if (error || !data?.isSuccessful) {
-      this._paymentFormError = error?.message || data?.errorMessage || "Failed to create session";
+      this._paymentFormError =
+        error?.message ||
+        data?.errorMessage ||
+        localizeTerm(this, "merchelloPayments_failedToCreateSession", "Failed to create session");
       this._isLoadingPaymentForm = false;
       return;
     }
@@ -399,7 +411,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     // Check if this integration type supports payment form rendering
     if (data.integrationType === PaymentIntegrationType.Redirect) {
-      this._paymentFormError = "Redirect integrations cannot render inline forms. Use the Session tab to get the redirect URL.";
+      this._paymentFormError = localizeTerm(
+        this,
+        "merchelloPayments_redirectCannotRenderInline",
+        "Redirect integrations cannot render inline forms. Use the Session tab to get the redirect URL.",
+      );
       this._isLoadingPaymentForm = false;
       return;
     }
@@ -413,7 +429,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     // For HostedFields/Widget, we need to load the SDK and adapter
     if (!data.javaScriptSdkUrl || !data.adapterUrl) {
-      this._paymentFormError = "Provider did not return SDK or adapter URLs.";
+      this._paymentFormError = localizeTerm(
+        this,
+        "merchelloPayments_missingSdkOrAdapterUrls",
+        "Provider did not return SDK or adapter URLs.",
+      );
       this._isLoadingPaymentForm = false;
       return;
     }
@@ -440,7 +460,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     } catch (err) {
       if (!this.#isConnected) return;
       this._paymentFormLoaded = false;
-      this._paymentFormError = err instanceof Error ? err.message : "Failed to load payment form";
+      this._paymentFormError =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(
+              this,
+              "merchelloPayments_failedToLoadPaymentForm",
+              "Failed to load payment form",
+            );
     }
 
     if (this.#isConnected) {
@@ -472,7 +499,17 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
       // Set up timeout
       const timeoutId = setTimeout(() => {
-        cleanupOnFailure(new Error(`Script loading timed out after ${timeoutMs / 1000} seconds: ${url}`));
+        cleanupOnFailure(
+          new Error(
+            localizeTerm(
+              this,
+              "merchelloPayments_scriptLoadTimedOut",
+              "Script loading timed out after %0% seconds: %1%",
+              timeoutMs / 1000,
+              url,
+            ),
+          ),
+        );
       }, timeoutMs);
 
       script.onload = () => {
@@ -482,7 +519,16 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       };
       script.onerror = () => {
         clearTimeout(timeoutId);
-        cleanupOnFailure(new Error(`Failed to load script: ${url}`));
+        cleanupOnFailure(
+          new Error(
+            localizeTerm(
+              this,
+              "merchelloPayments_scriptLoadFailed",
+              "Failed to load script: %0%",
+              url,
+            ),
+          ),
+        );
       };
       document.head.appendChild(script);
     });
@@ -495,7 +541,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     // Get the adapter from global registry
     const adapters = (window as unknown as { MerchelloPaymentAdapters?: Record<string, unknown> }).MerchelloPaymentAdapters;
     if (!adapters) {
-      throw new Error("Payment adapters not found. SDK may not have loaded correctly.");
+      throw new Error(
+        localizeTerm(
+          this,
+          "merchelloPayments_paymentAdaptersNotFound",
+          "Payment adapters not found. SDK may not have loaded correctly.",
+        ),
+      );
     }
 
     const adapter = adapters[session.providerAlias] as {
@@ -504,7 +556,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       teardown?: () => void;
     };
     if (!adapter?.render) {
-      throw new Error(`Adapter for '${session.providerAlias}' not found or missing render method.`);
+      throw new Error(
+        localizeTerm(
+          this,
+          "merchelloPayments_adapterNotFound",
+          "Adapter for '%0%' not found or missing render method.",
+          session.providerAlias,
+        ),
+      );
     }
 
     // Wait for next frame to ensure container is in DOM
@@ -513,7 +572,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     // Get the Shadow DOM placeholder for positioning reference
     const shadowPlaceholder = this.shadowRoot?.querySelector('#payment-form-container') as HTMLElement;
     if (!shadowPlaceholder || !this.#lightDomContainer) {
-      throw new Error("Payment form container not found.");
+      throw new Error(
+        localizeTerm(
+          this,
+          "merchelloPayments_paymentFormContainerNotFound",
+          "Payment form container not found.",
+        ),
+      );
     }
 
     // Use light DOM container for Stripe compatibility (Stripe.js doesn't work inside Shadow DOM)
@@ -582,18 +647,30 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
   private async _handleProcessTestPayment(): Promise<void> {
     if (!this.#currentAdapter?.tokenize) {
-      this._paymentFormError = "Payment adapter does not support tokenization.";
+      this._paymentFormError = localizeTerm(
+        this,
+        "merchelloPayments_adapterNoTokenisation",
+        "Payment adapter does not support tokenisation.",
+      );
       return;
     }
 
     if (!this._testResult?.sessionId) {
-      this._paymentFormError = "No active session. Please load the payment form first.";
+      this._paymentFormError = localizeTerm(
+        this,
+        "merchelloPayments_noActiveSession",
+        "No active session. Please load the payment form first.",
+      );
       return;
     }
 
     const settingId = this.data?.setting.id;
     if (!settingId) {
-      this._paymentFormError = "Setting ID missing.";
+      this._paymentFormError = localizeTerm(
+        this,
+        "merchelloPayments_settingIdMissing",
+        "Setting ID missing.",
+      );
       return;
     }
 
@@ -623,9 +700,21 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         const tokenError = tokenResult.errorMessage || tokenResult.error;
         // Check if this is a button-based flow (like PayPal)
         if (tokenResult.isButtonFlow) {
-          this._paymentFormError = tokenError || "Please use the payment button to complete payment.";
+          this._paymentFormError =
+            tokenError ||
+            localizeTerm(
+              this,
+              "merchelloPayments_usePaymentButton",
+              "Please use the payment button to complete payment.",
+            );
         } else {
-          this._paymentFormError = tokenError || "Failed to get payment details. Please check your card information.";
+          this._paymentFormError =
+            tokenError ||
+            localizeTerm(
+              this,
+              "merchelloPayments_failedToGetPaymentDetails",
+              "Failed to get payment details. Please check your card information.",
+            );
         }
         this._isProcessingPayment = false;
         return;
@@ -652,15 +741,28 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         this._paymentResult = {
           success: data.success,
           message: data.success
-            ? `Payment successful! Transaction ID: ${data.transactionId || 'N/A'}`
-            : data.errorMessage || "Payment failed.",
+            ? localizeTerm(
+                this,
+                "merchelloPayments_paymentSuccessfulTx",
+                "Payment successful! Transaction ID: %0%",
+                data.transactionId || localizeTerm(this, "merchelloPayments_notAvailable", "N/A"),
+              )
+            : data.errorMessage ||
+              localizeTerm(this, "merchelloPayments_paymentFailed", "Payment failed."),
           transactionId: data.transactionId,
         };
       }
     } catch (err) {
       this._paymentResult = {
         success: false,
-        message: err instanceof Error ? err.message : "An unexpected error occurred.",
+        message:
+          err instanceof Error
+            ? err.message
+            : localizeTerm(
+                this,
+                "merchelloProviders_unexpectedErrorOccurred",
+                "An unexpected error occurred.",
+              ),
       };
     }
 
@@ -697,7 +799,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     const settingId = this.data?.setting.id;
     if (!settingId) {
-      this._expressError = "Setting ID missing.";
+      this._expressError = localizeTerm(
+        this,
+        "merchelloPayments_settingIdMissing",
+        "Setting ID missing.",
+      );
       this._loadingExpressMethod = undefined;
       return;
     }
@@ -709,7 +815,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       if (!this.#isConnected) return;
 
       if (error || !data) {
-        this._expressError = error?.message || "Failed to get express checkout config";
+        this._expressError =
+          error?.message ||
+          localizeTerm(
+            this,
+            "merchelloPayments_failedToGetExpressConfig",
+            "Failed to get express checkout config",
+          );
         this._loadingExpressMethod = undefined;
         return;
       }
@@ -751,7 +863,12 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       // Find the Shadow DOM placeholder for this method
       const shadowPlaceholder = this.shadowRoot?.querySelector(`#express-button-${method.methodAlias}`) as HTMLElement;
       if (!shadowPlaceholder) {
-        this._expressError = `Container not found for ${method.methodAlias}`;
+        this._expressError = localizeTerm(
+          this,
+          "merchelloPayments_expressContainerNotFound",
+          "Container not found for %0%",
+          method.methodAlias,
+        );
         this._loadingExpressMethod = undefined;
         return;
       }
@@ -773,7 +890,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       // Get the adapter from global registry
       const adapters = (window as unknown as { MerchelloExpressAdapters?: Record<string, unknown> }).MerchelloExpressAdapters;
       if (!adapters) {
-        this._expressError = "Express adapters not found. SDK may not have loaded correctly.";
+        this._expressError = localizeTerm(
+          this,
+          "merchelloPayments_expressAdaptersNotFound",
+          "Express adapters not found. SDK may not have loaded correctly.",
+        );
         this._loadingExpressMethod = undefined;
         return;
       }
@@ -788,7 +909,12 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       };
 
       if (!adapter?.render) {
-        this._expressError = `Express adapter for '${providerAlias}' not found or missing render method.`;
+        this._expressError = localizeTerm(
+          this,
+          "merchelloPayments_expressAdapterNotFound",
+          "Express adapter for '%0%' not found or missing render method.",
+          providerAlias,
+        );
         this._loadingExpressMethod = undefined;
         return;
       }
@@ -807,7 +933,12 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
           // For testing, just show success with the nonce
           this._expressResult = {
             success: true,
-            message: `Express checkout successful! Nonce: ${nonce.substring(0, 20)}...`,
+            message: localizeTerm(
+              this,
+              "merchelloPayments_expressCheckoutSuccess",
+              "Express checkout successful! Nonce: %0%...",
+              nonce.substring(0, 20),
+            ),
             transactionId: nonce,
           };
           this._loadingExpressMethod = undefined;
@@ -854,7 +985,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       this.#expressAdapters.set(method.methodAlias, adapter);
     } catch (err) {
       if (!this.#isConnected) return;
-      this._expressError = err instanceof Error ? err.message : "Failed to load express button";
+      this._expressError =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(
+              this,
+              "merchelloPayments_failedToLoadExpressButton",
+              "Failed to load express button",
+            );
     }
 
     if (this.#isConnected) {
@@ -895,7 +1033,17 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     const settingId = this.data?.setting.id;
     if (!settingId) {
-      this._webhookResult = { success: false, validationSkipped: false, validationPassed: false, actionsPerformed: [], errorMessage: "Setting ID missing." };
+      this._webhookResult = {
+        success: false,
+        validationSkipped: false,
+        validationPassed: false,
+        actionsPerformed: [],
+        errorMessage: localizeTerm(
+          this,
+          "merchelloPayments_settingIdMissing",
+          "Setting ID missing.",
+        ),
+      };
       this._isSimulatingWebhook = false;
       return;
     }
@@ -930,7 +1078,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     const settingId = this.data?.setting.id;
     const providerAlias = this.data?.setting.providerAlias;
     if (!settingId || !providerAlias) {
-      this._paymentLinkResult = { success: false, errorMessage: "Provider settings missing." };
+      this._paymentLinkResult = {
+        success: false,
+        errorMessage: localizeTerm(
+          this,
+          "merchelloPayments_providerSettingsMissing",
+          "Provider settings missing.",
+        ),
+      };
       this._isGeneratingPaymentLink = false;
       return;
     }
@@ -963,17 +1118,26 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
   private _getIntegrationTypeName(integrationType: PaymentIntegrationType): string {
     switch (integrationType) {
-      case PaymentIntegrationType.Redirect: return "Redirect";
-      case PaymentIntegrationType.HostedFields: return "Hosted Fields";
-      case PaymentIntegrationType.Widget: return "Widget";
-      case PaymentIntegrationType.DirectForm: return "Direct Form";
-      default: return "Unknown";
+      case PaymentIntegrationType.Redirect:
+        return localizeTerm(this, "merchelloPayments_integrationRedirect", "Redirect");
+      case PaymentIntegrationType.HostedFields:
+        return localizeTerm(this, "merchelloPayments_integrationHostedFields", "Hosted Fields");
+      case PaymentIntegrationType.Widget:
+        return localizeTerm(this, "merchelloPayments_integrationWidget", "Widget");
+      case PaymentIntegrationType.DirectForm:
+        return localizeTerm(this, "merchelloPayments_integrationDirectForm", "Direct Form");
+      default:
+        return localizeTerm(this, "merchelloCommon_unknown", "Unknown");
     }
   }
 
   private _getTestCardInfo(): { card: string; expiry: string; cvv: string } {
     const alias = this.data?.setting.providerAlias?.toLowerCase() || 'default';
-    return TEST_CARDS[alias] || TEST_CARDS.default;
+    return {
+      card: TEST_CARD_NUMBERS[alias] || TEST_CARD_NUMBERS.default,
+      expiry: localizeTerm(this, "merchelloPayments_anyFutureDate", "Any future date"),
+      cvv: localizeTerm(this, "merchelloPayments_anyThreeDigits", "Any 3 digits"),
+    };
   }
 
   private _getDefaultVaultToken(): string {
@@ -997,32 +1161,32 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
           class="tab ${this._activeTab === 'session' ? 'active' : ''}"
           @click=${() => this._handleTabChange('session')}
         >
-          Session
+          ${localizeTerm(this, "merchelloPayments_tabSession", "Session")}
         </button>
         <button
           class="tab ${this._activeTab === 'payment' ? 'active' : ''}"
           @click=${() => this._handleTabChange('payment')}
         >
-          Payment Form
+          ${localizeTerm(this, "merchelloPayments_tabPaymentForm", "Payment Form")}
         </button>
         <button
           class="tab ${this._activeTab === 'express' ? 'active' : ''}"
           @click=${() => this._handleTabChange('express')}
         >
-          Express Checkout
+          ${localizeTerm(this, "merchelloPayments_expressCheckout", "Express Checkout")}
         </button>
         <button
           class="tab ${this._activeTab === 'webhooks' ? 'active' : ''}"
           @click=${() => this._handleTabChange('webhooks')}
         >
-          Webhooks
+          ${localizeTerm(this, "merchello_webhooks", "Webhooks")}
         </button>
         ${this._supportsPaymentLinks ? html`
           <button
             class="tab ${this._activeTab === 'paymentlinks' ? 'active' : ''}"
             @click=${() => this._handleTabChange('paymentlinks')}
           >
-            Payment Links
+            ${localizeTerm(this, "merchelloPayments_tabPaymentLinks", "Payment Links")}
           </button>
         ` : nothing}
         ${this._supportsVaulting ? html`
@@ -1030,7 +1194,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
             class="tab ${this._activeTab === 'vault' ? 'active' : ''}"
             @click=${() => this._handleTabChange('vault')}
           >
-            Vault
+            ${localizeTerm(this, "merchelloPayments_tabVault", "Vault")}
           </button>
         ` : nothing}
       </div>
@@ -1042,10 +1206,17 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     const currencyStep = getCurrencyStep(currencyCode);
     return html`
       <div class="form-row">
-        <label>Test Amount (${currencyCode})</label>
+        <label>
+          ${localizeTerm(
+            this,
+            "merchelloPayments_testAmountLabel",
+            "Test Amount (%0%)",
+            currencyCode,
+          )}
+        </label>
         <div style="display:flex;gap:var(--uui-size-space-2);align-items:center;">
           <uui-input
-            label="Test amount"
+            label=${localizeTerm(this, "merchelloPayments_testAmountAria", "Test amount")}
             type="number"
             min=${currencyStep}
             step=${currencyStep}
@@ -1054,7 +1225,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
             @input=${(e: Event) => (this._amount = parseFloat((e.target as HTMLInputElement).value) || 100)}
           ></uui-input>
           <uui-input
-            label="Currency code"
+            label=${localizeTerm(this, "merchelloPayments_currencyCodeAria", "Currency code")}
             type="text"
             maxlength="3"
             style="width:84px;text-transform:uppercase;"
@@ -1072,18 +1243,26 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   private _renderSessionTab(): unknown {
     return html`
       <div class="tab-content">
-        <p class="tab-description">Test your provider configuration by creating a payment session.</p>
+        <p class="tab-description">
+          ${localizeTerm(
+            this,
+            "merchelloPayments_sessionTabDescription",
+            "Test your provider configuration by creating a payment session.",
+          )}
+        </p>
 
         ${this._renderAmountInput()}
 
         <uui-button
-          label="Create test session"
+          label=${localizeTerm(this, "merchelloPayments_createTestSession", "Create Test Session")}
           look="primary"
           ?disabled=${this._isTesting}
           @click=${this._handleTestSession}
         >
           ${this._isTesting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${this._isTesting ? "Creating Session..." : "Create Test Session"}
+          ${this._isTesting
+            ? localizeTerm(this, "merchelloPayments_creatingSession", "Creating Session...")
+            : localizeTerm(this, "merchelloPayments_createTestSession", "Create Test Session")}
         </uui-button>
 
         ${this._testResult ? this._renderSessionResults() : nothing}
@@ -1104,7 +1283,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
                 <uui-icon name="icon-alert"></uui-icon>
                 <div>
                   <p>${errorMessage}</p>
-                  ${errorCode ? html`<p class="error-code">Error code: ${errorCode}</p>` : nothing}
+                  ${errorCode
+                    ? html`<p class="error-code">
+                        ${localizeTerm(this, "merchelloPayments_errorCode", "Error code: %0%", errorCode)}
+                      </p>`
+                    : nothing}
                 </div>
               </div>
             `
@@ -1114,27 +1297,39 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
           ? html`
               <div class="result-card success">
                 <uui-icon name="icon-check"></uui-icon>
-                <span>Session created successfully</span>
+                <span>
+                  ${localizeTerm(
+                    this,
+                    "merchelloPayments_sessionCreatedSuccess",
+                    "Session created successfully",
+                  )}
+                </span>
               </div>
             `
           : nothing}
 
         <div class="result-details">
           <div class="detail-row">
-            <span class="detail-label">Integration Type</span>
+            <span class="detail-label">
+              ${localizeTerm(this, "merchelloPayments_integrationType", "Integration Type")}
+            </span>
             <span class="badge">${this._getIntegrationTypeName(integrationType)}</span>
           </div>
 
           ${sessionId ? html`
             <div class="detail-row">
-              <span class="detail-label">Session ID</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_sessionId", "Session ID")}
+              </span>
               <span class="detail-value monospace">${sessionId}</span>
             </div>
           ` : nothing}
 
           ${redirectUrl ? html`
             <div class="detail-row">
-              <span class="detail-label">Redirect URL</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_redirectUrl", "Redirect URL")}
+              </span>
               <a href="${redirectUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
                 ${redirectUrl} <uui-icon name="icon-out"></uui-icon>
               </a>
@@ -1143,21 +1338,27 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
           ${clientToken ? html`
             <div class="detail-row">
-              <span class="detail-label">Client Token</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_clientToken", "Client Token")}
+              </span>
               <span class="detail-value monospace truncate" title="${clientToken}">${clientToken}</span>
             </div>
           ` : nothing}
 
           ${clientSecret ? html`
             <div class="detail-row">
-              <span class="detail-label">Client Secret</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_clientSecret", "Client Secret")}
+              </span>
               <span class="detail-value monospace truncate" title="${clientSecret}">${clientSecret}</span>
             </div>
           ` : nothing}
 
           ${javaScriptSdkUrl ? html`
             <div class="detail-row">
-              <span class="detail-label">JavaScript SDK URL</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_jsSdkUrl", "JavaScript SDK URL")}
+              </span>
               <a href="${javaScriptSdkUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
                 ${javaScriptSdkUrl} <uui-icon name="icon-out"></uui-icon>
               </a>
@@ -1166,14 +1367,18 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
           ${adapterUrl ? html`
             <div class="detail-row">
-              <span class="detail-label">Adapter URL</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_adapterUrl", "Adapter URL")}
+              </span>
               <span class="detail-value monospace">${adapterUrl}</span>
             </div>
           ` : nothing}
 
           ${formFields && formFields.length > 0 ? html`
             <div class="detail-section">
-              <span class="detail-label">Form Fields</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_formFields", "Form Fields")}
+              </span>
               <div class="form-fields-list">
                 ${formFields.map(field => html`
                   <div class="form-field-item">
@@ -1181,7 +1386,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
                     <span class="field-key">${field.key}</span>
                     <div class="field-meta">
                       <span class="field-type">${field.fieldType}</span>
-                      ${field.isRequired ? html`<span class="field-required">Required</span>` : nothing}
+                      ${field.isRequired
+                        ? html`<span class="field-required">
+                            ${localizeTerm(this, "merchelloCommon_required", "Required")}
+                          </span>`
+                        : nothing}
                     </div>
                   </div>
                 `)}
@@ -1199,23 +1408,31 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     return html`
       <div class="tab-content">
-        <p class="tab-description">Load and test the actual payment form with sandbox credentials.</p>
+        <p class="tab-description">
+          ${localizeTerm(
+            this,
+            "merchelloPayments_paymentFormTabDescription",
+            "Load and test the actual payment form with sandbox credentials.",
+          )}
+        </p>
 
         ${this._renderAmountInput()}
 
         <div class="test-card-info">
-          <strong>Test Card:</strong> ${testCard.card} | <strong>Exp:</strong> ${testCard.expiry} | <strong>CVV:</strong> ${testCard.cvv}
+          <strong>${localizeTerm(this, "merchelloPayments_testCardLabel", "Test Card:")}</strong> ${testCard.card} | <strong>${localizeTerm(this, "merchelloPayments_expLabel", "Exp:")}</strong> ${testCard.expiry} | <strong>${localizeTerm(this, "merchelloPayments_cvvLabel", "CVV:")}</strong> ${testCard.cvv}
         </div>
 
         ${!this._paymentFormLoaded ? html`
           <uui-button
-            label="Load payment form"
+            label=${localizeTerm(this, "merchelloPayments_loadPaymentForm", "Load Payment Form")}
             look="primary"
             ?disabled=${this._isLoadingPaymentForm}
             @click=${this._handleLoadPaymentForm}
           >
             ${this._isLoadingPaymentForm ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isLoadingPaymentForm ? "Loading..." : "Load Payment Form"}
+            ${this._isLoadingPaymentForm
+              ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+              : localizeTerm(this, "merchelloPayments_loadPaymentForm", "Load Payment Form")}
           </uui-button>
         ` : nothing}
 
@@ -1232,18 +1449,26 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
         ${this._paymentFormLoaded && !isWidgetIntegration ? html`
           <uui-button
-            label="Process test payment"
+            label=${localizeTerm(this, "merchelloPayments_processTestPayment", "Process Test Payment")}
             look="primary"
             ?disabled=${this._isProcessingPayment}
             @click=${this._handleProcessTestPayment}
           >
             ${this._isProcessingPayment ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isProcessingPayment ? "Processing..." : "Process Test Payment"}
+            ${this._isProcessingPayment
+              ? localizeTerm(this, "merchelloPayments_processing", "Processing...")
+              : localizeTerm(this, "merchelloPayments_processTestPayment", "Process Test Payment")}
           </uui-button>
         ` : nothing}
 
         ${this._paymentFormLoaded && isWidgetIntegration ? html`
-          <p class="hint">Use the payment buttons above to complete the test payment.</p>
+          <p class="hint">
+            ${localizeTerm(
+              this,
+              "merchelloPayments_widgetHint",
+              "Use the payment buttons above to complete the test payment.",
+            )}
+          </p>
         ` : nothing}
 
         ${this._paymentResult ? html`
@@ -1259,11 +1484,23 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   private _renderExpressCheckoutTab(): unknown {
     return html`
       <div class="tab-content">
-        <p class="tab-description">Express checkout buttons (Apple Pay, Google Pay, PayPal) require domain verification and HTTPS.</p>
+        <p class="tab-description">
+          ${localizeTerm(
+            this,
+            "merchelloPayments_expressTabDescription",
+            "Express checkout buttons (Apple Pay, Google Pay, PayPal) require domain verification and HTTPS.",
+          )}
+        </p>
 
         <div class="warning-box">
           <uui-icon name="icon-alert"></uui-icon>
-          <span>Some express checkout buttons may not work in the backoffice due to domain restrictions. PayPal typically works in sandbox mode.</span>
+          <span>
+            ${localizeTerm(
+              this,
+              "merchelloPayments_expressWarning",
+              "Some express checkout buttons may not work in the backoffice due to domain restrictions. PayPal typically works in sandbox mode.",
+            )}
+          </span>
         </div>
 
         ${this._renderAmountInput()}
@@ -1273,7 +1510,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         ` : nothing}
 
         ${!this._isLoadingExpressMethods && this._expressMethods.length === 0 ? html`
-          <p class="empty-state">No express checkout methods enabled for this provider.</p>
+          <p class="empty-state">
+            ${localizeTerm(
+              this,
+              "merchelloPayments_noExpressMethods",
+              "No express checkout methods enabled for this provider.",
+            )}
+          </p>
         ` : nothing}
 
         ${this._expressError ? html`
@@ -1298,17 +1541,29 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
                   <span class="method-name">${method.displayName}</span>
                   <span class="method-alias">${method.methodAlias}</span>
                 </div>
-                <div id="express-button-${method.methodAlias}" class="express-button-container">
-                  <!-- Button will be rendered here -->
-                </div>
+                <div
+                  id="express-button-${method.methodAlias}"
+                  class="express-button-container"
+                  data-empty-text=${localizeTerm(
+                    this,
+                    "merchelloPayments_expressEmptyPlaceholder",
+                    "Click 'Load Button' to render the express checkout button",
+                  )}
+                ></div>
                 <uui-button
-                  label="Load express button"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloPayments_loadExpressButtonAria",
+                    "Load express button",
+                  )}
                   look="secondary"
                   ?disabled=${this._loadingExpressMethod === method.methodAlias}
                   @click=${() => this._loadExpressButton(method)}
                 >
                   ${this._loadingExpressMethod === method.methodAlias ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-                  ${this._loadingExpressMethod === method.methodAlias ? "Loading..." : "Load Button"}
+                  ${this._loadingExpressMethod === method.methodAlias
+                    ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+                    : localizeTerm(this, "merchelloPayments_loadButton", "Load Button")}
                 </uui-button>
               </div>
             `)}
@@ -1321,7 +1576,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   private _renderWebhooksTab(): unknown {
     return html`
       <div class="tab-content">
-        <p class="tab-description">Simulate webhook events to test your provider's webhook handling.</p>
+        <p class="tab-description">
+          ${localizeTerm(
+            this,
+            "merchelloPayments_webhooksTabDescription",
+            "Simulate webhook events to test your provider's webhook handling.",
+          )}
+        </p>
 
         ${this._isLoadingWebhookTemplates ? html`
           <uui-loader-bar></uui-loader-bar>
@@ -1330,9 +1591,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         ${!this._isLoadingWebhookTemplates ? html`
           ${this._webhookTemplates.length > 0 ? html`
             <div class="form-row">
-              <label>Event Type</label>
+              <label>${localizeTerm(this, "merchelloPayments_eventType", "Event Type")}</label>
               <uui-select
-                label="Webhook event type"
+                label=${localizeTerm(
+                  this,
+                  "merchelloPayments_webhookEventTypeAria",
+                  "Webhook event type",
+                )}
                 .options=${this._webhookTemplates.map(t => ({ name: t.displayName, value: t.eventType, selected: this._selectedWebhookEvent === t.eventType }))}
                 .value=${this._selectedWebhookEvent || ''}
                 @change=${(e: Event) => this._selectedWebhookEvent = (e.target as HTMLSelectElement).value}
@@ -1343,37 +1608,51 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
           <div class="form-row">
             <label>
               <uui-checkbox
-                label="Use custom payload"
+                label=${localizeTerm(
+                  this,
+                  "merchelloPayments_useCustomPayload",
+                  "Use custom payload",
+                )}
                 ?checked=${this._useCustomPayload}
                 @change=${(e: Event) => this._useCustomPayload = (e.target as HTMLInputElement).checked}
               ></uui-checkbox>
-              Use custom payload
+              ${localizeTerm(this, "merchelloPayments_useCustomPayload", "Use custom payload")}
             </label>
           </div>
 
           ${this._useCustomPayload ? html`
             <div class="form-row">
-              <label>Custom Payload (JSON)</label>
+              <label>
+                ${localizeTerm(this, "merchelloPayments_customPayloadJson", "Custom Payload (JSON)")}
+              </label>
               <uui-textarea
-                label="Custom payload"
+                label=${localizeTerm(this, "merchelloPayments_customPayloadAria", "Custom payload")}
                 .value=${this._customWebhookPayload}
                 @input=${(e: Event) => this._customWebhookPayload = (e.target as HTMLTextAreaElement).value}
                 placeholder='{"type": "payment.completed", ...}'
               ></uui-textarea>
-              <span class="hint">Enter the raw webhook JSON payload to test.</span>
+              <span class="hint">
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_customPayloadHint",
+                  "Enter the raw webhook JSON payload to test.",
+                )}
+              </span>
             </div>
           ` : nothing}
 
           ${this._renderAmountInput()}
 
           <uui-button
-            label="Simulate webhook"
+            label=${localizeTerm(this, "merchelloPayments_simulateWebhook", "Simulate Webhook")}
             look="primary"
             ?disabled=${this._isSimulatingWebhook || (!this._useCustomPayload && !this._selectedWebhookEvent)}
             @click=${this._handleSimulateWebhook}
           >
             ${this._isSimulatingWebhook ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isSimulatingWebhook ? "Simulating..." : "Simulate Webhook"}
+            ${this._isSimulatingWebhook
+              ? localizeTerm(this, "merchelloPayments_simulating", "Simulating...")
+              : localizeTerm(this, "merchelloPayments_simulateWebhook", "Simulate Webhook")}
           </uui-button>
 
           ${this._webhookResult ? this._renderWebhookResult() : nothing}
@@ -1391,7 +1670,19 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       <div class="results-section">
         <div class="result-card ${success ? 'success' : 'error'}">
           <uui-icon name="${success ? 'icon-check' : 'icon-alert'}"></uui-icon>
-          <span>${success ? "Webhook processed successfully" : "Webhook processing failed"}</span>
+          <span>
+            ${success
+              ? localizeTerm(
+                  this,
+                  "merchelloPayments_webhookProcessedSuccess",
+                  "Webhook processed successfully",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloPayments_webhookProcessingFailed",
+                  "Webhook processing failed",
+                )}
+          </span>
         </div>
 
         ${errorMessage ? html`
@@ -1404,21 +1695,33 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         <div class="result-details">
           ${validationSkipped ? html`
             <div class="detail-row">
-              <span class="detail-label">Validation</span>
-              <span class="badge">Skipped (test mode)</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloProviders_validation", "Validation")}
+              </span>
+              <span class="badge">
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_validationSkippedTestMode",
+                  "Skipped (test mode)",
+                )}
+              </span>
             </div>
           ` : nothing}
 
           ${eventTypeDetected ? html`
             <div class="detail-row">
-              <span class="detail-label">Event Detected</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_eventDetected", "Event Detected")}
+              </span>
               <span class="detail-value">${eventTypeDetected}</span>
             </div>
           ` : nothing}
 
           ${actionsPerformed && actionsPerformed.length > 0 ? html`
             <div class="detail-section">
-              <span class="detail-label">Actions Performed</span>
+              <span class="detail-label">
+                ${localizeTerm(this, "merchelloPayments_actionsPerformed", "Actions Performed")}
+              </span>
               <ul class="actions-list">
                 ${actionsPerformed.map(action => html`<li>${action}</li>`)}
               </ul>
@@ -1427,7 +1730,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
           ${payload ? html`
             <details class="payload-details">
-              <summary>View Payload</summary>
+              <summary>${localizeTerm(this, "merchelloPayments_viewPayload", "View Payload")}</summary>
               <pre class="payload-content">${payload}</pre>
             </details>
           ` : nothing}
@@ -1439,25 +1742,53 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
   private _renderPaymentLinksTab(): unknown {
     return html`
       <div class="tab-content">
-        <p class="tab-description">Test payment link generation for this provider.</p>
+        <p class="tab-description">
+          ${localizeTerm(
+            this,
+            "merchelloPayments_paymentLinksTabDescription",
+            "Test payment link generation for this provider.",
+          )}
+        </p>
 
         ${this._renderAmountInput()}
 
         <uui-button
-          label="Generate test payment link"
+          label=${localizeTerm(
+            this,
+            "merchelloPayments_generateTestPaymentLink",
+            "Generate Test Payment Link",
+          )}
           look="primary"
           ?disabled=${this._isGeneratingPaymentLink}
           @click=${this._handleGeneratePaymentLink}
         >
           ${this._isGeneratingPaymentLink ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-          ${this._isGeneratingPaymentLink ? "Generating..." : "Generate Test Payment Link"}
+          ${this._isGeneratingPaymentLink
+            ? localizeTerm(this, "merchelloPayments_generating", "Generating...")
+            : localizeTerm(
+                this,
+                "merchelloPayments_generateTestPaymentLink",
+                "Generate Test Payment Link",
+              )}
         </uui-button>
 
         ${this._paymentLinkResult ? html`
           <div class="results-section">
             <div class="result-card ${this._paymentLinkResult.success ? 'success' : 'error'}">
               <uui-icon name="${this._paymentLinkResult.success ? 'icon-check' : 'icon-alert'}"></uui-icon>
-              <span>${this._paymentLinkResult.success ? "Payment link generated successfully" : "Failed to generate payment link"}</span>
+              <span>
+                ${this._paymentLinkResult.success
+                  ? localizeTerm(
+                      this,
+                      "merchelloPayments_paymentLinkGeneratedSuccess",
+                      "Payment link generated successfully",
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloPayments_paymentLinkGeneratedFailed",
+                      "Failed to generate payment link",
+                    )}
+              </span>
             </div>
 
             ${this._paymentLinkResult.errorMessage ? html`
@@ -1470,25 +1801,37 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
             ${this._paymentLinkResult.paymentUrl ? html`
               <div class="result-details">
                 <div class="detail-row">
-                  <span class="detail-label">Payment URL</span>
+                  <span class="detail-label">
+                    ${localizeTerm(this, "merchelloPayments_paymentUrl", "Payment URL")}
+                  </span>
                   <a href="${this._paymentLinkResult.paymentUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
                     ${this._paymentLinkResult.paymentUrl} <uui-icon name="icon-out"></uui-icon>
                   </a>
                 </div>
                 <div class="payment-link-actions">
                   <uui-button
-                    label="Copy payment link"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloPayments_copyPaymentLinkAria",
+                      "Copy payment link",
+                    )}
                     look="secondary"
                     @click=${() => this._copyPaymentLink()}
                   >
-                    <uui-icon name="icon-documents"></uui-icon> Copy Link
+                    <uui-icon name="icon-documents"></uui-icon>
+                    ${localizeTerm(this, "merchelloPayments_copyLink", "Copy Link")}
                   </uui-button>
                   <uui-button
-                    label="Open payment link"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloPayments_openPaymentLinkAria",
+                      "Open payment link",
+                    )}
                     look="primary"
                     @click=${() => window.open(this._paymentLinkResult?.paymentUrl, '_blank', 'noopener,noreferrer')}
                   >
-                    <uui-icon name="icon-out"></uui-icon> Open Link
+                    <uui-icon name="icon-out"></uui-icon>
+                    ${localizeTerm(this, "merchelloPayments_openLink", "Open Link")}
                   </uui-button>
                 </div>
               </div>
@@ -1524,31 +1867,64 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     const testCard = this._getTestCardInfo();
     const providerAlias = this.data?.setting.providerAlias?.toLowerCase() || '';
     const needsToken = providerAlias !== 'paypal';
-    const tokenPlaceholder = this._getDefaultVaultToken() || 'Enter token/nonce';
+    const tokenPlaceholder =
+      this._getDefaultVaultToken() ||
+      localizeTerm(this, "merchelloPayments_enterTokenPlaceholder", "Enter token/nonce");
+    const chargeCurrencyCode = this._currencyCode || getCurrencyCode();
 
     return html`
       <div class="tab-content">
-        <p class="tab-description">Test vaulted payments functionality - save and charge payment methods without a real transaction.</p>
+        <p class="tab-description">
+          ${localizeTerm(
+            this,
+            "merchelloPayments_vaultTabDescription",
+            "Test vaulted payments functionality - save and charge payment methods without a real transaction.",
+          )}
+        </p>
 
         <!-- Step 1: Create Vault Setup Session -->
         <div class="vault-section">
-          <h4>1. Create Vault Setup Session</h4>
-          <p class="hint">Create a setup session to save a payment method for future use.</p>
+          <h4>${localizeTerm(this, "merchelloPayments_vaultStep1Title", "1. Create Vault Setup Session")}</h4>
+          <p class="hint">
+            ${localizeTerm(
+              this,
+              "merchelloPayments_vaultStep1Hint",
+              "Create a setup session to save a payment method for future use.",
+            )}
+          </p>
 
           <uui-button
-            label="Create vault setup session"
+            label=${localizeTerm(
+              this,
+              "merchelloPayments_createVaultSetupSession",
+              "Create Vault Setup Session",
+            )}
             look="primary"
             ?disabled=${this._isCreatingVaultSetup}
             @click=${this._handleCreateVaultSetup}
           >
             ${this._isCreatingVaultSetup ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isCreatingVaultSetup ? "Creating..." : "Create Vault Setup Session"}
+            ${this._isCreatingVaultSetup
+              ? localizeTerm(this, "merchelloCommon_creating", "Creating...")
+              : localizeTerm(
+                  this,
+                  "merchelloPayments_createVaultSetupSession",
+                  "Create Vault Setup Session",
+                )}
           </uui-button>
 
           ${this._vaultSetupResult ? html`
             <div class="result-card ${this._vaultSetupResult.success ? 'success' : 'error'}">
               <uui-icon name="${this._vaultSetupResult.success ? 'icon-check' : 'icon-alert'}"></uui-icon>
-              <span>${this._vaultSetupResult.success ? "Setup session created" : "Failed to create setup session"}</span>
+              <span>
+                ${this._vaultSetupResult.success
+                  ? localizeTerm(this, "merchelloPayments_vaultSetupCreated", "Setup session created")
+                  : localizeTerm(
+                      this,
+                      "merchelloPayments_vaultSetupFailed",
+                      "Failed to create setup session",
+                    )}
+              </span>
             </div>
 
             ${this._vaultSetupResult.errorMessage ? html`
@@ -1561,18 +1937,24 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
             ${this._vaultSetupResult.success ? html`
               <div class="result-details">
                 <div class="detail-row">
-                  <span class="detail-label">Session ID</span>
+                  <span class="detail-label">
+                    ${localizeTerm(this, "merchelloPayments_sessionId", "Session ID")}
+                  </span>
                   <span class="detail-value monospace">${this._vaultSetupResult.setupSessionId}</span>
                 </div>
                 ${this._vaultSetupResult.clientSecret ? html`
                   <div class="detail-row">
-                    <span class="detail-label">Client Secret</span>
+                    <span class="detail-label">
+                      ${localizeTerm(this, "merchelloPayments_clientSecret", "Client Secret")}
+                    </span>
                     <span class="detail-value monospace truncate">${this._vaultSetupResult.clientSecret}</span>
                   </div>
                 ` : nothing}
                 ${this._vaultSetupResult.redirectUrl ? html`
                   <div class="detail-row">
-                    <span class="detail-label">Approval URL</span>
+                    <span class="detail-label">
+                      ${localizeTerm(this, "merchelloPayments_approvalUrl", "Approval URL")}
+                    </span>
                     <a class="url-link" href="${this._vaultSetupResult.redirectUrl}" target="_blank" rel="noopener noreferrer">
                       ${this._vaultSetupResult.redirectUrl}
                     </a>
@@ -1580,7 +1962,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
                 ` : nothing}
                 ${this._vaultSetupResult.providerCustomerId ? html`
                   <div class="detail-row">
-                    <span class="detail-label">Provider Customer ID</span>
+                    <span class="detail-label">
+                      ${localizeTerm(
+                        this,
+                        "merchelloPayments_providerCustomerId",
+                        "Provider Customer ID",
+                      )}
+                    </span>
                     <span class="detail-value monospace">${this._vaultSetupResult.providerCustomerId}</span>
                   </div>
                 ` : nothing}
@@ -1592,45 +1980,95 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         <!-- Step 2: Confirm Vault Setup (Card Entry) -->
         ${this._vaultSetupResult?.success ? html`
           <div class="vault-section">
-            <h4>2. Confirm Vault Setup</h4>
+            <h4>${localizeTerm(this, "merchelloPayments_vaultStep2Title", "2. Confirm Vault Setup")}</h4>
             <div class="test-card-info">
-              <strong>Test Card:</strong> ${testCard.card} | <strong>Exp:</strong> ${testCard.expiry} | <strong>CVV:</strong> ${testCard.cvv}
+              <strong>${localizeTerm(this, "merchelloPayments_testCardLabel", "Test Card:")}</strong> ${testCard.card} | <strong>${localizeTerm(this, "merchelloPayments_expLabel", "Exp:")}</strong> ${testCard.expiry} | <strong>${localizeTerm(this, "merchelloPayments_cvvLabel", "CVV:")}</strong> ${testCard.cvv}
             </div>
 
             ${needsToken ? html`
               <div class="form-row">
-                <label>Payment Method Token / Nonce</label>
+                <label>
+                  ${localizeTerm(
+                    this,
+                    "merchelloPayments_paymentMethodTokenLabel",
+                    "Payment Method Token / Nonce",
+                  )}
+                </label>
                 <uui-input
-                  label="Payment method token"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloPayments_paymentMethodTokenAria",
+                    "Payment method token",
+                  )}
                   .value=${this._vaultPaymentMethodToken}
                   placeholder="${tokenPlaceholder}"
                   @input=${(e: Event) => (this._vaultPaymentMethodToken = (e.target as HTMLInputElement).value)}
                 ></uui-input>
-                <p class="hint">Use a provider test token (e.g., Stripe pm_card_visa, Braintree fake-valid-nonce).</p>
+                <p class="hint">
+                  ${localizeTerm(
+                    this,
+                    "merchelloPayments_vaultTokenHint",
+                    "Use a provider test token (e.g., Stripe pm_card_visa, Braintree fake-valid-nonce).",
+                  )}
+                </p>
               </div>
             ` : html`
-              <p class="hint">No token required. Complete the approval in the provider's window before confirming.</p>
+              <p class="hint">
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_vaultNoTokenHint",
+                  "No token required. Complete the approval in the provider's window before confirming.",
+                )}
+              </p>
             `}
 
             <div id="vault-form-container" class="payment-form-container">
               <!-- Payment form would be rendered here by the adapter -->
-              <p class="hint">In a real implementation, the provider's payment form would appear here.</p>
+              <p class="hint">
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_vaultFormPlaceholder",
+                  "In a real implementation, the provider's payment form would appear here.",
+                )}
+              </p>
             </div>
 
             <uui-button
-              label="Confirm and save payment method"
+              label=${localizeTerm(
+                this,
+                "merchelloPayments_confirmSavePaymentMethod",
+                "Confirm & Save Payment Method",
+              )}
               look="primary"
               ?disabled=${this._isConfirmingVault}
               @click=${this._handleConfirmVaultSetup}
             >
               ${this._isConfirmingVault ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-              ${this._isConfirmingVault ? "Confirming..." : "Confirm & Save Payment Method"}
+              ${this._isConfirmingVault
+                ? localizeTerm(this, "merchelloPayments_confirming", "Confirming...")
+                : localizeTerm(
+                    this,
+                    "merchelloPayments_confirmSavePaymentMethod",
+                    "Confirm & Save Payment Method",
+                  )}
             </uui-button>
 
             ${this._vaultConfirmResult ? html`
               <div class="result-card ${this._vaultConfirmResult.success ? 'success' : 'error'}">
                 <uui-icon name="${this._vaultConfirmResult.success ? 'icon-check' : 'icon-alert'}"></uui-icon>
-                <span>${this._vaultConfirmResult.success ? "Payment method saved" : "Failed to save payment method"}</span>
+                <span>
+                  ${this._vaultConfirmResult.success
+                    ? localizeTerm(
+                        this,
+                        "merchelloPayments_paymentMethodSaved",
+                        "Payment method saved",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloPayments_failedToSavePaymentMethod",
+                        "Failed to save payment method",
+                      )}
+                </span>
               </div>
 
               ${this._vaultConfirmResult.errorMessage ? html`
@@ -1643,34 +2081,54 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
               ${this._vaultConfirmResult.success ? html`
                 <div class="result-details">
                   <div class="detail-row">
-                    <span class="detail-label">Display Label</span>
+                    <span class="detail-label">
+                      ${localizeTerm(this, "merchelloPayments_displayLabel", "Display Label")}
+                    </span>
                     <span class="detail-value">${this._vaultConfirmResult.displayLabel}</span>
                   </div>
                   <div class="detail-row">
-                    <span class="detail-label">Provider Method ID</span>
+                    <span class="detail-label">
+                      ${localizeTerm(
+                        this,
+                        "merchelloPayments_providerMethodId",
+                        "Provider Method ID",
+                      )}
+                    </span>
                     <span class="detail-value monospace">${this._vaultConfirmResult.providerMethodId}</span>
                   </div>
                   ${this._vaultConfirmResult.providerCustomerId ? html`
                     <div class="detail-row">
-                      <span class="detail-label">Provider Customer ID</span>
+                      <span class="detail-label">
+                        ${localizeTerm(
+                          this,
+                          "merchelloPayments_providerCustomerId",
+                          "Provider Customer ID",
+                        )}
+                      </span>
                       <span class="detail-value monospace">${this._vaultConfirmResult.providerCustomerId}</span>
                     </div>
                   ` : nothing}
                   ${this._vaultConfirmResult.cardBrand ? html`
                     <div class="detail-row">
-                      <span class="detail-label">Card Brand</span>
+                      <span class="detail-label">
+                        ${localizeTerm(this, "merchelloPayments_cardBrand", "Card Brand")}
+                      </span>
                       <span class="detail-value">${this._vaultConfirmResult.cardBrand}</span>
                     </div>
                   ` : nothing}
                   ${this._vaultConfirmResult.last4 ? html`
                     <div class="detail-row">
-                      <span class="detail-label">Last 4</span>
+                      <span class="detail-label">
+                        ${localizeTerm(this, "merchelloPayments_last4", "Last 4")}
+                      </span>
                       <span class="detail-value">${this._vaultConfirmResult.last4}</span>
                     </div>
                   ` : nothing}
                   ${this._vaultConfirmResult.expiryMonth && this._vaultConfirmResult.expiryYear ? html`
                     <div class="detail-row">
-                      <span class="detail-label">Expiry</span>
+                      <span class="detail-label">
+                        ${localizeTerm(this, "merchelloPayments_expiry", "Expiry")}
+                      </span>
                       <span class="detail-value">${String(this._vaultConfirmResult.expiryMonth).padStart(2, '0')}/${String(this._vaultConfirmResult.expiryYear).slice(-2)}</span>
                     </div>
                   ` : nothing}
@@ -1683,13 +2141,26 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         <!-- Step 3: Test Charge -->
         ${this._vaultConfirmResult?.success ? html`
           <div class="vault-section">
-            <h4>3. Test Charge</h4>
-            <p class="hint">Charge the saved payment method.</p>
+            <h4>${localizeTerm(this, "merchelloPayments_vaultStep3Title", "3. Test Charge")}</h4>
+            <p class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloPayments_vaultStep3Hint",
+                "Charge the saved payment method.",
+              )}
+            </p>
 
             <div class="form-row">
-              <label>Charge Amount (${this._currencyCode || getCurrencyCode()})</label>
+              <label>
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_chargeAmountLabel",
+                  "Charge Amount (%0%)",
+                  chargeCurrencyCode,
+                )}
+              </label>
               <uui-input
-                label="Charge amount"
+                label=${localizeTerm(this, "merchelloPayments_chargeAmountAria", "Charge amount")}
                 type="number"
                 min=${getCurrencyStep(this._currencyCode)}
                 step=${getCurrencyStep(this._currencyCode)}
@@ -1700,29 +2171,43 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
             <div class="button-group">
               <uui-button
-                label="Test vault charge"
+                label=${localizeTerm(
+                  this,
+                  "merchelloPayments_testVaultChargeAria",
+                  "Test vault charge",
+                )}
                 look="primary"
                 ?disabled=${this._isChargingVault}
                 @click=${this._handleTestVaultCharge}
               >
                 ${this._isChargingVault ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-                ${this._isChargingVault ? "Charging..." : "Test Charge"}
+                ${this._isChargingVault
+                  ? localizeTerm(this, "merchelloPayments_charging", "Charging...")
+                  : localizeTerm(this, "merchelloPayments_testCharge", "Test Charge")}
               </uui-button>
 
               <uui-button
-                label="Delete vaulted method"
+                label=${localizeTerm(
+                  this,
+                  "merchelloPayments_deleteVaultedMethodAria",
+                  "Delete vaulted method",
+                )}
                 look="secondary"
                 color="danger"
                 @click=${this._handleDeleteVaultedMethod}
               >
-                Delete Method
+                ${localizeTerm(this, "merchelloPayments_deleteMethod", "Delete Method")}
               </uui-button>
             </div>
 
             ${this._vaultChargeResult ? html`
               <div class="result-card ${this._vaultChargeResult.success ? 'success' : 'error'}">
                 <uui-icon name="${this._vaultChargeResult.success ? 'icon-check' : 'icon-alert'}"></uui-icon>
-                <span>${this._vaultChargeResult.success ? "Charge successful" : "Charge failed"}</span>
+                <span>
+                  ${this._vaultChargeResult.success
+                    ? localizeTerm(this, "merchelloPayments_chargeSuccessful", "Charge successful")
+                    : localizeTerm(this, "merchelloPayments_chargeFailed", "Charge failed")}
+                </span>
               </div>
 
               ${this._vaultChargeResult.errorMessage ? html`
@@ -1735,7 +2220,9 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
               ${this._vaultChargeResult.transactionId ? html`
                 <div class="result-details">
                   <div class="detail-row">
-                    <span class="detail-label">Transaction ID</span>
+                    <span class="detail-label">
+                      ${localizeTerm(this, "merchelloPayments_transactionId", "Transaction ID")}
+                    </span>
                     <span class="detail-value monospace">${this._vaultChargeResult.transactionId}</span>
                   </div>
                 </div>
@@ -1756,7 +2243,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     const settingId = this.data?.setting.id;
     if (!settingId) {
-      this._vaultSetupResult = { success: false, errorMessage: "Setting ID missing." };
+      this._vaultSetupResult = {
+        success: false,
+        errorMessage: localizeTerm(
+          this,
+          "merchelloPayments_settingIdMissing",
+          "Setting ID missing.",
+        ),
+      };
       this._isCreatingVaultSetup = false;
       return;
     }
@@ -1768,7 +2262,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       if (error || !data) {
         this._vaultSetupResult = {
           success: false,
-          errorMessage: error?.message ?? "Failed to create vault setup session."
+          errorMessage:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloPayments_failedToCreateVaultSetup",
+              "Failed to create vault setup session.",
+            ),
         };
       } else {
         this._vaultSetupResult = {
@@ -1787,7 +2287,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       if (!this.#isConnected) return;
       this._vaultSetupResult = {
         success: false,
-        errorMessage: err instanceof Error ? err.message : "Unexpected error"
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : localizeTerm(this, "merchelloProviders_unexpectedError", "Unexpected error"),
       };
     }
 
@@ -1804,7 +2307,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     const settingId = this.data?.setting.id;
     if (!settingId || !this._vaultSetupResult?.setupSessionId) {
-      this._vaultConfirmResult = { success: false, errorMessage: "Setup session not created." };
+      this._vaultConfirmResult = {
+        success: false,
+        errorMessage: localizeTerm(
+          this,
+          "merchelloPayments_setupSessionNotCreated",
+          "Setup session not created.",
+        ),
+      };
       this._isConfirmingVault = false;
       return;
     }
@@ -1821,7 +2331,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       if (error || !data) {
         this._vaultConfirmResult = {
           success: false,
-          errorMessage: error?.message ?? "Failed to confirm vault setup."
+          errorMessage:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloPayments_failedToConfirmVaultSetup",
+              "Failed to confirm vault setup.",
+            ),
         };
       } else {
         this._vaultConfirmResult = {
@@ -1840,7 +2356,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       if (!this.#isConnected) return;
       this._vaultConfirmResult = {
         success: false,
-        errorMessage: err instanceof Error ? err.message : "Unexpected error"
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : localizeTerm(this, "merchelloProviders_unexpectedError", "Unexpected error"),
       };
     }
 
@@ -1856,7 +2375,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     const settingId = this.data?.setting.id;
     if (!settingId || !this._vaultConfirmResult?.providerMethodId) {
-      this._vaultChargeResult = { success: false, errorMessage: "No vaulted method available." };
+      this._vaultChargeResult = {
+        success: false,
+        errorMessage: localizeTerm(
+          this,
+          "merchelloPayments_noVaultedMethodAvailable",
+          "No vaulted method available.",
+        ),
+      };
       this._isChargingVault = false;
       return;
     }
@@ -1873,7 +2399,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       if (error || !data) {
         this._vaultChargeResult = {
           success: false,
-          errorMessage: error?.message ?? "Failed to charge vaulted method."
+          errorMessage:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloPayments_failedToChargeVaultedMethod",
+              "Failed to charge vaulted method.",
+            ),
         };
       } else {
         this._vaultChargeResult = {
@@ -1886,7 +2418,10 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       if (!this.#isConnected) return;
       this._vaultChargeResult = {
         success: false,
-        errorMessage: err instanceof Error ? err.message : "Unexpected error"
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : localizeTerm(this, "merchelloProviders_unexpectedError", "Unexpected error"),
       };
     }
 
@@ -1911,21 +2446,44 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       this._vaultChargeResult = undefined;
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to delete vaulted method";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(
+              this,
+              "merchelloPayments_failedToDeleteVaultedMethod",
+              "Failed to delete vaulted method",
+            );
     }
   }
 
   override render() {
-    const providerName = this.data?.setting.displayName ?? "Provider";
+    const providerName =
+      this.data?.setting.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
 
     return html`
-      <umb-body-layout headline="Test ${providerName}">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloProviders_testNamed",
+          "Test %0%",
+          providerName,
+        )}
+      >
         <div id="main">
           ${this._errorMessage ? html`
             <div class="error-banner">
               <uui-icon name="icon-alert"></uui-icon>
               <span>${this._errorMessage}</span>
-              <uui-button look="secondary" compact label="Dismiss" @click=${() => (this._errorMessage = null)}>Dismiss</uui-button>
+              <uui-button
+                look="secondary"
+                compact
+                label=${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
+                @click=${() => (this._errorMessage = null)}
+              >
+                ${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
+              </uui-button>
             </div>
           ` : nothing}
 
@@ -1940,7 +2498,13 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         </div>
 
         <div slot="actions">
-          <uui-button label="Close" look="secondary" @click=${this._handleClose}>Close</uui-button>
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            look="secondary"
+            @click=${this._handleClose}
+          >
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
+          </uui-button>
         </div>
       </umb-body-layout>
     `;
@@ -2307,7 +2871,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     }
 
     .express-button-container:empty::before {
-      content: "Click 'Load Button' to render the express checkout button";
+      content: attr(data-empty-text);
     }
 
     .method-name {

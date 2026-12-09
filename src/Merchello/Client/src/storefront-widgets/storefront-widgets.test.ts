@@ -695,4 +695,180 @@ describe("Drop-in storefront web components", () => {
     expect(text).toContain("XSS-456");
     expect(text).toContain("DATA-789");
   });
+
+  it("merchello-mini-cart loads localized Danish strings from /localization?culture=da-DK", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              culture: "da-DK",
+              strings: {
+                "cart.trigger": "Kurv ({0})",
+                "cart.title": "Din kurv",
+                "cart.remove": "Fjern",
+                "cart.discountCodePlaceholder": "Rabatkode",
+                "cart.apply": "Anvend",
+                "cart.total": "Total",
+                "cart.checkout": "Gå til kassen",
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [{ id: "li-1", name: "Uldhue", quantity: 1, formattedDisplayLineTotal: "199,00 kr." }],
+            itemCount: 1,
+            formattedDisplayTotal: "199,00 kr.",
+            isEmpty: false,
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    el.setAttribute("culture", "da-DK");
+    document.body.appendChild(el);
+    el.open();
+    await el.refresh();
+    await el.updateComplete;
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/storefront/localization?culture=da-DK",
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Kurv (1)");
+    expect(text).toContain("Din kurv (1)");
+    expect(text).toContain("Fjern");
+    expect(text).toContain("Anvend");
+    expect(text).toContain("Gå til kassen");
+  });
+
+  it("merchello-account-portal loads localized Dutch strings from /localization?culture=nl-NL", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              culture: "nl-NL",
+              strings: {
+                "account.title": "Mijn account",
+                "account.orders": "Bestellingen",
+                "account.subscriptions": "Abonnementen",
+                "account.addresses": "Adressen",
+                "account.profile": "Profiel",
+                "account.giftCards": "Cadeaubonnen",
+                "account.downloads": "Downloads",
+                "account.savedCards": "Opgeslagen kaarten",
+                "account.viewDetails": "Details bekijken",
+                "account.reorder": "Opnieuw bestellen",
+                "account.itemCount": "{0} artikel(en)",
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "c-nl",
+              email: "klant@voorbeeld.nl",
+              acceptsMarketing: false,
+              dateCreated: "2026-01-01T00:00:00Z",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-nl-1",
+                  invoiceNumber: "INV-NL-1",
+                  dateCreated: "2026-05-01T00:00:00Z",
+                  currencyCode: "EUR",
+                  currencySymbol: "€",
+                  total: 49.95,
+                  formattedTotal: "€49,95",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Fulfilled",
+                  itemCount: 3,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    el.culture = "nl-NL";
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/storefront/localization?culture=nl-NL",
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Mijn account");
+    expect(text).toContain("Bestellingen");
+    expect(text).toContain("Abonnementen");
+    expect(text).toContain("Adressen");
+    expect(text).toContain("Opgeslagen kaarten");
+    expect(text).toContain("3 artikel(en)");
+    expect(text).toContain("Details bekijken");
+    expect(text).toContain("Opnieuw bestellen");
+  });
+
+  it("storefront widgets fall back cleanly to English when /localization fails", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.reject(new TypeError("Localization endpoint offline"));
+      }
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [], itemCount: 0, isEmpty: true }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ error: "Sign in required." }), { status: 401 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const miniCart = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    miniCart.culture = "da-DK";
+    document.body.appendChild(miniCart);
+    miniCart.open();
+    await miniCart.refresh();
+    await miniCart.updateComplete;
+
+    expect(miniCart.shadowRoot?.textContent).toContain("Your Cart (0)");
+    expect(miniCart.shadowRoot?.textContent).toContain("Your cart is empty.");
+
+    const portal = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    portal.culture = "nl-NL";
+    document.body.appendChild(portal);
+    await portal.refresh();
+    await portal.updateComplete;
+
+    expect(portal.shadowRoot?.textContent).toContain("Sign in to view your account");
+  });
 });

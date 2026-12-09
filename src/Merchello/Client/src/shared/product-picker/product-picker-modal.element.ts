@@ -19,6 +19,7 @@ import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { getVariantImageUrl, buildOptionValuesDisplay, formatPrice } from "@shared/product-picker/product-picker.types.js";
 import "@shared/product-picker/product-picker-list.element.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-product-picker-modal")
 export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
@@ -192,7 +193,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       // Stock is calculated when variants are loaded
       totalStock: 0,
       stockStatus: isDigital ? "Untracked" : "InStock",
-      stockStatusLabel: isDigital ? "Digital" : "",
+      stockStatusLabel: isDigital ? localizeTerm(this, "merchelloShared_digital", "Digital") : "",
       stockStatusCssClass: isDigital ? "badge-default" : "",
       isDigitalProduct: isDigital,
       isExpanded: false,
@@ -391,7 +392,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
           canAddToOrder: false,
           warehouseId: null,
           warehouseName: null,
-          blockedReason: "Unable to check fulfillment",
+          blockedReason: localizeTerm(this, "merchelloShared_unableToCheckFulfilment", "Unable to check fulfilment"),
           aggregateStockStatus: "OutOfStock",
           aggregateStockStatusLabel: null,
           aggregateStockStatusCssClass: null,
@@ -414,7 +415,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         canAddToOrder: false,
         warehouseId: null,
         warehouseName: null,
-        blockedReason: "Unable to check fulfillment",
+        blockedReason: localizeTerm(this, "merchelloShared_unableToCheckFulfilment", "Unable to check fulfilment"),
         aggregateStockStatus: "OutOfStock",
         aggregateStockStatusLabel: null,
         aggregateStockStatusCssClass: null,
@@ -445,7 +446,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
           canAddToOrder: false,
           warehouseId: null,
           warehouseName: null,
-          blockedReason: "Unable to check fulfillment",
+          blockedReason: localizeTerm(this, "merchelloShared_unableToCheckFulfilment", "Unable to check fulfilment"),
           aggregateStockStatus: "OutOfStock",
           aggregateStockStatusLabel: null,
           aggregateStockStatusCssClass: null,
@@ -467,7 +468,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         canAddToOrder: false,
         warehouseId: null,
         warehouseName: null,
-        blockedReason: "Unable to check fulfillment",
+        blockedReason: localizeTerm(this, "merchelloShared_unableToCheckFulfilment", "Unable to check fulfilment"),
         aggregateStockStatus: "OutOfStock",
         aggregateStockStatusLabel: null,
         aggregateStockStatusCssClass: null,
@@ -627,6 +628,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
   private _addDigitalVariantSelection(variant: PickerVariant, addons: SelectedAddon[]): void {
     const emptyGuid = "00000000-0000-0000-0000-000000000000";
+    const digitalDeliveryLabel = localizeTerm(this, "merchelloShared_digitalDelivery", "Digital delivery");
     const selection: ProductPickerSelection = {
       productId: variant.id,
       productRootId: variant.productRootId,
@@ -637,10 +639,10 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       price: variant.price,
       imageUrl: variant.imageUrl,
       warehouseId: emptyGuid,
-      warehouseName: "Digital delivery",
+      warehouseName: digitalDeliveryLabel,
       selectedAddons: addons.length > 0 ? addons : undefined,
       shippingOptionId: emptyGuid,
-      shippingOptionName: "Digital delivery",
+      shippingOptionName: digitalDeliveryLabel,
       isDigitalProduct: true,
     };
 
@@ -800,7 +802,11 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       // Do NOT fall back to local calculation - show error state instead
       // Backend is single source of truth for pricing
       this._addonPricePreview = null;
-      this._addonPreviewError = "Unable to calculate price. Please try again.";
+      this._addonPreviewError = localizeTerm(
+        this,
+        "merchelloShared_unableToCalculatePrice",
+        "Unable to calculate price. Please try again.",
+      );
     } else if (data) {
       this._addonPricePreview = {
         basePrice: data.basePrice,
@@ -881,7 +887,11 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     const warehouseName = variant.fulfillingWarehouseName;
 
     if (!warehouseId || !warehouseName) {
-      this._errorMessage = "Unable to resolve a fulfilling warehouse for this product.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloShared_unableToResolveWarehouse",
+        "Unable to resolve a fulfilling warehouse for this product.",
+      );
       this._viewState = "product-selection";
       return;
     }
@@ -915,7 +925,11 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       this._pendingShippingSelection = {
         ...pending,
         isLoadingOptions: false,
-        shippingError: "No shipping destination configured on this order.",
+        shippingError: localizeTerm(
+          this,
+          "merchelloShared_noShippingDestination",
+          "No shipping destination configured on this order.",
+        ),
       };
       return;
     }
@@ -942,7 +956,13 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       this._pendingShippingSelection = {
         ...this._pendingShippingSelection,
         isLoadingOptions: false,
-        shippingError: error?.message ?? "Failed to load shipping options. Please try again.",
+        shippingError:
+          error?.message ??
+          localizeTerm(
+            this,
+            "merchelloShared_failedToLoadShippingOptions",
+            "Failed to load shipping options. Please try again.",
+          ),
       };
       return;
     }
@@ -951,7 +971,13 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       this._pendingShippingSelection = {
         ...this._pendingShippingSelection,
         isLoadingOptions: false,
-        shippingError: data.message ?? "This warehouse cannot ship to the selected destination.",
+        shippingError:
+          data.message ??
+          localizeTerm(
+            this,
+            "merchelloShared_warehouseCannotShipDestination",
+            "This warehouse cannot ship to the selected destination.",
+          ),
         shippingOptions: [],
       };
       return;
@@ -1091,15 +1117,21 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       <div class="search-container">
         <uui-input
           type="text"
-          placeholder="Search by name or SKU..."
+          placeholder=${localizeTerm(this, "merchelloShared_searchByNameOrSku", "Search by name or SKU...")}
           .value=${this._searchTerm}
           @input=${this._handleSearchInput}
-          label="Search products"
+          label=${localizeTerm(this, "merchelloShared_searchProducts", "Search products")}
         >
           <uui-icon name="icon-search" slot="prepend"></uui-icon>
           ${this._searchTerm
             ? html`
-                <uui-button slot="append" compact look="secondary" label="Clear" @click=${this._handleSearchClear}>
+                <uui-button
+                  slot="append"
+                  compact
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                  @click=${this._handleSearchClear}
+                >
                   <uui-icon name="icon-wrong"></uui-icon>
                 </uui-button>
               `
@@ -1122,7 +1154,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       return html`
         <div class="empty">
           <uui-icon name="icon-box"></uui-icon>
-          <p>No products found</p>
+          <p>${localizeTerm(this, "merchelloCommon_noProductsFound", "No products found")}</p>
         </div>
       `;
     }
@@ -1151,20 +1183,22 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       <div class="pagination">
         <uui-button
           look="secondary"
-          label="Previous page"
+          label=${localizeTerm(this, "merchelloShared_previousPage", "Previous page")}
           ?disabled=${this._page <= 1}
           @click=${() => this._handlePageChange(this._page - 1)}
         >
-          Previous
+          ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
         </uui-button>
-        <span class="page-info">Page ${this._page} of ${this._totalPages}</span>
+        <span class="page-info">
+          ${localizeTerm(this, "merchelloCommon_pageOf", "Page %0% of %1%", this._page, this._totalPages)}
+        </span>
         <uui-button
           look="secondary"
-          label="Next page"
+          label=${localizeTerm(this, "merchelloShared_nextPage", "Next page")}
           ?disabled=${this._page >= this._totalPages}
           @click=${() => this._handlePageChange(this._page + 1)}
         >
-          Next
+          ${localizeTerm(this, "merchelloCommon_next", "Next")}
         </uui-button>
       </div>
     `;
@@ -1173,9 +1207,13 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
   private _renderSelectionSummary() {
     const count = this._selectRoots ? this._selectedRoots.size : this._selections.size;
     if (count === 0) {
-      return html`<span class="selection-count">No products selected</span>`;
+      return html`<span class="selection-count">${localizeTerm(this, "merchelloShared_noProductsSelected", "No products selected")}</span>`;
     }
-    return html`<span class="selection-count">${count} product${count === 1 ? "" : "s"} selected</span>`;
+    const summaryText =
+      count === 1
+        ? localizeTerm(this, "merchelloShared_productSelectedSingular", "%0% product selected", count)
+        : localizeTerm(this, "merchelloShared_productSelectedPlural", "%0% products selected", count);
+    return html`<span class="selection-count">${summaryText}</span>`;
   }
 
   // ============================================
@@ -1203,9 +1241,21 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
     // Disable continue if preview failed (backend is source of truth for pricing)
     const canContinue = !hasPreviewError && !this._isLoadingAddonPreview && !hasMissingRequired;
+    const addonHeadline = hasRequiredOptions
+      ? localizeTerm(this, "merchelloShared_selectAddons", "Select Add-ons")
+      : localizeTerm(this, "merchelloShared_selectAddonsOptional", "Select Add-ons (Optional)");
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
+    const backLabel = localizeTerm(this, "merchelloCommon_back", "Back");
+    const skipAddonsLabel = localizeTerm(this, "merchelloShared_skipAddons", "Skip Add-ons");
+    const continueLabel = localizeTerm(this, "merchelloCommon_continue", "Continue");
+    const missingNames = missingRequiredOptions.map((option) => option.name).join(", ");
+    const missingRequiredMessage =
+      missingRequiredOptions.length === 1
+        ? localizeTerm(this, "merchelloShared_selectRequiredAddonSingular", "Select required add-on: %0%", missingNames)
+        : localizeTerm(this, "merchelloShared_selectRequiredAddonPlural", "Select required add-ons: %0%", missingNames);
 
     return html`
-      <umb-body-layout headline="${hasRequiredOptions ? "Select Add-ons" : "Select Add-ons (Optional)"}">
+      <umb-body-layout headline=${addonHeadline}>
         <div id="main">
           ${hasPreviewError
             ? html`
@@ -1215,10 +1265,10 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
                   <uui-button
                     look="secondary"
                     compact
-                    label="Retry"
+                    label=${retryLabel}
                     @click=${() => this._fetchAddonPricePreview()}
                   >
-                    Retry
+                    ${retryLabel}
                   </uui-button>
                 </div>
               `
@@ -1228,10 +1278,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="addon-error">
                   <uui-icon name="icon-alert"></uui-icon>
-                  <span>
-                    Select required add-on${missingRequiredOptions.length === 1 ? "" : "s"}:
-                    ${missingRequiredOptions.map((option) => option.name).join(", ")}
-                  </span>
+                  <span>${missingRequiredMessage}</span>
                 </div>
               `
             : nothing}
@@ -1261,25 +1308,25 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button look="secondary" label="Back" @click=${this._handleBackToProducts}>
+          <uui-button look="secondary" label=${backLabel} @click=${this._handleBackToProducts}>
             <uui-icon name="icon-arrow-left"></uui-icon>
-            Back
+            ${backLabel}
           </uui-button>
           ${hasRequiredOptions
             ? nothing
             : html`
-                <uui-button look="secondary" label="Skip Add-ons" @click=${this._handleSkipAddons}>
-                  Skip Add-ons
+                <uui-button look="secondary" label=${skipAddonsLabel} @click=${this._handleSkipAddons}>
+                  ${skipAddonsLabel}
                 </uui-button>
               `}
           <uui-button
             look="primary"
             color="positive"
-            label="Continue"
+            label=${continueLabel}
             ?disabled=${!canContinue}
             @click=${this._handleConfirmWithAddons}
           >
-            Continue
+            ${continueLabel}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -1289,8 +1336,13 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
   private _renderAddonOption(option: PickerAddonOption) {
     const selectedAddons = this._selectedAddons.get(option.id) ?? [];
     const hasSelection = selectedAddons.length > 0;
-    const selectionMode = option.isMultiSelect ? "multi-select" : "single-select";
-    const requirement = option.isRequired ? "required" : "optional";
+    const selectionMode = option.isMultiSelect
+      ? localizeTerm(this, "merchelloShared_multiSelect", "multi-select")
+      : localizeTerm(this, "merchelloShared_singleSelect", "single-select");
+    const requirement = option.isRequired
+      ? localizeTerm(this, "merchelloShared_requiredLower", "required")
+      : localizeTerm(this, "merchelloShared_optionalLower", "optional");
+    const clearLabel = localizeTerm(this, "merchelloCommon_clear", "Clear");
 
     return html`
       <div class="addon-option">
@@ -1299,8 +1351,8 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
           <span class="addon-optional">(${requirement}, ${selectionMode})</span>
           ${hasSelection
             ? html`
-                <uui-button compact look="secondary" label="Clear" @click=${() => this._handleAddonClear(option.id)}>
-                  Clear
+                <uui-button compact look="secondary" label=${clearLabel} @click=${() => this._handleAddonClear(option.id)}>
+                  ${clearLabel}
                 </uui-button>
               `
             : nothing}
@@ -1348,9 +1400,12 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
     // Use backend-calculated total price (stored when transitioning from addon selection)
     const totalPrice = pending.totalPrice;
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
+    const backLabel = localizeTerm(this, "merchelloCommon_back", "Back");
+    const addToOrderLabel = localizeTerm(this, "merchelloShared_addToOrder", "Add to Order");
 
     return html`
-      <umb-body-layout headline="Select Shipping">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloShared_selectShipping", "Select Shipping")}>
         <div id="main">
           <div class="shipping-product-summary">
             <div class="product-info">
@@ -1376,15 +1431,15 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
                     <uui-button
                       look="secondary"
                       compact
-                      label="Retry"
+                      label=${retryLabel}
                       @click=${() => this._loadShippingOptionsForPending()}
                     >
-                      Retry
+                      ${retryLabel}
                     </uui-button>
                   </div>
                 `
               : pending.shippingOptions.length === 0
-                ? html`<div class="no-options">No shipping options available for this destination.</div>`
+                ? html`<div class="no-options">${localizeTerm(this, "merchelloShared_noShippingOptionsForDestination", "No shipping options available for this destination.")}</div>`
                 : html`
                     <div class="shipping-options">
                       ${pending.shippingOptions.map((option) => this._renderShippingOption(option))}
@@ -1393,18 +1448,18 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button look="secondary" label="Back" @click=${this._handleBackFromShipping}>
+          <uui-button look="secondary" label=${backLabel} @click=${this._handleBackFromShipping}>
             <uui-icon name="icon-arrow-left"></uui-icon>
-            Back
+            ${backLabel}
           </uui-button>
           <uui-button
             look="primary"
             color="positive"
-            label="Add to Order"
+            label=${addToOrderLabel}
             ?disabled=${!this._selectedShippingOptionId || pending.isLoadingOptions}
             @click=${this._handleConfirmWithShipping}
           >
-            Add to Order
+            ${addToOrderLabel}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -1428,9 +1483,9 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
           ${option.estimatedCost !== null
             ? html`
                 <span class="cost">${formatPrice(option.estimatedCost, this._currencySymbol, this._currencyCode)}</span>
-                ${option.isEstimate ? html`<span class="estimate-label">est.</span>` : nothing}
+                ${option.isEstimate ? html`<span class="estimate-label">${localizeTerm(this, "merchelloShared_estimatedAbbrev", "est.")}</span>` : nothing}
               `
-            : html`<span class="cost-at-checkout">Calculated at checkout</span>`}
+            : html`<span class="cost-at-checkout">${localizeTerm(this, "merchelloShared_calculatedAtCheckout", "Calculated at checkout")}</span>`}
         </div>
       </button>
     `;
@@ -1449,8 +1504,11 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       return this._renderShippingSelectionView();
     }
 
+    const selectedCount = this._selectRoots ? this._selectedRoots.size : this._selections.size;
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+
     return html`
-      <umb-body-layout headline="Select Products">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloCommon_selectProducts", "Select products")}>
         <div id="main">
           ${this._renderSearch()}
           ${this._config?.pricingNote
@@ -1463,17 +1521,17 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
 
         <div slot="actions">
           ${this._renderSelectionSummary()}
-          <uui-button label="Cancel" look="secondary" @click=${this._handleCancel}>
-            Cancel
+          <uui-button label=${cancelLabel} look="secondary" @click=${this._handleCancel}>
+            ${cancelLabel}
           </uui-button>
           <uui-button
-            label="Add Selected"
+            label=${localizeTerm(this, "merchelloShared_addSelected", "Add Selected")}
             look="primary"
             color="positive"
-            ?disabled=${this._selectRoots ? this._selectedRoots.size === 0 : this._selections.size === 0}
+            ?disabled=${selectedCount === 0}
             @click=${this._handleAdd}
           >
-            Add Selected (${this._selectRoots ? this._selectedRoots.size : this._selections.size})
+            ${localizeTerm(this, "merchelloShared_addSelectedCount", "Add Selected (%0%)", selectedCount)}
           </uui-button>
         </div>
       </umb-body-layout>

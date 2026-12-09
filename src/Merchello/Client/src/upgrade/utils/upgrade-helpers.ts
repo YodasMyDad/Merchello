@@ -1,4 +1,5 @@
 import { getChecklistTargetHref } from "@shared/utils/navigation.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 import type {
   PermissionPreset,
   UpgradeCategory,
@@ -56,6 +57,56 @@ export const UPGRADE_WIZARD_STEPS: ReadonlyArray<UpgradeStepMeta> = [
   },
 ];
 
+export const UPGRADE_STEP_LOCALIZATION_KEYS: Readonly<
+  Record<UpgradeWizardStep, { titleKey: string; shortTitleKey: string; subtitleKey: string }>
+> = {
+  1: {
+    titleKey: "merchelloUpgrade_step1Title",
+    shortTitleKey: "merchelloUpgrade_step1ShortTitle",
+    subtitleKey: "merchelloUpgrade_step1Subtitle",
+  },
+  2: {
+    titleKey: "merchelloUpgrade_step2Title",
+    shortTitleKey: "merchelloUpgrade_step2ShortTitle",
+    subtitleKey: "merchelloUpgrade_step2Subtitle",
+  },
+  3: {
+    titleKey: "merchelloUpgrade_step3Title",
+    shortTitleKey: "merchelloUpgrade_step3ShortTitle",
+    subtitleKey: "merchelloUpgrade_step3Subtitle",
+  },
+  4: {
+    titleKey: "merchelloUpgrade_step4Title",
+    shortTitleKey: "merchelloUpgrade_step4ShortTitle",
+    subtitleKey: "merchelloUpgrade_step4Subtitle",
+  },
+};
+
+export const PERMISSION_PRESET_LOCALIZATION_KEYS: Readonly<
+  Record<PermissionPreset, { nameKey: string; descriptionKey: string }>
+> = {
+  full: {
+    nameKey: "merchelloUpgrade_presetFullName",
+    descriptionKey: "merchelloUpgrade_presetFullDesc",
+  },
+  "store-manager": {
+    nameKey: "merchelloUpgrade_presetStoreManagerName",
+    descriptionKey: "merchelloUpgrade_presetStoreManagerDesc",
+  },
+  "catalog-editor": {
+    nameKey: "merchelloUpgrade_presetCatalogEditorName",
+    descriptionKey: "merchelloUpgrade_presetCatalogEditorDesc",
+  },
+  "order-fulfilment": {
+    nameKey: "merchelloUpgrade_presetOrderFulfilmentName",
+    descriptionKey: "merchelloUpgrade_presetOrderFulfilmentDesc",
+  },
+  "read-only": {
+    nameKey: "merchelloUpgrade_presetReadOnlyName",
+    descriptionKey: "merchelloUpgrade_presetReadOnlyDesc",
+  },
+};
+
 export const PERMISSION_PRESET_OPTIONS: ReadonlyArray<{
   value: PermissionPreset;
   name: string;
@@ -64,27 +115,27 @@ export const PERMISSION_PRESET_OPTIONS: ReadonlyArray<{
   {
     value: "full",
     name: "Full Merchello Access (v1 Parity)",
-    description: "Grants all 18 Merchello capability verbs matching unrestricted v1 behavior.",
+    description: "Grants all 18 Merchello capability verbs matching unrestricted v1 behaviour.",
   },
   {
     value: "store-manager",
     name: "Store Manager",
-    description: "Manage catalog, orders, fulfilment, discounts, customers, and view reports/settings.",
+    description: "Manage catalogue, orders, fulfilment, discounts, customers, and view reports/settings.",
   },
   {
     value: "catalog-editor",
-    name: "Catalog & Merchandising Editor",
+    name: "Catalogue & Merchandising Editor",
     description: "Create and edit products, filters, collections, and discounts.",
   },
   {
     value: "order-fulfilment",
     name: "Order Fulfilment",
-    description: "View and fulfil orders, manage shipments, and look up customer/catalog details.",
+    description: "View and fulfil orders, manage shipments, and look up customer/catalogue details.",
   },
   {
     value: "read-only",
     name: "Read-Only Analyst",
-    description: "View catalog, orders, discounts, customers, reports, and store settings without write access.",
+    description: "View catalogue, orders, discounts, customers, reports, and store settings without write access.",
   },
 ];
 
@@ -130,8 +181,10 @@ export function calculateReadinessPercent(status: UpgradeStatusDto | null | unde
 }
 
 export function getPermissionPresetDescription(preset: PermissionPreset): string {
+  const keys = PERMISSION_PRESET_LOCALIZATION_KEYS[preset];
   const match = PERMISSION_PRESET_OPTIONS.find((p) => p.value === preset);
-  return match?.description ?? "";
+  const fallback = match?.description ?? "";
+  return keys ? (lookupLocalizedTerm(keys.descriptionKey) ?? fallback) : fallback;
 }
 
 export function getUpgradeActionHref(target: string | null | undefined): string {

@@ -3,6 +3,7 @@ import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { ProductFilterGroupDto, ProductFilterDto } from "@filters/types/filters.types.js";
 import { getFiltersListHref } from "@shared/utils/navigation.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // ============================================
 // Event Types
@@ -75,8 +76,14 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
           <div class="info-content">
             <uui-icon name="icon-alert"></uui-icon>
             <div>
-              <strong>Save Required</strong>
-              <p>You must save the product before assigning filters.</p>
+              <strong>${localizeTerm(this, "merchelloProducts_saveRequired", "Save Required")}</strong>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_saveBeforeAssigningFilters",
+                  "You must save the product before assigning filters.",
+                )}
+              </p>
             </div>
           </div>
         </uui-box>
@@ -90,11 +97,19 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
           <div class="info-content">
             <uui-icon name="icon-info"></uui-icon>
             <div>
-              <strong>No Filter Groups</strong>
+              <strong>${localizeTerm(this, "merchelloProducts_noFilterGroups", "No Filter Groups")}</strong>
               <p>
-                No filter groups have been created yet. Go to
-                <a href=${getFiltersListHref()}>Filters</a>
-                to create filter groups and filter values.
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_noFilterGroupsPrefix",
+                  "No filter groups have been created yet. Go to",
+                )}
+                <a href=${getFiltersListHref()}>${localizeTerm(this, "merchello_filters", "Filters")}</a>
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_noFilterGroupsSuffix",
+                  "to create filter groups and filter values.",
+                )}
               </p>
             </div>
           </div>
@@ -109,10 +124,18 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
         <div class="info-content">
           <uui-icon name="icon-info"></uui-icon>
           <div>
-            <strong>Assign Filters</strong>
+            <strong>${localizeTerm(this, "merchelloProducts_assignFilters", "Assign Filters")}</strong>
             <p>
-              Select the filters that apply to this product. Filters help customers find products on your storefront.
-              ${assignedCount > 0 ? `${assignedCount} filter${assignedCount > 1 ? "s" : ""} assigned.` : ""}
+              ${localizeTerm(
+                this,
+                "merchelloProducts_assignFiltersDescription",
+                "Select the filters that apply to this product. Filters help customers find products on your storefront.",
+              )}
+              ${assignedCount > 0
+                ? assignedCount === 1
+                  ? localizeTerm(this, "merchelloProducts_filterAssignedSingle", "1 filter assigned.")
+                  : localizeTerm(this, "merchelloProducts_filtersAssignedPlural", "%0% filters assigned.", assignedCount)
+                : ""}
             </p>
           </div>
         </div>

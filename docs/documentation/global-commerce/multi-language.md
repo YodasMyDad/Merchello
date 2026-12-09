@@ -25,8 +25,8 @@ flowchart LR
 - **Catalog Entities:** Product Roots (`RootName`, `RootUrl`, `PageTitle`, `MetaDescription`, `Description`, `ElementPropertyDataJson`), Product Options &amp; Option Values, Collections, and Filter Values.
 - **Shipping &amp; Fulfillment:** Shipping Option display names shown at checkout.
 - **Transactional Emails:** Localized email subjects and body templates automatically matched to `Invoice.Culture` or `Customer.PreferredCulture` (with clean fallback to the store default).
-- **Checkout &amp; Drop-In Widgets:** All labels, validation errors, and buttons resolve via `ICheckoutLocalizationService` (checking Umbraco Dictionary keys first, then built-in localized defaults).
-- **Backoffice UI:** Starter community Backoffice translation files ship for **English (`en`)**, **Danish (`da`)**, **German (`de`)**, **Dutch (`nl`)**, **French (`fr`)**, and **Spanish (`es`)**.
+- **Checkout &amp; Drop-In Widgets:** All Checkout Razor views, Lit checkout components, `<merchello-mini-cart>`, and `<merchello-account-portal>` resolve copy via `ICheckoutLocalizationService` (checking Umbraco Dictionary `Merchello.*` keys first, then built-in localized bundles with complete parity for **English (UK `en`)**, **English (US `en-US`)**, **Danish (`da`/`da-DK`)**, and **Dutch (`nl`/`nl-NL`)**, plus starter packs for German, French, and Spanish).
+- **Backoffice UI:** Follows Umbraco v17's native Backoffice language switcher automatically—complete Backoffice translations ship for **English (UK `en`)**, **English (US `en-US`)**, **Danish (`da`/`da-DK`)**, and **Dutch (`nl`/`nl-NL`)**, with starter navigation packs for **German (`de`)**, **French (`fr`)**, and **Spanish (`es`)**. Backoffice dates, times, numbers, and built-in status badges adapt automatically to the user's Umbraco UI language.
 
 ## Merchant Setup (Backoffice First)
 

@@ -17,6 +17,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-shipping-providers-list")
 export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitElement) {
@@ -90,7 +91,10 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
     } catch (err) {
       // Prevent state updates if component was disconnected during async operation
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load providers";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloShipping_failedToLoadProviders", "Failed to load providers");
     }
 
     this._isLoading = false;
@@ -138,15 +142,20 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Success",
-        message: `${configuration.displayName} ${configuration.isEnabled ? "disabled" : "enabled"}`,
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: configuration.isEnabled
+          ? localizeTerm(this, "merchelloShipping_providerDisabled", "%0% disabled", configuration.displayName)
+          : localizeTerm(this, "merchelloShipping_providerEnabled", "%0% enabled", configuration.displayName),
       },
     });
 
@@ -156,9 +165,14 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
   private async _deleteProvider(configuration: ShippingProviderConfigurationDto): Promise<void> {
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Remove Shipping Provider",
-        content: `Remove ${configuration.displayName} from shipping providers.`,
-        confirmLabel: "Remove",
+        headline: localizeTerm(this, "merchelloShipping_removeProviderHeadline", "Remove Shipping Provider"),
+        content: localizeTerm(
+          this,
+          "merchelloShipping_removeProviderConfirm",
+          "Remove %0% from shipping providers.",
+          configuration.displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_remove", "Remove"),
         color: "danger",
       },
     });
@@ -177,13 +191,19 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: `${configuration.displayName} removed` },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_providerRemoved", "%0% removed", configuration.displayName),
+      },
     });
 
     await this._loadProviders();
@@ -228,25 +248,27 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
                   <uui-toggle
                     .checked=${configuration.isEnabled}
                     @change=${() => this._toggleProvider(configuration)}
-                    label="${configuration.isEnabled ? 'Enabled' : 'Disabled'}"
+                    label=${configuration.isEnabled
+                      ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                      : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
                   ></uui-toggle>
                   <uui-button
                     look="secondary"
-                    label="Test ${configuration.displayName}"
-                    title="Test this provider with sample data"
+                    label=${localizeTerm(this, "merchelloShipping_testNamedProvider", "Test %0%", configuration.displayName)}
+                    title=${localizeTerm(this, "merchelloShipping_testProviderTooltip", "Test this provider with sample data")}
                     @click=${() => this._openTestModal(configuration)}
                   >
                     <uui-icon name="icon-lab"></uui-icon>
-                    Test
+                    ${localizeTerm(this, "merchelloCommon_test", "Test")}
                   </uui-button>
                   <uui-button
                     look="secondary"
-                    label="Configure ${configuration.displayName}"
-                    title="Configure this provider"
+                    label=${localizeTerm(this, "merchelloShipping_configureNamedProvider", "Configure %0%", configuration.displayName)}
+                    title=${localizeTerm(this, "merchelloShipping_configureProviderTooltip", "Configure this provider")}
                     @click=${() => provider && this._openConfigModal(provider, configuration)}
                   >
                     <uui-icon name="icon-settings"></uui-icon>
-                    Configure
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                   </uui-button>
                 `
               : nothing}
@@ -254,8 +276,8 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Setup Instructions"
-                    title="Setup Instructions"
+                    label=${localizeTerm(this, "merchelloShipping_setupInstructions", "Setup Instructions")}
+                    title=${localizeTerm(this, "merchelloShipping_setupInstructions", "Setup Instructions")}
                     @click=${() => this._openSetupInstructions(provider)}
                   >
                     <uui-icon name="icon-help-alt"></uui-icon>
@@ -267,8 +289,8 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
                   <uui-button
                     look="secondary"
                     color="danger"
-                    label="Remove ${configuration.displayName}"
-                    title="Remove this provider"
+                    label=${localizeTerm(this, "merchelloShipping_removeNamedProvider", "Remove %0%", configuration.displayName)}
+                    title=${localizeTerm(this, "merchelloShipping_removeProviderTooltip", "Remove this provider")}
                     @click=${() => this._deleteProvider(configuration)}
                   >
                     <uui-icon name="icon-trash"></uui-icon>
@@ -321,8 +343,8 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Setup Instructions"
-                    title="Setup Instructions"
+                    label=${localizeTerm(this, "merchelloShipping_setupInstructions", "Setup Instructions")}
+                    title=${localizeTerm(this, "merchelloShipping_setupInstructions", "Setup Instructions")}
                     @click=${() => this._openSetupInstructions(provider)}
                   >
                     <uui-icon name="icon-help-alt"></uui-icon>
@@ -334,10 +356,10 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Install ${provider.displayName}"
+                    label=${localizeTerm(this, "merchelloShipping_installNamedProvider", "Install %0%", provider.displayName)}
                     @click=${() => this._openConfigModal(provider)}
                   >
-                    Install
+                    ${localizeTerm(this, "merchelloShipping_install", "Install")}
                   </uui-button>
                 `
               : nothing}
@@ -357,7 +379,7 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
           <div class="content layout-container">
             <div class="loading">
               <uui-loader></uui-loader>
-              <span>Loading shipping providers...</span>
+              <span>${localizeTerm(this, "merchelloShipping_loadingProviders", "Loading shipping providers...")}</span>
             </div>
           </div>
         </umb-body-layout>
@@ -372,8 +394,11 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="secondary" label="Retry" @click=${this._loadProviders}>
-                  Retry
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${this._loadProviders}>
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
                 </uui-button>
               </div>
             </uui-box>
@@ -391,12 +416,19 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
       <!-- Built-in Providers (always available, no config needed) -->
       ${builtInProviders.length > 0
         ? html`
-            <uui-box headline="Built-in Providers">
+            <uui-box headline=${localizeTerm(this, "merchelloShipping_builtInProviders", "Built-in Providers")}>
               <p class="section-description">
-                These providers are built-in and always available. No configuration required.
                 ${this._isSimpleMode
-                  ? html`Add shipping methods using these providers under <strong>Shipping</strong>.`
-                  : html`Add shipping methods using these providers in your <strong>Warehouses</strong>.`}
+                  ? localizeTerm(
+                      this,
+                      "merchelloShipping_builtInProvidersSimpleDescription",
+                      "These providers are built-in and always available. No configuration required. Add shipping methods using these providers under Shipping.",
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloShipping_builtInProvidersWarehousesDescription",
+                      "These providers are built-in and always available. No configuration required. Add shipping methods using these providers in your Warehouses.",
+                    )}
               </p>
               <div class="providers-list">
                 ${builtInProviders.map((provider) => this._renderBuiltInProvider(provider))}
@@ -406,13 +438,16 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
         : nothing}
 
       <!-- Configured Third-Party Providers -->
-      <uui-box headline="Configured Shipping Providers">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_configuredProviders", "Configured Shipping Providers")}>
         <p class="section-description">
-          These shipping providers are installed and configured.
-          Toggle the switch to enable or disable a provider.
+          ${localizeTerm(
+            this,
+            "merchelloShipping_configuredProvidersDescription",
+            "These shipping providers are installed and configured. Toggle the switch to enable or disable a provider.",
+          )}
         </p>
         ${this._configuredProviders.length === 0
-          ? html`<p class="no-items">No third-party shipping providers configured yet.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noConfiguredProviders", "No third-party shipping providers configured yet.")}</p>`
           : html`
               <div class="providers-list">
                 ${this._configuredProviders.map((config) =>
@@ -425,9 +460,13 @@ export class MerchelloShippingProvidersListElement extends UmbElementMixin(LitEl
       <!-- Available Third-Party Providers -->
       ${unconfiguredProviders.length > 0
         ? html`
-            <uui-box headline="Available Shipping Providers">
+            <uui-box headline=${localizeTerm(this, "merchelloShipping_availableProviders", "Available Shipping Providers")}>
               <p class="section-description">
-                These shipping providers require API credentials. Click "Install" to configure.
+                ${localizeTerm(
+                  this,
+                  "merchelloShipping_availableProvidersDescription",
+                  'These shipping providers require API credentials. Click "Install" to configure.',
+                )}
               </p>
               <div class="providers-list">
                 ${unconfiguredProviders.map((provider) =>

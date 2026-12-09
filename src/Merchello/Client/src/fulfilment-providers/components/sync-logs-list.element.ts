@@ -2,14 +2,15 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
-import type {
-  FulfilmentSyncLogDto,
-  FulfilmentSyncLogPageDto,
+import {
   FulfilmentSyncType,
-  FulfilmentSyncStatus,
-  FulfilmentProviderOptionDto,
+  type FulfilmentSyncLogDto,
+  type FulfilmentSyncLogPageDto,
+  type FulfilmentSyncStatus,
+  type FulfilmentProviderOptionDto,
 } from "@fulfilment-providers/types/fulfilment-providers.types.js";
 import { formatDate } from "@shared/utils/formatting.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-sync-logs-list")
 export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
@@ -104,9 +105,20 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
   }
 
 
+  private _formatSyncType(log: FulfilmentSyncLogDto): string {
+    switch (log.syncType) {
+      case FulfilmentSyncType.ProductsOut:
+        return localizeTerm(this, "merchelloFulfilment_syncTypeProductsOut", "Products Out");
+      case FulfilmentSyncType.InventoryIn:
+        return localizeTerm(this, "merchelloFulfilment_syncTypeInventoryIn", "Inventory In");
+      default:
+        return log.syncTypeLabel;
+    }
+  }
+
   override render() {
     return html`
-      <uui-box headline="Sync History">
+      <uui-box headline=${localizeTerm(this, "merchelloFulfilment_syncHistory", "Sync History")}>
         ${this._renderFilters()}
 
         ${this._isLoading
@@ -116,11 +128,16 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
                 <div class="error-message">
                   <uui-icon name="icon-alert"></uui-icon>
                   ${this._errorMessage}
-                  <uui-button look="secondary" label="Retry" @click=${() => this._loadLogs()}>Retry</uui-button>
+                  <uui-button
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => this._loadLogs()}>
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
                 </div>
               `
             : this._logs.length === 0
-              ? html`<p class="empty-message">No sync logs found.</p>`
+              ? html`<p class="empty-message">${localizeTerm(this, "merchelloFulfilment_noSyncLogs", "No sync logs found.")}</p>`
               : html`
                   ${this._renderTable()}
                   ${this._renderPagination()}
@@ -134,12 +151,16 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
       <div class="filters">
         <div class="filter-row">
           <div class="filter-item">
-            <uui-label for="sync-log-provider-filter">Provider</uui-label>
+            <uui-label for="sync-log-provider-filter">${localizeTerm(this, "merchelloFulfilment_provider", "Provider")}</uui-label>
             <uui-select
               id="sync-log-provider-filter"
-              label="Provider filter"
+              label=${localizeTerm(this, "merchelloFulfilment_providerFilter", "Provider filter")}
               .options=${[
-                { name: "All Providers", value: "", selected: this._filterProviderConfigId === "" },
+                {
+                  name: localizeTerm(this, "merchelloFulfilment_allProviders", "All Providers"),
+                  value: "",
+                  selected: this._filterProviderConfigId === "",
+                },
                 ...this._providers.map((p) => ({
                   name: p.displayName,
                   value: p.configurationId,
@@ -154,14 +175,26 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
           </div>
 
           <div class="filter-item">
-            <uui-label for="sync-log-type-filter">Sync Type</uui-label>
+            <uui-label for="sync-log-type-filter">${localizeTerm(this, "merchelloFulfilment_syncType", "Sync Type")}</uui-label>
             <uui-select
               id="sync-log-type-filter"
-              label="Sync type filter"
+              label=${localizeTerm(this, "merchelloFulfilment_syncTypeFilter", "Sync type filter")}
               .options=${[
-                { name: "All Types", value: "", selected: this._filterSyncType === "" },
-                { name: "Products Out", value: "0", selected: this._filterSyncType === "0" },
-                { name: "Inventory In", value: "1", selected: this._filterSyncType === "1" },
+                {
+                  name: localizeTerm(this, "merchelloFulfilment_allTypes", "All Types"),
+                  value: "",
+                  selected: this._filterSyncType === "",
+                },
+                {
+                  name: localizeTerm(this, "merchelloFulfilment_syncTypeProductsOut", "Products Out"),
+                  value: "0",
+                  selected: this._filterSyncType === "0",
+                },
+                {
+                  name: localizeTerm(this, "merchelloFulfilment_syncTypeInventoryIn", "Inventory In"),
+                  value: "1",
+                  selected: this._filterSyncType === "1",
+                },
               ]}
               @change=${(e: Event) => {
                 this._filterSyncType = (e.target as HTMLSelectElement).value;
@@ -171,16 +204,20 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
           </div>
 
           <div class="filter-item">
-            <uui-label for="sync-log-status-filter">Status</uui-label>
+            <uui-label for="sync-log-status-filter">${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-label>
             <uui-select
               id="sync-log-status-filter"
-              label="Sync status filter"
+              label=${localizeTerm(this, "merchelloFulfilment_syncStatusFilter", "Sync status filter")}
               .options=${[
-                { name: "All Statuses", value: "", selected: this._filterStatus === "" },
-                { name: "Pending", value: "0", selected: this._filterStatus === "0" },
-                { name: "Running", value: "1", selected: this._filterStatus === "1" },
-                { name: "Completed", value: "2", selected: this._filterStatus === "2" },
-                { name: "Failed", value: "3", selected: this._filterStatus === "3" },
+                {
+                  name: localizeTerm(this, "merchelloFulfilment_allStatuses", "All Statuses"),
+                  value: "",
+                  selected: this._filterStatus === "",
+                },
+                { name: localizeTerm(this, "merchelloStatus_pending", "Pending"), value: "0", selected: this._filterStatus === "0" },
+                { name: localizeTerm(this, "merchelloStatus_running", "Running"), value: "1", selected: this._filterStatus === "1" },
+                { name: localizeTerm(this, "merchelloStatus_completed", "Completed"), value: "2", selected: this._filterStatus === "2" },
+                { name: localizeTerm(this, "merchelloStatus_failed", "Failed"), value: "3", selected: this._filterStatus === "3" },
               ]}
               @change=${(e: Event) => {
                 this._filterStatus = (e.target as HTMLSelectElement).value;
@@ -189,9 +226,13 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
             ></uui-select>
           </div>
 
-          <uui-button class="refresh-btn" look="secondary" label="Refresh" @click=${() => this._loadLogs()}>
+          <uui-button
+            class="refresh-btn"
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
+            @click=${() => this._loadLogs()}>
             <uui-icon name="icon-refresh"></uui-icon>
-            Refresh
+            ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
           </uui-button>
         </div>
       </div>
@@ -202,24 +243,24 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
     return html`
       <uui-table>
         <uui-table-head>
-          <uui-table-head-cell>Provider</uui-table-head-cell>
-          <uui-table-head-cell>Sync Type</uui-table-head-cell>
-          <uui-table-head-cell>Status</uui-table-head-cell>
-          <uui-table-head-cell>Items</uui-table-head-cell>
-          <uui-table-head-cell>Started</uui-table-head-cell>
-          <uui-table-head-cell>Completed</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloFulfilment_provider", "Provider")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloFulfilment_syncType", "Sync Type")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloFulfilment_items", "Items")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloFulfilment_started", "Started")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloStatus_completed", "Completed")}</uui-table-head-cell>
         </uui-table-head>
         ${this._logs.map(
           (log) => html`
             <uui-table-row>
-              <uui-table-cell>${log.providerDisplayName ?? "Unknown"}</uui-table-cell>
+              <uui-table-cell>${log.providerDisplayName ?? localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</uui-table-cell>
               <uui-table-cell>
-                <span class="sync-type-badge">${log.syncTypeLabel}</span>
+                <span class="sync-type-badge">${this._formatSyncType(log)}</span>
               </uui-table-cell>
               <uui-table-cell>
                 <div class="status-cell">
                   <span class="status-badge ${log.statusCssClass}">
-                    ${log.statusLabel}
+                    ${localizeStatusLabel(this, log.statusLabel, log.statusCssClass)}
                   </span>
                   ${log.errorMessage
                     ? html`
@@ -235,7 +276,7 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
                 <span class="items-summary">
                   ${log.itemsSucceeded}/${log.itemsProcessed}
                   ${log.itemsFailed > 0
-                    ? html`<span class="failed-count">(${log.itemsFailed} failed)</span>`
+                    ? html`<span class="failed-count">${localizeTerm(this, "merchelloFulfilment_failedCount", "(%0% failed)", log.itemsFailed)}</span>`
                     : nothing}
                 </span>
               </uui-table-cell>
@@ -250,32 +291,33 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
 
   private _renderPagination() {
     if (this._totalPages <= 1) return nothing;
+    const rangeStart = (this._page - 1) * this._pageSize + 1;
+    const rangeEnd = Math.min(this._page * this._pageSize, this._totalItems);
 
     return html`
       <div class="pagination">
         <span class="pagination-info">
-          Showing ${(this._page - 1) * this._pageSize + 1} -
-          ${Math.min(this._page * this._pageSize, this._totalItems)} of ${this._totalItems}
+          ${localizeTerm(this, "merchelloCommon_showingRange", "Showing %0%–%1% of %2%", rangeStart, rangeEnd, this._totalItems)}
         </span>
         <div class="pagination-controls">
           <uui-button
             compact
             look="secondary"
-            label="Previous page"
+            label=${localizeTerm(this, "merchelloFulfilment_previousPage", "Previous page")}
             ?disabled=${this._page <= 1}
             @click=${() => this._handlePageChange(this._page - 1)}
           >
-            Previous
+            ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
           </uui-button>
-          <span class="page-number">Page ${this._page} of ${this._totalPages}</span>
+          <span class="page-number">${localizeTerm(this, "merchelloCommon_pageOf", "Page %0% of %1%", this._page, this._totalPages)}</span>
           <uui-button
             compact
             look="secondary"
-            label="Next page"
+            label=${localizeTerm(this, "merchelloFulfilment_nextPage", "Next page")}
             ?disabled=${this._page >= this._totalPages}
             @click=${() => this._handlePageChange(this._page + 1)}
           >
-            Next
+            ${localizeTerm(this, "merchelloCommon_next", "Next")}
           </uui-button>
         </div>
       </div>

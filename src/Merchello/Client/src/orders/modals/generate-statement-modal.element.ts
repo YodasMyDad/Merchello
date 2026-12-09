@@ -7,6 +7,7 @@ import type {
 } from "@orders/modals/generate-statement-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type PeriodOption = "last30" | "last60" | "last90" | "thisMonth" | "custom";
 
@@ -82,11 +83,15 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
     // Validate custom date range
     if (this._periodOption === "custom") {
       if (!this._customStartDate || !this._customEndDate) {
-        this._error = "Please select both start and end dates for custom range";
+        this._error = localizeTerm(
+          this,
+          "merchelloOrders_selectStartAndEndDatesError",
+          "Please select both start and end dates for custom range",
+        );
         return;
       }
       if (this._customStartDate > this._customEndDate) {
-        this._error = "Start date must be before end date";
+        this._error = localizeTerm(this, "merchelloOrders_startBeforeEndError", "Start date must be before end date");
         return;
       }
     }
@@ -105,7 +110,8 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
     this._isGenerating = false;
 
     if (error || !blob) {
-      this._error = error?.message ?? "Failed to generate statement";
+      this._error =
+        error?.message ?? localizeTerm(this, "merchelloOrders_failedToGenerateStatement", "Failed to generate statement");
       return;
     }
 
@@ -136,11 +142,12 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const customerName = this.data?.customerName ?? "Customer";
+    const customerName = this.data?.customerName ?? localizeTerm(this, "merchelloOrders_customer", "Customer");
     const currencyCode = this.data?.currencyCode;
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
 
     return html`
-      <umb-body-layout headline="Generate Statement">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloOrders_generateStatementHeadline", "Generate Statement")}>
         <uui-form>
           <form id=${STATEMENT_FORM_ID} @submit=${this._handleSubmit}>
             <div id="main">
@@ -154,19 +161,35 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
                 : nothing}
 
               <p class="description">
-                Generate a PDF statement for <strong>${customerName}</strong> showing all
-                invoices, payments, and outstanding balance for the selected period${currencyCode ? ` (${currencyCode})` : ""}.
+                ${currencyCode
+                  ? localizeTerm(
+                      this,
+                      "merchelloOrders_statementDescriptionWithCurrency",
+                      "Generate a PDF statement for %0% showing all invoices, payments, and outstanding balance for the selected period (%1%).",
+                      customerName,
+                      currencyCode,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloOrders_statementDescription",
+                      "Generate a PDF statement for %0% showing all invoices, payments, and outstanding balance for the selected period.",
+                      customerName,
+                    )}
               </p>
 
               <uui-box>
                 <div class="form-row">
-                  <uui-label>Statement Period</uui-label>
-                  <div class="period-options" role="radiogroup" aria-label="Statement period">
-                    ${this._renderPeriodOption("last30", "Last 30 Days")}
-                    ${this._renderPeriodOption("last60", "Last 60 Days")}
-                    ${this._renderPeriodOption("last90", "Last 90 Days")}
-                    ${this._renderPeriodOption("thisMonth", "This Month")}
-                    ${this._renderPeriodOption("custom", "Custom Range")}
+                  <uui-label>${localizeTerm(this, "merchelloOrders_statementPeriodLabel", "Statement Period")}</uui-label>
+                  <div
+                    class="period-options"
+                    role="radiogroup"
+                    aria-label=${localizeTerm(this, "merchelloOrders_statementPeriodAriaLabel", "Statement period")}
+                  >
+                    ${this._renderPeriodOption("last30", localizeTerm(this, "merchelloOrders_periodLast30Days", "Last 30 Days"))}
+                    ${this._renderPeriodOption("last60", localizeTerm(this, "merchelloOrders_periodLast60Days", "Last 60 Days"))}
+                    ${this._renderPeriodOption("last90", localizeTerm(this, "merchelloOrders_periodLast90Days", "Last 90 Days"))}
+                    ${this._renderPeriodOption("thisMonth", localizeTerm(this, "merchelloOrders_periodThisMonth", "This Month"))}
+                    ${this._renderPeriodOption("custom", localizeTerm(this, "merchelloOrders_periodCustomRange", "Custom Range"))}
                   </div>
                 </div>
 
@@ -174,7 +197,9 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
                   ? html`
                       <div class="date-range">
                         <uui-form-layout-item>
-                          <uui-label slot="label" for="start-date" required>From</uui-label>
+                          <uui-label slot="label" for="start-date" required>
+                            ${localizeTerm(this, "merchelloOrders_fromLabel", "From")}
+                          </uui-label>
                           <uui-input
                             id="start-date"
                             type="date"
@@ -186,11 +211,13 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
                               this._customStartDate = (e.target as HTMLInputElement).value;
                               this._error = null;
                             }}
-                            label="Start date"
+                            label=${localizeTerm(this, "merchelloOrders_startDateLabel", "Start date")}
                           ></uui-input>
                         </uui-form-layout-item>
                         <uui-form-layout-item>
-                          <uui-label slot="label" for="end-date" required>To</uui-label>
+                          <uui-label slot="label" for="end-date" required>
+                            ${localizeTerm(this, "merchelloOrders_toLabel", "To")}
+                          </uui-label>
                           <uui-input
                             id="end-date"
                             type="date"
@@ -202,7 +229,7 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
                               this._customEndDate = (e.target as HTMLInputElement).value;
                               this._error = null;
                             }}
-                            label="End date"
+                            label=${localizeTerm(this, "merchelloOrders_endDateLabel", "End date")}
                           ></uui-input>
                         </uui-form-layout-item>
                       </div>
@@ -213,7 +240,18 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
               <div class="info-note">
                 <uui-icon name="icon-info"></uui-icon>
                 <span>
-                  The statement includes an aging summary showing current and overdue amounts${currencyCode ? ` denominated in ${currencyCode} (or store currency for mixed-currency accounts)` : ""}.
+                  ${currencyCode
+                    ? localizeTerm(
+                        this,
+                        "merchelloOrders_statementAgeingInfoWithCurrency",
+                        "The statement includes an ageing summary showing current and overdue amounts denominated in %0% (or store currency for mixed-currency accounts).",
+                        currencyCode,
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloOrders_statementAgeingInfo",
+                        "The statement includes an ageing summary showing current and overdue amounts.",
+                      )}
                 </span>
               </div>
             </div>
@@ -222,23 +260,25 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
 
         <uui-button
           slot="actions"
-          label="Cancel"
+          label=${cancelLabel}
           look="secondary"
           ?disabled=${this._isGenerating}
           @click=${this._handleCancel}
         >
-          Cancel
+          ${cancelLabel}
         </uui-button>
         <uui-button
           slot="actions"
           type="submit"
           form=${STATEMENT_FORM_ID}
-          label="Download Statement"
+          label=${localizeTerm(this, "merchelloOrders_downloadStatementLabel", "Download Statement")}
           look="primary"
           color="positive"
           ?disabled=${this._isGenerating}
         >
-          ${this._isGenerating ? html`<uui-loader-circle></uui-loader-circle> Generating...` : "Download PDF"}
+          ${this._isGenerating
+            ? html`<uui-loader-circle></uui-loader-circle> ${localizeTerm(this, "merchelloOrders_generating", "Generating...")}`
+            : localizeTerm(this, "merchelloOrders_downloadPdf", "Download PDF")}
         </uui-button>
       </umb-body-layout>
     `;

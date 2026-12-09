@@ -25,6 +25,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-upsells-list")
 export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
@@ -293,9 +294,22 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Upsells",
-        content: `Delete ${count} upsell${count !== 1 ? "s" : ""} permanently. This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloUpsells_deleteSelectedHeadline", "Delete Upsells"),
+        content:
+          count === 1
+            ? localizeTerm(
+                this,
+                "merchelloUpsells_deleteSelectedConfirmSingular",
+                "Delete %0% upsell permanently. This action cannot be undone.",
+                count,
+              )
+            : localizeTerm(
+                this,
+                "merchelloUpsells_deleteSelectedConfirmPlural",
+                "Delete %0% upsells permanently. This action cannot be undone.",
+                count,
+              ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -329,11 +343,20 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
     if (errorCount > 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Partial success", message: `Deleted ${successCount} of ${count} upsells` },
+        data: {
+          headline: localizeTerm(this, "merchelloUpsells_partialSuccess", "Partial success"),
+          message: localizeTerm(this, "merchelloUpsells_deletedPartialMessage", "Deleted %0% of %1% upsells", successCount, count),
+        },
       });
     } else {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Upsells deleted", message: `${count} upsell${count !== 1 ? "s" : ""} deleted successfully` },
+        data: {
+          headline: localizeTerm(this, "merchelloUpsells_upsellsDeleted", "Upsells deleted"),
+          message:
+            count === 1
+              ? localizeTerm(this, "merchelloUpsells_deletedSuccessSingular", "%0% upsell deleted successfully", count)
+              : localizeTerm(this, "merchelloUpsells_deletedSuccessPlural", "%0% upsells deleted successfully", count),
+        },
       });
     }
 
@@ -366,11 +389,20 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
     if (errorCount > 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Partial success", message: `Activated ${successCount} of ${count} upsells` },
+        data: {
+          headline: localizeTerm(this, "merchelloUpsells_partialSuccess", "Partial success"),
+          message: localizeTerm(this, "merchelloUpsells_activatedPartialMessage", "Activated %0% of %1% upsells", successCount, count),
+        },
       });
     } else {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Upsells activated", message: `${count} upsell${count !== 1 ? "s" : ""} activated` },
+        data: {
+          headline: localizeTerm(this, "merchelloUpsells_upsellsActivated", "Upsells activated"),
+          message:
+            count === 1
+              ? localizeTerm(this, "merchelloUpsells_activatedSuccessSingular", "%0% upsell activated", count)
+              : localizeTerm(this, "merchelloUpsells_activatedSuccessPlural", "%0% upsells activated", count),
+        },
       });
     }
 
@@ -403,11 +435,20 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
     if (errorCount > 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Partial success", message: `Deactivated ${successCount} of ${count} upsells` },
+        data: {
+          headline: localizeTerm(this, "merchelloUpsells_partialSuccess", "Partial success"),
+          message: localizeTerm(this, "merchelloUpsells_deactivatedPartialMessage", "Deactivated %0% of %1% upsells", successCount, count),
+        },
       });
     } else {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Upsells deactivated", message: `${count} upsell${count !== 1 ? "s" : ""} deactivated` },
+        data: {
+          headline: localizeTerm(this, "merchelloUpsells_upsellsDeactivated", "Upsells deactivated"),
+          message:
+            count === 1
+              ? localizeTerm(this, "merchelloUpsells_deactivatedSuccessSingular", "%0% upsell deactivated", count)
+              : localizeTerm(this, "merchelloUpsells_deactivatedSuccessPlural", "%0% upsells deactivated", count),
+        },
       });
     }
 
@@ -441,21 +482,21 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
   private _getDisplayLocationIconLabel(icon: string): string {
     switch (icon) {
-      case "icon-credit-card": return "Checkout";
-      case "icon-shopping-basket": return "Basket";
-      case "icon-box": return "Product page";
-      case "icon-mailbox": return "Email";
-      case "icon-check": return "Confirmation";
-      default: return "Display location";
+      case "icon-credit-card": return localizeTerm(this, "merchelloUpsells_locationCheckout", "Checkout");
+      case "icon-shopping-basket": return localizeTerm(this, "merchelloUpsells_locationBasket", "Basket");
+      case "icon-box": return localizeTerm(this, "merchelloUpsells_locationProductPage", "Product page");
+      case "icon-mailbox": return localizeTerm(this, "merchelloCommon_email", "Email");
+      case "icon-check": return localizeTerm(this, "merchelloUpsells_locationConfirmation", "Confirmation");
+      default: return localizeTerm(this, "merchelloUpsells_displayLocation", "Display location");
     }
   }
 
   private _getCheckoutModeLabel(mode: CheckoutUpsellMode): string {
     switch (mode) {
-      case CheckoutUpsellMode.Inline: return "Inline";
-      case CheckoutUpsellMode.Interstitial: return "Interstitial";
-      case CheckoutUpsellMode.OrderBump: return "Order Bump";
-      case CheckoutUpsellMode.PostPurchase: return "Post Purchase";
+      case CheckoutUpsellMode.Inline: return localizeTerm(this, "merchelloUpsells_modeInline", "Inline");
+      case CheckoutUpsellMode.Interstitial: return localizeTerm(this, "merchelloUpsells_modeInterstitial", "Interstitial");
+      case CheckoutUpsellMode.OrderBump: return localizeTerm(this, "merchelloUpsells_modeOrderBump", "Order Bump");
+      case CheckoutUpsellMode.PostPurchase: return localizeTerm(this, "merchelloUpsells_modePostPurchase", "Post Purchase");
       default: return mode;
     }
   }
@@ -480,20 +521,20 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
           <uui-table-head>
             <uui-table-head-cell class="checkbox-col">
               <uui-checkbox
-                aria-label="Select all upsells"
+                aria-label=${localizeTerm(this, "merchelloUpsells_selectAll", "Select all upsells")}
                 .checked=${allSelected}
                 .indeterminate=${someSelected}
                 @change=${(e: Event) => this._handleSelectAll((e.target as HTMLInputElement).checked)}
               ></uui-checkbox>
             </uui-table-head-cell>
-            <uui-table-head-cell>Name</uui-table-head-cell>
-            <uui-table-head-cell>Status</uui-table-head-cell>
-            <uui-table-head-cell>Display</uui-table-head-cell>
-            <uui-table-head-cell>Rules</uui-table-head-cell>
-            <uui-table-head-cell class="numeric-col">Impressions</uui-table-head-cell>
-            <uui-table-head-cell class="numeric-col">CTR</uui-table-head-cell>
-            <uui-table-head-cell class="numeric-col">Conversions</uui-table-head-cell>
-            <uui-table-head-cell class="numeric-col">Revenue</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloUpsells_columnDisplay", "Display")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloUpsells_columnRules", "Rules")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloUpsells_impressions", "Impressions")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloUpsells_ctr", "CTR")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloUpsells_conversions", "Conversions")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloUpsells_revenue", "Revenue")}</uui-table-head-cell>
           </uui-table-head>
 
           ${this._upsells.map(
@@ -506,7 +547,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
               >
                 <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
                   <uui-checkbox
-                    aria-label=${`Select ${upsell.name?.trim() || upsell.id}`}
+                    aria-label=${localizeTerm(this, "merchelloUpsells_selectUpsell", "Select %0%", upsell.name?.trim() || upsell.id)}
                     .checked=${this._selectedUpsells.has(upsell.id)}
                     @change=${(e: Event) =>
                       this._handleCheckboxChange(upsell.id, (e.target as HTMLInputElement).checked)}
@@ -524,7 +565,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                   </div>
                 </uui-table-cell>
                 <uui-table-cell>
-                  <span class="badge ${upsell.statusColor}">${upsell.statusLabel}</span>
+                  <span class="badge ${upsell.statusColor}">${localizeStatusLabel(this, upsell.statusLabel, upsell.statusColor)}</span>
                 </uui-table-cell>
                 <uui-table-cell>
                   <div class="display-cell">
@@ -547,9 +588,13 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                 </uui-table-cell>
                 <uui-table-cell>
                   <span class="rules-summary">
-                    ${upsell.triggerRuleCount} trigger${upsell.triggerRuleCount !== 1 ? "s" : ""}
+                    ${upsell.triggerRuleCount === 1
+                      ? localizeTerm(this, "merchelloUpsells_triggerCountSingular", "%0% trigger", upsell.triggerRuleCount)
+                      : localizeTerm(this, "merchelloUpsells_triggerCountPlural", "%0% triggers", upsell.triggerRuleCount)}
                     &rarr;
-                    ${upsell.recommendationRuleCount} rec${upsell.recommendationRuleCount !== 1 ? "s" : ""}
+                    ${upsell.recommendationRuleCount === 1
+                      ? localizeTerm(this, "merchelloUpsells_recCountSingular", "%0% rec", upsell.recommendationRuleCount)
+                      : localizeTerm(this, "merchelloUpsells_recCountPlural", "%0% recs", upsell.recommendationRuleCount)}
                   </span>
                 </uui-table-cell>
                 <uui-table-cell class="numeric-col">${formatNumber(upsell.totalImpressions)}</uui-table-cell>
@@ -572,9 +617,11 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
   private _renderErrorState(): unknown {
     return html`
-      <uui-box headline="Could not load upsells" role="alert">
+      <uui-box headline=${localizeTerm(this, "merchelloUpsells_couldNotLoad", "Could not load upsells")} role="alert">
         <p class="error-message">${this._errorMessage}</p>
-        <uui-button look="secondary" label="Retry" @click=${() => this._loadUpsells()}>Retry</uui-button>
+        <uui-button look="secondary" label=${localizeTerm(this, "merchelloCommon_retry", "Retry")} @click=${() => this._loadUpsells()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+        </uui-button>
       </uui-box>
     `;
   }
@@ -591,22 +638,22 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
         return html`
           <merchello-empty-state
             icon="icon-search"
-            headline="No matching upsells"
-            message="No upsells match your current status, location, or search filters.">
+            headline=${localizeTerm(this, "merchelloUpsells_noMatchingHeadline", "No matching upsells")}
+            message=${localizeTerm(this, "merchelloUpsells_noMatchingMessage", "No upsells match your current status, location, or search filters.")}>
             <uui-button
               slot="actions"
               look="secondary"
-              label="Clear filters"
+              label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
               @click=${this._handleClearFilters}
-            >Clear filters</uui-button>
+            >${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}</uui-button>
           </merchello-empty-state>
         `;
       }
       return html`
         <merchello-empty-state
           icon="icon-chart-curve"
-          headline="No upsells found"
-          message="Create your first upsell rule to recommend products to your customers.">
+          headline=${localizeTerm(this, "merchelloUpsells_emptyHeadline", "No upsells found")}
+          message=${localizeTerm(this, "merchelloUpsells_emptyMessage", "Create your first upsell rule to recommend products to your customers.")}>
         </merchello-empty-state>
       `;
     }
@@ -623,15 +670,15 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                 <div class="search-box">
                   <uui-input
                     type="search"
-                    placeholder="Search upsells by name..."
+                    placeholder=${localizeTerm(this, "merchelloUpsells_searchPlaceholder", "Search upsells by name...")}
                     .value=${this._searchTerm}
                     @input=${this._handleSearchInput}
-                    label="Search upsells"
+                    label=${localizeTerm(this, "merchelloUpsells_searchLabel", "Search upsells")}
                   >
                     <uui-icon name="icon-search" slot="prepend"></uui-icon>
                     ${this._searchTerm
                       ? html`
-                          <uui-button slot="append" compact look="secondary" label="Clear search" @click=${this._handleSearchClear}>
+                          <uui-button slot="append" compact look="secondary" label=${localizeTerm(this, "merchelloUpsells_clearSearch", "Clear search")} @click=${this._handleSearchClear}>
                             <uui-icon name="icon-wrong"></uui-icon>
                           </uui-button>
                         `
@@ -641,28 +688,28 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
 
                 <uui-select
                   class="filter-select"
-                  label="Filter by display location"
+                  label=${localizeTerm(this, "merchelloUpsells_filterByLocation", "Filter by display location")}
                   .options=${[
-                    { name: "All locations", value: "0", selected: this._displayLocationFilter === 0 },
-                    { name: "Checkout", value: String(UpsellDisplayLocation.Checkout), selected: this._displayLocationFilter === UpsellDisplayLocation.Checkout },
-                    { name: "Basket", value: String(UpsellDisplayLocation.Basket), selected: this._displayLocationFilter === UpsellDisplayLocation.Basket },
-                    { name: "Product page", value: String(UpsellDisplayLocation.ProductPage), selected: this._displayLocationFilter === UpsellDisplayLocation.ProductPage },
-                    { name: "Email", value: String(UpsellDisplayLocation.Email), selected: this._displayLocationFilter === UpsellDisplayLocation.Email },
-                    { name: "Confirmation", value: String(UpsellDisplayLocation.Confirmation), selected: this._displayLocationFilter === UpsellDisplayLocation.Confirmation },
+                    { name: localizeTerm(this, "merchelloUpsells_allLocations", "All locations"), value: "0", selected: this._displayLocationFilter === 0 },
+                    { name: localizeTerm(this, "merchelloUpsells_locationCheckout", "Checkout"), value: String(UpsellDisplayLocation.Checkout), selected: this._displayLocationFilter === UpsellDisplayLocation.Checkout },
+                    { name: localizeTerm(this, "merchelloUpsells_locationBasket", "Basket"), value: String(UpsellDisplayLocation.Basket), selected: this._displayLocationFilter === UpsellDisplayLocation.Basket },
+                    { name: localizeTerm(this, "merchelloUpsells_locationProductPage", "Product page"), value: String(UpsellDisplayLocation.ProductPage), selected: this._displayLocationFilter === UpsellDisplayLocation.ProductPage },
+                    { name: localizeTerm(this, "merchelloCommon_email", "Email"), value: String(UpsellDisplayLocation.Email), selected: this._displayLocationFilter === UpsellDisplayLocation.Email },
+                    { name: localizeTerm(this, "merchelloUpsells_locationConfirmation", "Confirmation"), value: String(UpsellDisplayLocation.Confirmation), selected: this._displayLocationFilter === UpsellDisplayLocation.Confirmation },
                   ]}
                   @change=${this._handleLocationFilterChange}
                 ></uui-select>
 
                 <uui-select
                   class="filter-select"
-                  label="Sort upsells"
+                  label=${localizeTerm(this, "merchelloUpsells_sortUpsells", "Sort upsells")}
                   .options=${[
-                    { name: "Newest first", value: `${UpsellOrderBy.DateCreated}:desc`, selected: this._orderBy === UpsellOrderBy.DateCreated && this._descending },
-                    { name: "Oldest first", value: `${UpsellOrderBy.DateCreated}:asc`, selected: this._orderBy === UpsellOrderBy.DateCreated && !this._descending },
-                    { name: "Priority (highest first)", value: `${UpsellOrderBy.Priority}:asc`, selected: this._orderBy === UpsellOrderBy.Priority && !this._descending },
-                    { name: "Name (A-Z)", value: `${UpsellOrderBy.Name}:asc`, selected: this._orderBy === UpsellOrderBy.Name && !this._descending },
-                    { name: "Name (Z-A)", value: `${UpsellOrderBy.Name}:desc`, selected: this._orderBy === UpsellOrderBy.Name && this._descending },
-                    { name: "Status", value: `${UpsellOrderBy.Status}:asc`, selected: this._orderBy === UpsellOrderBy.Status },
+                    { name: localizeTerm(this, "merchelloUpsells_sortNewestFirst", "Newest first"), value: `${UpsellOrderBy.DateCreated}:desc`, selected: this._orderBy === UpsellOrderBy.DateCreated && this._descending },
+                    { name: localizeTerm(this, "merchelloUpsells_sortOldestFirst", "Oldest first"), value: `${UpsellOrderBy.DateCreated}:asc`, selected: this._orderBy === UpsellOrderBy.DateCreated && !this._descending },
+                    { name: localizeTerm(this, "merchelloUpsells_sortPriority", "Priority (highest first)"), value: `${UpsellOrderBy.Priority}:asc`, selected: this._orderBy === UpsellOrderBy.Priority && !this._descending },
+                    { name: localizeTerm(this, "merchelloUpsells_sortNameAsc", "Name (A-Z)"), value: `${UpsellOrderBy.Name}:asc`, selected: this._orderBy === UpsellOrderBy.Name && !this._descending },
+                    { name: localizeTerm(this, "merchelloUpsells_sortNameDesc", "Name (Z-A)"), value: `${UpsellOrderBy.Name}:desc`, selected: this._orderBy === UpsellOrderBy.Name && this._descending },
+                    { name: localizeTerm(this, "merchelloCommon_status", "Status"), value: `${UpsellOrderBy.Status}:asc`, selected: this._orderBy === UpsellOrderBy.Status },
                   ]}
                   @change=${this._handleSortChange}
                 ></uui-select>
@@ -673,35 +720,41 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
                       <uui-button
                         look="primary"
                         color="positive"
-                        label="Activate"
+                        label=${localizeTerm(this, "merchelloCommon_activate", "Activate")}
                         ?disabled=${this._isBulkActionRunning || this._isDeleting}
                         @click=${this._handleActivateSelected}
                       >
-                        ${this._isBulkActionRunning ? "Applying..." : `Activate (${this._selectedUpsells.size})`}
+                        ${this._isBulkActionRunning
+                          ? localizeTerm(this, "merchelloUpsells_applying", "Applying...")
+                          : localizeTerm(this, "merchelloUpsells_activateCount", "Activate (%0%)", this._selectedUpsells.size)}
                       </uui-button>
                       <uui-button
                         look="secondary"
-                        label="Deactivate"
+                        label=${localizeTerm(this, "merchelloCommon_deactivate", "Deactivate")}
                         ?disabled=${this._isBulkActionRunning || this._isDeleting}
                         @click=${this._handleDeactivateSelected}
                       >
-                        ${this._isBulkActionRunning ? "Applying..." : `Deactivate (${this._selectedUpsells.size})`}
+                        ${this._isBulkActionRunning
+                          ? localizeTerm(this, "merchelloUpsells_applying", "Applying...")
+                          : localizeTerm(this, "merchelloUpsells_deactivateCount", "Deactivate (%0%)", this._selectedUpsells.size)}
                       </uui-button>
                       <uui-button
                         look="primary"
                         color="danger"
-                        label="Delete"
+                        label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                         ?disabled=${this._isDeleting || this._isBulkActionRunning}
                         @click=${this._handleDeleteSelected}
                       >
-                        ${this._isDeleting ? "Deleting..." : `Delete (${this._selectedUpsells.size})`}
+                        ${this._isDeleting
+                          ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                          : localizeTerm(this, "merchelloUpsells_deleteCount", "Delete (%0%)", this._selectedUpsells.size)}
                       </uui-button>
                     `
                   : nothing}
                 ${this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)
                   ? html`
-                      <uui-button look="primary" color="positive" label="Create upsell" @click=${this._handleCreateUpsell}>
-                        Create upsell
+                      <uui-button look="primary" color="positive" label=${localizeTerm(this, "merchelloUpsells_createUpsell", "Create upsell")} @click=${this._handleCreateUpsell}>
+                        ${localizeTerm(this, "merchelloUpsells_createUpsell", "Create upsell")}
                       </uui-button>
                     `
                   : nothing}
@@ -709,12 +762,12 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
             </div>
 
             <uui-tab-group class="tabs">
-              <uui-tab label="All" ?active=${this._activeTab === "all"} @click=${() => this._handleTabClick("all")}>All</uui-tab>
-              <uui-tab label="Active" ?active=${this._activeTab === "active"} @click=${() => this._handleTabClick("active")}>Active</uui-tab>
-              <uui-tab label="Scheduled" ?active=${this._activeTab === "scheduled"} @click=${() => this._handleTabClick("scheduled")}>Scheduled</uui-tab>
-              <uui-tab label="Expired" ?active=${this._activeTab === "expired"} @click=${() => this._handleTabClick("expired")}>Expired</uui-tab>
-              <uui-tab label="Draft" ?active=${this._activeTab === "draft"} @click=${() => this._handleTabClick("draft")}>Draft</uui-tab>
-              <uui-tab label="Disabled" ?active=${this._activeTab === "disabled"} @click=${() => this._handleTabClick("disabled")}>Disabled</uui-tab>
+              <uui-tab label=${localizeTerm(this, "merchelloCommon_all", "All")} ?active=${this._activeTab === "all"} @click=${() => this._handleTabClick("all")}>${localizeTerm(this, "merchelloCommon_all", "All")}</uui-tab>
+              <uui-tab label=${localizeTerm(this, "merchelloStatus_active", "Active")} ?active=${this._activeTab === "active"} @click=${() => this._handleTabClick("active")}>${localizeTerm(this, "merchelloStatus_active", "Active")}</uui-tab>
+              <uui-tab label=${localizeTerm(this, "merchelloStatus_scheduled", "Scheduled")} ?active=${this._activeTab === "scheduled"} @click=${() => this._handleTabClick("scheduled")}>${localizeTerm(this, "merchelloStatus_scheduled", "Scheduled")}</uui-tab>
+              <uui-tab label=${localizeTerm(this, "merchelloStatus_expired", "Expired")} ?active=${this._activeTab === "expired"} @click=${() => this._handleTabClick("expired")}>${localizeTerm(this, "merchelloStatus_expired", "Expired")}</uui-tab>
+              <uui-tab label=${localizeTerm(this, "merchelloStatus_draft", "Draft")} ?active=${this._activeTab === "draft"} @click=${() => this._handleTabClick("draft")}>${localizeTerm(this, "merchelloStatus_draft", "Draft")}</uui-tab>
+              <uui-tab label=${localizeTerm(this, "merchelloStatus_disabled", "Disabled")} ?active=${this._activeTab === "disabled"} @click=${() => this._handleTabClick("disabled")}>${localizeTerm(this, "merchelloStatus_disabled", "Disabled")}</uui-tab>
             </uui-tab-group>
           </div>
 

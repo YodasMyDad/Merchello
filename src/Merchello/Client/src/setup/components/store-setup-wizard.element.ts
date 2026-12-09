@@ -15,6 +15,7 @@ import { applyStoreSettings, requestMerchelloTreeReload } from "@api/store-setti
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getStoreSettingsMcpHref } from "@shared/utils/navigation.js";
 import { getRegionalStorePreset } from "@setup/utils/regional-presets.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type {
   CompleteStoreSetupDto,
   CompleteStoreSetupResultDto,
@@ -27,13 +28,7 @@ import type {
 
 type WizardStep = 1 | 2 | 3 | 4 | 5;
 
-const STEP_LABELS: ReadonlyArray<{ step: WizardStep; title: string; shortTitle: string }> = [
-  { step: 1, title: "Store Mode", shortTitle: "Mode" },
-  { step: 2, title: "Store & Region", shortTitle: "Store" },
-  { step: 3, title: "Tax", shortTitle: "Tax" },
-  { step: 4, title: "Shipping", shortTitle: "Shipping" },
-  { step: 5, title: "Review & Launch", shortTitle: "Launch" },
-];
+const WIZARD_STEPS: readonly WizardStep[] = [1, 2, 3, 4, 5];
 
 const POPULAR_CURRENCY_CODES = ["GBP", "USD", "EUR", "CAD", "AUD", "NZD", "DKK", "SEK", "NOK", "CHF"];
 
@@ -178,13 +173,32 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     this._shippingCountryCodes = [initialCountry];
     this._shippingOptions = [
       {
-        name: "Standard Shipping",
+        name: this._getDefaultStandardShippingName(),
         cost: preset.standardShippingCost,
         daysFrom: 3,
         daysTo: 5,
         isNextDay: false,
       },
     ];
+  }
+
+  private _getDefaultStandardShippingName(): string {
+    return localizeTerm(this, "merchelloSetup_standardShippingName", "Standard Shipping");
+  }
+
+  private _getStepTitle(step: WizardStep): string {
+    switch (step) {
+      case 1:
+        return localizeTerm(this, "merchelloSetup_stepStoreMode", "Store Mode");
+      case 2:
+        return localizeTerm(this, "merchelloSetup_stepStoreRegion", "Store & Region");
+      case 3:
+        return localizeTerm(this, "merchelloCommon_tax", "Tax");
+      case 4:
+        return localizeTerm(this, "merchelloCommon_shipping", "Shipping");
+      case 5:
+        return localizeTerm(this, "merchelloSetup_stepReviewLaunch", "Review & Launch");
+    }
   }
 
   private async _loadLookups(): Promise<void> {
@@ -238,7 +252,12 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       this._shippingCountryCodes = [normalized];
     }
 
-    if (this._shippingOptions.length === 1 && this._shippingOptions[0].name === "Standard Shipping") {
+    const defaultStandardName = this._getDefaultStandardShippingName();
+    if (
+      this._shippingOptions.length === 1 &&
+      (this._shippingOptions[0].name === "Standard Shipping" ||
+        this._shippingOptions[0].name === defaultStandardName)
+    ) {
       this._shippingOptions = [
         {
           ...this._shippingOptions[0],
@@ -262,7 +281,12 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     if (this._step === 1) {
       if (this._storeMode === "simple" && (this.setupStatus?.warehouseCount ?? 0) > 1) {
-        this._errorMessage = `This store already has ${this.setupStatus?.warehouseCount} warehouses configured. Choose Multi-Warehouse / Enterprise mode or consolidate warehouses first.`;
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSetup_errorMultipleWarehouses",
+          "This store already has %0% warehouses configured. Choose Multi-Warehouse / Enterprise mode or consolidate warehouses first.",
+          this.setupStatus?.warehouseCount ?? 0,
+        );
         return false;
       }
       return true;
@@ -270,15 +294,27 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     if (this._step === 2) {
       if (!this._storeName.trim()) {
-        this._errorMessage = "Please enter a store name to continue.";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSetup_errorStoreNameRequired",
+          "Please enter a store name to continue.",
+        );
         return false;
       }
       if (!this._countryCode || this._countryCode.length !== 2) {
-        this._errorMessage = "Please select your store country.";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSetup_errorCountryRequired",
+          "Please select your store country.",
+        );
         return false;
       }
       if (!this._currencyCode || this._currencyCode.length !== 3) {
-        this._errorMessage = "Please select your store currency.";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSetup_errorCurrencyRequired",
+          "Please select your store currency.",
+        );
         return false;
       }
       return true;
@@ -286,11 +322,19 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     if (this._step === 3 && this._configureTax) {
       if (!this._taxGroupName.trim()) {
-        this._errorMessage = "Please enter a name for your default tax group.";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSetup_errorTaxGroupNameRequired",
+          "Please enter a name for your default tax group.",
+        );
         return false;
       }
       if (!Number.isFinite(this._taxRate) || this._taxRate < 0 || this._taxRate > 100) {
-        this._errorMessage = "Tax rate must be between 0 and 100%.";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSetup_errorTaxRateRange",
+          "Tax rate must be between 0 and 100%.",
+        );
         return false;
       }
       return true;
@@ -298,7 +342,11 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     if (this._step === 4) {
       if (this._shippingRegionMode === "custom" && this._shippingCountryCodes.length === 0) {
-        this._errorMessage = "Select at least one country or choose Domestic / Worldwide shipping.";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSetup_errorShippingCountryRequired",
+          "Select at least one country or choose Domestic / Worldwide shipping.",
+        );
         return false;
       }
       if ((this.setupStatus?.warehouseCount ?? 0) === 0 && this._shippingOptions.length > 0) {
@@ -306,7 +354,11 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           (opt) => !opt.name.trim() || !Number.isFinite(opt.cost) || opt.cost < 0,
         );
         if (invalid) {
-          this._errorMessage = "Each shipping rate needs a name and a non-negative cost.";
+          this._errorMessage = localizeTerm(
+            this,
+            "merchelloSetup_errorShippingRateInvalid",
+            "Each shipping rate needs a name and a non-negative cost.",
+          );
           return false;
         }
       }
@@ -365,7 +417,9 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     this._shippingOptions = [
       ...this._shippingOptions,
       {
-        name: preset?.name ?? "Express Shipping",
+        name:
+          preset?.name ??
+          localizeTerm(this, "merchelloSetup_expressShippingName", "Express Shipping"),
         cost: preset?.cost ?? getRegionalStorePreset(this._countryCode).expressShippingCost,
         daysFrom: preset?.daysFrom ?? 1,
         daysTo: preset?.daysTo ?? 2,
@@ -411,7 +465,9 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     this._isSkipping = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Could not skip setup right now.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(this, "merchelloSetup_errorSkipFailed", "Could not skip setup right now.");
       return;
     }
 
@@ -437,7 +493,9 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       defaultShippingCountry: this._countryCode,
       displayPricesIncTax: this._displayPricesIncTax,
       configureTax: this._configureTax,
-      taxGroupName: this._taxGroupName.trim() || "Standard Tax",
+      taxGroupName:
+        this._taxGroupName.trim() ||
+        localizeTerm(this, "merchelloSetup_standardTaxName", "Standard Tax"),
       taxRate: this._taxRate,
       isShippingTaxable: this._isShippingTaxable,
       warehouseName: this._warehouseName.trim() || null,
@@ -459,7 +517,14 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     this._isSubmitting = false;
 
     if (error || !data || !data.success) {
-      this._errorMessage = error?.message ?? data?.message ?? "Store setup failed. Please check your details and try again.";
+      this._errorMessage =
+        error?.message ??
+        data?.message ??
+        localizeTerm(
+          this,
+          "merchelloSetup_errorSetupFailed",
+          "Store setup failed. Please check your details and try again.",
+        );
       return;
     }
 
@@ -468,7 +533,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Merchello is ready",
+        headline: localizeTerm(this, "merchelloSetup_readyHeadline", "Merchello is ready"),
         message: data.message,
       },
     });
@@ -476,7 +541,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     if (data.sampleDataWarning) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Sample data note",
+          headline: localizeTerm(this, "merchelloSetup_sampleDataNoteHeadline", "Sample data note"),
           message: data.sampleDataWarning,
         },
       });
@@ -493,21 +558,24 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
   private _renderStepper() {
     return html`
-      <nav class="stepper" aria-label="Setup steps">
-        ${STEP_LABELS.map((item) => {
-          const isCurrent = this._step === item.step;
-          const isDone = this._step > item.step;
+      <nav
+        class="stepper"
+        aria-label=${localizeTerm(this, "merchelloSetup_setupStepsAria", "Setup steps")}
+      >
+        ${WIZARD_STEPS.map((step) => {
+          const isCurrent = this._step === step;
+          const isDone = this._step > step;
           return html`
             <button
               type="button"
               class="step-item ${isCurrent ? "current" : ""} ${isDone ? "done" : ""}"
-              ?disabled=${this._isSubmitting || item.step > this._step + 1}
+              ?disabled=${this._isSubmitting || step > this._step + 1}
               aria-current=${isCurrent ? "step" : "false"}
-              @click=${() => this._goToStep(item.step)}>
+              @click=${() => this._goToStep(step)}>
               <span class="step-badge">
-                ${isDone ? html`<uui-icon name="icon-check"></uui-icon>` : item.step}
+                ${isDone ? html`<uui-icon name="icon-check"></uui-icon>` : step}
               </span>
-              <span class="step-title">${item.title}</span>
+              <span class="step-title">${this._getStepTitle(step)}</span>
             </button>
           `;
         })}
@@ -540,7 +608,11 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       case "AU":
         return "100 George Street\nSydney, NSW 2000\nAustralia";
       default:
-        return "Street address\nCity, Postal Code\nCountry";
+        return localizeTerm(
+          this,
+          "merchelloSetup_addressPlaceholderDefault",
+          "Street address\nTown / City, Postcode\nCountry",
+        );
     }
   }
 
@@ -548,12 +620,20 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     const multiWarehouseLocked = (this.setupStatus?.warehouseCount ?? 0) > 1;
 
     return html`
-      <uui-box headline="Choose How Your Store Operates">
+      <uui-box headline=${localizeTerm(this, "merchelloSetup_step1Headline", "Choose How Your Store Operates")}>
         <p class="step-intro">
-          Start simple and focus on selling. You can switch to Multi-Warehouse / Enterprise mode at any time without migrating data.
+          ${localizeTerm(
+            this,
+            "merchelloSetup_step1Intro",
+            "Start simple and focus on selling. You can switch to Multi-Warehouse / Enterprise mode at any time without migrating data.",
+          )}
         </p>
 
-        <div class="mode-grid" role="radiogroup" aria-label="Store mode">
+        <div
+          class="mode-grid"
+          role="radiogroup"
+          aria-label=${localizeTerm(this, "merchelloSetup_storeModeAria", "Store mode")}
+        >
           <div
             class="mode-card ${this._storeMode === "simple" ? "selected" : ""} ${multiWarehouseLocked ? "disabled" : ""}"
             role="radio"
@@ -572,23 +652,27 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             <div class="mode-card-header">
               <div class="mode-title-row">
                 <umb-icon name="icon-store"></umb-icon>
-                <strong>Simple Store</strong>
-                <uui-tag color="positive" look="primary">Recommended</uui-tag>
+                <strong>${localizeTerm(this, "merchelloSetup_simpleStoreTitle", "Simple Store")}</strong>
+                <uui-tag color="positive" look="primary">${localizeTerm(this, "merchelloSetup_recommended", "Recommended")}</uui-tag>
               </div>
               <span class="radio-indicator ${this._storeMode === "simple" ? "checked" : ""}"></span>
             </div>
             <p class="mode-description">
-              Ideal for most Umbraco stores. Ship everything from a single location with a clean, Shopify-like backoffice experience.
+              ${localizeTerm(
+                this,
+                "merchelloSetup_simpleStoreDescription",
+                "Ideal for most Umbraco stores. Ship everything from a single location with a clean, Shopify-like backoffice experience.",
+              )}
             </p>
             <ul class="mode-features">
-              <li><uui-icon name="icon-check"></uui-icon><span>One managed shipping location behind the scenes</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span>Simple product &amp; variant stock tracking</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span>Clean <strong>Shipping</strong> section for destinations &amp; rates</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span><strong>Full split-shipment support</strong> (send multiple parcels per order)</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span>Upgrade to Multi-Warehouse anytime in Settings</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_simpleFeature1", "One managed shipping location behind the scenes")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_simpleFeature2", "Simple product & variant stock tracking")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_simpleFeature3", "Clean Shipping section for destinations & rates")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_simpleFeature4", "Full split-shipment support (send multiple parcels per order)")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_simpleFeature5", "Upgrade to Multi-Warehouse anytime in Settings")}</span></li>
             </ul>
             ${multiWarehouseLocked
-              ? html`<p class="mode-lock-note">Unavailable while multiple warehouses exist.</p>`
+              ? html`<p class="mode-lock-note">${localizeTerm(this, "merchelloSetup_simpleModeLockedNote", "Unavailable while multiple warehouses exist.")}</p>`
               : nothing}
           </div>
 
@@ -607,19 +691,23 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             <div class="mode-card-header">
               <div class="mode-title-row">
                 <umb-icon name="icon-truck"></umb-icon>
-                <strong>Multi-Warehouse / Enterprise</strong>
+                <strong>${localizeTerm(this, "merchelloSetup_enterpriseStoreTitle", "Multi-Warehouse / Enterprise")}</strong>
               </div>
               <span class="radio-indicator ${this._storeMode === "advanced" ? "checked" : ""}"></span>
             </div>
             <p class="mode-description">
-              Built for multi-region distribution, drop-shipping suppliers, and third-party fulfilment (3PL) integrations.
+              ${localizeTerm(
+                this,
+                "merchelloSetup_enterpriseStoreDescription",
+                "Built for multi-region distribution, drop-shipping suppliers, and third-party fulfilment (3PL) integrations.",
+              )}
             </p>
             <ul class="mode-features">
-              <li><uui-icon name="icon-check"></uui-icon><span>Multiple warehouses with priority &amp; regional routing</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span>Per-warehouse inventory allocation &amp; stock splitting</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span>Suppliers &amp; Supplier Direct release workflows</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span>3PL Fulfilment Providers (ShipBob, custom 3PLs)</span></li>
-              <li><uui-icon name="icon-check"></uui-icon><span>All Merchello enterprise capabilities enabled</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_enterpriseFeature1", "Multiple warehouses with priority & regional routing")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_enterpriseFeature2", "Per-warehouse inventory allocation & stock splitting")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_enterpriseFeature3", "Suppliers & Supplier Direct release workflows")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_enterpriseFeature4", "3PL Fulfilment Providers (ShipBob, custom 3PLs)")}</span></li>
+              <li><uui-icon name="icon-check"></uui-icon><span>${localizeTerm(this, "merchelloSetup_enterpriseFeature5", "All Merchello enterprise capabilities enabled")}</span></li>
             </ul>
           </div>
         </div>
@@ -643,17 +731,35 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       selected: c.code.toUpperCase() === this._currencyCode.toUpperCase(),
     }));
 
+    const storeNameLabel = localizeTerm(this, "merchelloSetup_storeNameLabel", "Store Name");
+    const storeCountryLabel = localizeTerm(this, "merchelloSetup_storeCountryLabel", "Store Country");
+    const baseCurrencyLabel = localizeTerm(this, "merchelloSetup_baseCurrencyLabel", "Base Currency");
+    const storeEmailLabel = localizeTerm(this, "merchelloSetup_storeEmailLabel", "Store Email");
+    const phoneLabel = localizeTerm(this, "merchelloCommon_phone", "Phone");
+    const storeAddressLabel = localizeTerm(this, "merchelloSetup_storeAddressLabel", "Store Address");
+
     return html`
-      <uui-box headline="Store Identity &amp; Region">
+      <uui-box headline=${localizeTerm(this, "merchelloSetup_step2Headline", "Store Identity & Region")}>
         <p class="step-intro">
-          Tell us about your store. Selecting your country automatically pre-fills sensible currency, tax, and shipping defaults.
+          ${localizeTerm(
+            this,
+            "merchelloSetup_step2Intro",
+            "Tell us about your store. Selecting your country automatically pre-fills sensible currency, tax, and shipping defaults.",
+          )}
         </p>
 
-        <umb-property-layout label="Store Name" description="Shown in checkout, emails, and customer statements." mandatory>
+        <umb-property-layout
+          label=${storeNameLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSetup_storeNameDescription",
+            "Shown in checkout, emails, and customer statements.",
+          )}
+          mandatory>
           <div slot="editor">
             <uui-input
-              label="Store Name"
-              placeholder="e.g., Northwind Goods"
+              label=${storeNameLabel}
+              placeholder=${localizeTerm(this, "merchelloSetup_storeNamePlaceholder", "e.g., Northwind Goods")}
               .value=${this._storeName}
               @input=${(e: Event) => (this._storeName = (e.target as HTMLInputElement).value)}
               required>
@@ -661,10 +767,17 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Store Country" description="Your primary store country and default shipping region." mandatory>
+        <umb-property-layout
+          label=${storeCountryLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSetup_storeCountryDescription",
+            "Your primary store country and default shipping region.",
+          )}
+          mandatory>
           <div slot="editor">
             <uui-select
-              label="Store Country"
+              label=${storeCountryLabel}
               .options=${countryOptions}
               @change=${(e: Event) => this._handleCountryChange((e.target as HTMLSelectElement).value)}>
             </uui-select>
@@ -672,28 +785,42 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
         </umb-property-layout>
 
         <umb-property-layout
-          label="Base Currency"
+          label=${baseCurrencyLabel}
           description=${isCurrencyLocked
-            ? "Currency is locked because orders already exist in this store."
-            : "All product prices and reporting are stored in this currency. Customers can still browse in display currencies if exchange rates are enabled."}
+            ? localizeTerm(
+                this,
+                "merchelloSetup_baseCurrencyLockedDescription",
+                "Currency is locked because orders already exist in this store.",
+              )
+            : localizeTerm(
+                this,
+                "merchelloSetup_baseCurrencyDescription",
+                "All product prices and reporting are stored in this currency. Customers can still browse in display currencies if exchange rates are enabled.",
+              )}
           mandatory>
           <div slot="editor">
             <uui-select
-              label="Base Currency"
+              label=${baseCurrencyLabel}
               ?disabled=${isCurrencyLocked}
               .options=${currencyOptions}
               @change=${(e: Event) => (this._currencyCode = (e.target as HTMLSelectElement).value)}>
             </uui-select>
             ${isCurrencyLocked
-              ? html`<p class="field-hint"><uui-icon name="icon-lock"></uui-icon> Locked after first order to preserve accounting integrity.</p>`
+              ? html`<p class="field-hint"><uui-icon name="icon-lock"></uui-icon> ${localizeTerm(this, "merchelloSetup_currencyLockHint", "Locked after first order to preserve accounting integrity.")}</p>`
               : nothing}
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Store Email" description="Used for customer support links and email defaults.">
+        <umb-property-layout
+          label=${storeEmailLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSetup_storeEmailDescription",
+            "Used for customer support links and email defaults.",
+          )}>
           <div slot="editor">
             <uui-input
-              label="Store Email"
+              label=${storeEmailLabel}
               type="email"
               placeholder="orders@example.com"
               .value=${this._storeEmail}
@@ -702,10 +829,16 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Phone" description="Optional contact number displayed in checkout and email footers.">
+        <umb-property-layout
+          label=${phoneLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSetup_storePhoneDescription",
+            "Optional contact number displayed in checkout and email footers.",
+          )}>
           <div slot="editor">
             <uui-input
-              label="Phone"
+              label=${phoneLabel}
               placeholder=${this._getPhonePlaceholder()}
               .value=${this._storePhone}
               @input=${(e: Event) => (this._storePhone = (e.target as HTMLInputElement).value)}>
@@ -713,10 +846,16 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Store Address" description="Shown on invoices and customer emails.">
+        <umb-property-layout
+          label=${storeAddressLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSetup_storeAddressDescription",
+            "Shown on invoices and customer emails.",
+          )}>
           <div slot="editor">
             <uui-textarea
-              label="Store Address"
+              label=${storeAddressLabel}
               rows="3"
               placeholder=${this._getAddressPlaceholder()}
               .value=${this._storeAddress}
@@ -730,13 +869,34 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
   private _renderStep3Tax() {
     const existingTaxGroups = this.setupStatus?.taxGroupCount ?? 0;
+    const createStarterLabel = localizeTerm(
+      this,
+      "merchelloSetup_createStarterTaxGroupLabel",
+      "Create Starter Tax Group",
+    );
+    const taxGroupNameLabel = localizeTerm(this, "merchelloSetup_taxGroupNameLabel", "Tax Group Name");
+    const defaultTaxRateLabel = localizeTerm(
+      this,
+      "merchelloSetup_defaultTaxRateLabel",
+      "Default Tax Rate (%)",
+    );
+    const displayIncTaxLabel = localizeTerm(
+      this,
+      "merchelloSetup_displayPricesIncTaxLabel",
+      "Display Prices Including Tax",
+    );
+    const taxShippingLabel = localizeTerm(
+      this,
+      "merchelloSetup_taxShippingCostsLabel",
+      "Tax Shipping Costs",
+    );
 
     return html`
-      <uui-box headline="Tax Configuration">
+      <uui-box headline=${localizeTerm(this, "merchelloSetup_step3Headline", "Tax Configuration")}>
         <div class="info-callout">
           <uui-icon name="icon-info"></uui-icon>
           <div>
-            <strong>${this._getCountryName(this._countryCode)} defaults applied</strong>
+            <strong>${localizeTerm(this, "merchelloSetup_countryDefaultsApplied", "%0% defaults applied", this._getCountryName(this._countryCode))}</strong>
             <p>${this._taxHint}</p>
           </div>
         </div>
@@ -744,39 +904,68 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
         ${existingTaxGroups > 0
           ? html`
               <p class="field-hint">
-                ${existingTaxGroups} tax group${existingTaxGroups === 1 ? " already exists" : "s already exist"}. Existing groups will be kept untouched and only tax display preferences below will be updated.
+                ${existingTaxGroups === 1
+                  ? localizeTerm(
+                      this,
+                      "merchelloSetup_existingTaxGroupsSingular",
+                      "%0% tax group already exists. Existing groups will be kept untouched and only tax display preferences below will be updated.",
+                      existingTaxGroups,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloSetup_existingTaxGroupsPlural",
+                      "%0% tax groups already exist. Existing groups will be kept untouched and only tax display preferences below will be updated.",
+                      existingTaxGroups,
+                    )}
               </p>
             `
           : html`
               <umb-property-layout
-                label="Create Starter Tax Group"
-                description="Activates built-in Manual Tax Rates and creates a default tax group so you can add products immediately.">
+                label=${createStarterLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSetup_createStarterTaxGroupDescription",
+                  "Activates built-in Manual Tax Rates and creates a default tax group so you can add products immediately.",
+                )}>
                 <div slot="editor">
                   <uui-toggle
-                    label="Create starter tax group"
+                    label=${createStarterLabel}
                     .checked=${this._configureTax}
                     @change=${(e: Event) => (this._configureTax = (e.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>Create starter tax group</uui-visually-hidden>
+                    <uui-visually-hidden>${createStarterLabel}</uui-visually-hidden>
                   </uui-toggle>
                 </div>
               </umb-property-layout>
 
               ${this._configureTax
                 ? html`
-                    <umb-property-layout label="Tax Group Name" description="e.g., UK VAT, GST, Standard Sales Tax, or Tax Exempt." mandatory>
+                    <umb-property-layout
+                      label=${taxGroupNameLabel}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloSetup_taxGroupNameDescription",
+                        "e.g., UK VAT, GST, Standard Sales Tax, or Tax Exempt.",
+                      )}
+                      mandatory>
                       <div slot="editor">
                         <uui-input
-                          label="Tax Group Name"
+                          label=${taxGroupNameLabel}
                           .value=${this._taxGroupName}
                           @input=${(e: Event) => (this._taxGroupName = (e.target as HTMLInputElement).value)}>
                         </uui-input>
                       </div>
                     </umb-property-layout>
 
-                    <umb-property-layout label="Default Tax Rate (%)" description="Set 0% if tax varies by state/region or your store is not tax-registered.">
+                    <umb-property-layout
+                      label=${defaultTaxRateLabel}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloSetup_defaultTaxRateDescription",
+                        "Set 0% if tax varies by state/region or your store is not tax-registered.",
+                      )}>
                       <div slot="editor">
                         <uui-input
-                          label="Default Tax Rate (%)"
+                          label=${defaultTaxRateLabel}
                           type="number"
                           min="0"
                           max="100"
@@ -794,14 +983,18 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             `}
 
         <umb-property-layout
-          label="Display Prices Including Tax"
-          description="Show storefront prices inclusive of tax (common for UK/EU VAT and AU/NZ GST). Product prices remain stored net in the database.">
+          label=${displayIncTaxLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSetup_displayPricesIncTaxDescription",
+            "Show storefront prices inclusive of tax (common for UK/EU VAT and AU/NZ GST). Product prices remain stored net in the database.",
+          )}>
           <div slot="editor">
             <uui-toggle
-              label="Display prices including tax"
+              label=${displayIncTaxLabel}
               .checked=${this._displayPricesIncTax}
               @change=${(e: Event) => (this._displayPricesIncTax = (e.target as HTMLInputElement).checked)}>
-              <uui-visually-hidden>Display prices including tax</uui-visually-hidden>
+              <uui-visually-hidden>${displayIncTaxLabel}</uui-visually-hidden>
             </uui-toggle>
           </div>
         </umb-property-layout>
@@ -809,14 +1002,18 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
         ${existingTaxGroups > 0 || this._configureTax
           ? html`
               <umb-property-layout
-                label="Tax Shipping Costs"
-                description="Apply proportional tax to shipping charges when using Manual Tax Rates.">
+                label=${taxShippingLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSetup_taxShippingCostsDescription",
+                  "Apply proportional tax to shipping charges when using Manual Tax Rates.",
+                )}>
                 <div slot="editor">
                   <uui-toggle
-                    label="Tax shipping costs"
+                    label=${taxShippingLabel}
                     .checked=${this._isShippingTaxable}
                     @change=${(e: Event) => (this._isShippingTaxable = (e.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>Tax shipping costs</uui-visually-hidden>
+                    <uui-visually-hidden>${taxShippingLabel}</uui-visually-hidden>
                   </uui-toggle>
                 </div>
               </umb-property-layout>
@@ -834,15 +1031,34 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     if (hasExistingWarehouses) {
       return html`
-        <uui-box headline=${isSimple ? "Shipping & Delivery" : "Warehouse & Shipping"}>
+        <uui-box
+          headline=${isSimple
+            ? localizeTerm(this, "merchelloSetup_shippingAndDeliveryHeadline", "Shipping & Delivery")
+            : localizeTerm(this, "merchelloSetup_warehouseAndShippingHeadline", "Warehouse & Shipping")}
+        >
           <div class="info-callout">
             <uui-icon name="icon-check"></uui-icon>
             <div>
-              <strong>Existing ${isSimple ? "shipping location" : "warehouse"} detected</strong>
+              <strong>
+                ${isSimple
+                  ? localizeTerm(this, "merchelloSetup_existingLocationDetected", "Existing shipping location detected")
+                  : localizeTerm(this, "merchelloSetup_existingWarehouseDetected", "Existing warehouse detected")}
+              </strong>
               <p>
-                Your existing ${isSimple ? "shipping location" : `${this.setupStatus?.warehouseCount} warehouse(s)`} and
-                ${this.setupStatus?.shippingOptionCount ?? 0} shipping option(s) will be preserved.
-                You can adjust destinations and rates anytime after setup.
+                ${isSimple
+                  ? localizeTerm(
+                      this,
+                      "merchelloSetup_existingLocationPreserved",
+                      "Your existing shipping location and %0% shipping option(s) will be preserved. You can adjust destinations and rates anytime after setup.",
+                      this.setupStatus?.shippingOptionCount ?? 0,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloSetup_existingWarehousesPreserved",
+                      "Your existing %0% warehouse(s) and %1% shipping option(s) will be preserved. You can adjust destinations and rates anytime after setup.",
+                      this.setupStatus?.warehouseCount ?? 0,
+                      this.setupStatus?.shippingOptionCount ?? 0,
+                    )}
               </p>
             </div>
           </div>
@@ -858,26 +1074,45 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
         )
       : this._countries;
 
+    const warehouseNameLabel = localizeTerm(this, "merchelloSetup_warehouseNameLabel", "Warehouse Name");
+    const warehouseCodeLabel = localizeTerm(this, "merchelloSetup_warehouseCodeLabel", "Warehouse Code");
+    const streetAddressLabel = localizeTerm(this, "merchelloSetup_streetAddress", "Street Address");
+    const cityLabel = localizeTerm(this, "merchelloCommon_city", "Town / City");
+    const regionLabel = localizeTerm(this, "merchelloCommon_region", "County / State");
+    const postcodeLabel = localizeTerm(this, "merchelloCommon_postcode", "Postcode");
+
     return html`
       <div class="step-stack">
         ${!isSimple
           ? html`
-              <uui-box headline="First Warehouse">
-                <umb-property-layout label="Warehouse Name" description="Name of your primary fulfilment warehouse.">
+              <uui-box headline=${localizeTerm(this, "merchelloSetup_firstWarehouseHeadline", "First Warehouse")}>
+                <umb-property-layout
+                  label=${warehouseNameLabel}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSetup_warehouseNameDescription",
+                    "Name of your primary fulfilment warehouse.",
+                  )}>
                   <div slot="editor">
                     <uui-input
-                      label="Warehouse Name"
-                      placeholder="e.g., Main Warehouse"
+                      label=${warehouseNameLabel}
+                      placeholder=${localizeTerm(this, "merchelloSetup_warehouseNamePlaceholder", "e.g., Main Warehouse")}
                       .value=${this._warehouseName}
                       @input=${(e: Event) => (this._warehouseName = (e.target as HTMLInputElement).value)}>
                     </uui-input>
                   </div>
                 </umb-property-layout>
 
-                <umb-property-layout label="Warehouse Code" description="Short internal code used on orders and manifests.">
+                <umb-property-layout
+                  label=${warehouseCodeLabel}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSetup_warehouseCodeDescription",
+                    "Short internal code used on orders and manifests.",
+                  )}>
                   <div slot="editor">
                     <uui-input
-                      label="Warehouse Code"
+                      label=${warehouseCodeLabel}
                       placeholder="MAIN"
                       .value=${this._warehouseCode}
                       @input=${(e: Event) => (this._warehouseCode = (e.target as HTMLInputElement).value)}>
@@ -885,11 +1120,17 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                   </div>
                 </umb-property-layout>
 
-                <umb-property-layout label="Supplier Name (Optional)" description="Optional supplier associated with this warehouse.">
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloSetup_supplierNameOptionalLabel", "Supplier Name (Optional)")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSetup_supplierNameDescription",
+                    "Optional supplier associated with this warehouse.",
+                  )}>
                   <div slot="editor">
                     <uui-input
-                      label="Supplier Name"
-                      placeholder="Leave blank if self-fulfilled"
+                      label=${localizeTerm(this, "merchelloSetup_supplierNameLabel", "Supplier Name")}
+                      placeholder=${localizeTerm(this, "merchelloSetup_supplierNamePlaceholder", "Leave blank if self-fulfilled")}
                       .value=${this._supplierName}
                       @input=${(e: Event) => (this._supplierName = (e.target as HTMLInputElement).value)}>
                     </uui-input>
@@ -899,14 +1140,26 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             `
           : nothing}
 
-        <uui-box headline="Where Do You Ship?">
+        <uui-box headline=${localizeTerm(this, "merchelloSetup_whereDoYouShipHeadline", "Where Do You Ship?")}>
           <p class="step-intro">
             ${isSimple
-              ? "Choose which countries customers can ship to. You can fine-tune state exclusions, weight tiers, and postcode rules later under Shipping."
-              : "Choose the initial service regions for your first warehouse."}
+              ? localizeTerm(
+                  this,
+                  "merchelloSetup_shippingDestinationsSimpleIntro",
+                  "Choose which countries customers can ship to. You can fine-tune state exclusions, weight tiers, and postcode rules later under Shipping.",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloSetup_shippingDestinationsEnterpriseIntro",
+                  "Choose the initial service regions for your first warehouse.",
+                )}
           </p>
 
-          <div class="region-modes" role="radiogroup" aria-label="Shipping destination scope">
+          <div
+            class="region-modes"
+            role="radiogroup"
+            aria-label=${localizeTerm(this, "merchelloSetup_shippingScopeAria", "Shipping destination scope")}
+          >
             <button
               type="button"
               role="radio"
@@ -914,7 +1167,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               class="region-pill ${this._shippingRegionMode === "domestic" ? "active" : ""}"
               @click=${() => (this._shippingRegionMode = "domestic")}>
               <uui-icon name="icon-home"></uui-icon>
-              <span>Domestic only (${countryName})</span>
+              <span>${localizeTerm(this, "merchelloSetup_domesticOnly", "Domestic only (%0%)", countryName)}</span>
             </button>
 
             <button
@@ -924,7 +1177,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               class="region-pill ${this._shippingRegionMode === "worldwide" ? "active" : ""}"
               @click=${() => (this._shippingRegionMode = "worldwide")}>
               <uui-icon name="icon-globe"></uui-icon>
-              <span>Worldwide</span>
+              <span>${localizeTerm(this, "merchelloSetup_worldwide", "Worldwide")}</span>
             </button>
 
             <button
@@ -934,7 +1187,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               class="region-pill ${this._shippingRegionMode === "custom" ? "active" : ""}"
               @click=${() => (this._shippingRegionMode = "custom")}>
               <uui-icon name="icon-map-location"></uui-icon>
-              <span>Selected countries (${this._shippingCountryCodes.length})</span>
+              <span>${localizeTerm(this, "merchelloSetup_selectedCountriesCount", "Selected countries (%0%)", this._shippingCountryCodes.length)}</span>
             </button>
           </div>
 
@@ -942,8 +1195,8 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             ? html`
                 <div class="country-picker">
                   <uui-input
-                    label="Filter countries"
-                    placeholder="Search countries..."
+                    label=${localizeTerm(this, "merchelloSetup_filterCountriesLabel", "Filter countries")}
+                    placeholder=${localizeTerm(this, "merchelloSetup_searchCountriesPlaceholder", "Search countries...")}
                     .value=${this._countrySearch}
                     @input=${(e: Event) => (this._countrySearch = (e.target as HTMLInputElement).value)}>
                   </uui-input>
@@ -967,9 +1220,13 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
             : nothing}
         </uui-box>
 
-        <uui-box headline="Starter Shipping Rates">
+        <uui-box headline=${localizeTerm(this, "merchelloSetup_starterShippingRatesHeadline", "Starter Shipping Rates")}>
           <p class="step-intro">
-            Add flat-rate shipping methods customers can choose at checkout. Live carrier rates (FedEx, UPS) can also be enabled under Providers &gt; Shipping.
+            ${localizeTerm(
+              this,
+              "merchelloSetup_starterShippingRatesIntro",
+              "Add flat-rate shipping methods customers can choose at checkout. Live carrier rates (FedEx, UPS) can also be enabled under Providers > Shipping.",
+            )}
           </p>
 
           <div class="rates-list">
@@ -977,10 +1234,10 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               (option, index) => html`
                 <div class="rate-row">
                   <div class="rate-field rate-name">
-                    <uui-label for="rate-name-${index}">Name</uui-label>
+                    <uui-label for="rate-name-${index}">${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-label>
                     <uui-input
                       id="rate-name-${index}"
-                      label="Shipping rate name"
+                      label=${localizeTerm(this, "merchelloSetup_shippingRateNameLabel", "Shipping rate name")}
                       .value=${option.name}
                       @input=${(e: Event) =>
                         this._updateShippingOption(index, { name: (e.target as HTMLInputElement).value })}>
@@ -988,10 +1245,10 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                   </div>
 
                   <div class="rate-field rate-cost">
-                    <uui-label for="rate-cost-${index}">Price (${currencySymbol})</uui-label>
+                    <uui-label for="rate-cost-${index}">${localizeTerm(this, "merchelloSetup_priceWithSymbol", "Price (%0%)", currencySymbol)}</uui-label>
                     <uui-input
                       id="rate-cost-${index}"
-                      label="Shipping cost"
+                      label=${localizeTerm(this, "merchelloSetup_shippingCostLabel", "Shipping cost")}
                       type="number"
                       min="0"
                       step="0.01"
@@ -1004,11 +1261,11 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                   </div>
 
                   <div class="rate-field rate-days">
-                    <uui-label for="rate-days-from-${index}">Days (min–max)</uui-label>
+                    <uui-label for="rate-days-from-${index}">${localizeTerm(this, "merchelloSetup_daysMinMax", "Days (min–max)")}</uui-label>
                     <div class="days-pair">
                       <uui-input
                         id="rate-days-from-${index}"
-                        label="Minimum delivery days"
+                        label=${localizeTerm(this, "merchelloSetup_minDeliveryDaysLabel", "Minimum delivery days")}
                         type="number"
                         min="0"
                         .value=${String(option.daysFrom)}
@@ -1019,7 +1276,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                       </uui-input>
                       <span>–</span>
                       <uui-input
-                        label="Maximum delivery days"
+                        label=${localizeTerm(this, "merchelloSetup_maxDeliveryDaysLabel", "Maximum delivery days")}
                         type="number"
                         min="0"
                         .value=${String(option.daysTo)}
@@ -1036,7 +1293,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                       look="secondary"
                       color="danger"
                       compact
-                      label="Remove shipping rate"
+                      label=${localizeTerm(this, "merchelloSetup_removeShippingRateLabel", "Remove shipping rate")}
                       ?disabled=${this._shippingOptions.length <= 1}
                       @click=${() => this._removeShippingOption(index)}>
                       <uui-icon name="icon-trash"></uui-icon>
@@ -1050,60 +1307,83 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           <div class="rate-quick-actions">
             <uui-button
               look="outline"
-              label="Add shipping rate"
-              @click=${() => this._addShippingOption({ name: "Express Shipping", daysFrom: 1, daysTo: 2, isNextDay: true })}>
+              label=${localizeTerm(this, "merchelloSetup_addShippingRateLabel", "Add shipping rate")}
+              @click=${() =>
+                this._addShippingOption({
+                  name: localizeTerm(this, "merchelloSetup_expressShippingName", "Express Shipping"),
+                  daysFrom: 1,
+                  daysTo: 2,
+                  isNextDay: true,
+                })}>
               <uui-icon name="icon-add"></uui-icon>
-              Add Rate
+              ${localizeTerm(this, "merchelloSetup_addRate", "Add Rate")}
             </uui-button>
             <uui-button
               look="secondary"
-              label="Add free shipping"
-              @click=${() => this._addShippingOption({ name: "Free Shipping", cost: 0, daysFrom: 5, daysTo: 7, isNextDay: false })}>
+              label=${localizeTerm(this, "merchelloSetup_addFreeShippingLabel", "Add free shipping")}
+              @click=${() =>
+                this._addShippingOption({
+                  name: localizeTerm(this, "merchelloSetup_freeShippingName", "Free Shipping"),
+                  cost: 0,
+                  daysFrom: 5,
+                  daysTo: 7,
+                  isNextDay: false,
+                })}>
               <uui-icon name="icon-add"></uui-icon>
-              Free Shipping
+              ${localizeTerm(this, "merchelloSetup_freeShipping", "Free Shipping")}
             </uui-button>
           </div>
         </uui-box>
 
-        <uui-box headline=${isSimple ? "Dispatch Address (Optional)" : "Warehouse Origin Address (Optional)"}>
-          <p class="step-intro">Used for shipping labels and carrier rate calculations. Can be completed later.</p>
+        <uui-box
+          headline=${isSimple
+            ? localizeTerm(this, "merchelloSetup_dispatchAddressHeadline", "Dispatch Address (Optional)")
+            : localizeTerm(this, "merchelloSetup_warehouseOriginAddressHeadline", "Warehouse Origin Address (Optional)")}
+        >
+          <p class="step-intro">
+            ${localizeTerm(
+              this,
+              "merchelloSetup_originAddressIntro",
+              "Used for shipping labels and carrier rate calculations. Can be completed later.",
+            )}
+          </p>
           <div class="address-grid">
             <div class="address-field">
-              <uui-label for="ship-from-address">Street Address</uui-label>
+              <uui-label for="ship-from-address">${streetAddressLabel}</uui-label>
               <uui-input
                 id="ship-from-address"
-                label="Street address"
-                placeholder="Street address"
+                label=${streetAddressLabel}
+                placeholder=${streetAddressLabel}
                 .value=${this._shipFromAddressOne}
                 @input=${(e: Event) => (this._shipFromAddressOne = (e.target as HTMLInputElement).value)}>
               </uui-input>
             </div>
             <div class="address-field">
-              <uui-label for="ship-from-city">Town / City</uui-label>
+              <uui-label for="ship-from-city">${cityLabel}</uui-label>
               <uui-input
                 id="ship-from-city"
-                label="Town or city"
-                placeholder="Town / City"
+                label=${cityLabel}
+                placeholder=${cityLabel}
                 .value=${this._shipFromTownCity}
                 @input=${(e: Event) => (this._shipFromTownCity = (e.target as HTMLInputElement).value)}>
               </uui-input>
             </div>
             <div class="address-field">
-              <uui-label for="ship-from-region">State / County</uui-label>
+              <uui-label for="ship-from-region">${regionLabel}</uui-label>
               <uui-input
                 id="ship-from-region"
-                label="State or region code"
-                placeholder="Optional"
+                label=${regionLabel}
+                placeholder=${localizeTerm(this, "merchelloCommon_optional", "Optional")}
                 .value=${this._shipFromRegionCode}
                 @input=${(e: Event) => (this._shipFromRegionCode = (e.target as HTMLInputElement).value)}>
               </uui-input>
             </div>
             <div class="address-field">
-              <uui-label for="ship-from-postal">Postcode / ZIP</uui-label>
+              <uui-label for="ship-from-postal">${postcodeLabel}</uui-label>
               <uui-input
                 id="ship-from-postal"
-                label="Postal code"
-                placeholder="Postcode / ZIP"
+                label=${postcodeLabel}
+                placeholder=${postcodeLabel}
                 .value=${this._shipFromPostalCode}
                 @input=${(e: Event) => (this._shipFromPostalCode = (e.target as HTMLInputElement).value)}>
               </uui-input>
@@ -1123,59 +1403,111 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
     const regionSummary =
       this._shippingRegionMode === "worldwide"
-        ? "Worldwide"
+        ? localizeTerm(this, "merchelloSetup_worldwide", "Worldwide")
         : this._shippingRegionMode === "custom"
-          ? `${this._shippingCountryCodes.length} selected countr${this._shippingCountryCodes.length === 1 ? "y" : "ies"}`
-          : `Domestic (${this._getCountryName(this._countryCode)})`;
+          ? this._shippingCountryCodes.length === 1
+            ? localizeTerm(
+                this,
+                "merchelloSetup_selectedCountriesSummarySingular",
+                "%0% selected country",
+                this._shippingCountryCodes.length,
+              )
+            : localizeTerm(
+                this,
+                "merchelloSetup_selectedCountriesSummaryPlural",
+                "%0% selected countries",
+                this._shippingCountryCodes.length,
+              )
+          : localizeTerm(
+              this,
+              "merchelloSetup_domesticSummary",
+              "Domestic (%0%)",
+              this._getCountryName(this._countryCode),
+            );
+
+    const taxSummary = this._configureTax
+      ? this._displayPricesIncTax
+        ? localizeTerm(
+            this,
+            "merchelloSetup_taxSummaryIncTax",
+            "%0% (%1%%) · Inc. tax display",
+            this._taxGroupName,
+            this._taxRate,
+          )
+        : localizeTerm(
+            this,
+            "merchelloSetup_taxSummaryExclTax",
+            "%0% (%1%%) · Excl. tax display",
+            this._taxGroupName,
+            this._taxRate,
+          )
+      : this._displayPricesIncTax
+        ? localizeTerm(this, "merchelloSetup_pricesShownIncTax", "Prices shown inc. tax")
+        : localizeTerm(this, "merchelloSetup_pricesShownExclTax", "Prices shown excl. tax");
+
+    const freeLabel = localizeTerm(this, "merchelloSetup_free", "Free");
+    const installSampleLabel = localizeTerm(
+      this,
+      "merchelloSetup_installSampleDataLabel",
+      "Install Sample Data",
+    );
 
     return html`
       <div class="step-stack">
-        <uui-box headline="Review Your Setup">
+        <uui-box headline=${localizeTerm(this, "merchelloSetup_step5Headline", "Review Your Setup")}>
           <div class="summary-grid">
             <div class="summary-item">
-              <span class="summary-label">Store Mode</span>
+              <span class="summary-label">${localizeTerm(this, "merchelloSetup_stepStoreMode", "Store Mode")}</span>
               <span class="summary-value">
-                ${isSimple ? "Simple Store (Single Location + Split Shipments)" : "Multi-Warehouse / Enterprise"}
+                ${isSimple
+                  ? localizeTerm(
+                      this,
+                      "merchelloSetup_simpleStoreSummary",
+                      "Simple Store (Single Location + Split Shipments)",
+                    )
+                  : localizeTerm(this, "merchelloSetup_enterpriseStoreTitle", "Multi-Warehouse / Enterprise")}
               </span>
             </div>
             <div class="summary-item">
-              <span class="summary-label">Store Name</span>
+              <span class="summary-label">${localizeTerm(this, "merchelloSetup_storeNameLabel", "Store Name")}</span>
               <span class="summary-value">${this._storeName || "—"}</span>
             </div>
             <div class="summary-item">
-              <span class="summary-label">Country &amp; Currency</span>
+              <span class="summary-label">${localizeTerm(this, "merchelloSetup_countryAndCurrency", "Country & Currency")}</span>
               <span class="summary-value">${this._getCountryName(this._countryCode)} · ${this._currencyCode} (${currencySymbol})</span>
             </div>
             <div class="summary-item">
-              <span class="summary-label">Tax</span>
-              <span class="summary-value">
-                ${this._configureTax
-                  ? `${this._taxGroupName} (${this._taxRate}%) · ${this._displayPricesIncTax ? "Inc. tax display" : "Excl. tax display"}`
-                  : this._displayPricesIncTax
-                    ? "Prices shown inc. tax"
-                    : "Prices shown excl. tax"}
-              </span>
+              <span class="summary-label">${localizeTerm(this, "merchelloCommon_tax", "Tax")}</span>
+              <span class="summary-value">${taxSummary}</span>
             </div>
             ${(this.setupStatus?.warehouseCount ?? 0) > 0
               ? html`
                   <div class="summary-item">
-                    <span class="summary-label">Shipping Configuration</span>
+                    <span class="summary-label">${localizeTerm(this, "merchelloSetup_shippingConfigurationLabel", "Shipping Configuration")}</span>
                     <span class="summary-value">
-                      Preserving existing ${this.setupStatus!.warehouseCount} location${this.setupStatus!.warehouseCount === 1 ? "" : "s"}
-                      &amp; ${this.setupStatus!.shippingOptionCount} shipping option${this.setupStatus!.shippingOptionCount === 1 ? "" : "s"}
+                      ${localizeTerm(
+                        this,
+                        "merchelloSetup_preservingExistingShipping",
+                        "Preserving existing %0% location(s) & %1% shipping option(s)",
+                        this.setupStatus!.warehouseCount,
+                        this.setupStatus!.shippingOptionCount,
+                      )}
                     </span>
                   </div>
                 `
               : html`
                   <div class="summary-item">
-                    <span class="summary-label">Shipping Destinations</span>
+                    <span class="summary-label">${localizeTerm(this, "merchelloSetup_shippingDestinationsLabel", "Shipping Destinations")}</span>
                     <span class="summary-value">${regionSummary}</span>
                   </div>
                   <div class="summary-item">
-                    <span class="summary-label">Shipping Rates</span>
+                    <span class="summary-label">${localizeTerm(this, "merchelloSetup_shippingRatesLabel", "Shipping Rates")}</span>
                     <span class="summary-value">
                       ${this._shippingOptions
-                        .map((o) => `${o.name} (${o.cost === 0 ? "Free" : formatCurrency(o.cost, this._currencyCode, currencySymbol)})`)
+                        .map(
+                          (o) =>
+                            `${o.name} (${o.cost === 0 ? freeLabel : formatCurrency(o.cost, this._currencyCode, currencySymbol)})`,
+                        )
                         .join(", ")}
                     </span>
                   </div>
@@ -1183,16 +1515,24 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           </div>
         </uui-box>
 
-        <uui-box headline="Payments">
+        <uui-box headline=${localizeTerm(this, "merchello_payments", "Payments")}>
           <div class="info-callout">
             <uui-icon name="icon-credit-card"></uui-icon>
             <div>
-              <strong>Manual Payments ready out of the box</strong>
+              <strong>${localizeTerm(this, "merchelloSetup_manualPaymentsReady", "Manual Payments ready out of the box")}</strong>
               <p>
-                You can record manual orders and payments immediately.
                 ${providers.length > 0
-                  ? `Discovered gateways ready to configure after launch: ${providers.join(", ")}.`
-                  : "Connect online gateways anytime under Providers > Payments."}
+                  ? localizeTerm(
+                      this,
+                      "merchelloSetup_manualPaymentsWithGateways",
+                      "You can record manual orders and payments immediately. Discovered gateways ready to configure after launch: %0%.",
+                      providers.join(", "),
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloSetup_manualPaymentsDefault",
+                      "You can record manual orders and payments immediately. Connect online gateways anytime under Providers > Payments.",
+                    )}
               </p>
             </div>
           </div>
@@ -1200,18 +1540,26 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
 
         ${canInstallSeedData
           ? html`
-              <uui-box headline="Sample Store Data (Optional)">
+              <uui-box headline=${localizeTerm(this, "merchelloSetup_sampleDataHeadline", "Sample Store Data (Optional)")}>
                 <umb-property-layout
-                  label="Install Sample Data"
+                  label=${installSampleLabel}
                   description=${isSimple
-                    ? "Populates your store with sample products, variants, customers, a WELCOME10 discount, and sample orders including a split-shipment order, all using your single store location."
-                    : "Populates your store with multi-warehouse UK/EU/US sample data, suppliers, products, customers, discounts, and invoices."}>
+                    ? localizeTerm(
+                        this,
+                        "merchelloSetup_sampleDataSimpleDescription",
+                        "Populates your store with sample products, variants, customers, a WELCOME10 discount, and sample orders including a split-shipment order, all using your single store location.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloSetup_sampleDataEnterpriseDescription",
+                        "Populates your store with multi-warehouse UK/EU/US sample data, suppliers, products, customers, discounts, and invoices.",
+                      )}>
                   <div slot="editor">
                     <uui-toggle
-                      label="Install sample store data"
+                      label=${installSampleLabel}
                       .checked=${this._installSampleData}
                       @change=${(e: Event) => (this._installSampleData = (e.target as HTMLInputElement).checked)}>
-                      <uui-visually-hidden>Install sample store data</uui-visually-hidden>
+                      <uui-visually-hidden>${installSampleLabel}</uui-visually-hidden>
                     </uui-toggle>
                   </div>
                 </umb-property-layout>
@@ -1224,8 +1572,16 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
               <uui-box>
                 <div class="submitting-state">
                   <uui-loader-bar></uui-loader-bar>
-                  <strong>${this._installSampleData ? "Configuring your store and installing sample data..." : "Configuring your store..."}</strong>
-                  <p>Please keep this tab open until setup finishes.</p>
+                  <strong>
+                    ${this._installSampleData
+                      ? localizeTerm(
+                          this,
+                          "merchelloSetup_configuringWithSampleData",
+                          "Configuring your store and installing sample data...",
+                        )
+                      : localizeTerm(this, "merchelloSetup_configuringStore", "Configuring your store...")}
+                  </strong>
+                  <p>${localizeTerm(this, "merchelloSetup_keepTabOpen", "Please keep this tab open until setup finishes.")}</p>
                 </div>
               </uui-box>
             `
@@ -1262,6 +1618,14 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       `;
     }
 
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const skipForNowLabel = localizeTerm(this, "merchelloSetup_skipForNow", "Skip for now");
+    const skippingLabel = localizeTerm(this, "merchelloSetup_skipping", "Skipping...");
+    const backLabel = localizeTerm(this, "merchelloCommon_back", "Back");
+    const continueLabel = localizeTerm(this, "merchelloCommon_continue", "Continue");
+    const completeSetupLabel = localizeTerm(this, "merchelloSetup_completeSetup", "Complete Setup");
+    const settingUpLabel = localizeTerm(this, "merchelloSetup_settingUp", "Setting up...");
+
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="wizard-shell">
@@ -1271,30 +1635,37 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                 <umb-icon name="icon-shopping-basket-alt-2"></umb-icon>
               </div>
               <div>
-                <h1>Welcome to Merchello</h1>
-                <p>Let's configure your store essentials so you're ready to add products and take orders.</p>
+                <h1>${localizeTerm(this, "merchelloSetup_welcomeHeadline", "Welcome to Merchello")}</h1>
+                <p>${localizeTerm(this, "merchelloSetup_welcomeSubtitle", "Let's configure your store essentials so you're ready to add products and take orders.")}</p>
               </div>
             </div>
             <uui-button
               look="secondary"
-              label=${this.allowCancel ? "Cancel" : "Skip for now"}
+              label=${this.allowCancel ? cancelLabel : skipForNowLabel}
               ?disabled=${this._isSubmitting || this._isSkipping}
               @click=${this._handleSkip}>
-              ${this.allowCancel ? "Cancel" : this._isSkipping ? "Skipping..." : "Skip for now"}
+              ${this.allowCancel ? cancelLabel : this._isSkipping ? skippingLabel : skipForNowLabel}
             </uui-button>
           </div>
 
           <div class="ai-setup-banner">
             <div class="ai-setup-copy">
               <umb-icon name="icon-wand"></umb-icon>
-              <span><strong>Prefer to set up with Claude or ChatGPT?</strong> Connect Merchello's built-in MCP server to configure settings, import products, and stage providers with guided Backoffice approval.</span>
+              <span>
+                <strong>${localizeTerm(this, "merchelloSetup_aiBannerTitle", "Prefer to set up with Claude or ChatGPT?")}</strong>
+                ${" "}${localizeTerm(
+                  this,
+                  "merchelloSetup_aiBannerDescription",
+                  "Connect Merchello's built-in MCP server to configure settings, import products, and stage providers with guided Backoffice approval.",
+                )}
+              </span>
             </div>
             <uui-button
               look="secondary"
               compact
-              label="Connect Claude or ChatGPT in AI and MCP settings"
+              label=${localizeTerm(this, "merchelloSetup_aiBannerButtonAria", "Connect Claude or ChatGPT in AI and MCP settings")}
               href=${getStoreSettingsMcpHref()}>
-              Set up with AI
+              ${localizeTerm(this, "merchelloSetup_setupWithAi", "Set up with AI")}
             </uui-button>
           </div>
 
@@ -1319,10 +1690,10 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                 ? html`
                     <uui-button
                       look="secondary"
-                      label="Back"
+                      label=${backLabel}
                       ?disabled=${this._isSubmitting}
                       @click=${this._goBack}>
-                      Back
+                      ${backLabel}
                     </uui-button>
                   `
                 : nothing}
@@ -1332,21 +1703,21 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                 ? html`
                     <uui-button
                       look="primary"
-                      label="Continue"
+                      label=${continueLabel}
                       ?disabled=${this._isSubmitting}
                       @click=${this._goNext}>
-                      Continue
+                      ${continueLabel}
                     </uui-button>
                   `
                 : html`
                     <uui-button
                       look="primary"
                       color="positive"
-                      label="Complete Setup"
+                      label=${completeSetupLabel}
                       .state=${this._isSubmitting ? "waiting" : undefined}
                       ?disabled=${this._isSubmitting}
                       @click=${this._handleComplete}>
-                      ${this._isSubmitting ? "Setting up..." : "Complete Setup"}
+                      ${this._isSubmitting ? settingUpLabel : completeSetupLabel}
                     </uui-button>
                   `}
             </div>

@@ -1,7 +1,12 @@
 import { getCurrencySymbol, getCurrencyCode } from "@api/store-settings.js";
+import { getActiveBackofficeLocale, lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 const MILLISECONDS_IN_DAY = 1000 * 60 * 60 * 24;
 const UTC_SUFFIX_REGEX = /(?:[zZ]|[+-]\d{2}:\d{2})$/;
+
+function resolveLocale(explicitLocale?: string): string | undefined {
+  return explicitLocale || getActiveBackofficeLocale();
+}
 
 /**
  * Get the standard ISO 4217 decimal places for a currency code (e.g., JPY = 0, USD = 2, KWD = 3).
@@ -50,11 +55,12 @@ export function getCurrencyStep(currencyCode?: string): string {
  * @param currencySymbol - Optional currency symbol. Only used if currencyCode fails.
  * @returns Formatted currency string with symbol and thousand separators
  */
-export function formatCurrency(amount: number, currencyCode?: string, currencySymbol?: string): string {
+export function formatCurrency(amount: number, currencyCode?: string, currencySymbol?: string, locale?: string): string {
   const code = currencyCode ?? getCurrencyCode();
+  const activeLocale = resolveLocale(locale);
 
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(activeLocale, {
       style: "currency",
       currency: code,
     }).format(amount);
@@ -62,7 +68,7 @@ export function formatCurrency(amount: number, currencyCode?: string, currencySy
     // Fallback if currency code is invalid - still use thousand separators and currency precision
     const symbol = currencySymbol ?? getCurrencySymbol();
     const decimals = getCurrencyDecimalPlaces(code);
-    const formattedNumber = new Intl.NumberFormat(undefined, {
+    const formattedNumber = new Intl.NumberFormat(activeLocale, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
     }).format(amount);
@@ -76,8 +82,8 @@ export function formatCurrency(amount: number, currencyCode?: string, currencySy
  * @param decimals - Number of decimal places (default: 0)
  * @returns Formatted number string with thousand separators
  */
-export function formatNumber(value: number, decimals: number = 0): string {
-  return new Intl.NumberFormat(undefined, {
+export function formatNumber(value: number, decimals: number = 0, locale?: string): string {
+  return new Intl.NumberFormat(resolveLocale(locale), {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(value);
@@ -86,15 +92,17 @@ export function formatNumber(value: number, decimals: number = 0): string {
 /**
  * Format a date string in a human-readable relative format.
  * Shows "Today", "Yesterday", weekday names for recent dates, or full date for older dates.
+ * Respects Umbraco's active Backoffice UI culture and localization dictionary.
  * @param dateString - ISO date string to format
  * @returns Human-readable date string
  */
-export function formatRelativeDate(dateString: string): string {
+export function formatRelativeDate(dateString: string, locale?: string): string {
   const date = new Date(dateString);
   if (Number.isNaN(date.getTime())) {
     return dateString;
   }
 
+  const activeLocale = resolveLocale(locale);
   const useUtc = UTC_SUFFIX_REGEX.test(dateString);
   const now = new Date();
   const diffDays = useUtc
@@ -109,18 +117,22 @@ export function formatRelativeDate(dateString: string): string {
           MILLISECONDS_IN_DAY
       );
 
+  const timeZone = useUtc ? "UTC" : undefined;
+  const formattedTime = formatTime(date, timeZone, activeLocale);
+
   if (diffDays === 0) {
-    return `Today at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
+    return lookupLocalizedTerm("merchelloCommon_todayAt", formattedTime) ?? `Today at ${formattedTime}`;
   } else if (diffDays === 1) {
-    return `Yesterday at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
+    return lookupLocalizedTerm("merchelloCommon_yesterdayAt", formattedTime) ?? `Yesterday at ${formattedTime}`;
   } else if (diffDays > 1 && diffDays < 7) {
-    return `${date.toLocaleDateString("en-US", { weekday: "long", timeZone: useUtc ? "UTC" : undefined })} at ${formatTime(date, useUtc ? "UTC" : undefined)}`;
+    const weekday = date.toLocaleDateString(activeLocale, { weekday: "long", timeZone });
+    return lookupLocalizedTerm("merchelloCommon_dateAtTime", weekday, formattedTime) ?? `${weekday} at ${formattedTime}`;
   } else {
-    return date.toLocaleDateString("en-US", {
+    return date.toLocaleDateString(activeLocale, {
       month: "short",
       day: "numeric",
       year: "numeric",
-      timeZone: useUtc ? "UTC" : undefined,
+      timeZone,
     });
   }
 }
@@ -128,28 +140,27 @@ export function formatRelativeDate(dateString: string): string {
 /**
  * Format a date string with full date and time.
  * @param dateString - ISO date string to format
- * @returns Formatted date string like "1 January 2024 at 10:30 AM"
+ * @returns Formatted date string respecting Umbraco's active Backoffice culture
  */
-export function formatDateTime(dateString: string): string {
+export function formatDateTime(dateString: string, locale?: string): string {
   const date = new Date(dateString);
-  return (
-    date.toLocaleDateString("en-US", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    }) +
-    " at " +
-    formatTime(date)
-  );
+  const activeLocale = resolveLocale(locale);
+  const formattedDate = date.toLocaleDateString(activeLocale, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+  const formattedTime = formatTime(date, undefined, activeLocale);
+  return lookupLocalizedTerm("merchelloCommon_dateAtTime", formattedDate, formattedTime) ?? `${formattedDate} at ${formattedTime}`;
 }
 
 /**
- * Format a date string as short date (e.g., "Jan 1, 2024").
+ * Format a date string as short date (e.g., "15 Jun 2024" / "Jun 15, 2024" / "15. jun. 2024").
  * @param dateString - ISO date string to format
  * @returns Formatted short date string
  */
-export function formatShortDate(dateString: string): string {
-  return new Date(dateString).toLocaleDateString("en-US", {
+export function formatShortDate(dateString: string, locale?: string): string {
+  return new Date(dateString).toLocaleDateString(resolveLocale(locale), {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -157,21 +168,21 @@ export function formatShortDate(dateString: string): string {
 }
 
 /**
- * Format a date string as a localized date (e.g., "1/15/2024").
+ * Format a date string as a localized date.
  * @param dateString - ISO date string to format
  * @returns Formatted date string
  */
-export function formatDate(dateString: string): string {
-  return new Date(dateString).toLocaleDateString();
+export function formatDate(dateString: string, locale?: string): string {
+  return new Date(dateString).toLocaleDateString(resolveLocale(locale));
 }
 
 /**
- * Format a Date object to time string (e.g., "10:30 AM").
+ * Format a Date object to time string using active locale.
  * @param date - Date object to format
  * @returns Formatted time string
  */
-function formatTime(date: Date, timeZone?: string): string {
-  return date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone });
+function formatTime(date: Date, timeZone?: string, locale?: string): string {
+  return date.toLocaleTimeString(resolveLocale(locale), { hour: "2-digit", minute: "2-digit", timeZone });
 }
 
 /**
@@ -185,12 +196,15 @@ export function formatPercent(value: number): string {
 }
 
 /**
- * Format item count with pluralization.
+ * Format item count with localized pluralization.
  * @param count - Number of items
  * @returns Formatted string like "1 item" or "5 items"
  */
 export function formatItemCount(count: number): string {
-  return `${count} item${count !== 1 ? "s" : ""}`;
+  if (count === 1) {
+    return lookupLocalizedTerm("merchelloCommon_itemCountSingular", count) ?? `${count} item`;
+  }
+  return lookupLocalizedTerm("merchelloCommon_itemCountPlural", count) ?? `${count} items`;
 }
 
 /**

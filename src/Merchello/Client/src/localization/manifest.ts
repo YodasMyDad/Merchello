@@ -8,9 +8,16 @@ export const manifests: Array<UmbExtensionManifest> = [
   {
     type: "localization",
     alias: "Merchello.Localization.En",
-    name: "Merchello English Localization",
+    name: "Merchello English (United Kingdom) Localization",
     meta: { culture: "en" },
     js: () => import("@localization/en.js"),
+  },
+  {
+    type: "localization",
+    alias: "Merchello.Localization.EnUs",
+    name: "Merchello English (United States) Localization",
+    meta: { culture: "en-US" },
+    js: () => import("@localization/en-us.js"),
   },
   {
     type: "localization",
@@ -21,17 +28,17 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "localization",
-    alias: "Merchello.Localization.De",
-    name: "Merchello German Localization",
-    meta: { culture: "de" },
-    js: () => import("@localization/de.js"),
-  },
-  {
-    type: "localization",
     alias: "Merchello.Localization.Nl",
     name: "Merchello Dutch Localization",
     meta: { culture: "nl" },
     js: () => import("@localization/nl.js"),
+  },
+  {
+    type: "localization",
+    alias: "Merchello.Localization.De",
+    name: "Merchello German Localization",
+    meta: { culture: "de" },
+    js: () => import("@localization/de.js"),
   },
   {
     type: "localization",

@@ -73,6 +73,9 @@ export class MerchelloAddressFormElement extends LightDomElement {
     const autocompleteSection = prefix === "shipping" ? "shipping" : "billing";
     const err = (field: string): string | undefined => s.errors[`${prefix}.${field}`];
     const postalRequired = isPostalCodeRequired(addr.countryCode);
+    const translate = (k: string, fb: string, ...a: Array<string | number>): string => this.engine.t(k, fb, ...a);
+    const regionLabel = getRegionLabel(addr.countryCode, translate);
+    const postalLabel = getPostalCodeLabel(addr.countryCode, translate);
     const activeDescendantId =
       lookup.isOpen && lookup.activeIndex >= 0 ? `${prefix}-lookup-opt-${lookup.activeIndex}` : nothing;
 
@@ -81,7 +84,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
         <!-- Country / Region FIRST (Shopify Delivery-first pattern) -->
         <div>
           <label for="${prefix}-country" class="checkout-label-compact">
-            Country / Region <span class="text-red-500" aria-hidden="true">*</span>
+            ${this.engine.t("checkout.countryRegion", "Country / Region")} <span class="text-red-500" aria-hidden="true">*</span>
           </label>
           <select
             id="${prefix}-country"
@@ -130,7 +133,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
         <!-- Company (Optional) -->
         <div>
           <label for="${prefix}-company" class="checkout-label-compact">
-            Company <span class="text-gray-400 font-normal">(optional)</span>
+            ${this.engine.t("checkout.company", "Company")} <span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>
           </label>
           <input
             id="${prefix}-company"
@@ -140,7 +143,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
             .value=${addr.company}
             @input=${(e: Event) => this._onFieldInput("company", e)}
             @blur=${() => this._onFieldBlur()}
-            placeholder="Company name"
+            placeholder=${this.engine.t("checkout.companyName", "Company name")}
             class="checkout-input-compact"
           />
         </div>
@@ -150,7 +153,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
           ? html`
               <div class="relative">
                 <label for="${prefix}-lookup" class="checkout-label-compact">
-                  Address search <span class="text-gray-400 font-normal">(quick fill)</span>
+                  ${this.engine.t("checkout.addressSearch", "Address search")} <span class="text-gray-400 font-normal">(${this.engine.t("checkout.quickFill", "quick fill")})</span>
                 </label>
                 <div class="relative">
                   <input
@@ -165,7 +168,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
                     @input=${(e: Event) => this.engine.onAddressLookupInput(prefix, (e.target as HTMLInputElement).value)}
                     @keydown=${(e: KeyboardEvent) => this._onLookupKeydown(e)}
                     @blur=${() => window.setTimeout(() => this.engine.setAddressLookupOpen(prefix, false), 150)}
-                    placeholder="Start typing your address or postcode..."
+                    placeholder=${this.engine.t("checkout.addressLookupPlaceholder", "Start typing your address or postcode...")}
                     class="checkout-input-compact pr-9"
                   />
                   ${lookup.isLoading
@@ -219,7 +222,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
         <!-- Street Address Line 1 -->
         <div>
           <label for="${prefix}-address-one" class="checkout-label-compact">
-            Address <span class="text-red-500" aria-hidden="true">*</span>
+            ${this.engine.t("checkout.address", "Address")} <span class="text-red-500" aria-hidden="true">*</span>
           </label>
           <input
             id="${prefix}-address-one"
@@ -229,7 +232,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
             .value=${addr.addressOne}
             @input=${(e: Event) => this._onFieldInput("addressOne", e)}
             @blur=${() => this._onFieldBlur()}
-            placeholder="Street address"
+            placeholder=${this.engine.t("checkout.streetAddress", "Street address")}
             aria-invalid=${err("addressOne") ? "true" : "false"}
             aria-describedby=${err("addressOne") ? `${prefix}-addressOne-error` : nothing}
             class="checkout-input-compact ${err("addressOne") ? "checkout-input-error" : ""}"
@@ -240,7 +243,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
         <!-- Address Line 2 (with explicit label for accessibility) -->
         <div>
           <label for="${prefix}-address-two" class="checkout-label-compact">
-            Apartment, suite, etc. <span class="text-gray-400 font-normal">(optional)</span>
+            ${this.engine.t("checkout.addressLine2", "Apartment, suite, etc.")} <span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>
           </label>
           <input
             id="${prefix}-address-two"
@@ -250,7 +253,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
             .value=${addr.addressTwo}
             @input=${(e: Event) => this._onFieldInput("addressTwo", e)}
             @blur=${() => this._onFieldBlur()}
-            placeholder="Apartment, suite, unit, floor"
+            placeholder=${this.engine.t("checkout.addressLine2Placeholder", "Apartment, suite, unit, floor")}
             class="checkout-input-compact"
           />
         </div>
@@ -259,7 +262,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label for="${prefix}-city" class="checkout-label-compact">
-              City <span class="text-red-500" aria-hidden="true">*</span>
+              ${this.engine.t("checkout.city", "City")} <span class="text-red-500" aria-hidden="true">*</span>
             </label>
             <input
               id="${prefix}-city"
@@ -269,7 +272,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
               .value=${addr.townCity}
               @input=${(e: Event) => this._onFieldInput("townCity", e)}
               @blur=${() => this._onFieldBlur()}
-              placeholder="City"
+              placeholder=${this.engine.t("checkout.city", "City")}
               aria-invalid=${err("townCity") ? "true" : "false"}
               aria-describedby=${err("townCity") ? `${prefix}-townCity-error` : nothing}
               class="checkout-input-compact ${err("townCity") ? "checkout-input-error" : ""}"
@@ -279,10 +282,10 @@ export class MerchelloAddressFormElement extends LightDomElement {
 
           <div>
             <label for="${prefix}-region" class="checkout-label-compact">
-              ${getRegionLabel(addr.countryCode)}
+              ${regionLabel}
               ${regions.length > 0
                 ? html`<span class="text-red-500" aria-hidden="true">*</span>`
-                : html`<span class="text-gray-400 font-normal">(optional)</span>`}
+                : html`<span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>`}
             </label>
             ${regions.length > 0
               ? html`
@@ -298,7 +301,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
                     aria-describedby=${err("regionCode") ? `${prefix}-regionCode-error` : nothing}
                     class="checkout-input-compact ${err("regionCode") ? "checkout-input-error" : ""}"
                   >
-                    <option value="">Select ${getRegionLabel(addr.countryCode).toLowerCase()}</option>
+                    <option value="">${this.engine.t("checkout.selectRegion", "Select {0}", regionLabel.toLowerCase())}</option>
                     ${regions.map(
                       (r) => html`
                         <option value=${r.regionCode} ?selected=${r.regionCode.toUpperCase() === addr.regionCode.toUpperCase()}>
@@ -317,7 +320,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
                     .value=${addr.countyState}
                     @input=${(e: Event) => this._onFieldInput("countyState", e)}
                     @blur=${() => this._onFieldBlur()}
-                    placeholder="${getRegionLabel(addr.countryCode)}"
+                    placeholder="${regionLabel}"
                     aria-invalid=${err("regionCode") ? "true" : "false"}
                     aria-describedby=${err("regionCode") ? `${prefix}-regionCode-error` : nothing}
                     class="checkout-input-compact ${err("regionCode") ? "checkout-input-error" : ""}"
@@ -328,7 +331,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
 
           <div>
             <label for="${prefix}-postal" class="checkout-label-compact">
-              ${getPostalCodeLabel(addr.countryCode)}
+              ${postalLabel}
               ${postalRequired
                 ? html`<span class="text-red-500" aria-hidden="true">*</span>`
                 : html`<span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>`}
@@ -341,7 +344,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
               .value=${addr.postalCode}
               @input=${(e: Event) => this._onFieldInput("postalCode", e)}
               @blur=${() => this._onFieldBlur()}
-              placeholder="${getPostalCodeLabel(addr.countryCode)}"
+              placeholder="${postalLabel}"
               aria-invalid=${err("postalCode") ? "true" : "false"}
               aria-describedby=${err("postalCode") ? `${prefix}-postalCode-error` : nothing}
               class="checkout-input-compact ${err("postalCode") ? "checkout-input-error" : ""}"
@@ -353,10 +356,10 @@ export class MerchelloAddressFormElement extends LightDomElement {
         <!-- Phone -->
         <div>
           <label for="${prefix}-phone" class="checkout-label-compact">
-            Phone
+            ${this.engine.t("checkout.phone", "Phone")}
             ${this.requirePhone
               ? html`<span class="text-red-500" aria-hidden="true">*</span>`
-              : html`<span class="text-gray-400 font-normal">(optional, for delivery updates)</span>`}
+              : html`<span class="text-gray-400 font-normal">(${this.engine.t("checkout.phoneOptionalDelivery", "optional, for delivery updates")})</span>`}
           </label>
           <input
             id="${prefix}-phone"
@@ -367,7 +370,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
             .value=${addr.phone}
             @input=${(e: Event) => this._onFieldInput("phone", e)}
             @blur=${() => this._onFieldBlur()}
-            placeholder="Phone number"
+            placeholder=${this.engine.t("checkout.phoneNumber", "Phone number")}
             aria-invalid=${err("phone") ? "true" : "false"}
             aria-describedby=${err("phone") ? `${prefix}-phone-error` : nothing}
             class="checkout-input-compact ${err("phone") ? "checkout-input-error" : ""}"

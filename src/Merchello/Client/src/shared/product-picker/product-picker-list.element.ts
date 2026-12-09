@@ -4,6 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PickerProductRoot, PickerVariant } from "@shared/product-picker/product-picker.types.js";
 import { formatPriceRange } from "@shared/product-picker/product-picker.types.js";
 import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/product-image.element.js";
 import "@shared/product-picker/product-picker-variant-row.element.js";
 
@@ -106,7 +107,8 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
   private _renderStockBadge(root: PickerProductRoot) {
     if (!root.stockStatusLabel) return nothing;
     const countSuffix = root.totalStock > 0 ? ` (${root.totalStock})` : "";
-    return html`<span class="badge ${root.stockStatusCssClass}">${root.stockStatusLabel}${countSuffix}</span>`;
+    const statusLabel = localizeStatusLabel(this, root.stockStatusLabel, root.stockStatusCssClass);
+    return html`<span class="badge ${root.stockStatusCssClass}">${statusLabel}${countSuffix}</span>`;
   }
 
   private _renderExpandIcon(isExpanded: boolean) {
@@ -124,7 +126,7 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
       if (this.selectRoots) {
         return html`<uui-checkbox
           class="root-checkbox"
-          aria-label="Select ${root.rootName}"
+          aria-label=${localizeTerm(this, "merchelloShared_selectNamedItem", "Select %0%", root.rootName)}
           ?checked=${isRootSelected}
           @click=${(e: Event) => e.stopPropagation()}
           @change=${() => this._handleRootSelect(root)}
@@ -150,7 +152,9 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
             <div class="product-name">${root.rootName}</div>
             <div class="product-meta">
               <span class="price">${this._renderPriceRange(root)}</span>
-              ${!isSingleVariant ? html`<span class="variant-count">${root.variantCount} variants</span>` : nothing}
+              ${!isSingleVariant
+                ? html`<span class="variant-count">${localizeTerm(this, "merchelloCommon_variantsCount", "%0% variants", root.variantCount)}</span>`
+                : nothing}
               ${this._renderStockBadge(root)}
             </div>
           </div>
@@ -188,7 +192,7 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
 
   override render() {
     if (this.productRoots.length === 0) {
-      return html`<div class="empty">No products to display</div>`;
+      return html`<div class="empty">${localizeTerm(this, "merchelloShared_noProductsToDisplay", "No products to display")}</div>`;
     }
 
     return html`

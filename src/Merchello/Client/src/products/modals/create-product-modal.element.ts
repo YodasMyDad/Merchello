@@ -16,6 +16,7 @@ import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import type { WarehouseSelectionChangeDetail } from "@products/components/product-warehouse-selector.element.js";
 import { getSelectedWarehouseSetupSummary } from "@products/utils/warehouse-setup.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface FormData {
   rootName: string;
@@ -101,8 +102,12 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     if (productTypesResult.error || taxGroupsResult.error || warehousesResult.error) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Failed to load data",
-          message: "Could not load product types, tax groups, or warehouses. Please try again.",
+          headline: localizeTerm(this, "merchelloCommon_failedToLoad", "Failed to load data"),
+          message: localizeTerm(
+            this,
+            "merchelloProducts_failedToLoadCreateLookups",
+            "Could not load product types, tax groups, or warehouses. Please try again.",
+          ),
         },
       });
       this._isLoading = false;
@@ -145,27 +150,31 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     const errors: FormErrors = {};
 
     if (!this._formData.rootName.trim()) {
-      errors.rootName = "Product name is required";
+      errors.rootName = localizeTerm(this, "merchelloProducts_productNameRequired", "Product name is required");
     }
 
     if (!this._formData.sku.trim()) {
-      errors.sku = "SKU is required";
+      errors.sku = localizeTerm(this, "merchelloProducts_skuRequired", "SKU is required");
     }
 
     if (this._formData.price < 0) {
-      errors.price = "Price must be 0 or greater";
+      errors.price = localizeTerm(this, "merchelloProducts_priceMinZero", "Price must be 0 or greater");
     }
 
     if (!this._formData.productTypeId) {
-      errors.productTypeId = "Product type is required";
+      errors.productTypeId = localizeTerm(this, "merchelloProducts_productTypeRequired", "Product type is required");
     }
 
     if (!this._formData.taxGroupId) {
-      errors.taxGroupId = "Tax group is required";
+      errors.taxGroupId = localizeTerm(this, "merchelloProducts_taxGroupRequired", "Tax group is required");
     }
 
     if (!this._isSimpleMode && !this._formData.isDigitalProduct && this._formData.warehouseIds.length === 0) {
-      errors.warehouseIds = "At least one warehouse is required";
+      errors.warehouseIds = localizeTerm(
+        this,
+        "merchelloProducts_warehouseRequired",
+        "At least one warehouse is required",
+      );
     }
 
     this._errors = errors;
@@ -205,8 +214,10 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Failed to create product",
-          message: error.message || "An error occurred while creating the product",
+          headline: localizeTerm(this, "merchelloProducts_failedToCreateProduct", "Failed to create product"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloProducts_errorCreatingProduct", "An error occurred while creating the product"),
         },
       });
       this._isSaving = false;
@@ -215,8 +226,13 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Product created",
-        message: `"${this._formData.rootName}" has been created successfully`,
+        headline: localizeTerm(this, "merchelloProducts_productCreated", "Product created"),
+        message: localizeTerm(
+          this,
+          "merchelloProducts_productCreatedMessage",
+          '"%0%" has been created successfully',
+          this._formData.rootName,
+        ),
       },
     });
 
@@ -296,7 +312,10 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       {
         alias: "items",
         value: [
-          { name: "Select product type...", value: "" },
+          {
+            name: localizeTerm(this, "merchelloProducts_selectProductTypePlaceholder", "Select product type..."),
+            value: "",
+          },
           ...this._productTypes.map((productType) => ({
             name: productType.name,
             value: productType.id,
@@ -311,7 +330,10 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       {
         alias: "items",
         value: [
-          { name: "Select tax group...", value: "" },
+          {
+            name: localizeTerm(this, "merchelloProducts_selectTaxGroupPlaceholder", "Select tax group..."),
+            value: "",
+          },
           ...this._taxGroups.map((taxGroup) => ({
             name: taxGroup.name,
             value: taxGroup.id,
@@ -361,20 +383,26 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
   override render() {
     return html`
-      <umb-body-layout headline="Add Product">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloProducts_addProduct", "Add Product")}>
         ${this._isLoading ? this._renderLoading() : this._renderForm()}
         <div slot="actions">
-          <uui-button look="secondary" label="Cancel" @click=${this._handleClose} ?disabled=${this._isSaving}>
-            Cancel
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            @click=${this._handleClose}
+            ?disabled=${this._isSaving}>
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
           <uui-button
             look="primary"
             color="positive"
-            label="Create Product"
+            label=${localizeTerm(this, "merchelloProducts_createProduct", "Create Product")}
             @click=${this._handleSubmit}
             ?disabled=${this._isLoading || this._isSaving}
             .state=${this._isSaving ? "waiting" : undefined}>
-            ${this._isSaving ? "Creating..." : "Create Product"}
+            ${this._isSaving
+              ? localizeTerm(this, "merchelloCommon_creating", "Creating...")
+              : localizeTerm(this, "merchelloProducts_createProduct", "Create Product")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -411,12 +439,34 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     const warnings: string[] = [];
     if (summary.selectedNeedsSetupCount > 0) {
       warnings.push(
-        `${summary.selectedNeedsSetupCount} selected warehouse${summary.selectedNeedsSetupCount === 1 ? "" : "s"} are missing regions or shipping options`
+        summary.selectedNeedsSetupCount === 1
+          ? localizeTerm(
+              this,
+              "merchelloProducts_warehouseMissingSetupSingle",
+              "1 selected warehouse is missing regions or shipping options",
+            )
+          : localizeTerm(
+              this,
+              "merchelloProducts_warehousesMissingSetupPlural",
+              "%0% selected warehouses are missing regions or shipping options",
+              summary.selectedNeedsSetupCount,
+            ),
       );
     }
     if (summary.missingSelectedIdsCount > 0) {
       warnings.push(
-        `${summary.missingSelectedIdsCount} selected warehouse reference${summary.missingSelectedIdsCount === 1 ? "" : "s"} could not be found`
+        summary.missingSelectedIdsCount === 1
+          ? localizeTerm(
+              this,
+              "merchelloProducts_warehouseNotFoundSingle",
+              "1 selected warehouse reference could not be found",
+            )
+          : localizeTerm(
+              this,
+              "merchelloProducts_warehousesNotFoundPlural",
+              "%0% selected warehouse references could not be found",
+              summary.missingSelectedIdsCount,
+            ),
       );
     }
 
@@ -424,9 +474,17 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       <div class="warehouse-setup-warning-banner" role="status">
         <uui-icon name="icon-alert"></uui-icon>
         <div>
-          <strong>Warehouse setup needs attention</strong>
+          <strong>
+            ${localizeTerm(this, "merchelloProducts_warehouseSetupNeedsAttention", "Warehouse setup needs attention")}
+          </strong>
           <p>${warnings.join(". ")}.</p>
-          <p class="hint">Product creation is still allowed, but shipping availability may be incomplete.</p>
+          <p class="hint">
+            ${localizeTerm(
+              this,
+              "merchelloProducts_warehouseSetupWarningHint",
+              "Product creation is still allowed, but shipping availability may be incomplete.",
+            )}
+          </p>
         </div>
       </div>
     `;
@@ -440,7 +498,13 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
         ${errorMessages.length > 0
           ? html`
               <div class="error-summary">
-                <strong>Please fix the following before creating the product:</strong>
+                <strong>
+                  ${localizeTerm(
+                    this,
+                    "merchelloProducts_fixErrorsBeforeCreating",
+                    "Please fix the following before creating the product:",
+                  )}
+                </strong>
                 ${errorMessages.map((message) => html`<div>${message}</div>`)}
               </div>
             `
@@ -451,24 +515,36 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
           @change=${this._handleDatasetChange}>
           <umb-property
             alias="rootName"
-            label="Product Name"
-            description="The name that will be displayed to customers"
+            label=${localizeTerm(this, "merchelloProducts_productName", "Product Name")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_productNameDescription",
+              "The name that will be displayed to customers",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             .validation=${{ mandatory: true }}>
           </umb-property>
 
           <umb-property
             alias="sku"
-            label="SKU"
-            description="Stock Keeping Unit - a unique identifier for this product"
+            label=${localizeTerm(this, "merchelloCommon_sku", "SKU")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_createSkuDescription",
+              "Stock Keeping Unit - a unique identifier for this product",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             .validation=${{ mandatory: true }}>
           </umb-property>
 
           <umb-property
             alias="price"
-            label="Price"
-            description="The base price for this product"
+            label=${localizeTerm(this, "merchelloCommon_price", "Price")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_basePriceDescription",
+              "The base price for this product",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
             .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}
             .validation=${{ mandatory: true }}>
@@ -476,8 +552,12 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
           <umb-property
             alias="productTypeId"
-            label="Product Type"
-            description="Categorize this product for reporting and organization"
+            label=${localizeTerm(this, "merchelloProducts_productType", "Product Type")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_productTypeDescription",
+              "Categorise this product for reporting and organisation",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
             .config=${this._getProductTypePropertyConfig()}
             .validation=${{ mandatory: true }}>
@@ -485,8 +565,12 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
           <umb-property
             alias="taxGroupId"
-            label="Tax Group"
-            description="The tax rate that applies to this product"
+            label=${localizeTerm(this, "merchelloProducts_taxGroup", "Tax Group")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_taxGroupDescription",
+              "The tax rate that applies to this product",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
             .config=${this._getTaxGroupPropertyConfig()}
             .validation=${{ mandatory: true }}>
@@ -494,16 +578,24 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
           <umb-property
             alias="elementTypeAlias"
-            label="Element Type"
-            description="Optional: select an Element Type to add custom properties to this product"
+            label=${localizeTerm(this, "merchelloProducts_elementType", "Element Type")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_elementTypeDescription",
+              "Optional: select an Element Type to add custom properties to this product",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.DocumentTypePicker"
             .config=${this._elementTypePickerConfig}>
           </umb-property>
 
           <umb-property
             alias="isDigitalProduct"
-            label="Digital Product"
-            description="Delivered electronically with no shipping or warehouse stock required"
+            label=${localizeTerm(this, "merchelloProducts_digitalProduct", "Digital Product")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_digitalProductDescription",
+              "Delivered electronically with no shipping or warehouse stock required",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
 
@@ -514,11 +606,15 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
           : this._isSimpleMode
           ? html`
               <umb-property-layout
-                label="Track Inventory"
-                description="Enable to limit purchases to available stock. Leave off for unlimited availability.">
+                label=${localizeTerm(this, "merchelloProducts_trackInventory", "Track Inventory")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_createTrackInventoryDescription",
+                  "Enable to limit purchases to available stock. Leave off for unlimited availability.",
+                )}>
                 <div slot="editor">
                   <uui-toggle
-                    label="Track inventory"
+                    label=${localizeTerm(this, "merchelloProducts_trackInventory", "Track Inventory")}
                     .checked=${this._formData.trackStock}
                     @change=${(e: Event) => {
                       this._formData = {
@@ -532,10 +628,16 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
               ${this._formData.trackStock
                 ? html`
-                    <umb-property-layout label="Quantity Available" description="Initial stock quantity for this product.">
+                    <umb-property-layout
+                      label=${localizeTerm(this, "merchelloProducts_quantityAvailable", "Quantity Available")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloProducts_initialStockDescription",
+                        "Initial stock quantity for this product.",
+                      )}>
                       <div slot="editor">
                         <uui-input
-                          label="Quantity available"
+                          label=${localizeTerm(this, "merchelloProducts_quantityAvailable", "Quantity Available")}
                           type="number"
                           min="0"
                           .value=${String(this._formData.initialStock)}
@@ -554,8 +656,12 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
             `
           : html`
               <umb-property-layout
-                label="Warehouses"
-                description="Select which warehouses stock this product"
+                label=${localizeTerm(this, "merchello_warehouses", "Warehouses")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_selectWarehousesDescription",
+                  "Select which warehouses stock this product",
+                )}
                 mandatory
                 ?invalid=${!!this._errors.warehouseIds}>
                 <div slot="editor">

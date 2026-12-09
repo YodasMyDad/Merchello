@@ -12,6 +12,7 @@ import { MERCHELLO_WEBHOOKS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { WebhookSubscriptionDetailDto } from "@webhooks/types/webhooks.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_WEBHOOKS_WORKSPACE_ALIAS = "Merchello.Webhooks.Workspace";
 
@@ -103,7 +104,11 @@ export class MerchelloWebhooksWorkspaceContext
     const { data, error } = await MerchelloApi.getWebhookSubscription(unique);
 
     if (error || !data) {
-      this.#loadError.setValue(error?.message ?? "Webhook subscription not found.");
+      this.#loadError.setValue(
+        error?.message ??
+          (lookupLocalizedTerm("merchelloWebhooks_subscriptionNotFoundPeriod") ??
+            "Webhook subscription not found."),
+      );
       this.#isLoading.setValue(false);
       return;
     }

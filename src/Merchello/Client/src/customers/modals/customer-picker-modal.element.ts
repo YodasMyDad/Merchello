@@ -5,6 +5,7 @@ import type { CustomerPickerModalData, CustomerPickerModalValue } from "@custome
 import type { CustomerListItemDto } from "@customers/types/customer.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-customer-picker-modal")
 export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
@@ -150,7 +151,9 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
   private _getSelectionLabel(customer: CustomerListItemDto): string {
     const name = this._getCustomerName(customer);
-    return `${this._isMultiSelect ? "Select" : "Choose"} customer ${name}`;
+    return this._isMultiSelect
+      ? localizeTerm(this, "merchelloCustomers_selectCustomerNamed", "Select customer %0%", name)
+      : localizeTerm(this, "merchelloCustomers_chooseCustomerNamed", "Choose customer %0%", name);
   }
 
   private _renderSelectionCell(customer: CustomerListItemDto): unknown {
@@ -181,14 +184,14 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   private _renderSearchBox(): unknown {
     return html`
       <uui-form-layout-item>
-        <uui-label slot="label" for="search-input">Search customers</uui-label>
+        <uui-label slot="label" for="search-input">${localizeTerm(this, "merchelloCustomers_searchCustomers", "Search customers")}</uui-label>
         <uui-input
           id="search-input"
           type="text"
-          placeholder="Type at least 2 characters"
+          placeholder=${localizeTerm(this, "merchelloCustomers_typeAtLeastTwoCharacters", "Type at least 2 characters")}
           .value=${this._searchTerm}
           @input=${this._handleSearchInput}
-          label="Search customers">
+          label=${localizeTerm(this, "merchelloCustomers_searchCustomers", "Search customers")}>
           <uui-icon name="icon-search" slot="prepend"></uui-icon>
           ${this._searchTerm
             ? html`
@@ -196,14 +199,16 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
                   slot="append"
                   compact
                   look="secondary"
-                  label="Clear search"
+                  label=${localizeTerm(this, "merchelloCustomers_clearSearch", "Clear search")}
                   @click=${this._handleSearchClear}>
                   <uui-icon name="icon-wrong"></uui-icon>
                 </uui-button>
               `
             : nothing}
         </uui-input>
-        <div slot="description" class="hint">Search by customer name or email.</div>
+        <div slot="description" class="hint">
+          ${localizeTerm(this, "merchelloCustomers_searchByCustomerNameOrEmailHint", "Search by customer name or email.")}
+        </div>
       </uui-form-layout-item>
     `;
   }
@@ -230,7 +235,11 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
   private _renderCustomerList(): unknown {
     if (this._customers.length === 0) {
-      return html`<p class="empty-state">No customers found for "${this._searchTerm}".</p>`;
+      return html`
+        <p class="empty-state">
+          ${localizeTerm(this, "merchelloCustomers_noCustomersFoundForQuery", 'No customers found for "%0%".', this._searchTerm)}
+        </p>
+      `;
     }
 
     return html`
@@ -240,7 +249,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
             ${this._isMultiSelect
               ? html`
                   <uui-checkbox
-                    aria-label="Select all customers"
+                    aria-label=${localizeTerm(this, "merchelloCustomers_selectAllCustomers", "Select all customers")}
                     .checked=${this._isAllVisibleSelected}
                     .indeterminate=${this._isPartiallySelected}
                     @change=${() => this._toggleSelectAll()}>
@@ -248,9 +257,9 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
                 `
               : nothing}
           </uui-table-head-cell>
-          <uui-table-head-cell>Name</uui-table-head-cell>
-          <uui-table-head-cell>Email</uui-table-head-cell>
-          <uui-table-head-cell class="center">Orders</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
+          <uui-table-head-cell class="center">${localizeTerm(this, "merchello_orders", "Orders")}</uui-table-head-cell>
         </uui-table-head>
         ${this._customers.map((customer) => this._renderCustomerRow(customer))}
       </uui-table>
@@ -272,7 +281,11 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
     }
 
     if (!this._hasSearched) {
-      return html`<p class="hint-state">Search for customers to start selecting.</p>`;
+      return html`
+        <p class="hint-state">
+          ${localizeTerm(this, "merchelloCustomers_searchCustomersToSelect", "Search for customers to start selecting.")}
+        </p>
+      `;
     }
 
     return this._renderCustomerList();
@@ -280,15 +293,15 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
   private _getPrimaryActionLabel(): string {
     if (this._isMultiSelect) {
-      return `Add selected (${this._selectedCount})`;
+      return localizeTerm(this, "merchelloCustomers_addSelectedCount", "Add selected (%0%)", this._selectedCount);
     }
 
-    return "Select customer";
+    return localizeTerm(this, "merchelloCustomers_selectCustomer", "Select customer");
   }
 
   override render() {
     return html`
-      <umb-body-layout headline="Select customers">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloCustomers_selectCustomers", "Select customers")}>
         <div id="main">
           <uui-box>
             ${this._renderSearchBox()}
@@ -298,19 +311,25 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
             <div class="results-header">
               <span class="results-count">
                 ${this._hasSearched
-                  ? `${this._customers.length} result${this._customers.length === 1 ? "" : "s"}`
-                  : "No search yet"}
+                  ? this._customers.length === 1
+                    ? localizeTerm(this, "merchelloCustomers_resultCountSingular", "%0% result", this._customers.length)
+                    : localizeTerm(this, "merchelloCustomers_resultCountPlural", "%0% results", this._customers.length)
+                  : localizeTerm(this, "merchelloCustomers_noSearchYet", "No search yet")}
               </span>
               <span class="selected-count">
-                ${this._selectedCount} selected
+                ${localizeTerm(this, "merchelloCommon_itemsSelected", "%0% selected", this._selectedCount)}
               </span>
             </div>
             <div class="results-container">${this._renderContent()}</div>
           </uui-box>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"

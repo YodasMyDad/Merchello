@@ -7,6 +7,11 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import {
+  getActiveBackofficeLocale,
+  localizeStatusLabel,
+  localizeTerm,
+} from "@localization/utils/localize.js";
 import type {
   CreateDraftOrderLineItemDto,
   DraftOrderDetailDto,
@@ -120,7 +125,9 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       });
       if (!this.isConnected || requestId !== this.#loadRequestId) return;
       if (error) {
-        this.#notificationContext?.peek("danger", { data: { headline: "Error", message: error.message } });
+        this.#notificationContext?.peek("danger", {
+          data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
+        });
         return;
       }
       this._items = data?.items ?? [];
@@ -139,7 +146,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       if (!this.isConnected || requestId !== this.#selectRequestId) return;
       if (error || !data) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Error", message: error?.message ?? "Unable to load draft order." },
+          data: {
+            headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+            message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unableToLoad", "Unable to load draft order."),
+          },
         });
         return;
       }
@@ -207,7 +217,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     const validItems = this._lineItems.filter((li) => li.name.trim() && li.quantity > 0);
     if (validItems.length === 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Line item required", message: "Add at least one named line item." },
+        data: {
+          headline: localizeTerm(this, "merchelloDraftOrders_lineItemRequired", "Line item required"),
+          message: localizeTerm(this, "merchelloDraftOrders_lineItemRequiredMessage", "Add at least one named line item."),
+        },
       });
       return;
     }
@@ -251,7 +264,12 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._isBusy = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: this._editingDraftId ? "Update failed" : "Create failed", message: error?.message ?? "Unknown error" },
+        data: {
+          headline: this._editingDraftId
+            ? localizeTerm(this, "merchelloDraftOrders_updateFailed", "Update failed")
+            : localizeTerm(this, "merchelloDraftOrders_createFailed", "Create failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+        },
       });
       return;
     }
@@ -260,7 +278,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._editingDraftSnapshot = null;
     this._selected = data;
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Draft saved", message: `Draft ${data.draftNumber} saved.` },
+      data: {
+        headline: localizeTerm(this, "merchelloDraftOrders_draftSaved", "Draft saved"),
+        message: localizeTerm(this, "merchelloDraftOrders_draftSavedMessage", "Draft %0% saved.", data.draftNumber),
+      },
     });
     await this._loadDrafts();
   }
@@ -276,12 +297,18 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._isBusy = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Link generation failed", message: error?.message ?? "Unknown error" },
+        data: {
+          headline: localizeTerm(this, "merchelloDraftOrders_linkGenerationFailed", "Link generation failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+        },
       });
       return;
     }
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Payment link ready", message: data.paymentLinkUrl },
+      data: {
+        headline: localizeTerm(this, "merchelloDraftOrders_paymentLinkReady", "Payment link ready"),
+        message: data.paymentLinkUrl,
+      },
     });
     await this._selectDraft(this._selected.id);
     await this._loadDrafts();
@@ -298,12 +325,18 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._isBusy = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Conversion failed", message: error?.message ?? "Unknown error" },
+        data: {
+          headline: localizeTerm(this, "merchelloDraftOrders_conversionFailed", "Conversion failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+        },
       });
       return;
     }
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Converted to Order", message: `Invoice ${data.invoiceNumber} created.` },
+      data: {
+        headline: localizeTerm(this, "merchelloDraftOrders_convertedToOrder", "Converted to Order"),
+        message: localizeTerm(this, "merchelloDraftOrders_invoiceCreatedMessage", "Invoice %0% created.", data.invoiceNumber),
+      },
     });
     await this._selectDraft(this._selected.id);
     await this._loadDrafts();
@@ -317,7 +350,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._isBusy = false;
     if (error || !blob) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "PDF export failed", message: error?.message ?? "Unknown error" },
+        data: {
+          headline: localizeTerm(this, "merchelloDraftOrders_pdfExportFailed", "PDF export failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+        },
       });
       return;
     }
@@ -342,9 +378,31 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     }
   }
 
+  private _localizeDraftStatus(status: string | undefined, statusLabel: string | undefined): string {
+    const normalized = (statusLabel || status || "").trim().toLowerCase();
+    if (normalized === "open") {
+      return localizeTerm(this, "merchelloDraftOrders_statusOpen", "Open");
+    }
+    if (normalized === "link sent" || normalized === "linksent") {
+      return localizeTerm(this, "merchelloDraftOrders_statusLinkSent", "Link Sent");
+    }
+    return localizeStatusLabel(this, statusLabel || status);
+  }
+
   private async _handleCancel(): Promise<void> {
     if (!this._selected) return;
-    if (!(await this._confirm("Cancel Draft Order", `Cancel draft ${this._selected.draftNumber}? Any held inventory will be released.`, "Cancel Draft"))) {
+    if (
+      !(await this._confirm(
+        localizeTerm(this, "merchelloDraftOrders_cancelConfirmHeadline", "Cancel Draft Order"),
+        localizeTerm(
+          this,
+          "merchelloDraftOrders_cancelConfirmMessage",
+          "Cancel draft %0%? Any held inventory will be released.",
+          this._selected.draftNumber
+        ),
+        localizeTerm(this, "merchelloDraftOrders_cancelDraft", "Cancel Draft")
+      ))
+    ) {
       return;
     }
     this._isBusy = true;
@@ -352,17 +410,38 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     if (!this.isConnected) return;
     this._isBusy = false;
     if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Cancel failed", message: error.message } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloDraftOrders_cancelFailed", "Cancel failed"),
+          message: error.message,
+        },
+      });
       return;
     }
-    this.#notificationContext?.peek("positive", { data: { headline: "Draft cancelled", message: "The draft order has been cancelled." } });
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloDraftOrders_draftCancelled", "Draft cancelled"),
+        message: localizeTerm(this, "merchelloDraftOrders_draftCancelledMessage", "The draft order has been cancelled."),
+      },
+    });
     await this._selectDraft(this._selected.id);
     await this._loadDrafts();
   }
 
   private async _handleDelete(): Promise<void> {
     if (!this._selected) return;
-    if (!(await this._confirm("Delete Draft Order", `Permanently delete draft ${this._selected.draftNumber}? This cannot be undone.`, "Delete Draft"))) {
+    if (
+      !(await this._confirm(
+        localizeTerm(this, "merchelloDraftOrders_deleteConfirmHeadline", "Delete Draft Order"),
+        localizeTerm(
+          this,
+          "merchelloDraftOrders_deleteConfirmMessage",
+          "Permanently delete draft %0%? This cannot be undone.",
+          this._selected.draftNumber
+        ),
+        localizeTerm(this, "merchelloDraftOrders_deleteDraft", "Delete Draft")
+      ))
+    ) {
       return;
     }
     this._isBusy = true;
@@ -370,11 +449,21 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     if (!this.isConnected) return;
     this._isBusy = false;
     if (error) {
-      this.#notificationContext?.peek("danger", { data: { headline: "Delete failed", message: error.message } });
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloDraftOrders_deleteFailed", "Delete failed"),
+          message: error.message,
+        },
+      });
       return;
     }
     this._selected = null;
-    this.#notificationContext?.peek("positive", { data: { headline: "Draft deleted", message: "The draft order was deleted." } });
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloDraftOrders_draftDeleted", "Draft deleted"),
+        message: localizeTerm(this, "merchelloDraftOrders_draftDeletedMessage", "The draft order was deleted."),
+      },
+    });
     await this._loadDrafts();
   }
 
@@ -384,8 +473,8 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         <div class="toolbar">
           <div class="filters">
             <uui-input
-              label="Search draft orders"
-              placeholder="Search draft #, customer, or PO..."
+              label=${localizeTerm(this, "merchelloDraftOrders_searchLabel", "Search draft orders")}
+              placeholder=${localizeTerm(this, "merchelloDraftOrders_searchPlaceholder", "Search draft #, customer, or PO...")}
               .value=${this._search}
               @input=${(e: Event) => {
                 this._search = (e.target as HTMLInputElement).value;
@@ -393,19 +482,19 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
               }}
             ></uui-input>
             <select
-              aria-label="Filter by status"
+              aria-label=${localizeTerm(this, "merchelloDraftOrders_filterByStatus", "Filter by status")}
               .value=${this._statusFilter}
               @change=${(e: Event) => {
                 this._statusFilter = (e.target as HTMLSelectElement).value;
                 void this._loadDrafts();
               }}
             >
-              <option value="">All statuses</option>
-              <option value="Open">Open</option>
-              <option value="LinkSent">Link Sent</option>
-              <option value="Completed">Completed</option>
-              <option value="Expired">Expired</option>
-              <option value="Cancelled">Cancelled</option>
+              <option value="">${localizeTerm(this, "merchelloDraftOrders_allStatuses", "All statuses")}</option>
+              <option value="Open">${localizeTerm(this, "merchelloDraftOrders_statusOpen", "Open")}</option>
+              <option value="LinkSent">${localizeTerm(this, "merchelloDraftOrders_statusLinkSent", "Link Sent")}</option>
+              <option value="Completed">${localizeTerm(this, "merchelloStatus_completed", "Completed")}</option>
+              <option value="Expired">${localizeTerm(this, "merchelloStatus_expired", "Expired")}</option>
+              <option value="Cancelled">${localizeTerm(this, "merchelloStatus_cancelled", "Cancelled")}</option>
             </select>
           </div>
           ${this._canWrite
@@ -413,7 +502,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Create Draft Order"
+                  label=${localizeTerm(this, "merchelloDraftOrders_createDraftOrder", "Create Draft Order")}
                   @click=${() => (this._showCreateForm ? (this._showCreateForm = false) : this._openCreateForm())}
                 ></uui-button>
               `
@@ -423,25 +512,25 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         ${this._showCreateForm ? this._renderCreateForm() : nothing}
 
         <div class="layout">
-          <uui-box headline="Draft Orders &amp; Quotes">
+          <uui-box headline=${localizeTerm(this, "merchelloDraftOrders_headline", "Draft Orders & Quotes")}>
             ${this._isLoading
               ? html`<uui-loader-bar></uui-loader-bar>`
               : this._items.length === 0
-                ? html`<p class="empty">No draft orders found. Create a draft quote above.</p>`
+                ? html`<p class="empty">${localizeTerm(this, "merchelloDraftOrders_emptyMessage", "No draft orders found. Create a draft quote above.")}</p>`
                 : html`
                     <uui-table>
                       <uui-table-head>
-                        <uui-table-head-cell>Draft #</uui-table-head-cell>
-                        <uui-table-head-cell>Status</uui-table-head-cell>
-                        <uui-table-head-cell>Customer</uui-table-head-cell>
-                        <uui-table-head-cell>Items</uui-table-head-cell>
-                        <uui-table-head-cell>Total</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_colDraftNumber", "Draft #")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_colItems", "Items")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_total", "Total")}</uui-table-head-cell>
                       </uui-table-head>
                       ${this._items.map(
                         (item) => html`
                           <uui-table-row class="clickable" @click=${() => void this._selectDraft(item.id)}>
                             <uui-table-cell><strong>${item.draftNumber}</strong></uui-table-cell>
-                            <uui-table-cell><uui-tag>${item.statusLabel}</uui-tag></uui-table-cell>
+                            <uui-table-cell><uui-tag>${this._localizeDraftStatus(item.status, item.statusLabel)}</uui-tag></uui-table-cell>
                             <uui-table-cell>${item.customerName || item.customerEmail || "—"}</uui-table-cell>
                             <uui-table-cell>${item.itemCount}</uui-table-cell>
                             <uui-table-cell>${item.formattedTotal}</uui-table-cell>
@@ -459,75 +548,91 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   private _renderCreateForm() {
+    const customerNameLabel = localizeTerm(this, "merchelloDraftOrders_customerName", "Customer Name");
+    const customerEmailLabel = localizeTerm(this, "merchelloDraftOrders_customerEmail", "Customer Email");
+    const countryCodeLabel = localizeTerm(this, "merchelloDraftOrders_countryCode", "Country Code");
+    const poNumberLabel = localizeTerm(this, "merchelloDraftOrders_poNumber", "PO Number");
+    const shippingOverrideLabel = localizeTerm(this, "merchelloDraftOrders_shippingOverride", "Shipping Override");
+    const discountOverrideLabel = localizeTerm(this, "merchelloDraftOrders_discountOverride", "Discount Override");
+    const itemNamePlaceholder = localizeTerm(this, "merchelloDraftOrders_itemNamePlaceholder", "Item Name");
+    const skuLabel = localizeTerm(this, "merchelloCommon_sku", "SKU");
+    const qtyPlaceholder = localizeTerm(this, "merchelloDraftOrders_qtyPlaceholder", "Qty");
+    const unitPricePlaceholder = localizeTerm(this, "merchelloDraftOrders_unitPricePlaceholder", "Unit Price");
+
     return html`
-      <uui-box headline=${this._editingDraftId ? "Edit Draft Order / Quote" : "New Draft Order / B2B Quote"} class="form-box">
+      <uui-box
+        headline=${this._editingDraftId
+          ? localizeTerm(this, "merchelloDraftOrders_editFormHeadline", "Edit Draft Order / Quote")
+          : localizeTerm(this, "merchelloDraftOrders_newFormHeadline", "New Draft Order / B2B Quote")}
+        class="form-box"
+      >
         <div class="grid">
           <label>
-            Customer Name
-            <uui-input .value=${this._customerName} @input=${(e: Event) => (this._customerName = (e.target as HTMLInputElement).value)}></uui-input>
+            ${customerNameLabel}
+            <uui-input label=${customerNameLabel} .value=${this._customerName} @input=${(e: Event) => (this._customerName = (e.target as HTMLInputElement).value)}></uui-input>
           </label>
           <label>
-            Customer Email
-            <uui-input type="email" .value=${this._customerEmail} @input=${(e: Event) => (this._customerEmail = (e.target as HTMLInputElement).value)}></uui-input>
+            ${customerEmailLabel}
+            <uui-input label=${customerEmailLabel} type="email" .value=${this._customerEmail} @input=${(e: Event) => (this._customerEmail = (e.target as HTMLInputElement).value)}></uui-input>
           </label>
           <label>
-            Country Code
-            <uui-input .value=${this._countryCode} @input=${(e: Event) => (this._countryCode = (e.target as HTMLInputElement).value)}></uui-input>
+            ${countryCodeLabel}
+            <uui-input label=${countryCodeLabel} .value=${this._countryCode} @input=${(e: Event) => (this._countryCode = (e.target as HTMLInputElement).value)}></uui-input>
           </label>
           <label>
-            PO Number
-            <uui-input .value=${this._purchaseOrder} @input=${(e: Event) => (this._purchaseOrder = (e.target as HTMLInputElement).value)}></uui-input>
+            ${poNumberLabel}
+            <uui-input label=${poNumberLabel} .value=${this._purchaseOrder} @input=${(e: Event) => (this._purchaseOrder = (e.target as HTMLInputElement).value)}></uui-input>
           </label>
           <label>
-            Shipping Override
-            <uui-input type="number" step="0.01" .value=${this._shippingAmount} @input=${(e: Event) => (this._shippingAmount = (e.target as HTMLInputElement).value)}></uui-input>
+            ${shippingOverrideLabel}
+            <uui-input label=${shippingOverrideLabel} type="number" step="0.01" .value=${this._shippingAmount} @input=${(e: Event) => (this._shippingAmount = (e.target as HTMLInputElement).value)}></uui-input>
           </label>
           <label>
-            Discount Override
-            <uui-input type="number" step="0.01" .value=${this._discountAmount} @input=${(e: Event) => (this._discountAmount = (e.target as HTMLInputElement).value)}></uui-input>
+            ${discountOverrideLabel}
+            <uui-input label=${discountOverrideLabel} type="number" step="0.01" .value=${this._discountAmount} @input=${(e: Event) => (this._discountAmount = (e.target as HTMLInputElement).value)}></uui-input>
           </label>
         </div>
 
         <label class="notes-field">
-          Notes / Terms
+          ${localizeTerm(this, "merchelloDraftOrders_notesTerms", "Notes / Terms")}
           <uui-textarea
-            label="Draft order notes"
+            label=${localizeTerm(this, "merchelloDraftOrders_notesLabel", "Draft order notes")}
             rows="2"
             .value=${this._notes}
             @input=${(e: Event) => (this._notes = (e.target as HTMLTextAreaElement).value)}
           ></uui-textarea>
         </label>
 
-        <h4>Line Items</h4>
+        <h4>${localizeTerm(this, "merchelloDraftOrders_lineItems", "Line Items")}</h4>
         ${this._lineItems.map(
           (li, idx) => html`
             <div class="line-row">
-              <uui-input placeholder="Item Name" .value=${li.name} @input=${(e: Event) => this._updateLineItem(idx, { name: (e.target as HTMLInputElement).value })}></uui-input>
-              <uui-input placeholder="SKU" .value=${li.sku ?? ""} @input=${(e: Event) => this._updateLineItem(idx, { sku: (e.target as HTMLInputElement).value })}></uui-input>
-              <uui-input type="number" min="1" placeholder="Qty" .value=${String(li.quantity)} @input=${(e: Event) => this._updateLineItem(idx, { quantity: Number((e.target as HTMLInputElement).value) || 1 })}></uui-input>
-              <uui-input type="number" step="0.01" placeholder="Unit Price" .value=${String(li.unitPrice)} @input=${(e: Event) => this._updateLineItem(idx, { unitPrice: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
+              <uui-input label=${itemNamePlaceholder} placeholder=${itemNamePlaceholder} .value=${li.name} @input=${(e: Event) => this._updateLineItem(idx, { name: (e.target as HTMLInputElement).value })}></uui-input>
+              <uui-input label=${skuLabel} placeholder=${skuLabel} .value=${li.sku ?? ""} @input=${(e: Event) => this._updateLineItem(idx, { sku: (e.target as HTMLInputElement).value })}></uui-input>
+              <uui-input label=${qtyPlaceholder} type="number" min="1" placeholder=${qtyPlaceholder} .value=${String(li.quantity)} @input=${(e: Event) => this._updateLineItem(idx, { quantity: Number((e.target as HTMLInputElement).value) || 1 })}></uui-input>
+              <uui-input label=${unitPricePlaceholder} type="number" step="0.01" placeholder=${unitPricePlaceholder} .value=${String(li.unitPrice)} @input=${(e: Event) => this._updateLineItem(idx, { unitPrice: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
               ${this._lineItems.length > 1
-                ? html`<uui-button look="secondary" color="danger" label="×" @click=${() => (this._lineItems = this._lineItems.filter((_, i) => i !== idx))}></uui-button>`
+                ? html`<uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloDraftOrders_removeLineItem", "Remove line item")} @click=${() => (this._lineItems = this._lineItems.filter((_, i) => i !== idx))}>×</uui-button>`
                 : nothing}
             </div>
           `,
         )}
         <uui-button
           look="secondary"
-          label="+ Add Line Item"
+          label=${localizeTerm(this, "merchelloDraftOrders_addLineItem", "+ Add Line Item")}
           @click=${() => (this._lineItems = [...this._lineItems, { name: "", sku: "", quantity: 1, unitPrice: 0, isTaxable: true }])}
         ></uui-button>
 
         <div class="checkbox-row">
-          <uui-checkbox label="Tax exempt (B2B)" .checked=${this._taxExempt} @change=${(e: Event) => (this._taxExempt = (e.target as HTMLInputElement).checked)}></uui-checkbox>
-          <uui-checkbox label="Hold inventory temporarily" .checked=${this._reserveInventory} @change=${(e: Event) => (this._reserveInventory = (e.target as HTMLInputElement).checked)}></uui-checkbox>
+          <uui-checkbox label=${localizeTerm(this, "merchelloDraftOrders_taxExempt", "Tax exempt (B2B)")} .checked=${this._taxExempt} @change=${(e: Event) => (this._taxExempt = (e.target as HTMLInputElement).checked)}></uui-checkbox>
+          <uui-checkbox label=${localizeTerm(this, "merchelloDraftOrders_holdInventory", "Hold inventory temporarily")} .checked=${this._reserveInventory} @change=${(e: Event) => (this._reserveInventory = (e.target as HTMLInputElement).checked)}></uui-checkbox>
           ${this._reserveInventory
             ? html`
                 <uui-input
                   type="number"
                   min="5"
-                  label="Hold duration (minutes)"
-                  placeholder="Minutes (e.g. 60)"
+                  label=${localizeTerm(this, "merchelloDraftOrders_holdDurationLabel", "Hold duration (minutes)")}
+                  placeholder=${localizeTerm(this, "merchelloDraftOrders_holdDurationPlaceholder", "Minutes (e.g. 60)")}
                   .value=${this._reserveInventoryMinutes}
                   @input=${(e: Event) => (this._reserveInventoryMinutes = (e.target as HTMLInputElement).value)}
                 ></uui-input>
@@ -538,13 +643,13 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         <div class="form-actions">
           <uui-button
             look="secondary"
-            label="Cancel"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
             @click=${() => {
               this._showCreateForm = false;
               this._editingDraftId = null;
             }}
           ></uui-button>
-          <uui-button look="primary" color="positive" label="Save Draft Order" ?disabled=${this._isBusy} @click=${() => void this._handleSaveDraft()}></uui-button>
+          <uui-button look="primary" color="positive" label=${localizeTerm(this, "merchelloDraftOrders_saveDraftOrder", "Save Draft Order")} ?disabled=${this._isBusy} @click=${() => void this._handleSaveDraft()}></uui-button>
         </div>
       </uui-box>
     `;
@@ -552,30 +657,33 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   private _renderDetail(draft: DraftOrderDetailDto) {
     const isActionable = draft.status === "Open" || draft.status === "LinkSent";
+    const locale = getActiveBackofficeLocale(this);
     return html`
-      <uui-box headline="Draft ${draft.draftNumber}">
+      <uui-box headline=${localizeTerm(this, "merchelloDraftOrders_detailHeadline", "Draft %0%", draft.draftNumber)}>
         <div class="detail-meta">
-          <div><strong>Status:</strong> <uui-tag>${draft.statusLabel}</uui-tag></div>
-          <div><strong>Customer:</strong> ${draft.customerName || draft.customerEmail || "Guest"}</div>
-          ${draft.purchaseOrder ? html`<div><strong>PO #:</strong> ${draft.purchaseOrder}</div>` : nothing}
-          ${draft.notes ? html`<div><strong>Notes:</strong> ${draft.notes}</div>` : nothing}
+          <div><strong>${localizeTerm(this, "merchelloCommon_status", "Status")}:</strong> <uui-tag>${this._localizeDraftStatus(draft.status, draft.statusLabel)}</uui-tag></div>
+          <div><strong>${localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}:</strong> ${draft.customerName || draft.customerEmail || localizeTerm(this, "merchelloDraftOrders_guest", "Guest")}</div>
+          ${draft.purchaseOrder ? html`<div><strong>${localizeTerm(this, "merchelloDraftOrders_poShort", "PO #")}:</strong> ${draft.purchaseOrder}</div>` : nothing}
+          ${draft.notes ? html`<div><strong>${localizeTerm(this, "merchelloCommon_notes", "Notes")}:</strong> ${draft.notes}</div>` : nothing}
           <div>
-            <strong>Subtotal:</strong> ${formatCurrency(draft.subTotal, draft.currencyCode, draft.currencySymbol)}
-            | <strong>Tax:</strong> ${formatCurrency(draft.tax, draft.currencyCode, draft.currencySymbol)}
-            | <strong>Total:</strong> ${draft.formattedTotal}
+            <strong>${localizeTerm(this, "merchelloCommon_subtotal", "Subtotal")}:</strong> ${formatCurrency(draft.subTotal, draft.currencyCode, draft.currencySymbol)}
+            | <strong>${localizeTerm(this, "merchelloCommon_tax", "Tax")}:</strong> ${formatCurrency(draft.tax, draft.currencyCode, draft.currencySymbol)}
+            | <strong>${localizeTerm(this, "merchelloCommon_total", "Total")}:</strong> ${draft.formattedTotal}
           </div>
           ${draft.paymentLinkUrl
             ? html`
                 <div class="link-box">
-                  <strong>Payment Link:</strong>
+                  <strong>${localizeTerm(this, "merchelloDraftOrders_paymentLink", "Payment Link")}:</strong>
                   <a href=${draft.paymentLinkUrl} target="_blank" rel="noopener">${draft.paymentLinkUrl}</a>
-                  ${draft.paymentLinkExpiresAtUtc ? html`<small>Expires ${new Date(draft.paymentLinkExpiresAtUtc).toLocaleString()}</small>` : nothing}
+                  ${draft.paymentLinkExpiresAtUtc
+                    ? html`<small>${localizeTerm(this, "merchelloDraftOrders_expiresAt", "Expires %0%", new Date(draft.paymentLinkExpiresAtUtc).toLocaleString(locale))}</small>`
+                    : nothing}
                 </div>
               `
             : nothing}
         </div>
 
-        <h4>Line Items</h4>
+        <h4>${localizeTerm(this, "merchelloDraftOrders_lineItems", "Line Items")}</h4>
         <ul class="items">
           ${draft.lineItems.map(
             (li) => html`
@@ -589,22 +697,22 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
         <div class="detail-actions">
           ${this._canExport
-            ? html`<uui-button look="secondary" label="Download Quote PDF" ?disabled=${this._isBusy} @click=${() => void this._handleDownloadQuotePdf()}></uui-button>`
+            ? html`<uui-button look="secondary" label=${localizeTerm(this, "merchelloDraftOrders_downloadQuotePdf", "Download Quote PDF")} ?disabled=${this._isBusy} @click=${() => void this._handleDownloadQuotePdf()}></uui-button>`
             : nothing}
           ${this._canWrite && isActionable
             ? html`
-                <uui-button look="secondary" label="Edit Draft" ?disabled=${this._isBusy} @click=${() => this._openEditForm(draft)}></uui-button>
+                <uui-button look="secondary" label=${localizeTerm(this, "merchelloDraftOrders_editDraft", "Edit Draft")} ?disabled=${this._isBusy} @click=${() => this._openEditForm(draft)}></uui-button>
                 <div class="row">
-                  <uui-input type="number" min="1" label="Expiry (hours)" .value=${this._linkExpiryHours} @input=${(e: Event) => (this._linkExpiryHours = (e.target as HTMLInputElement).value)}></uui-input>
-                  <uui-button look="secondary" label="Generate Payment Link" ?disabled=${this._isBusy} @click=${() => void this._handleGeneratePaymentLink()}></uui-button>
+                  <uui-input type="number" min="1" label=${localizeTerm(this, "merchelloDraftOrders_expiryHoursLabel", "Expiry (hours)")} .value=${this._linkExpiryHours} @input=${(e: Event) => (this._linkExpiryHours = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-button look="secondary" label=${localizeTerm(this, "merchelloDraftOrders_generatePaymentLink", "Generate Payment Link")} ?disabled=${this._isBusy} @click=${() => void this._handleGeneratePaymentLink()}></uui-button>
                 </div>
-                <uui-button look="primary" label="Convert to Unpaid Invoice" ?disabled=${this._isBusy} @click=${() => void this._handleConvert(false)}></uui-button>
-                <uui-button look="primary" color="positive" label="Convert & Mark Paid" ?disabled=${this._isBusy} @click=${() => void this._handleConvert(true)}></uui-button>
-                <uui-button look="secondary" color="danger" label="Cancel Draft" ?disabled=${this._isBusy} @click=${() => void this._handleCancel()}></uui-button>
+                <uui-button look="primary" label=${localizeTerm(this, "merchelloDraftOrders_convertToUnpaidInvoice", "Convert to Unpaid Invoice")} ?disabled=${this._isBusy} @click=${() => void this._handleConvert(false)}></uui-button>
+                <uui-button look="primary" color="positive" label=${localizeTerm(this, "merchelloDraftOrders_convertAndMarkPaid", "Convert & Mark Paid")} ?disabled=${this._isBusy} @click=${() => void this._handleConvert(true)}></uui-button>
+                <uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloDraftOrders_cancelDraft", "Cancel Draft")} ?disabled=${this._isBusy} @click=${() => void this._handleCancel()}></uui-button>
               `
             : nothing}
           ${this._canWrite && draft.status !== "Completed"
-            ? html`<uui-button look="outline" color="danger" label="Delete Draft" ?disabled=${this._isBusy} @click=${() => void this._handleDelete()}></uui-button>`
+            ? html`<uui-button look="outline" color="danger" label=${localizeTerm(this, "merchelloDraftOrders_deleteDraft", "Delete Draft")} ?disabled=${this._isBusy} @click=${() => void this._handleDelete()}></uui-button>`
             : nothing}
         </div>
       </uui-box>

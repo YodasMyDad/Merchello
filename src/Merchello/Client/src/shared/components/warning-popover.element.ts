@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { WarningItem } from "@shared/types/index.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // Re-export for backwards compatibility
 export type { WarningItem } from "@shared/types/index.js";
@@ -121,6 +122,11 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
 
     if (severity === "none") return nothing;
 
+    const triggerAriaLabel =
+      this.warnings.length === 1
+        ? localizeTerm(this, "merchelloShared_issueCountSingular", "%0% issue", this.warnings.length)
+        : localizeTerm(this, "merchelloShared_issueCountPlural", "%0% issues", this.warnings.length);
+
     return html`
       <div
         class="popover-wrapper"
@@ -129,7 +135,7 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
         <button
           type="button"
           class="warning-trigger ${severity}"
-          aria-label="${this.warnings.length} issue${this.warnings.length > 1 ? "s" : ""}"
+          aria-label=${triggerAriaLabel}
           aria-expanded="${this._isOpen ? "true" : "false"}"
           @click=${this._handleClick}
           @keydown=${this._handleKeyDown}

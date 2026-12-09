@@ -20,6 +20,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-payment-providers-list")
 export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitElement) {
@@ -114,7 +115,10 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
     } catch (err) {
       // Prevent state updates if component was disconnected during async operation
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load providers";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloProviders_failedToLoadProviders", "Failed to load providers");
     }
 
     this._isLoading = false;
@@ -151,7 +155,10 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
 
         if (error) {
           this.#notificationContext?.peek("danger", {
-            data: { headline: "Reorder failed", message: error.message },
+            data: {
+              headline: localizeTerm(this, "merchelloPayments_reorderFailed", "Reorder failed"),
+              message: error.message,
+            },
           });
           // Reload to restore persisted order and stop processing queued updates.
           this.#pendingReorderIds = null;
@@ -207,15 +214,30 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Success",
-        message: `${setting.displayName} ${setting.isEnabled ? "hidden from checkout" : "now showing in checkout"}`,
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: setting.isEnabled
+          ? localizeTerm(
+              this,
+              "merchelloPayments_providerHiddenFromCheckout",
+              "%0% hidden from checkout",
+              setting.displayName,
+            )
+          : localizeTerm(
+              this,
+              "merchelloPayments_providerShownInCheckout",
+              "%0% now showing in checkout",
+              setting.displayName,
+            ),
       },
     });
 
@@ -225,9 +247,18 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
   private async _deleteProvider(setting: PaymentProviderSettingDto): Promise<void> {
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Remove Payment Provider",
-        content: `Remove ${setting.displayName} from payment providers. This action cannot be undone.`,
-        confirmLabel: "Remove",
+        headline: localizeTerm(
+          this,
+          "merchelloPayments_removeProviderHeadline",
+          "Remove Payment Provider",
+        ),
+        content: localizeTerm(
+          this,
+          "merchelloPayments_removeProviderConfirm",
+          "Remove %0% from payment providers. This action cannot be undone.",
+          setting.displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_remove", "Remove"),
         color: "danger",
       },
     });
@@ -246,13 +277,24 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: `${setting.displayName} removed` },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(
+          this,
+          "merchelloPayments_providerRemoved",
+          "%0% removed",
+          setting.displayName,
+        ),
+      },
     });
 
     await this._loadProviders();
@@ -315,34 +357,53 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
                   <uui-toggle
                     .checked=${setting.isEnabled}
                     @change=${() => this._toggleProvider(setting)}
-                    label="${setting.isEnabled ? 'In Checkout' : 'Hidden'}"
+                    label=${setting.isEnabled
+                      ? localizeTerm(this, "merchelloPayments_inCheckout", "In Checkout")
+                      : localizeTerm(this, "merchelloPayments_hidden", "Hidden")}
                   ></uui-toggle>
                   <uui-button
                     look="secondary"
-                    label="Methods"
-                    title="Configure payment methods"
+                    label=${localizeTerm(this, "merchelloPayments_methods", "Methods")}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloPayments_configurePaymentMethods",
+                      "Configure payment methods",
+                    )}
                     @click=${() => this._openMethodsModal(setting)}
                   >
                     <uui-icon name="icon-list"></uui-icon>
-                    Methods
+                    ${localizeTerm(this, "merchelloPayments_methods", "Methods")}
                   </uui-button>
                   <uui-button
                     look="secondary"
-                    label="Test"
-                    title="Test this provider configuration"
+                    label=${localizeTerm(this, "merchelloCommon_test", "Test")}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloPayments_testProviderConfigTitle",
+                      "Test this provider configuration",
+                    )}
                     @click=${() => this._openTestModal(setting)}
                   >
                     <uui-icon name="icon-lab"></uui-icon>
-                    Test
+                    ${localizeTerm(this, "merchelloCommon_test", "Test")}
                   </uui-button>
                   <uui-button
                     look="secondary"
-                    label="Configure ${setting.displayName}"
-                    title="Configure this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureNamed",
+                      "Configure %0%",
+                      setting.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureThisProvider",
+                      "Configure this provider",
+                    )}
                     @click=${() => provider && this._openConfigModal(provider, setting)}
                   >
                     <uui-icon name="icon-settings"></uui-icon>
-                    Configure
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                   </uui-button>
                 `
               : nothing}
@@ -350,8 +411,16 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Setup Instructions"
-                    title="Setup Instructions"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_setupInstructions",
+                      "Setup Instructions",
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_setupInstructions",
+                      "Setup Instructions",
+                    )}
                     @click=${() => this._openSetupInstructions(provider)}
                   >
                     <uui-icon name="icon-help-alt"></uui-icon>
@@ -363,8 +432,17 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
                   <uui-button
                     look="secondary"
                     color="danger"
-                    label="Remove ${setting.displayName}"
-                    title="Remove this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloPayments_removeNamed",
+                      "Remove %0%",
+                      setting.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloPayments_removeThisProvider",
+                      "Remove this provider",
+                    )}
                     @click=${() => this._deleteProvider(setting)}
                   >
                     <uui-icon name="icon-trash"></uui-icon>
@@ -398,8 +476,16 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Setup Instructions"
-                    title="Setup Instructions"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_setupInstructions",
+                      "Setup Instructions",
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_setupInstructions",
+                      "Setup Instructions",
+                    )}
                     @click=${() => this._openSetupInstructions(provider)}
                   >
                     <uui-icon name="icon-help-alt"></uui-icon>
@@ -411,10 +497,15 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Install ${provider.displayName}"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloPayments_installNamed",
+                      "Install %0%",
+                      provider.displayName,
+                    )}
                     @click=${() => this._openConfigModal(provider)}
                   >
-                    Install
+                    ${localizeTerm(this, "merchelloPayments_install", "Install")}
                   </uui-button>
                 `
               : nothing}
@@ -437,15 +528,19 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
         ${this._isLoading
           ? html`<div class="loading">
               <uui-loader></uui-loader>
-              <span>Loading payment providers...</span>
+              <span>${localizeTerm(this, "merchelloPayments_loadingProviders", "Loading payment providers...")}</span>
             </div>`
           : this._errorMessage
             ? html`<uui-box>
                 <div class="error">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>${this._errorMessage}</span>
-                  <uui-button look="secondary" label="Retry" @click=${this._loadProviders}>
-                    Retry
+                  <uui-button
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${this._loadProviders}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
                   </uui-button>
                 </div>
               </uui-box>`
@@ -455,17 +550,32 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
           ? html`<merchello-checkout-payment-preview></merchello-checkout-payment-preview>`
           : nothing}
 
-        <uui-box headline="Configured Payment Providers" ?hidden=${!isReady}>
+        <uui-box
+          headline=${localizeTerm(
+            this,
+            "merchelloPayments_configuredProviders",
+            "Configured Payment Providers",
+          )}
+          ?hidden=${!isReady}
+        >
           <p class="section-description">
-            These payment providers are installed and configured.
-            Toggle the switch to show or hide a provider from checkout.
-            Drag to reorder how providers appear.
+            ${localizeTerm(
+              this,
+              "merchelloPayments_configuredProvidersDescription",
+              "These payment providers are installed and configured. Toggle the switch to show or hide a provider from checkout. Drag to reorder how providers appear.",
+            )}
           </p>
           <!-- Always render container for sorter -->
           <div class="providers-list configured">
             ${isReady
               ? this._configuredProviders.length === 0
-                ? html`<p class="no-items">No payment providers configured yet.</p>`
+                ? html`<p class="no-items">
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_noConfiguredProviders",
+                      "No payment providers configured yet.",
+                    )}
+                  </p>`
                 : this._configuredProviders.map((setting) =>
                     this._renderConfiguredProvider(setting))
               : nothing}
@@ -473,13 +583,28 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
         </uui-box>
 
         ${isReady
-          ? html`<uui-box headline="Available Payment Providers">
+          ? html`<uui-box
+              headline=${localizeTerm(
+                this,
+                "merchelloPayments_availableProviders",
+                "Available Payment Providers",
+              )}
+            >
               <p class="section-description">
-                These payment providers are available but not yet configured.
-                Click "Install" to configure and add a provider.
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_availableProvidersDescription",
+                  'These payment providers are available but not yet configured. Click "Install" to configure and add a provider.',
+                )}
               </p>
               ${unconfiguredProviders.length === 0
-                ? html`<p class="no-items">All available providers have been configured.</p>`
+                ? html`<p class="no-items">
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_allProvidersConfigured",
+                      "All available providers have been configured.",
+                    )}
+                  </p>`
                 : html`
                     <div class="providers-list">
                       ${unconfiguredProviders.map((provider) =>

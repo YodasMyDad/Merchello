@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { CancelInvoiceModalData, CancelInvoiceModalValue } from "@orders/modals/cancel-invoice-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-cancel-invoice-modal")
 export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
@@ -26,7 +27,11 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
 
     const trimmedReason = this._reason.trim();
     if (!trimmedReason) {
-      this._errorMessage = "Cancellation reason is required";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_cancellationReasonRequired",
+        "Cancellation reason is required",
+      );
       return;
     }
 
@@ -44,7 +49,8 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
     }
 
     if (data && !data.success) {
-      this._errorMessage = data.errorMessage ?? "Failed to cancel invoice";
+      this._errorMessage =
+        data.errorMessage ?? localizeTerm(this, "merchelloOrders_failedToCancelInvoice", "Failed to cancel invoice");
       this._isSaving = false;
       return;
     }
@@ -62,10 +68,12 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const invoiceNumber = this.data?.invoiceNumber ?? "Invoice";
+    const invoiceNumber = this.data?.invoiceNumber ?? localizeTerm(this, "merchelloOrders_invoice", "Invoice");
+    const cancelInvoiceLabel = localizeTerm(this, "merchelloOrders_cancelInvoice", "Cancel Invoice");
+    const keepInvoiceLabel = localizeTerm(this, "merchelloOrders_keepInvoice", "Keep Invoice");
 
     return html`
-      <umb-body-layout headline="Cancel Invoice">
+      <umb-body-layout headline=${cancelInvoiceLabel}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -79,27 +87,56 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
           <div class="warning-box" role="status">
             <uui-icon name="icon-alert"></uui-icon>
             <div>
-              <strong>Cancel ${invoiceNumber}?</strong>
-              <p>This action will:</p>
+              <strong>
+                ${localizeTerm(this, "merchelloOrders_cancelInvoiceConfirmTitle", "Cancel %0%?", invoiceNumber)}
+              </strong>
+              <p>${localizeTerm(this, "merchelloOrders_cancelInvoiceWillLabel", "This action will:")}</p>
               <ul>
-                <li>Mark the invoice as cancelled</li>
-                <li>Cancel all unfulfilled orders and any Preparing shipments</li>
-                <li>Release reserved and unshipped stock back to inventory</li>
-                <li>Deactivate any active payment links</li>
+                <li>${localizeTerm(this, "merchelloOrders_cancelInvoiceBullet1", "Mark the invoice as cancelled")}</li>
+                <li>
+                  ${localizeTerm(
+                    this,
+                    "merchelloOrders_cancelInvoiceBullet2",
+                    "Cancel all unfulfilled orders and any Preparing shipments",
+                  )}
+                </li>
+                <li>
+                  ${localizeTerm(
+                    this,
+                    "merchelloOrders_cancelInvoiceBullet3",
+                    "Release reserved and unshipped stock back to inventory",
+                  )}
+                </li>
+                <li>
+                  ${localizeTerm(this, "merchelloOrders_cancelInvoiceBullet4", "Deactivate any active payment links")}
+                </li>
               </ul>
-              <p><strong>Note:</strong> Orders that are already shipped or completed will not be affected. Refunds must be processed separately.</p>
+              <p>
+                <strong>${localizeTerm(this, "merchelloOrders_notePrefix", "Note:")}</strong>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_cancelInvoiceNote",
+                  "Orders that are already shipped or completed will not be affected. Refunds must be processed separately.",
+                )}
+              </p>
             </div>
           </div>
 
           <uui-form>
             <form @submit=${this._handleSubmit}>
               <div class="form-field">
-                <uui-label for="reason" required>Reason for Cancellation</uui-label>
+                <uui-label for="reason" required>
+                  ${localizeTerm(this, "merchelloOrders_cancellationReasonLabel", "Reason for Cancellation")}
+                </uui-label>
                 <uui-textarea
                   id="reason"
-                  label="Reason for cancellation"
+                  label=${localizeTerm(this, "merchelloOrders_cancellationReasonAriaLabel", "Reason for cancellation")}
                   .value=${this._reason}
-                  placeholder="Enter the reason for cancelling this invoice..."
+                  placeholder=${localizeTerm(
+                    this,
+                    "merchelloOrders_cancellationReasonPlaceholder",
+                    "Enter the reason for cancelling this invoice...",
+                  )}
                   required
                   @input=${(e: Event) => {
                     this._reason = (e.target as HTMLTextAreaElement).value;
@@ -115,22 +152,22 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
 
         <div slot="actions">
           <uui-button
-            label="Keep Invoice"
+            label=${keepInvoiceLabel}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Keep Invoice
+            ${keepInvoiceLabel}
           </uui-button>
           <uui-button
-            label="Cancel Invoice"
+            label=${cancelInvoiceLabel}
             look="primary"
             color="danger"
             @click=${this._handleConfirm}
             ?disabled=${this._isSaving || !this._reason.trim()}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            Cancel Invoice
+            ${cancelInvoiceLabel}
           </uui-button>
         </div>
       </umb-body-layout>
