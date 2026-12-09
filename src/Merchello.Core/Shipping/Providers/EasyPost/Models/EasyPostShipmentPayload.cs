@@ -17,5 +17,8 @@ public class EasyPostShipmentPayload
     public EasyPostParcel Parcel { get; set; } = null!;
 
     [JsonPropertyName("carrier_accounts")]
-    public List<EasyPostCarrierAccountReference>? CarrierAccounts { get; set; }
+    public List<string>? CarrierAccounts { get; set; }
+
+    [JsonPropertyName("options")]
+    public EasyPostShipmentOptions? Options { get; set; }
 }

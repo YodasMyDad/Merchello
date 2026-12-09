@@ -16,6 +16,9 @@ public class DhlProduct
     [JsonPropertyName("totalPrice")]
     public List<DhlTotalPrice>? TotalPrice { get; set; }
 
+    [JsonPropertyName("totalPriceBreakdown")]
+    public List<DhlTotalPriceBreakdown>? TotalPriceBreakdown { get; set; }
+
     [JsonPropertyName("deliveryCapabilities")]
     public DhlDeliveryCapabilities? DeliveryCapabilities { get; set; }
 }

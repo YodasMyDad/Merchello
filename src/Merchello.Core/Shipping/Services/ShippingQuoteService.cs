@@ -183,6 +183,7 @@ public class ShippingQuoteService(
                 destinationCity,
                 parameters.DestinationAddress,
                 parameters.Currency,
+                parameters.ItemsSubtotal,
                 ct),
             _quoteCacheTtl,
             cacheTags,
@@ -207,6 +208,7 @@ public class ShippingQuoteService(
         string? destinationCity,
         Address? destinationAddress,
         string currency,
+        decimal itemsSubtotal,
         CancellationToken cancellationToken)
     {
         var providers = await providerRegistry.GetEnabledProvidersAsync(cancellationToken);
@@ -225,7 +227,7 @@ public class ShippingQuoteService(
             CurrencyCode = currency,
             Packages = packages.ToList(),
             Items = [], // No product-specific items - we're fetching warehouse-level rates
-            ItemsSubtotal = 0 // Will be set by caller if needed for threshold-based shipping
+            ItemsSubtotal = itemsSubtotal
         };
 
         // Pre-load warehouse provider configs for dynamic providers

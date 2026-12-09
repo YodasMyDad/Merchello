@@ -33,7 +33,7 @@ public class EasyPostApiClient : IDisposable
 
         var handler = new HttpClientHandler
         {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
         };
         _httpClient = new HttpClient(handler);
         _ownsHttpClient = true;
@@ -60,7 +60,8 @@ public class EasyPostApiClient : IDisposable
         EasyPostAddress fromAddress,
         EasyPostAddress toAddress,
         EasyPostParcel parcel,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? currencyCode = null)
     {
         var payload = new EasyPostShipmentRequest
         {
@@ -69,7 +70,8 @@ public class EasyPostApiClient : IDisposable
                 FromAddress = fromAddress,
                 ToAddress = toAddress,
                 Parcel = parcel,
-                CarrierAccounts = BuildCarrierAccountReferences()
+                CarrierAccounts = _carrierAccountIds.Count > 0 ? [.. _carrierAccountIds] : null,
+                Options = BuildShipmentOptions(currencyCode)
             }
         };
 
@@ -83,8 +85,10 @@ public class EasyPostApiClient : IDisposable
         EasyPostAddress fromAddress,
         EasyPostAddress toAddress,
         List<EasyPostParcel> parcels,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? currencyCode = null)
     {
+        var options = BuildShipmentOptions(currencyCode);
         var payload = new EasyPostOrderRequest
         {
             Order = new EasyPostOrderPayload
@@ -92,7 +96,7 @@ public class EasyPostApiClient : IDisposable
                 FromAddress = fromAddress,
                 ToAddress = toAddress,
                 Shipments = parcels
-                    .Select(p => new EasyPostOrderShipmentPayload { Parcel = p })
+                    .Select(p => new EasyPostOrderShipmentPayload { Parcel = p, Options = options })
                     .ToList(),
                 CarrierAccounts = BuildCarrierAccountReferences()
             }
@@ -100,6 +104,11 @@ public class EasyPostApiClient : IDisposable
 
         return PostForRatesAsync($"{BaseUrl}/orders", payload, cancellationToken);
     }
+
+    private static EasyPostShipmentOptions? BuildShipmentOptions(string? currencyCode)
+        => string.IsNullOrWhiteSpace(currencyCode)
+            ? null
+            : new EasyPostShipmentOptions { Currency = currencyCode.Trim().ToUpperInvariant() };
 
     private async Task<EasyPostRateResponse> PostForRatesAsync<TRequest>(
         string url,
@@ -198,9 +207,13 @@ public class EasyPostApiClient : IDisposable
             }
         }
 
+        var fallbackMessage = statusCode == HttpStatusCode.TooManyRequests
+            ? "EasyPost API rate limit exceeded (HTTP 429). Please retry shortly."
+            : $"EasyPost API error: {statusCode} - {content}";
+
         return new EasyPostRateResponse
         {
-            Errors = [$"EasyPost API error: {statusCode} - {content}"]
+            Errors = [fallbackMessage]
         };
     }
 

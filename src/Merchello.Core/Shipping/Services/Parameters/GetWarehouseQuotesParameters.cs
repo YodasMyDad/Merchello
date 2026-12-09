@@ -52,4 +52,10 @@ public class GetWarehouseQuotesParameters
     /// The currency code for the rates.
     /// </summary>
     public required string Currency { get; init; }
+
+    /// <summary>
+    /// Optional subtotal of shippable items in this warehouse group (in store currency).
+    /// Used by international carrier APIs (FedEx, UPS, DHL) for declared/customs value.
+    /// </summary>
+    public decimal ItemsSubtotal { get; init; }
 }

@@ -16,6 +16,9 @@ public class EasyPostRateResponse
     [JsonPropertyName("messages")]
     public List<EasyPostMessage>? Messages { get; set; }
 
+    [JsonPropertyName("shipments")]
+    public List<EasyPostOrderShipmentResponse>? Shipments { get; set; }
+
     [JsonIgnore]
     public List<string> Errors { get; set; } = [];
 }

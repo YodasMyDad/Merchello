@@ -1003,6 +1003,33 @@ public class FlatRateShippingProviderTests
         quote2.ServiceLevels.Count.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task GetRates_PopulatesMetadataAndHandlesNextDayWithoutCutoffTime()
+    {
+        var option = new ShippingOptionSnapshot
+        {
+            Id = Guid.NewGuid(),
+            Name = "Next Day Express",
+            DaysFrom = 1,
+            DaysTo = 1,
+            IsNextDay = true,
+            NextDayCutOffTime = null,
+            CanShipToDestination = true,
+            DestinationCost = 9.995m,
+            Costs = [CreateCost("GB", 9.995m)]
+        };
+
+        var request = CreateRequest(weightKg: 1m, countryCode: "GB", options: [option]);
+        var quote = await _provider.GetRatesAsync(request);
+
+        quote.ShouldNotBeNull();
+        quote.Metadata.ShouldNotBeNull();
+        quote.Metadata!.Key.ShouldBe("flat-rate");
+        var level = quote.ServiceLevels.Single();
+        level.TotalCost.ShouldBe(10.00m);
+        level.EstimatedDeliveryDate.ShouldBe(DateTime.UtcNow.Date.AddDays(1));
+    }
+
     #endregion
 }
 

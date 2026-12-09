@@ -13,6 +13,9 @@ public class DhlRateRequest
     [JsonPropertyName("accounts")]
     public List<DhlAccount> Accounts { get; set; } = [];
 
+    [JsonPropertyName("payerCountryCode")]
+    public string? PayerCountryCode { get; set; }
+
     [JsonPropertyName("plannedShippingDateAndTime")]
     public string PlannedShippingDateAndTime { get; set; } = null!;
 
@@ -21,6 +24,15 @@ public class DhlRateRequest
 
     [JsonPropertyName("isCustomsDeclarable")]
     public bool IsCustomsDeclarable { get; set; }
+
+    [JsonPropertyName("monetaryAmount")]
+    public List<DhlMonetaryAmount>? MonetaryAmount { get; set; }
+
+    [JsonPropertyName("estimatedDeliveryDate")]
+    public DhlEstimatedDeliveryDateRequest? EstimatedDeliveryDate { get; set; }
+
+    [JsonPropertyName("nextBusinessDay")]
+    public bool? NextBusinessDay { get; set; }
 
     [JsonPropertyName("packages")]
     public List<DhlPackage> Packages { get; set; } = [];

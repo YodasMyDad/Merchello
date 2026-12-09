@@ -74,12 +74,14 @@ public class EasyPostShippingProvider(
 
             - **Rate Type**: Choose between your negotiated/account `rate` (default), `list_rate`, or `retail_rate`
             - **Carrier Account IDs**: Optionally restrict rate lookups to specific carrier accounts (comma-separated, e.g., `ca_1234,ca_5678`)
+            - **Residential Delivery**: Marks destination addresses as residential (`to_address.residential = true`) for carriers that apply residential surcharges
 
             ### 4. Multi-Package Support
 
             - Single-package quotes use `POST /v2/shipments`
             - Multi-package quotes automatically use `POST /v2/orders` to return combined multi-parcel rates
             - Metric weights and dimensions are automatically converted to ounces and inches
+            - Duplicate carrier/service quotes across multiple carrier accounts are deduplicated automatically (cheapest rate kept)
             """,
         ConfigCapabilities = new ProviderConfigCapabilities
         {
@@ -92,16 +94,21 @@ public class EasyPostShippingProvider(
 
     private static readonly IReadOnlyList<ShippingServiceType> SupportedServiceTypes =
     [
-        new ShippingServiceType { Code = "USPS:GroundAdvantage", DisplayName = "USPS GroundAdvantage", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "USPS:GroundAdvantage", DisplayName = "USPS Ground Advantage", ProviderKey = "easypost" },
         new ShippingServiceType { Code = "USPS:Priority", DisplayName = "USPS Priority", ProviderKey = "easypost" },
-        new ShippingServiceType { Code = "USPS:Express", DisplayName = "USPS Express", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "USPS:Express", DisplayName = "USPS Priority Mail Express", ProviderKey = "easypost" },
         new ShippingServiceType { Code = "UPS:Ground", DisplayName = "UPS Ground", ProviderKey = "easypost" },
-        new ShippingServiceType { Code = "UPS:2ndDayAir", DisplayName = "UPS 2ndDayAir", ProviderKey = "easypost" },
-        new ShippingServiceType { Code = "UPS:NextDayAir", DisplayName = "UPS NextDayAir", ProviderKey = "easypost" },
-        new ShippingServiceType { Code = "FedEx:FEDEX_GROUND", DisplayName = "FedEx FEDEX_GROUND", ProviderKey = "easypost" },
-        new ShippingServiceType { Code = "FedEx:FEDEX_2_DAY", DisplayName = "FedEx FEDEX_2_DAY", ProviderKey = "easypost" },
-        new ShippingServiceType { Code = "FedEx:STANDARD_OVERNIGHT", DisplayName = "FedEx STANDARD_OVERNIGHT", ProviderKey = "easypost" },
-        new ShippingServiceType { Code = "DHLExpress:ExpressWorldwideNonDoc", DisplayName = "DHLExpress ExpressWorldwideNonDoc", ProviderKey = "easypost" }
+        new ShippingServiceType { Code = "UPS:3DaySelect", DisplayName = "UPS 3 Day Select", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "UPS:2ndDayAir", DisplayName = "UPS 2nd Day Air", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "UPS:NextDayAir", DisplayName = "UPS Next Day Air", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "UPS:WorldwideExpress", DisplayName = "UPS Worldwide Express", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "UPS:WorldwideExpedited", DisplayName = "UPS Worldwide Expedited", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "FedEx:FEDEX_GROUND", DisplayName = "FedEx Ground", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "FedEx:FEDEX_2_DAY", DisplayName = "FedEx 2Day", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "FedEx:STANDARD_OVERNIGHT", DisplayName = "FedEx Standard Overnight", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "FedEx:PRIORITY_OVERNIGHT", DisplayName = "FedEx Priority Overnight", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "DHLExpress:ExpressWorldwideNonDoc", DisplayName = "DHL Express Worldwide", ProviderKey = "easypost" },
+        new ShippingServiceType { Code = "CanadaPost:ExpeditedParcel", DisplayName = "Canada Post Expedited Parcel", ProviderKey = "easypost" }
     ];
 
     private static readonly Dictionary<string, ShippingServiceType> ServiceTypeLookup =
@@ -122,7 +129,7 @@ public class EasyPostShippingProvider(
         [
             new ProviderConfigurationField
             {
-                Key = "apiKey",
+                Key = Constants.ShippingProviders.ConfigKeys.ApiKey,
                 Label = "API Key",
                 Description = "Your EasyPost API Key (EZTK... for test mode or EZAK... for production)",
                 FieldType = ConfigurationFieldType.Password,
@@ -132,7 +139,7 @@ public class EasyPostShippingProvider(
             },
             new ProviderConfigurationField
             {
-                Key = "rateType",
+                Key = Constants.ShippingProviders.ConfigKeys.RateType,
                 Label = "Rate Type",
                 Description = "EasyPost rate price tier to use for quotes (falls back to Account Rate if unavailable)",
                 FieldType = ConfigurationFieldType.Select,
@@ -147,12 +154,21 @@ public class EasyPostShippingProvider(
             },
             new ProviderConfigurationField
             {
-                Key = "carrierAccountIds",
+                Key = Constants.ShippingProviders.ConfigKeys.CarrierAccountIds,
                 Label = "Carrier Account IDs (Optional)",
                 Description = "Optional comma-separated EasyPost carrier account IDs to restrict rate quotes (e.g., ca_xxx,ca_yyy)",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = false,
                 Placeholder = "ca_xxx,ca_yyy"
+            },
+            new ProviderConfigurationField
+            {
+                Key = Constants.ShippingProviders.ConfigKeys.ResidentialDelivery,
+                Label = "Residential Delivery",
+                Description = "Mark destination addresses as residential for carriers that apply residential surcharges",
+                FieldType = ConfigurationFieldType.Checkbox,
+                IsRequired = false,
+                DefaultValue = "false"
             }
         ]);
     }
@@ -198,22 +214,24 @@ public class EasyPostShippingProvider(
             try
             {
                 var settings = ParseSettings(configuration.SettingsJson);
-                var apiKey = settings?.GetValueOrDefault("apiKey")?.Trim();
+                var apiKey = settings?.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ApiKey)?.Trim();
                 if (settings != null && !string.IsNullOrWhiteSpace(apiKey))
                 {
-                    var configuredRateType = settings.GetValueOrDefault("rateType")?.Trim().ToLowerInvariant();
+                    var configuredRateType = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.RateType)?.Trim().ToLowerInvariant();
                     var rateType = configuredRateType is RateTypeList or RateTypeRetail
                         ? configuredRateType
                         : RateTypeAccount;
 
-                    var carrierAccountIdsRaw = settings.GetValueOrDefault("carrierAccountIds");
+                    var carrierAccountIdsRaw = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.CarrierAccountIds);
                     var carrierAccountIds = ParseCommaSeparatedList(carrierAccountIdsRaw);
+                    var residentialDelivery = settings.GetValueOrDefault(Constants.ShippingProviders.ConfigKeys.ResidentialDelivery)
+                        ?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? false;
 
                     var apiClient = _httpClientFactory != null
                         ? new EasyPostApiClient(_httpClientFactory.CreateClient("EasyPost"), apiKey, carrierAccountIds)
                         : new EasyPostApiClient(apiKey, carrierAccountIds);
 
-                    newConfig = new EasyPostConfig(apiClient, rateType);
+                    newConfig = new EasyPostConfig(apiClient, rateType, residentialDelivery);
                 }
             }
             catch (JsonException)
@@ -276,12 +294,12 @@ public class EasyPostShippingProvider(
             List<string> errors = [];
 
             var fromAddress = BuildFromAddress(request.OriginAddress);
-            var toAddress = BuildToAddress(request.DestinationAddress, request);
+            var toAddress = BuildToAddress(request.DestinationAddress, request, config.ResidentialDelivery);
             var parcels = BuildParcels(request);
 
             var response = parcels.Count == 1
-                ? await config.ApiClient.GetShipmentRatesAsync(fromAddress, toAddress, parcels[0], cancellationToken)
-                : await config.ApiClient.GetOrderRatesAsync(fromAddress, toAddress, parcels, cancellationToken);
+                ? await config.ApiClient.GetShipmentRatesAsync(fromAddress, toAddress, parcels[0], cancellationToken, requestCurrency)
+                : await config.ApiClient.GetOrderRatesAsync(fromAddress, toAddress, parcels, cancellationToken, requestCurrency);
 
             if (response.Errors.Count > 0)
             {
@@ -295,7 +313,7 @@ public class EasyPostShippingProvider(
                 };
             }
 
-            List<ShippingServiceLevel> serviceLevels = [];
+            Dictionary<string, ShippingServiceLevel> serviceLevelsByCode = new(StringComparer.OrdinalIgnoreCase);
 
             if (response.Rates != null)
             {
@@ -338,11 +356,16 @@ public class EasyPostShippingProvider(
 
                         totalCost = _currencyService.Round(totalCost * conversionRate.Value, requestCurrency);
                     }
+                    else
+                    {
+                        totalCost = _currencyService.Round(totalCost, requestCurrency);
+                    }
 
                     var carrier = rate.Carrier.Trim();
                     var service = rate.Service.Trim();
                     var serviceCode = $"{carrier}:{service}";
-                    var serviceName = $"{carrier} {service}";
+                    var knownServiceType = ServiceTypeLookup.GetValueOrDefault(serviceCode);
+                    var serviceName = knownServiceType?.DisplayName ?? $"{carrier} {service}";
 
                     var deliveryDays = rate.DeliveryDays ?? rate.EstDeliveryDays;
                     TimeSpan? transitTime = deliveryDays is > 0
@@ -374,14 +397,30 @@ public class EasyPostShippingProvider(
                         extendedProperties["rateId"] = rate.Id.Trim();
                     }
 
-                    var serviceType = ServiceTypeLookup.GetValueOrDefault(serviceCode) ?? new ShippingServiceType
+                    if (!string.IsNullOrWhiteSpace(rate.CarrierAccountId))
+                    {
+                        extendedProperties["carrierAccountId"] = rate.CarrierAccountId.Trim();
+                    }
+
+                    if (rate.DeliveryDateGuaranteed.HasValue)
+                    {
+                        extendedProperties["deliveryDateGuaranteed"] = rate.DeliveryDateGuaranteed.Value ? "true" : "false";
+                    }
+
+                    var trackingUrlTemplate = ResolveTrackingUrlTemplate(carrier);
+                    if (!string.IsNullOrWhiteSpace(trackingUrlTemplate))
+                    {
+                        extendedProperties["trackingUrlTemplate"] = trackingUrlTemplate;
+                    }
+
+                    var serviceType = knownServiceType ?? new ShippingServiceType
                     {
                         Code = serviceCode,
                         DisplayName = serviceName,
                         ProviderKey = Metadata.Key
                     };
 
-                    serviceLevels.Add(new ShippingServiceLevel
+                    var candidate = new ShippingServiceLevel
                     {
                         ServiceCode = serviceCode,
                         ServiceName = serviceName,
@@ -392,20 +431,31 @@ public class EasyPostShippingProvider(
                         Description = BuildTransitDescription(deliveryDays, estimatedDelivery),
                         ServiceType = serviceType,
                         ExtendedProperties = extendedProperties
-                    });
+                    };
+
+                    // Keep cheapest quote when multiple carrier accounts return the same Carrier:Service
+                    if (!serviceLevelsByCode.TryGetValue(serviceCode, out var existing) ||
+                        candidate.TotalCost < existing.TotalCost)
+                    {
+                        serviceLevelsByCode[serviceCode] = candidate;
+                    }
                 }
             }
 
-            if (serviceLevels.Count == 0 && errors.Count == 0 && response.Messages is { Count: > 0 })
+            var serviceLevels = serviceLevelsByCode.Values
+                .OrderBy(s => s.TotalCost)
+                .ThenBy(s => s.ServiceCode, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (serviceLevels.Count == 0 && errors.Count == 0)
             {
-                foreach (var msg in response.Messages.Where(m => !string.IsNullOrWhiteSpace(m.Message)))
+                var diagnosticMessages = CollectDiagnosticMessages(response);
+                foreach (var msg in diagnosticMessages)
                 {
                     var prefix = !string.IsNullOrWhiteSpace(msg.Carrier) ? $"{msg.Carrier}: " : string.Empty;
                     errors.Add($"{prefix}{msg.Message!.Trim()}");
                 }
             }
-
-            serviceLevels = serviceLevels.OrderBy(s => s.TotalCost).ToList();
 
             return new ShippingRateQuote
             {
@@ -671,7 +721,48 @@ public class EasyPostShippingProvider(
         };
     }
 
-    private static EasyPostAddress BuildToAddress(Address? destination, ShippingQuoteRequest request)
+    private static IEnumerable<EasyPostMessage> CollectDiagnosticMessages(EasyPostRateResponse response)
+    {
+        if (response.Messages is { Count: > 0 })
+        {
+            return response.Messages.Where(m => !string.IsNullOrWhiteSpace(m.Message));
+        }
+
+        if (response.Shipments is { Count: > 0 })
+        {
+            return response.Shipments
+                .Where(s => s.Messages is { Count: > 0 })
+                .SelectMany(s => s.Messages!)
+                .Where(m => !string.IsNullOrWhiteSpace(m.Message));
+        }
+
+        return [];
+    }
+
+    private static string? ResolveTrackingUrlTemplate(string carrier)
+    {
+        return carrier.Trim().ToLowerInvariant() switch
+        {
+            "usps" => "https://tools.usps.com/go/TrackConfirmAction?tLabels={trackingNumber}",
+            "ups" or "upsdap" or "upsmailinnovations" => "https://www.ups.com/track?tracknum={trackingNumber}",
+            "fedex" or "fedexdefault" or "fedexsmartpost" => "https://www.fedex.com/fedextrack/?trknbr={trackingNumber}",
+            "dhlexpress" or "dhl" or "dhlecommerce" => "https://www.dhl.com/en/express/tracking.html?AWB={trackingNumber}",
+            "canadapost" => "https://www.canadapost-postescanada.ca/track-reperage/en#/search?searchFor={trackingNumber}",
+            "royalmail" => "https://www.royalmail.com/track-your-item#/tracking-results/{trackingNumber}",
+            "dpd" or "dpduk" => "https://track.dpd.co.uk/parcels/{trackingNumber}",
+            "australiapost" => "https://auspost.com.au/mypost/track/#/details/{trackingNumber}",
+            "purolator" => "https://www.purolator.com/en/shipping/tracker?pin={trackingNumber}",
+            "ontrac" or "lasership" => "https://www.ontrac.com/tracking/?number={trackingNumber}",
+            "evri" or "hermes" => "https://www.evri.com/track/parcel/{trackingNumber}",
+            "gls" => "https://gls-group.com/GROUP/en/parcel-tracking?match={trackingNumber}",
+            _ => null
+        };
+    }
+
+    private static EasyPostAddress BuildToAddress(
+        Address? destination,
+        ShippingQuoteRequest request,
+        bool residentialDelivery)
     {
         var countryCode = !string.IsNullOrWhiteSpace(destination?.CountryCode)
             ? destination.CountryCode
@@ -690,7 +781,8 @@ public class EasyPostShippingProvider(
                 ? countryCode.Trim().ToUpperInvariant()
                 : null,
             Phone = TrimOrNull(destination?.Phone),
-            Email = TrimOrNull(destination?.Email)
+            Email = TrimOrNull(destination?.Email),
+            Residential = residentialDelivery ? true : null
         };
     }
 
@@ -854,5 +946,6 @@ public class EasyPostShippingProvider(
 
     private sealed record EasyPostConfig(
         EasyPostApiClient ApiClient,
-        string RateType);
+        string RateType,
+        bool ResidentialDelivery);
 }
