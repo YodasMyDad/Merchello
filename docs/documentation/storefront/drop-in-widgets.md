@@ -36,7 +36,7 @@ flowchart LR
 1. Configure brand colors, fonts, logo, and checkout terms in **Merchello → Settings → Checkout**.
 2. Enable **Umbraco Member Login** for `<merchello-account-portal>`, digital downloads, and subscriptions.
 3. For cross-origin SPAs, configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on Merchello web components.
-4. Strings resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary keys with built-in English defaults) matching the active culture.
+4. Strings and text direction resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + built-in 100%-parity bundles for all **28 Umbraco v17 languages** with automatic RTL `dir="rtl"` for `ar`/`he`), or via an explicit `culture="..."` attribute on any widget.
 
 ## Drop-In Usage
 

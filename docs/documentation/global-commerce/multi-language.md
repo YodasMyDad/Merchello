@@ -59,6 +59,11 @@ Accept-Language: de-DE
 X-Merchello-Store: eu
 ```
 
+### Overriding Storefront Copy via Umbraco Dictionary &amp; RTL
+
+1. **Umbraco Dictionary overrides:** Create a root dictionary item named `Merchello` under **Translation &gt; Dictionary** and add child keys matching Merchello's checkout/widget keys (for example `Merchello.checkout.payNow` or `Merchello.cart.checkout`). Any non-empty translation overrides the built-in 28-language bundle for that culture.
+2. **Storefront RTL (`ar`, `he`):** Checkout pages automatically render `<html lang="..." dir="rtl">`, `/api/merchello/storefront/localization` returns `direction: "rtl"` and `isRtl: true`, and all drop-in storefront web components apply `dir="rtl"` and logical CSS automatically (you can also pass an explicit `culture="ar-SA"` attribute on any widget).
+
 ## Related Guides
 
 - [Product Page Routing](../products/product-routing.md)

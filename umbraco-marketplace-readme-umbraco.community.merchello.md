@@ -93,7 +93,7 @@ On first login, open **Merchello** to run the **Setup Wizard** (store identity, 
 
 - **Multi-Store:** unlimited regional brands/B2B portals from one Umbraco install with a pinned sidebar Active Store switcher (including `All Stores` triage), `Store Picker`, domain/path-prefix/Umbraco-root bindings, built-in catalog & warehouse pickers, per-store checkout branding & `~/Views/Checkout/{storeKey}/` Razor overrides, Global vs. Store Override providers, store-scoped webhooks, and per-store User Group RBAC
 - **Markets, Fixed Price Lists & Multi-Currency:** exact manual market prices (`£19.99` / `$24.99` / `€22.99`) with zero reverse-FX rounding drift, Member Group / Segment B2B pricing tiers, psychological rounding (`Dot99`/`Dot95`), live exchange rates (Frankfurter built-in, pluggable providers), and country-to-currency mapping with rate locking at checkout
-- **Multi-Language (i18n):** catalog, URL, shipping, checkout, and email translations synced with Umbraco Languages plus community Backoffice languages (`da`, `de`, `nl`, `fr`, `es`)
+- **Multi-Language (i18n) & RTL:** catalog, URL, shipping, checkout, widget, and email translations synced with Umbraco Languages, plus full **28-language Umbraco v17 parity** across both Backoffice and Storefront (`ar`, `bs`, `cs`, `cy`, `da`, `de`, `en`, `en-US`, `es`, `fr`, `he`, `hr`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh`, `zh-TW`) with automatic RTL (`dir="rtl"`) layout support
 
 ### Payments (17 Built-in Providers)
 

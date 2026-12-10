@@ -1248,7 +1248,7 @@ flowchart LR
 1. Configure brand colors, fonts, logo, and checkout terms in **Merchello → Settings → Checkout**.
 2. Enable **Umbraco Member Login** for `<merchello-account-portal>`, digital downloads, and subscriptions.
 3. For cross-origin SPAs, configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on Merchello web components.
-4. Strings resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary keys with built-in English defaults) matching the active culture.
+4. Strings and text direction resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + built-in 100%-parity bundles for all **28 Umbraco v17 languages** with automatic RTL `dir="rtl"` for `ar`/`he`), or via an explicit `culture="..."` attribute on any widget.
 
 ## Drop-In Usage
 
@@ -2802,6 +2802,11 @@ GET /api/merchello/storefront/catalog/products?page=1&pageSize=24
 Accept-Language: de-DE
 X-Merchello-Store: eu
 ```
+
+### Overriding Storefront Copy via Umbraco Dictionary &amp; RTL
+
+1. **Umbraco Dictionary overrides:** Create a root dictionary item named `Merchello` under **Translation &gt; Dictionary** and add child keys matching Merchello's checkout/widget keys (for example `Merchello.checkout.payNow` or `Merchello.cart.checkout`). Any non-empty translation overrides the built-in 28-language bundle for that culture.
+2. **Storefront RTL (`ar`, `he`):** Checkout pages automatically render `<html lang="..." dir="rtl">`, `/api/merchello/storefront/localization` returns `direction: "rtl"` and `isRtl: true`, and all drop-in storefront web components apply `dir="rtl"` and logical CSS automatically (you can also pass an explicit `culture="ar-SA"` attribute on any widget).
 
 ================================================================================
 TITLE: Basket Service (C#)
