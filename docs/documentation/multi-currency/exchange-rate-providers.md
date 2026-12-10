@@ -23,13 +23,19 @@ Source: [`FrankfurterExchangeRateProvider.cs`](https://github.com/YodasMyDad/Mer
 | Alias | `frankfurter` |
 | Display Name | `Frankfurter (ECB Rates)` |
 | Endpoint | `GET https://api.frankfurter.dev/v1/latest?base={baseCurrency}` |
-| Configuration | None required (free, no API key) |
+| Configuration | None required (free, no API key). Optional `baseUrl`, see below |
 | `SupportsHistoricalRates` | `true` |
 | `SupportedCurrencies` | `[]` (all ECB-supported currencies) |
 
 Returns an [`ExchangeRateResult`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Models/ExchangeRateResult.cs) (`Success`, `BaseCurrency`, `Rates`, `TimestampUtc`, `ErrorMessage`).
 
 **Limitations:** ECB updates once per business day (~16:00 CET), weekends use Friday's rate, and some exotic/pegged currencies are unavailable. Build a custom provider if you need intraday rates, broader currency coverage, SLAs, or custom FX markups.
+
+### Using Another Host
+
+Set **API Base URL** (`baseUrl`) in the provider settings to send the same requests to a [self-hosted Frankfurter](https://frankfurter.dev) or to any host that answers `{baseUrl}/latest?base=USD` with the same JSON, for example when `api.frankfurter.dev` is blocked or down. Leave it empty for the default.
+
+One hosted example is `https://allratestoday.com/api/compat/frankfurter` (about 30 ECB currencies, no API key). It has a monthly request cap per IP and asks for a credit link where its rates are shown publicly. The default hourly refresh is too frequent for that cap, so raise `RefreshIntervalMinutes` to `720`; ECB rates change once per business day.
 
 ## Exchange Rate Cache
 

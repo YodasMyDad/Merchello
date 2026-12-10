@@ -12,8 +12,10 @@ public class FrankfurterExchangeRateProvider(
     IHttpClientFactory httpClientFactory,
     ILogger<FrankfurterExchangeRateProvider> logger) : IExchangeRateProvider
 {
-    private const string BaseUrl = "https://api.frankfurter.dev/v1";
+    private const string DefaultBaseUrl = "https://api.frankfurter.dev/v1";
+    private const string BaseUrlKey = "baseUrl";
     private readonly HttpClient _httpClient = httpClientFactory.CreateClient();
+    private string _baseUrl = DefaultBaseUrl;
 
     public ExchangeRateProviderMetadata Metadata => new(
         Alias: "frankfurter",
@@ -25,12 +27,26 @@ public class FrankfurterExchangeRateProvider(
 
     public ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
         CancellationToken cancellationToken = default)
-        => ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>([]);
+        => ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>(
+        [
+            new()
+            {
+                Key = BaseUrlKey,
+                Label = "API Base URL",
+                Description = "Optional. A self-hosted Frankfurter or another host with the same /latest response. Leave empty for api.frankfurter.dev.",
+                FieldType = ConfigurationFieldType.Url,
+                IsRequired = false,
+                Placeholder = DefaultBaseUrl
+            }
+        ]);
 
     public ValueTask ConfigureAsync(
         ExchangeRateProviderConfiguration? configuration,
         CancellationToken cancellationToken = default)
-        => ValueTask.CompletedTask;
+    {
+        _baseUrl = ResolveBaseUrl(configuration?.GetValue(BaseUrlKey));
+        return ValueTask.CompletedTask;
+    }
 
     public async Task<ExchangeRateResult> GetRatesAsync(
         string baseCurrency,
@@ -44,7 +60,7 @@ public class FrankfurterExchangeRateProvider(
         try
         {
             using var response = await _httpClient.GetAsync(
-                $"{BaseUrl}/latest?base={Uri.EscapeDataString(baseCurrency.ToUpperInvariant())}",
+                $"{_baseUrl}/latest?base={Uri.EscapeDataString(baseCurrency.ToUpperInvariant())}",
                 cancellationToken);
 
             if (!response.IsSuccessStatusCode)
@@ -117,7 +133,7 @@ public class FrankfurterExchangeRateProvider(
         {
             var from = Uri.EscapeDataString(fromCurrency.ToUpperInvariant());
             var to = Uri.EscapeDataString(toCurrency.ToUpperInvariant());
-            using var response = await _httpClient.GetAsync($"{BaseUrl}/latest?base={from}&symbols={to}", cancellationToken);
+            using var response = await _httpClient.GetAsync($"{_baseUrl}/latest?base={from}&symbols={to}", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
@@ -146,5 +162,23 @@ public class FrankfurterExchangeRateProvider(
             logger.LogWarning(ex, "Frankfurter GetRateAsync failed for {From}->{To}", fromCurrency, toCurrency);
             return null;
         }
+    }
+
+    private string ResolveBaseUrl(string? configured)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return DefaultBaseUrl;
+        }
+
+        var baseUrl = configured.Trim().TrimEnd('/');
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+        {
+            return baseUrl;
+        }
+
+        logger.LogWarning("Ignoring invalid Frankfurter API base URL {BaseUrl}", configured);
+        return DefaultBaseUrl;
     }
 }
