@@ -1,5 +1,11 @@
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import {
+  buildRequestInit,
+  resolveCheckoutUrl,
+  resolveSafeExternalUrl,
+  resolveStoreKey,
+} from "./widget-utils.js";
 
 export interface PortalProfile {
   id: string;
@@ -147,18 +153,7 @@ function formatMoney(amount: number, currencyCode: string): string {
 }
 
 export function getSafeTrackingUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.href;
-    }
-  } catch {
-    // Invalid URL
-  }
-  return null;
+  return resolveSafeExternalUrl(url);
 }
 
 type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
@@ -218,38 +213,12 @@ export class MerchelloAccountPortalElement extends LitElement {
     void this.refresh();
   }
 
-  private _resolveStoreKey(): string | null {
-    const explicit = this.storeKey?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { storeKey?: string | null } }).merchelloStore?.storeKey?.trim();
-    if (fromWindow) return fromWindow;
-    const fromMeta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
-    if (fromMeta) return fromMeta;
-    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
-    return fromQuery || null;
-  }
-
   private _resolveCheckoutUrl(): string {
-    const explicit = this.checkoutUrl?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { checkoutUrl?: string | null } }).merchelloStore?.checkoutUrl?.trim();
-    return fromWindow || "/checkout";
+    return resolveCheckoutUrl(this.checkoutUrl);
   }
 
   private _buildRequestInit(init: RequestInit = {}): RequestInit {
-    const storeKey = this._resolveStoreKey();
-    const requestInit: RequestInit = {
-      credentials: this.credentials,
-      ...init,
-    };
-    if (storeKey) {
-      const headers: Record<string, string> = {
-        ...((init.headers as Record<string, string> | undefined) ?? {}),
-        "X-Merchello-Store": storeKey,
-      };
-      requestInit.headers = headers;
-    }
-    return requestInit;
+    return buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, init);
   }
 
   private _url(path: string): string {
@@ -609,27 +578,27 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   override render() {
     if (this._loading) {
-      return html`<div class="portal"><p class="muted">Loading your account...</p></div>`;
+      return html`<div class="portal" part="portal"><p class="muted">Loading your account...</p></div>`;
     }
 
     if (this._unauthenticated) {
       return html`
-        <div class="portal auth-card">
+        <div class="portal auth-card" part="portal">
           <h2>Sign in to view your account</h2>
           <p class="muted">Track orders, manage saved addresses, view gift card balances, and access downloads.</p>
-          <a class="btn primary" href=${this.loginUrl}>Sign In</a>
+          <a class="btn primary" part="button" href=${this.loginUrl}>Sign In</a>
         </div>
       `;
     }
 
     return html`
-      <div class="portal">
-        <header class="portal-header">
+      <div class="portal" part="portal">
+        <header class="portal-header" part="header">
           <div>
             <h2>My Account</h2>
             ${this._profile ? html`<p class="muted">${this._profile.email}</p>` : nothing}
           </div>
-          <nav class="tabs" aria-label="Account sections">
+          <nav class="tabs" part="tabs" aria-label="Account sections">
             ${(
               [
                 ["orders", "Orders"],
@@ -644,6 +613,7 @@ export class MerchelloAccountPortalElement extends LitElement {
               ([id, label]) => html`
                 <button
                   type="button"
+                  part="tab"
                   class="tab ${this._activeTab === id ? "active" : ""}"
                   @click=${() => {
                     this._activeTab = id;
@@ -657,10 +627,10 @@ export class MerchelloAccountPortalElement extends LitElement {
           </nav>
         </header>
 
-        ${this._errorMessage ? html`<div role="alert" class="banner error">${this._errorMessage}</div>` : nothing}
-        ${this._statusMessage ? html`<div role="status" class="banner ok">${this._statusMessage}</div>` : nothing}
+        ${this._errorMessage ? html`<div role="alert" class="banner error" part="banner">${this._errorMessage}</div>` : nothing}
+        ${this._statusMessage ? html`<div role="status" class="banner ok" part="banner">${this._statusMessage}</div>` : nothing}
 
-        <section class="panel">
+        <section class="panel" part="panel">
           ${this._activeTab === "orders" ? this._renderOrders() : nothing}
           ${this._activeTab === "subscriptions" ? this._renderSubscriptions() : nothing}
           ${this._activeTab === "addresses" ? this._renderAddresses() : nothing}

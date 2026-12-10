@@ -1,0 +1,27 @@
+@model MerchelloPriceViewModel
+@{
+    var dp = Model.DisplayPrice;
+    var classes = string.IsNullOrWhiteSpace(Model.CssClass)
+        ? "merchello-price"
+        : $"merchello-price {Model.CssClass}";
+}
+<div class="@classes">
+    @if (Model.ShowCompareAt && Model.IsOnSale && !string.IsNullOrEmpty(Model.FormattedCompareAtPrice))
+    {
+        <span class="merchello-price__current merchello-price__current--sale">
+            <span class="merchello-sr-only">Sale price: </span>@Model.FormattedPrice
+        </span>
+        <span class="merchello-price__compare">
+            <span class="merchello-sr-only">Was: </span>@Model.FormattedCompareAtPrice
+        </span>
+    }
+    else
+    {
+        <span class="merchello-price__current">@Model.FormattedPrice</span>
+    }
+
+    @if (Model.ShowTaxNote && dp.IncludesTax)
+    {
+        <span class="merchello-price__tax-note">inc. @dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture)% tax</span>
+    }
+</div>

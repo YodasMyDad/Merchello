@@ -141,8 +141,10 @@ internal static partial class MerchelloBuilderExtensions
         {
             options.ViewLocationFormats.Add("/Views/{1}/{0}.cshtml");
             options.ViewLocationFormats.Add("/Views/Shared/{0}.cshtml");
+            options.ViewLocationFormats.Add("/Views/Shared/Merchello/Widgets/{0}.cshtml");
             options.ViewLocationFormats.Add("/Views/{0}.cshtml");
             options.ViewLocationFormats.Add("/App_Plugins/Merchello/Views/{0}.cshtml");
+            options.ViewLocationFormats.Add("/App_Plugins/Merchello/Views/Widgets/{0}.cshtml");
             options.ViewLocationFormats.Add("/Views/Emails/{0}.cshtml");
             options.ViewLocationFormats.Add("/Views/Emails/Shared/{0}.cshtml");
             options.ViewLocationFormats.Add("/App_Plugins/Merchello/Views/Emails/{0}.cshtml");

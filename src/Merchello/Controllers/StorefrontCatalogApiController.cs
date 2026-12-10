@@ -3,9 +3,14 @@ using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Storefront.Dtos.Catalog;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Parameters;
+using Merchello.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Api.Common.Attributes;
+using Umbraco.Cms.Core.Media;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PublishedCache;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
 
@@ -20,7 +25,10 @@ namespace Merchello.Controllers;
 [MapToApi(Core.Constants.StorefrontApiName)]
 public class StorefrontCatalogApiController(
     IStorefrontCatalogService catalogService,
-    IRateLimiter? rateLimiter = null) : ControllerBase
+    IRateLimiter? rateLimiter = null,
+    IPublishedMediaCache? mediaCache = null,
+    IMediaService? mediaService = null,
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null) : ControllerBase
 {
     private const string ApiKeyHeaderName = "X-Merchello-Api-Key";
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
@@ -68,6 +76,7 @@ public class StorefrontCatalogApiController(
             CountryCode = country
         }, ct);
 
+        ResolveSummaryImageUrls(result?.Items);
         return Ok(result);
     }
 
@@ -92,6 +101,7 @@ public class StorefrontCatalogApiController(
             return NotFound();
         }
 
+        ResolveDetailImageUrls(product);
         return Ok(product);
     }
 
@@ -142,7 +152,13 @@ public class StorefrontCatalogApiController(
             CountryCode = country
         }, ct);
 
-        return result == null ? NotFound() : Ok(result);
+        if (result == null)
+        {
+            return NotFound();
+        }
+
+        ResolveSummaryImageUrls(result.Items);
+        return Ok(result);
     }
 
     [HttpGet("product-types")]
@@ -207,6 +223,7 @@ public class StorefrontCatalogApiController(
             CountryCode = country
         }, ct);
 
+        ResolveSummaryImageUrls(result?.Items);
         return Ok(result);
     }
 
@@ -223,6 +240,56 @@ public class StorefrontCatalogApiController(
         if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
         return Ok(await catalogService.SuggestAsync(q ?? string.Empty, maxResults, ResolveCulture(culture), ct));
+    }
+
+    private void ResolveSummaryImageUrls(IEnumerable<CatalogProductSummaryDto>? items)
+    {
+        if (items == null || (mediaCache == null && mediaService == null))
+        {
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+            {
+                item.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                    item.ImageUrl,
+                    mediaCache,
+                    mediaService,
+                    mediaUrlGenerators,
+                    width: 600,
+                    height: 600) ?? item.ImageUrl;
+            }
+        }
+    }
+
+    private void ResolveDetailImageUrls(CatalogProductDetailDto product)
+    {
+        if (mediaCache == null && mediaService == null)
+        {
+            return;
+        }
+
+        if (product.RootImages is { Count: > 0 })
+        {
+            product.RootImages = product.RootImages
+                .Select(img => StorefrontMediaUrlResolver.Resolve(img, mediaCache, mediaService, mediaUrlGenerators, width: 900) ?? img)
+                .ToList();
+        }
+
+        if (product.Variants is { Count: > 0 })
+        {
+            foreach (var variant in product.Variants)
+            {
+                if (variant.Images is { Count: > 0 })
+                {
+                    variant.Images = variant.Images
+                        .Select(img => StorefrontMediaUrlResolver.Resolve(img, mediaCache, mediaService, mediaUrlGenerators, width: 900) ?? img)
+                        .ToList();
+                }
+            }
+        }
     }
 
     private IActionResult? CheckRateLimit()

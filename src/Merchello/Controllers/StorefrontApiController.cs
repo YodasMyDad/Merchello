@@ -27,7 +27,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
+using Umbraco.Cms.Core.Media;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PublishedCache;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
 
@@ -55,7 +59,10 @@ public class StorefrontApiController(
     IRateLimiter? rateLimiter = null,
     ICheckoutSessionService? checkoutSessionService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ControllerBase
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IPublishedMediaCache? mediaCache = null,
+    IMediaService? mediaService = null,
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -189,7 +196,9 @@ public class StorefrontApiController(
 
         if (!includeAvailability || basket == null || basket.LineItems.Count == 0)
         {
-            return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct)));
+            var dto = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct));
+            await PopulateLineItemImagesAsync(basket, dto, ct);
+            return Ok(dto);
         }
 
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
@@ -198,7 +207,55 @@ public class StorefrontApiController(
             regionCode,
             ct);
 
-        return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct), availability));
+        var dtoWithAvailability = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct), availability);
+        await PopulateLineItemImagesAsync(basket, dtoWithAvailability, ct);
+        return Ok(dtoWithAvailability);
+    }
+
+    private async Task PopulateLineItemImagesAsync(
+        Core.Checkout.Models.Basket? basket,
+        StorefrontBasketDto dto,
+        CancellationToken ct)
+    {
+        if (basket == null || basket.LineItems.Count == 0 || dto.Items.Count == 0)
+        {
+            return;
+        }
+
+        var productIdByLineId = new Dictionary<Guid, Guid>();
+        foreach (var lineItem in basket.LineItems)
+        {
+            if (lineItem.Id != Guid.Empty && lineItem.ProductId is Guid productId && productId != Guid.Empty)
+            {
+                productIdByLineId.TryAdd(lineItem.Id, productId);
+            }
+        }
+
+        if (productIdByLineId.Count == 0)
+        {
+            return;
+        }
+
+        var imagesByProductId = await productService.GetProductImagesAsync(productIdByLineId.Values.Distinct(), ct);
+        if (imagesByProductId == null || imagesByProductId.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in dto.Items)
+        {
+            if (productIdByLineId.TryGetValue(item.Id, out var productId) &&
+                imagesByProductId.TryGetValue(productId, out var rawImage))
+            {
+                item.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                    rawImage,
+                    mediaCache,
+                    mediaService,
+                    mediaUrlGenerators,
+                    width: 240,
+                    height: 240);
+            }
+        }
     }
 
     /// <summary>
