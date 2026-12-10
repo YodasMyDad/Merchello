@@ -44,7 +44,8 @@ Emits `<meta name="merchello-store">`, `window.merchelloCurrency`, `window.merch
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `home-url` / `basket-url` / `checkout-url` | Auto (store-prefix aware) | Override storefront URLs exposed on `window.merchelloStore` |
+| `home-url` / `checkout-url` | Auto (store-prefix aware) | Override home and checkout URLs exposed on `window.merchelloStore` |
+| `basket-url` | `null` (optional) | Optional full basket page URL (only emitted on `window.merchelloStore` when supplied, so sites without a `/basket` page never get a 404 link in `<merchello-mini-cart>`) |
 | `path-prefix` | Auto | Explicit multi-store path prefix (for example `/uk`) |
 | `include-scripts` | `true` | Emit `<script type="module">` tags for web components |
 | `include-styles` | `true` | Emit `<link rel="stylesheet" href="/App_Plugins/Merchello/css/widgets.css">` |
@@ -55,7 +56,7 @@ Emits `<meta name="merchello-store">`, `window.merchelloCurrency`, `window.merch
 
 ### 2. Tax-Aware Price (`<merchello-price />`)
 
-Computes gross/net tax-aware, multi-currency pricing through `DisplayPriceExtensions.GetDisplayPriceAsync()` so your views never duplicate tax or FX math.
+Computes gross/net tax-aware, multi-currency pricing through `IPriceResolutionService` (supporting Markets, fixed Price Lists, Member Group/Segment tiers, and Market rounding rules) with `DisplayPriceExtensions` fallback so your views never duplicate tax or FX math.
 
 ```razor
 <merchello-price product="product" />
@@ -95,7 +96,7 @@ SEO-friendly server-side product card with Umbraco Media crop resolution, sale d
 
 ### 4. Product Grid (`<merchello-products />`)
 
-Renders a responsive SSR grid from a collection slug, collection GUID, best sellers, or an explicit `IEnumerable<Product>`, batch-fetching images in a single query.
+Renders a responsive SSR grid of published, store-allowed products from a collection slug, collection GUID, best sellers, or an explicit `IEnumerable<Product>`, batch-fetching images and sibling variant counts in a single query.
 
 ```razor
 <!-- By collection slug -->

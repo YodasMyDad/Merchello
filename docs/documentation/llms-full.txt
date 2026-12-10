@@ -3732,14 +3732,14 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 ### Amazon Pay
 **Alias:** `amazonpay` · Amazon Pay Checkout API v2 (`Amazon.Pay.API.SDK 2.8.0`)
 
-- **Config:** `publicKeyId`* (`SANDBOX-*`/`LIVE-*`, validated against Test Mode), `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`), `captureMode` (opt: `AuthorizeWithCapture` default or `Authorize`).
-- **Methods:** `amazonpay` (`Redirect`, `CheckoutMode.ProcessOrder` with `ChargeAmount` and `x-amz-pay-idempotency-key`). Allowlist `https://your-site.com/checkout/return`.
-- **Lifecycle &amp; Webhooks:** Supports full/partial gateway **Refunds** (`CreateRefund`), **Auth &amp; Capture** (`CaptureCharge`), **Void** (`CancelCharge`), and AWS SNS X.509 RSA-verified **IPN Webhooks** at `/umbraco/merchello/webhooks/payments/amazonpay` (`CHARGE` `CAPTURED`/`AUTHORIZED`/`DECLINED`/`CANCELED`, `REFUND` `REFUNDED`).
+- **Config:** `publicKeyId`* (`SANDBOX-*`/`LIVE-*`, validated against Test Mode), `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`), `captureMode` (opt: `AuthorizeWithCapture` default or `Authorize`), `snsTopicArn` (opt; restricts AWS SNS IPN notifications to a specific topic ARN).
+- **Methods:** `amazonpay` (`Redirect`, `CheckoutMode.ProcessOrder` with `ChargeAmount` and per-attempt `x-amz-pay-idempotency-key`). Allowlist `https://your-site.com/checkout/return`.
+- **Lifecycle &amp; Webhooks:** Supports full/partial gateway **Refunds** (`CreateRefund`), **Auth &amp; Capture** (`CaptureCharge`), **Void** (`CancelCharge`), and AWS SNS X.509 RSA-verified **IPN Webhooks** (enforcing `sns.*.amazonaws.com` certificate host, 15-minute `Timestamp` replay window, and optional `snsTopicArn`) at `/umbraco/merchello/webhooks/payments/amazonpay` (`CHARGE` `CAPTURED`/`AUTHORIZED`/`DECLINED`/`CANCELED`, `REFUND` `REFUNDED`).
 
 ### Shop Pay
 **Alias:** `shoppay` · Shopify Commerce Components (`2026-10`; `shop-pay-payment-request.js`, `shoppay-payment-adapter.js`)
 
-- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds &amp; refund webhook order resolution), `webhookSecret` (opt; `X-Shopify-Hmac-Sha256` + `X-Shopify-Shop-Domain`), `apiVersion` (default `2026-10`).
+- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds &amp; refund webhook order resolution), `webhookSecret` (opt; verifies `X-Shopify-Hmac-Sha256` and requires matching `X-Shopify-Shop-Domain` whenever `shopDomain` is configured), `apiVersion` (default `2026-10`).
 - **Methods:** `shoppay` (`Widget`, non-express; handles async `PROCESSING` receipts via `/checkout/return` polling + `orders/paid` webhook).
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
 
@@ -3784,7 +3784,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 **Alias:** `opayo` · Opayo Pi API v1 (`sandbox.opayo.eu.elavon.com/api/v1/` / `live.opayo.eu.elavon.com/api/v1/`)
 
 - **Config:** `vendorName`*, `integrationKey`*, `integrationPassword`*, `captureMode` (opt: `Payment` default or `Deferred`).
-- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js`, `POST /api/v1/transactions`, and 3DSv2 challenge modal). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
+- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js` — fails closed if the Drop-in SDK cannot load to preserve PCI SAQ A — `POST /api/v1/transactions` with unique per-attempt `vendorTxCode`, and 3DSv2 challenge modal returning via `/api/merchello/checkout/opayo/3ds-return`; split-origin SPAs must set **Store Website URL** and `window.MerchelloPayment.apiBaseUrl`). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
 - **Webhooks:** Not required (Opayo Pi v1 uses synchronous transaction &amp; 3DSv2 completion).
 
 ### Kustom (Klarna Checkout)
@@ -4113,7 +4113,7 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
    - **VS Code / GitHub Copilot (`.vscode/mcp.json`):** `{"servers":{"merchello":{"type":"http","url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **Claude Code CLI:** `claude mcp add --transport http merchello https://your-store.com/merchello/mcp --header "Authorization: Bearer mch_live_YOUR_SCOPED_KEY"`
 4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → AI & MCP → Public Base URL**.
-5. **Multi-Store targeting:** Pass header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) to operate on another store accessible to the authorizing user. Call `list_stores` (or read `merchello://store/stores`) to discover store keys.
+5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
 
 !!! info "Off by default with a host kill-switch"
     Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
@@ -4129,7 +4129,7 @@ To keep LLM context windows lean and avoid token bloat (inspired by Umbraco's `@
 | `excludeCollections` | `X-Merchello-Mcp-Exclude-Collections` | `?excludeCollections=datasync` | Exclude specific domain collections |
 | `slices` | `X-Merchello-Mcp-Slices` | `?slices=read,list,search` | Filter by interaction slice (`read`, `list`, `search`, `diagnostics`, `stage`) |
 | `excludeSlices` | `X-Merchello-Mcp-Exclude-Slices` | `?excludeSlices=stage` | Exclude specific interaction slices |
-| `readonly` | `X-Merchello-Mcp-Readonly` | `?readonly=true` | Strip all write-staging tools for this connection, even when using a write-enabled credential |
+| `readonly` | `X-Merchello-Mcp-Readonly` | `?readonly=true` | Strip all write-staging and outbound-mutating probe tools (`stage_*`, `test_payment_provider`, `simulate_payment_webhook`) for this connection, even when using a write-enabled credential |
 
 **Available Workflow Modes:**
 
@@ -4139,9 +4139,9 @@ To keep LLM context windows lean and avoid token bloat (inspired by Umbraco's `@
 - `marketing` — `discounts`, `markets`, `customers`, `analytics`, `proposals`
 - `localization` — `localization`, `catalog`, `markets`, `proposals`
 - `devops` — `setup`, `providers`, `stores`, `config-sync`, `proposals`
-- `readonly` — read, list, search, and safe diagnostic tools across all authorized collections (zero `stage_*` tools)
+- `readonly` — read, list, search, and safe diagnostic tools across all authorized collections (zero `stage_*` or outbound-mutating payment probe tools)
 
-Call `list_tool_collections` at any time to inspect active filters, modes, collections, slices, and authorized tool counts.
+Call `list_tool_collections` at any time (available in every mode and filter preset) to inspect active filters, modes, collections, slices, and authorized tool counts. Non-`initialize` requests supplying an unsupported `MCP-Protocol-Version` header receive `400 Bad Request`.
 
 ## How Merchello MCP Compares to Umbraco MCP (`@umbraco-cms/mcp-dev`)
 
@@ -4167,7 +4167,7 @@ Every MCP call is authorized through the **live intersection** of the credential
 6. **Atomic single-use execution (CAS):** `Pending → Executing` uses an atomic SQL `ExecuteUpdateAsync` compare-and-swap to prevent double-apply/replay.
 7. **Short proposal TTL:** Auto-expires after `Merchello:Mcp:ProposalTtlMinutes` (default `15` min).
 8. **Per-store velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`), explicit variant GUID lists (max 100 per bulk update or price list proposal, no wildcards), and 500-row / 5 MB DataSync staging limits.
-9. **Zero-secret provider handoff & masked credentials:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs. Gift card codes are always masked (PINs omitted) and draft order payment link tokens are never returned.
+9. **Zero-secret provider handoff & masked credentials:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs. Gift card codes are always masked (PINs omitted, and `search_gift_cards` never matches against codes or recipient emails to prevent substring code-extraction oracles) and draft order payment link tokens are never returned.
 10. **Prompt-injection isolation & full auditability:** User-controlled strings returned from tools, `structuredContent`, and resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. All auth, tool, and proposal events are logged to `merchelloAuditTrailEntries`.
 
 ## Scopes & Required Umbraco Permissions
@@ -5680,7 +5680,7 @@ await fetch('/api/merchello/checkout/shipping', {
 | `GET` | `/confirmation/{invoiceId}` | `OrderConfirmationDto` (display totals, `currencyDecimalPlaces`, inc-tax fields, shipping groups, instant digital `downloads`, `confirmationUpsells`). `Cache-Control: no-store`. Authorized via `Merchello.ConfirmationToken` **or** matching member (`403` if a different member is signed in, even with cookie). Deletes `MerchBasketId` only when matching `invoice.BasketId`. `200`/`403`/`404`. |
 | `GET` | `/express-methods`, `/express-config` | Enabled express methods (`ExpressCheckoutMethodDto[]`) / SDK init config (`ExpressCheckoutConfigDto`). |
 | `POST` | `/express/quote`, `/express`, `/express-payment-intent` | Quote shipping on wallet address change (`ExpressQuoteRequestDto` → `ExpressQuoteResponseDto`); process express checkout (`ExpressCheckoutResponseDto` incl. `hasPostPurchaseOffers`); create pre-confirmation intent (optional SPA `returnUrl`/`cancelUrl`). |
-| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/paypal/patch-order`, `/worldpay/apple-pay-validate` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, supports `idempotencyKey`, returns `hasPostPurchaseOffers`, `isPending`, `requiresAction`); server-side PayPal Express order amount/shipping patch; Worldpay Apple Pay mTLS merchant validation (allowlisted HTTPS Apple Pay hosts). |
+| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/paypal/patch-order`, `/worldpay/apple-pay-validate`, `/worldpay/3ds-return`, `/opayo/3ds-return` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, supports `idempotencyKey`, returns `hasPostPurchaseOffers`, `isPending`, `requiresAction`); session-bound server-side PayPal Express order amount/shipping patch; WorldPay Apple Pay mTLS merchant validation (allowlisted HTTPS Apple Pay hosts); 3DSv2 ACS iframe return relays for WorldPay and Opayo (`cres`). |
 | `POST` | `/log` | Batched client logs (`CheckoutLogBatchDto`: `level`, `message` ≤500 chars, `category`, `errorCode`, `checkoutStep`, `url`, `sessionId`, `timestamp`, `userAgent`). Always returns `204 No Content`. |
 
 ---

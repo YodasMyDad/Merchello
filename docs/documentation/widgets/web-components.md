@@ -9,7 +9,7 @@ Merchello's drop-in web components are self-hosted, zero-CDN ES modules publishe
 
 ## Loading Scripts
 
-Load **all 9 widgets in one tag**:
+Load **all 9 widgets in one tag** (custom-element registration is idempotent, so mixing `widgets.js` with individual widget scripts is safe):
 
 ```html
 <script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
@@ -62,9 +62,9 @@ Header cart trigger button + slide-over drawer with thumbnails, variant/custom p
 | `basket-url` | Auto (optional) | Displays a **View Full Basket** link beneath checkout |
 | `show-trigger` | `true` | Set `show-trigger="false"` to open exclusively via `merchello:open-cart` or `el.open()` |
 | `trigger-label` | `"Cart"` | Trigger button text |
-| `open-on-add` | `false` | Automatically open the drawer whenever an item is added to the cart |
+| `open-on-add` | `false` | Automatically open the drawer on cart add actions (honors explicit `open-cart="false"` and ignores country/basket sync refreshes) |
 | `show-promo-code` | `true` | Show/hide the discount code form inside the drawer |
-| `free-shipping-threshold` | `0` | Display a free-shipping progress bar in display currency when `> 0` |
+| `free-shipping-threshold` | `0` | Display a free-shipping progress bar when `> 0` (configured in store currency and automatically scaled to the active display currency via `exchangeRate`) |
 
 **Methods:** `open()`, `close()`, `toggle()`, `refresh()`.  
 **CSS Parts:** `trigger`, `badge`, `backdrop`, `drawer`, `header`, `close-button`, `shipping-progress`, `body`, `items`, `item`, `promo-form`, `footer`, `checkout-button`, `basket-link`.
@@ -195,6 +195,7 @@ Dynamic product-page or basket cross-sell strip powered by Merchello's Upsell En
 |-----------|---------|-------------|
 | `product-id` | `""` | Variant ID for product-page upsells (switches endpoint to `/upsells/product/{id}`) |
 | `location` | `"basket"` | `"basket"`, `"product"`, or `"checkout"` when `product-id` is omitted |
+| `store-prefix` | Auto (`window.merchelloStore.pathPrefix`) | Prefix prepended to upsell product URLs on path-prefixed multi-store sites |
 | `show-add-to-cart` | `true` | Quick add button for single-variant upsells |
 | `open-cart-on-add` | `true` | Open mini-cart after adding |
 
