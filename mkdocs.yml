@@ -120,8 +120,13 @@ nav:
       - Upgrading (v1.x to v2 / v3): getting-started/upgrading.md
 
   - Storefront & Merchandising:
+    - Widgets:
+      - Widgets Overview: widgets/index.md
+      - Web Components Reference: widgets/web-components.md
+      - Customizable Razor Widgets: widgets/razor-widgets.md
+      - Styling & Copy-Paste Recipes: widgets/recipes-and-styling.md
     - Drop-In Storefront & Checkout:
-      - Drop-In Widgets & Account Portal: storefront/drop-in-widgets.md
+      - Account Portal & Checkout API: storefront/drop-in-widgets.md
       - Storefront Context: storefront/storefront-context.md
       - Price Display: storefront/price-display.md
       - Product Availability: storefront/product-availability.md
