@@ -30,9 +30,16 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Go-Live Checklist](https://YodasMyDad.github.io/Merchello/getting-started/go-live-checklist/): Pre-launch production checklist for Merchello stores covering currency lock, Data Protection keys, live payments and webhooks, shipping and tax verification, email, permissions, and health checks.
 - [Upgrading (v1.x to v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/): Upgrade Merchello from v1.x to 2.x (Umbraco 17 LTS) or 3.x (Umbraco 18), including automated Upgrade Assistant, pre-flight CLI scanner, step-by-step checklist, breaking changes, and security hardening.
 
+## Storefront & Merchandising - Widgets
+
+- [Widgets Overview](https://YodasMyDad.github.io/Merchello/widgets/): Drop-in Web Components and customizable Razor ViewComponents to add carts, search, product grids, pricing, upsells, gift cards, and account portals to any Umbraco or headless site.
+- [Web Components Reference](https://YodasMyDad.github.io/Merchello/widgets/web-components/): Copy-paste HTML reference for all 9 self-hosted Merchello storefront web components (<merchello-*>), script URLs, attributes, and Shadow DOM parts.
+- [Customizable Razor Widgets](https://YodasMyDad.github.io/Merchello/widgets/razor-widgets/): Built-in RCL Razor ViewComponents and TagHelpers in Umbraco.Community.Merchello with zero-friction template overrides in ~/Views/Shared/Merchello/Widgets/.
+- [Styling & Copy-Paste Recipes](https://YodasMyDad.github.io/Merchello/widgets/recipes-and-styling/): Theme Merchello widgets with CSS custom properties and Shadow DOM ::part() selectors, plus copy-paste recipes for headers, landing pages, accounts, and gift cards.
+
 ## Storefront & Merchandising - Drop-In Storefront & Checkout
 
-- [Drop-In Widgets & Account Portal](https://YodasMyDad.github.io/Merchello/storefront/drop-in-widgets/): Zero-CDN self-hosted web components for Mini-Cart, Customer Account Portal, and Checkout—working across Razor, React, Vue, Next.js, and static sites.
+- [Account Portal & Checkout API](https://YodasMyDad.github.io/Merchello/storefront/drop-in-widgets/): Member-authenticated Customer Account Portal REST endpoints and drop-in web components for Umbraco Razor, Next.js, Vue, Astro, and static storefronts.
 - [Storefront Context](https://YodasMyDad.github.io/Merchello/storefront/storefront-context/): Manage customer shipping location, display currency, exchange rates, tax display rules, and location-aware stock availability via IStorefrontContextService and the Storefront API.
 - [Price Display](https://YodasMyDad.github.io/Merchello/storefront/price-display/): Render net, gross (tax-inclusive), and multi-currency product prices in Merchello Razor views and JavaScript storefronts without double-taxing or breaking rounding.
 - [Product Availability](https://YodasMyDad.github.io/Merchello/storefront/product-availability/): Evaluate region-aware product and basket stock availability in Merchello, display accurate stock badges, and avoid untracked-stock and N+1 query pitfalls.

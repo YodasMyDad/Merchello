@@ -1,0 +1,10 @@
+@model MerchelloAccountPortalViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js"></script>
+}
+<merchello-account-portal class="@Model.CssClass"
+                          api-base="@Model.ApiBase"
+                          login-url="@Model.LoginUrl"
+                          checkout-url="@Model.CheckoutUrl"
+                          store-key="@Model.StoreKey"></merchello-account-portal>

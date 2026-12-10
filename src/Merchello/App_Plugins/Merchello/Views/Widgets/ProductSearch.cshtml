@@ -1,0 +1,13 @@
+@model MerchelloProductSearchViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/product-search.js"></script>
+}
+<merchello-product-search class="@Model.CssClass"
+                          api-base="@Model.ApiBase"
+                          store-key="@Model.StoreKey"
+                          store-prefix="@Model.StorePrefix"
+                          placeholder="@Model.Placeholder"
+                          results-url="@Model.ResultsUrl"
+                          max-results="@Model.MaxResults"
+                          show-suggestions="@(Model.ShowSuggestions ? "true" : "false")"></merchello-product-search>

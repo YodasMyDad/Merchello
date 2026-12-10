@@ -112,6 +112,7 @@ Merchello.Site/
   Views/
     Website.cshtml, Home.cshtml, Basket.cshtml, Category.cshtml, Emails/
     Products/{Default.cshtml, Partials/{_ProductGallery,_ProductPurchasePanel,_ProductUpsells}.cshtml}
+    Shared/Merchello/Widgets/ProductCard.cshtml  # Starter Site override of Merchello's built-in ProductCard widget
 ```
 
 ## Controllers & Views
@@ -208,7 +209,7 @@ var products = await productService.QueryProducts(new ProductQueryParameters
 ## Extending the Starter Site
 
 - **Custom pages / product templates:** Inherit `BaseController` for new document types; drop custom `.cshtml` files into `~/Views/Products/` and assign `ViewAlias`.
-- **Customer accounts & widgets:** Inject `ICustomerService` or drop in [`<merchello-account-portal>` / `<merchello-mini-cart>`](../storefront/drop-in-widgets.md).
+- **Customer accounts &amp; widgets:** The Starter Site uses Merchello's built-in widgets (`<merchello-storefront-head />`, `MerchelloProductSearch`, `MerchelloCountrySwitcher`, `MerchelloMiniCart`, and `<merchello-product-card />` customized via `Views/Shared/Merchello/Widgets/ProductCard.cshtml`). See the full [Widgets Guide](../widgets/index.md) to drop in `<merchello-account-portal>`, `<merchello-gift-card-balance>`, `<merchello-add-to-cart>`, and more.
 - **Checkout & grouping:** Customize branding/terms in **Store Settings > Checkout**, inject snippets via `data-checkout-slot` ([Customizing Checkout Views](../checkout/checkout-razor.md)), or implement `IOrderGroupingStrategy` ([Custom Order Grouping](../extending/custom-order-grouping.md)).
 
 !!! tip "Keep storefront controllers thin"

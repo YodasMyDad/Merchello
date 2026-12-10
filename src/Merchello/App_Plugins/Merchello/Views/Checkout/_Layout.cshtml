@@ -20,11 +20,16 @@
             : (string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture));
 
     var localizedStrings = Model.LocalizedStrings;
-    if (localizedStrings.Count == 0 &&
-        Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) is ICheckoutLocalizationService localizationService)
+    var checkoutLocalizationService = Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) as ICheckoutLocalizationService;
+    if (localizedStrings.Count == 0 && checkoutLocalizationService != null)
     {
-        localizedStrings = await localizationService.GetLocalizedStringsAsync(effectiveCulture, Context.RequestAborted);
+        localizedStrings = await checkoutLocalizationService.GetLocalizedStringsAsync(effectiveCulture, Context!.RequestAborted);
     }
+
+    var isRtl = checkoutLocalizationService?.IsRightToLeft(effectiveCulture)
+        ?? (effectiveCulture.StartsWith("ar", StringComparison.OrdinalIgnoreCase) ||
+            effectiveCulture.StartsWith("he", StringComparison.OrdinalIgnoreCase));
+    var htmlDir = isRtl ? "rtl" : "ltr";
 
     string T(string key, string fallback) =>
         localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
@@ -49,7 +54,7 @@
     var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
 }
 <!DOCTYPE html>
-<html lang="@effectiveCulture">
+<html lang="@effectiveCulture" dir="@htmlDir">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />

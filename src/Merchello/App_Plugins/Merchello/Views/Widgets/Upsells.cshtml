@@ -1,0 +1,12 @@
+@model MerchelloUpsellsViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/upsells.js"></script>
+}
+<merchello-upsells class="@Model.CssClass"
+                   api-base="@Model.ApiBase"
+                   product-id="@(Model.ProductId?.ToString() ?? string.Empty)"
+                   location="@Model.Location"
+                   show-add-to-cart="@(Model.ShowAddToCart ? "true" : "false")"
+                   open-cart-on-add="@(Model.OpenCartOnAdd ? "true" : "false")"
+                   store-key="@Model.StoreKey"></merchello-upsells>

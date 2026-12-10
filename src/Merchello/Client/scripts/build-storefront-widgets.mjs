@@ -7,8 +7,16 @@ const __dirname = dirname(__filename);
 const clientRoot = resolve(__dirname, "..");
 
 const widgets = [
+  { entry: "src/storefront-widgets/widgets.ts", fileName: "widgets.js" },
   { entry: "src/storefront-widgets/account-portal.element.ts", fileName: "account-portal.js" },
+  { entry: "src/storefront-widgets/add-to-cart.element.ts", fileName: "add-to-cart.js" },
+  { entry: "src/storefront-widgets/country-switcher.element.ts", fileName: "country-switcher.js" },
+  { entry: "src/storefront-widgets/gift-card-balance.element.ts", fileName: "gift-card-balance.js" },
   { entry: "src/storefront-widgets/mini-cart.element.ts", fileName: "mini-cart.js" },
+  { entry: "src/storefront-widgets/product-availability.element.ts", fileName: "product-availability.js" },
+  { entry: "src/storefront-widgets/product-grid.element.ts", fileName: "product-grid.js" },
+  { entry: "src/storefront-widgets/product-search.element.ts", fileName: "product-search.js" },
+  { entry: "src/storefront-widgets/upsells.element.ts", fileName: "upsells.js" },
 ];
 
 for (const widget of widgets) {
@@ -37,4 +45,4 @@ for (const widget of widgets) {
   });
 }
 
-console.log(`Built ${widgets.length} drop-in storefront web components into wwwroot/App_Plugins/Merchello/js/storefront/`);
+console.log(`Built ${widgets.length} drop-in storefront web component bundles into wwwroot/App_Plugins/Merchello/js/storefront/`);

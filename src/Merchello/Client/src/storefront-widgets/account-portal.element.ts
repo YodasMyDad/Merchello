@@ -1,5 +1,14 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import {
+  buildRequestInit,
+  formatWidgetString,
+  resolveCheckoutUrl,
+  resolveSafeExternalUrl,
+  resolveStoreKey,
+  resolveWidgetCulture,
+  resolveWidgetDirection,
+} from "./widget-utils.js";
 
 export interface PortalProfile {
   id: string;
@@ -147,18 +156,7 @@ function formatMoney(amount: number, currencyCode: string, locale?: string): str
 }
 
 export function getSafeTrackingUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.href;
-    }
-  } catch {
-    // Invalid URL
-  }
-  return null;
+  return resolveSafeExternalUrl(url);
 }
 
 type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
@@ -199,6 +197,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _paymentMethods: PortalSavedMethod[] = [];
   @state() private _subscriptions: PortalSubscription[] = [];
   @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private _loadedLocalizationCulture: string | null = null;
   private _localizationPromise: Promise<void> | null = null;
@@ -228,18 +227,13 @@ export class MerchelloAccountPortalElement extends LitElement {
   protected override updated(changedProperties: PropertyValues): void {
     super.updated(changedProperties);
     if (changedProperties.has("culture")) {
+      this._dir = resolveWidgetDirection(this.culture);
       void this._ensureLocalizationLoaded();
     }
   }
 
   private _resolveCulture(): string {
-    const explicit = this.culture?.trim();
-    if (explicit) return explicit;
-    if (typeof document !== "undefined") {
-      const docLang = document.documentElement?.lang?.trim();
-      if (docLang) return docLang;
-    }
-    return "";
+    return resolveWidgetCulture(this.culture);
   }
 
   private _storefrontApiUrl(path: string): string {
@@ -251,12 +245,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private _t(key: string, fallback: string, ...args: Array<string | number>): string {
-    const raw = this._strings[key];
-    let result = typeof raw === "string" && raw.trim().length > 0 ? raw : fallback;
-    for (let i = 0; i < args.length; i++) {
-      result = result.split(`{${i}}`).join(String(args[i]));
-    }
-    return result;
+    return formatWidgetString(this._strings, key, fallback, ...args);
   }
 
   private _formatDate(iso: string): string {
@@ -287,6 +276,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private async _ensureLocalizationLoaded(): Promise<void> {
     const targetCulture = this._resolveCulture();
+    this._dir = resolveWidgetDirection(targetCulture);
     if (this._loadedLocalizationCulture === targetCulture) {
       if (this._localizationPromise) {
         await this._localizationPromise;
@@ -302,7 +292,12 @@ export class MerchelloAccountPortalElement extends LitElement {
       try {
         const res = await fetch(url, this._buildRequestInit());
         if (!res.ok) return;
-        const data = (await res.json().catch(() => null)) as { strings?: unknown } | null;
+        const data = (await res.json().catch(() => null)) as {
+          culture?: unknown;
+          direction?: unknown;
+          isRtl?: unknown;
+          strings?: unknown;
+        } | null;
         if (
           data &&
           typeof data === "object" &&
@@ -311,6 +306,16 @@ export class MerchelloAccountPortalElement extends LitElement {
           !Array.isArray(data.strings)
         ) {
           this._strings = data.strings as Record<string, string>;
+          const explicitDir =
+            typeof data.direction === "string"
+              ? data.direction
+              : data.isRtl === true
+                ? "rtl"
+                : data.isRtl === false
+                  ? "ltr"
+                  : undefined;
+          const resolvedCulture = typeof data.culture === "string" ? data.culture : targetCulture;
+          this._dir = resolveWidgetDirection(resolvedCulture, explicitDir);
         }
       } catch {
         // Gracefully fall back to built-in English strings when /localization is unavailable
@@ -323,39 +328,12 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._localizationPromise = null;
     }
   }
-
-  private _resolveStoreKey(): string | null {
-    const explicit = this.storeKey?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { storeKey?: string | null } }).merchelloStore?.storeKey?.trim();
-    if (fromWindow) return fromWindow;
-    const fromMeta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
-    if (fromMeta) return fromMeta;
-    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
-    return fromQuery || null;
-  }
-
   private _resolveCheckoutUrl(): string {
-    const explicit = this.checkoutUrl?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { checkoutUrl?: string | null } }).merchelloStore?.checkoutUrl?.trim();
-    return fromWindow || "/checkout";
+    return resolveCheckoutUrl(this.checkoutUrl);
   }
 
   private _buildRequestInit(init: RequestInit = {}): RequestInit {
-    const storeKey = this._resolveStoreKey();
-    const requestInit: RequestInit = {
-      credentials: this.credentials,
-      ...init,
-    };
-    if (storeKey) {
-      const headers: Record<string, string> = {
-        ...((init.headers as Record<string, string> | undefined) ?? {}),
-        "X-Merchello-Store": storeKey,
-      };
-      requestInit.headers = headers;
-    }
-    return requestInit;
+    return buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, init);
   }
 
   private _url(path: string): string {
@@ -731,12 +709,12 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   override render() {
     if (this._loading) {
-      return html`<div class="portal"><p class="muted">${this._t("account.loading", "Loading your account...")}</p></div>`;
+      return html`<div class="portal" part="portal" dir=${this._dir}><p class="muted">${this._t("account.loading", "Loading your account...")}</p></div>`;
     }
 
     if (this._unauthenticated) {
       return html`
-        <div class="portal auth-card">
+        <div class="portal auth-card" part="portal" dir=${this._dir}>
           <h2>${this._t("account.signInTitle", "Sign in to view your account")}</h2>
           <p class="muted">
             ${this._t(
@@ -744,19 +722,19 @@ export class MerchelloAccountPortalElement extends LitElement {
               "Track orders, manage saved addresses, view gift card balances, and access downloads.",
             )}
           </p>
-          <a class="btn primary" href=${this.loginUrl}>${this._t("account.signInButton", "Sign In")}</a>
+          <a class="btn primary" part="button" href=${this.loginUrl}>${this._t("account.signInButton", "Sign In")}</a>
         </div>
       `;
     }
 
     return html`
-      <div class="portal">
-        <header class="portal-header">
+      <div class="portal" part="portal" dir=${this._dir}>
+        <header class="portal-header" part="header">
           <div>
             <h2>${this._t("account.title", "My Account")}</h2>
             ${this._profile ? html`<p class="muted">${this._profile.email}</p>` : nothing}
           </div>
-          <nav class="tabs" aria-label=${this._t("account.sectionsAriaLabel", "Account sections")}>
+          <nav class="tabs" part="tabs" aria-label=${this._t("account.sectionsAriaLabel", "Account sections")}>
             ${(
               [
                 ["orders", this._t("account.orders", "Orders")],
@@ -771,6 +749,7 @@ export class MerchelloAccountPortalElement extends LitElement {
               ([id, label]) => html`
                 <button
                   type="button"
+                  part="tab"
                   class="tab ${this._activeTab === id ? "active" : ""}"
                   @click=${() => {
                     this._activeTab = id;
@@ -784,10 +763,10 @@ export class MerchelloAccountPortalElement extends LitElement {
           </nav>
         </header>
 
-        ${this._errorMessage ? html`<div role="alert" class="banner error">${this._errorMessage}</div>` : nothing}
-        ${this._statusMessage ? html`<div role="status" class="banner ok">${this._statusMessage}</div>` : nothing}
+        ${this._errorMessage ? html`<div role="alert" class="banner error" part="banner">${this._errorMessage}</div>` : nothing}
+        ${this._statusMessage ? html`<div role="status" class="banner ok" part="banner">${this._statusMessage}</div>` : nothing}
 
-        <section class="panel">
+        <section class="panel" part="panel">
           ${this._activeTab === "orders" ? this._renderOrders() : nothing}
           ${this._activeTab === "subscriptions" ? this._renderSubscriptions() : nothing}
           ${this._activeTab === "addresses" ? this._renderAddresses() : nothing}

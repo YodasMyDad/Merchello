@@ -1209,22 +1209,26 @@ Returns `CurrentUserPermissionsDto` (`isAdministrator`, `enforcementMode`, `perm
 - **Umbraco Automate workflows:** `Umbraco.Community.Merchello.Automate` enforces `Merchello.Section`, granular `Merchello.*` verbs, `AllowFinancialMutations`, and native store-currency `MerchelloRefundCap` limits against every Workspace Service Account (see [Umbraco Automate Overview](../automation/index.md)).
 
 ================================================================================
-TITLE: Drop-In Widgets & Account Portal
+TITLE: Account Portal & Checkout API
 SECTION: Storefront & Merchandising - Drop-In Storefront & Checkout
 URL: https://YodasMyDad.github.io/Merchello/storefront/drop-in-widgets/
 SOURCE: docs/documentation/storefront/drop-in-widgets.md
 ================================================================================
 
-# Drop-In Storefront Widgets &amp; Account Portal
+# Account Portal &amp; Drop-In Storefront Widgets
 
-Merchello ships **self-hosted, zero-CDN web components** at stable unhashed URLs—working across Umbraco Razor views, Next.js, Vue, Astro, or plain HTML without updating `<script>` tags after upgrades.
+Merchello ships **9 self-hosted, zero-CDN web components** at stable unhashed URLs under `/App_Plugins/Merchello/js/storefront/` **plus 12 customizable RCL Razor widgets** — working across Umbraco Razor views, Next.js, Vue, Astro, or plain HTML without updating `<script>` tags after upgrades.
+
+!!! tip "Full Widgets Documentation"
+    For the full catalog of Web Components (`<merchello-mini-cart>`, `<merchello-add-to-cart>`, `<merchello-country-switcher>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-product-availability>`, `<merchello-gift-card-balance>`, `<merchello-account-portal>`) and customizable Razor ViewComponents (`<merchello-storefront-head />`, `<merchello-price />`, `<merchello-product-card />`, `<merchello-products />`), see the dedicated **[Widgets Guide](../widgets/index.md)**.
 
 ```mermaid
 flowchart LR
-    MC["&lt;merchello-mini-cart&gt;\n/App_Plugins/Merchello/js/storefront/mini-cart.js"] --> BasketAPI["/api/merchello/storefront/basket/*"]
-    AP["&lt;merchello-account-portal&gt;\n/App_Plugins/Merchello/js/storefront/account-portal.js"] --> AccountAPI["/api/merchello/account/*\n(Umbraco Member Auth)"]
-    CHK["&lt;merchello-checkout&gt;\n/checkout"] --> CheckoutAPI["/api/merchello/checkout/*"]
-    BasketAPI --> StoreCtx["IStoreContext\n(Store, Market, Currency, Culture)"]
+    Head["&lt;merchello-storefront-head /&gt;<br/>/App_Plugins/Merchello/js/storefront/widgets.js"] --> WC["9 Web Components (&lt;merchello-*&gt;)"]
+    WC --> StoreAPI["/api/merchello/storefront/*<br/>&amp; /catalog/* &amp; /upsells/*"]
+    AP["&lt;merchello-account-portal&gt;<br/>/App_Plugins/Merchello/js/storefront/account-portal.js"] --> AccountAPI["/api/merchello/account/*<br/>(Umbraco Member Auth)"]
+    CHK["&lt;merchello-checkout&gt;<br/>/checkout"] --> CheckoutAPI["/api/merchello/checkout/*"]
+    StoreAPI --> StoreCtx["IStoreContext<br/>(Store, Market, Currency, Culture)"]
     AccountAPI --> StoreCtx
     CheckoutAPI --> StoreCtx
 ```
@@ -1233,38 +1237,39 @@ flowchart LR
 
 | Component | Script URL | Purpose |
 |-----------|------------|---------|
-| **`<merchello-mini-cart>`** | `/App_Plugins/Merchello/js/storefront/mini-cart.js` | Header cart badge + slide-over drawer with live quantity updates, removal, free-shipping progress, and checkout link |
+| **All-in-One Bundle** | `/App_Plugins/Merchello/js/storefront/widgets.js` | Registers all 9 storefront web components in one `<script type="module">` tag |
+| **`<merchello-mini-cart>`** | `/App_Plugins/Merchello/js/storefront/mini-cart.js` | Header cart badge + slide-over drawer with thumbnails, live quantity updates, promo codes, free-shipping progress, and checkout/basket links |
 | **`<merchello-account-portal>`** | `/App_Plugins/Merchello/js/storefront/account-portal.js` | Member-authenticated self-service portal: Orders + Reorder, Subscriptions (pause/resume/cancel/portal), Address Book CRUD, Profile, Saved Cards, Digital Downloads, Gift Card Balance |
+| **Additional Widgets** | `add-to-cart.js`, `country-switcher.js`, `product-search.js`, `product-grid.js`, `upsells.js`, `product-availability.js`, `gift-card-balance.js` | See [Web Components Reference](../widgets/web-components.md) |
 | **Built-In `/checkout`** | `/App_Plugins/Merchello/js/checkout/checkout-app.js` | Single-page checkout with `$0` free orders, split-tender gift cards, payment fees, mixed subscriptions, express wallets, and Razor slots |
 
-## Setup & Cross-Origin Configuration
+## Setup &amp; Cross-Origin Configuration
 
 1. Configure brand colors, fonts, logo, and checkout terms in **Merchello → Settings → Checkout**.
 2. Enable **Umbraco Member Login** for `<merchello-account-portal>`, digital downloads, and subscriptions.
-3. For cross-origin SPAs, configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on `<merchello-mini-cart>` and `<merchello-account-portal>`.
+3. For cross-origin SPAs, configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on Merchello web components.
 4. Strings resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary keys with built-in English defaults) matching the active culture.
 
 ## Drop-In Usage
 
 ```html
-<!-- Mini-Cart -->
-<script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
-<merchello-mini-cart api-base="/api/merchello/storefront" checkout-url="/checkout" credentials="same-origin"></merchello-mini-cart>
+<!-- Load all widgets in one tag (or individual *.js files) -->
+<script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
 
-<!-- Customer Account Portal -->
-<script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js"></script>
+<merchello-mini-cart api-base="/api/merchello/storefront" checkout-url="/checkout" credentials="same-origin"></merchello-mini-cart>
 <merchello-account-portal api-base="/api/merchello/account" login-url="/login" checkout-url="/checkout" credentials="same-origin"></merchello-account-portal>
 ```
 
-Notify the mini-cart after custom Add-to-Bag calls:
+Notify widgets after custom Add-to-Bag calls:
 
 ```javascript
 window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
+window.dispatchEvent(new CustomEvent("merchello:open-cart"));
 ```
 
 ### Multi-Store Usage
 
-Both `<merchello-mini-cart>` and `<merchello-account-portal>` automatically read `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=` and send `X-Merchello-Store` on every API request. You can also pass `store-key` explicitly (useful when embedding across path-prefix or headless storefronts):
+All storefront web components automatically read `store-key`, `window.merchelloStore.storeKey`, `<meta name="merchello-store">`, or `?storeId=` and send `X-Merchello-Store` on every API request:
 
 ```html
 <merchello-mini-cart store-key="uk" checkout-url="/uk/checkout" credentials="include"></merchello-mini-cart>
@@ -1280,7 +1285,7 @@ All routes enforce authenticated Umbraco Member identity (`401` JSON when unauth
 - **Profile:** `GET /profile`, `PUT /profile`
 - **Orders:** `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder`
 - **Addresses:** `GET /addresses`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}`
-- **Downloads & Cards:** `GET /downloads`, `GET /payment-methods`
+- **Downloads &amp; Cards:** `GET /downloads`, `GET /payment-methods`
 - **Gift Cards:** `GET /gift-cards` *(anonymous checkout balance check: `POST /api/merchello/checkout/gift-cards/check-balance`)*
 - **Subscriptions:** `GET /subscriptions`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/portal`
 

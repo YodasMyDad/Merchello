@@ -1,0 +1,122 @@
+@model MerchelloProductCardViewModel
+@*
+    Starter Site override of Merchello's built-in ProductCard Razor widget
+    (default lives at /App_Plugins/Merchello/Views/Widgets/ProductCard.cshtml).
+    Drop any widget file into ~/Views/Shared/Merchello/Widgets/ to customize its HTML & CSS
+    while Merchello continues to handle media resolution, multi-store URLs, and tax/FX pricing.
+*@
+@{
+    var initials = string.Concat(
+        Model.Name
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Take(2)
+            .Select(w => char.ToUpperInvariant(w[0])));
+    if (string.IsNullOrEmpty(initials))
+    {
+        initials = "M";
+    }
+
+    var cardClasses = string.IsNullOrWhiteSpace(Model.CssClass)
+        ? "product-card h-100"
+        : $"product-card h-100 {Model.CssClass}";
+}
+
+<article class="@cardClasses">
+    <div class="product-card-media">
+        @if (!string.IsNullOrEmpty(Model.ImageUrl))
+        {
+            <img src="@Model.ImageUrl"
+                 class="product-card-img"
+                 alt="@Model.Name"
+                 loading="lazy"
+                 decoding="async" />
+        }
+        else
+        {
+            <div class="product-card-placeholder" aria-hidden="true">
+                <span class="product-card-placeholder-monogram">@initials</span>
+                @if (!string.IsNullOrEmpty(Model.ProductTypeName))
+                {
+                    <span class="product-card-placeholder-type">@Model.ProductTypeName</span>
+                }
+            </div>
+        }
+
+        @if (Model.OnSale || Model.IsDigitalProduct || Model.IsSubscriptionProduct || Model.IsBundle)
+        {
+            <div class="product-card-badges">
+                @if (Model.OnSale && Model.DiscountPercentage.HasValue)
+                {
+                    <span class="product-badge product-badge-sale">-@Model.DiscountPercentage%</span>
+                }
+                else if (Model.OnSale)
+                {
+                    <span class="product-badge product-badge-sale">Sale</span>
+                }
+                @if (Model.IsDigitalProduct)
+                {
+                    <span class="product-badge product-badge-digital">Digital</span>
+                }
+                @if (Model.IsSubscriptionProduct)
+                {
+                    <span class="product-badge product-badge-digital">Subscription</span>
+                }
+                @if (Model.IsBundle)
+                {
+                    <span class="product-badge product-badge-digital">Bundle</span>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="product-card-body">
+        @if (!string.IsNullOrEmpty(Model.ProductTypeName))
+        {
+            <p class="product-card-eyebrow">@Model.ProductTypeName</p>
+        }
+
+        @if (Model.HeadingTag == "h2")
+        {
+            <h2 class="product-card-title">
+                <a href="@Model.ProductUrl" class="product-card-link stretched-link">@Model.Name</a>
+            </h2>
+        }
+        else if (Model.HeadingTag == "h4")
+        {
+            <h4 class="product-card-title">
+                <a href="@Model.ProductUrl" class="product-card-link stretched-link">@Model.Name</a>
+            </h4>
+        }
+        else
+        {
+            <h3 class="product-card-title">
+                <a href="@Model.ProductUrl" class="product-card-link stretched-link">@Model.Name</a>
+            </h3>
+        }
+
+        @if (Model.DisplayPrice != null && !string.IsNullOrEmpty(Model.FormattedPrice))
+        {
+            var dp = Model.DisplayPrice;
+            var isOnSale = dp.CompareAtAmount.HasValue && dp.CompareAtAmount.Value > dp.Amount;
+            <div class="product-card-pricing">
+                @if (isOnSale && !string.IsNullOrEmpty(Model.FormattedCompareAtPrice))
+                {
+                    <span class="product-card-price product-card-price-sale">
+                        <span class="visually-hidden">Sale price: </span>@Model.FormattedPrice
+                    </span>
+                    <span class="product-card-price-compare">
+                        <span class="visually-hidden">Was: </span>@Model.FormattedCompareAtPrice
+                    </span>
+                }
+                else
+                {
+                    <span class="product-card-price">@Model.FormattedPrice</span>
+                }
+                @if (Model.ShowTaxNote && dp.IncludesTax)
+                {
+                    <span class="product-card-tax-note">inc. @dp.TaxRate.ToString("0.##")% VAT</span>
+                }
+            </div>
+        }
+    </div>
+</article>

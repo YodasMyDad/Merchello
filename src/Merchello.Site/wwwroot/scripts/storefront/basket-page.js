@@ -173,6 +173,13 @@ export function registerBasketPage(Alpine) {
                 }
             });
 
+            window.addEventListener("merchello:cart-updated", (event) => {
+                if (event?.detail?.source === "alpine-store") {
+                    return;
+                }
+                void this.refreshBasket();
+            });
+
             this.$nextTick(async () => {
                 let attempts = 0;
                 while (!Alpine.store("country").code && attempts < 25) {
