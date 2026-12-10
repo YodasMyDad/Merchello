@@ -46,6 +46,14 @@ public class TaxJarTaxRequest
     [JsonPropertyName("line_items")]
     public List<TaxJarLineItemRequest>? LineItems { get; init; }
 
+    [JsonPropertyName("nexus_addresses")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<TaxJarNexusAddress>? NexusAddresses { get; init; }
+
+    [JsonPropertyName("customer_id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CustomerId { get; init; }
+
     [JsonPropertyName("exemption_type")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ExemptionType { get; init; }

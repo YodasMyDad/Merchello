@@ -53,6 +53,19 @@ flowchart TB
 - **Webhooks are essential:** Never rely solely on `/checkout/return`—buyers close tabs or use async bank methods. Configuring `/umbraco/merchello/webhooks/payments/{providerAlias}` (or `/{providerAlias}/{storeKey}` for store-scoped overrides) guarantees reconciliation and safely deduplicates against return-URL callbacks.
 - **Digital-only invoices:** When fully paid, `DigitalProductPaymentHandler` (priority `1500` on `PaymentCreatedNotification`) generates HMAC download links and completes the order automatically ([Digital Products](../products/digital-products.md)).
 
+## Payment Method Fees &amp; Fee Waivers
+
+Attach optional fixed or percentage surcharges per payment method (for example, corporate card handling fees or COD fees) under **Merchello &rarr; Configuration &amp; Developer &rarr; Providers &rarr; Payments &rarr; Methods**, or via `PUT /umbraco/api/v1/payment-providers/{id}/methods/{alias}` (`UpdatePaymentMethodSettingDto`):
+
+| Field (`PaymentMethodSetting`) | Purpose |
+| --- | --- |
+| `FeeType` (`PaymentFeeType`) | `None` (`0`), `FixedAmount` (`1`, in store currency), or `Percentage` (`2`, % of order amount) |
+| `FeeAmount` (`decimal?`) | Fixed store-currency amount or percentage value |
+| `FeeTaxGroupId` (`Guid?`) | Optional Tax Group applied to the payment fee line item |
+| `FeeSku` (`string?`) | Optional accounting SKU stamped on the generated `LineItemType.PaymentFee` (`50`) row |
+
+Checkout payment options (`PaymentMethodDto`) automatically expose `displayFeeAmount` and `formattedFeeLabel` in the shopper's currency. To waive or discount a payment fee for specific segments or spend thresholds, configure a discount with `DiscountRewardType.PaymentFee` (`10`) ([Composable Discount Engine](../discounts/discounts-overview.md)).
+
 ## Payment Status (`CalculatePaymentStatus`)
 
 Synchronous in-memory calculation returning [`PaymentStatusDetails`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Models/PaymentStatusDetails.cs):

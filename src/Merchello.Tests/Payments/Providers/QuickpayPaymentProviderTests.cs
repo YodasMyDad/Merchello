@@ -533,9 +533,9 @@ public class QuickpayPaymentProviderTests : IDisposable
         var invoiceId = Guid.NewGuid();
         var responses = new Queue<string>(
         [
-            """{ "id": 1, "accepted": false, "state": "rejected", "currency": "DKK", "operations": [{ "id": 1, "type": "authorize", "amount": 1000, "pending": false, "qp_status_code": "40000", "qp_status_msg": "Rejected By Acquirer" }] }""",
-            """{ "id": 2, "accepted": false, "state": "cancelled", "currency": "DKK", "operations": [{ "id": 1, "type": "cancel", "amount": 1000, "pending": false, "qp_status_code": "20000", "qp_status_msg": "Approved" }] }""",
-            """{ "id": 3, "accepted": false, "state": "initial", "currency": "DKK", "operations": [] }"""
+            $$"""{ "id": 1, "accepted": false, "state": "rejected", "currency": "DKK", "variables": { "invoice_id": "{{invoiceId}}" }, "operations": [{ "id": 1, "type": "authorize", "amount": 1000, "pending": false, "qp_status_code": "40000", "qp_status_msg": "Rejected By Acquirer" }] }""",
+            $$"""{ "id": 2, "accepted": false, "state": "cancelled", "currency": "DKK", "variables": { "invoice_id": "{{invoiceId}}" }, "operations": [{ "id": 1, "type": "cancel", "amount": 1000, "pending": false, "qp_status_code": "20000", "qp_status_msg": "Approved" }] }""",
+            $$"""{ "id": 3, "accepted": false, "state": "initial", "currency": "DKK", "variables": { "invoice_id": "{{invoiceId}}" }, "operations": [] }"""
         ]);
 
         var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, responses.Dequeue()));

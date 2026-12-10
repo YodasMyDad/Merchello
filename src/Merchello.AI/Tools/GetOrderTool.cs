@@ -77,11 +77,11 @@ public sealed class GetOrderTool(
             customerId = invoice.CustomerId,
             channel = invoice.Channel,
             sourceType = invoice.Source?.Type,
-            purchaseOrder = invoice.PurchaseOrder,
+            purchaseOrder = MerchelloAIOutputSanitizer.WrapText(invoice.PurchaseOrder),
             dateCreatedUtc = invoice.DateCreated,
             dueDateUtc = invoice.DueDate,
             isCancelled = invoice.IsCancelled,
-            cancellationReason = invoice.CancellationReason,
+            cancellationReason = MerchelloAIOutputSanitizer.WrapText(invoice.CancellationReason),
             currencyCode = invoice.CurrencyCode,
             storeCurrencyCode = invoice.StoreCurrencyCode,
             pricingExchangeRate = invoice.PricingExchangeRate,
@@ -107,17 +107,17 @@ public sealed class GetOrderTool(
             },
             billingDestination = new
             {
-                name = invoice.BillingAddress.Name,
-                company = invoice.BillingAddress.Company,
-                townCity = invoice.BillingAddress.TownCity,
+                name = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name),
+                company = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Company),
+                townCity = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.TownCity),
                 country = invoice.BillingAddress.Country,
                 countryCode = invoice.BillingAddress.CountryCode
             },
             shippingDestination = new
             {
-                name = invoice.ShippingAddress.Name,
-                company = invoice.ShippingAddress.Company,
-                townCity = invoice.ShippingAddress.TownCity,
+                name = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Name),
+                company = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Company),
+                townCity = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.TownCity),
                 country = invoice.ShippingAddress.Country,
                 countryCode = invoice.ShippingAddress.CountryCode
             },
@@ -127,16 +127,16 @@ public sealed class GetOrderTool(
                 warehouseId = o.WarehouseId,
                 status = o.Status.ToString(),
                 customOrderStatusAlias = o.CustomOrderStatus?.Alias,
-                customOrderStatusName = o.CustomOrderStatus?.Name,
+                customOrderStatusName = MerchelloAIOutputSanitizer.WrapText(o.CustomOrderStatus?.Name),
                 shippingProviderKey = o.ShippingProviderKey,
-                shippingServiceName = o.ShippingServiceName,
+                shippingServiceName = MerchelloAIOutputSanitizer.WrapText(o.ShippingServiceName),
                 shippingCost = o.ShippingCost,
                 shippedDateUtc = o.ShippedDate,
                 completedDateUtc = o.CompletedDate,
                 lineItems = (o.LineItems ?? []).Select(li => new
                 {
-                    li.Sku,
-                    li.Name,
+                    Sku = MerchelloAIOutputSanitizer.WrapText(li.Sku),
+                    Name = MerchelloAIOutputSanitizer.WrapText(li.Name),
                     lineItemType = li.LineItemType.ToString(),
                     li.Quantity,
                     unitAmount = li.Amount,
@@ -146,9 +146,9 @@ public sealed class GetOrderTool(
                 {
                     shipmentId = s.Id,
                     status = s.Status.ToString(),
-                    s.Carrier,
-                    s.TrackingNumber,
-                    s.TrackingUrl,
+                    Carrier = MerchelloAIOutputSanitizer.WrapText(s.Carrier),
+                    TrackingNumber = MerchelloAIOutputSanitizer.WrapText(s.TrackingNumber),
+                    TrackingUrl = MerchelloAIOutputSanitizer.RedactText(s.TrackingUrl),
                     shippedDateUtc = s.ShippedDate,
                     actualDeliveryDateUtc = s.ActualDeliveryDate
                 }).ToList()

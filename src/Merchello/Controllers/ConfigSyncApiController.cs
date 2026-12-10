@@ -24,7 +24,8 @@ public class ConfigSyncApiController(
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
+    IAuthorizationHelper? authorizationHelper = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     private IUser? GetCurrentBackOfficeUser()
     {
@@ -109,10 +110,22 @@ public class ConfigSyncApiController(
     [ProducesResponseType<ConfigSyncDiffResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ImportConfig(
         [FromBody] ConfigSyncImportRequestDto request,
         CancellationToken ct = default)
     {
+        if (!request.DryRun && storeContext is { IsAllStoresScope: true })
+        {
+            return Conflict(new
+            {
+                errors = new[]
+                {
+                    "Cannot import store configuration while 'All Stores' is selected. Select a specific store first."
+                }
+            });
+        }
+
         if (!request.DryRun &&
             request.IncludeTaxGroups &&
             request.Snapshot?.TaxGroups is { Count: > 0 } &&

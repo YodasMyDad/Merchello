@@ -42,6 +42,16 @@ public class ExpressCheckoutConfigDto
     public string? CountryCode { get; set; }
 
     /// <summary>
+    /// Whether the basket contains only digital/non-shippable items.
+    /// </summary>
+    public bool IsDigitalOnly { get; set; }
+
+    /// <summary>
+    /// Whether the basket requires shipping address and method selection.
+    /// </summary>
+    public bool RequiresShipping { get; set; } = true;
+
+    /// <summary>
     /// Available express checkout methods with their SDK configuration.
     /// </summary>
     public List<ExpressMethodConfigDto> Methods { get; set; } = [];

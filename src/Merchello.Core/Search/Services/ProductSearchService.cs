@@ -17,8 +17,8 @@ public class ProductSearchService(
     public async Task<SearchResult> SearchAsync(SearchQuery query, CancellationToken ct = default)
     {
         query.StoreId ??= storeContext?.CurrentStoreId;
-        var provider = await searchProviderManager.GetActiveProviderAsync(ct);
-        return await provider.SearchAsync(query, ct);
+        using var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct);
+        return await lease.Provider.SearchAsync(query, ct);
     }
 
     public async Task<IReadOnlyList<string>> SuggestAsync(
@@ -27,35 +27,44 @@ public class ProductSearchService(
         string? culture = null,
         CancellationToken ct = default)
     {
-        var provider = await searchProviderManager.GetActiveProviderAsync(ct);
-        return await provider.SuggestAsync(prefix, maxResults, storeContext?.CurrentStoreId, culture, ct);
+        using var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct);
+        return await lease.Provider.SuggestAsync(prefix, maxResults, storeContext?.CurrentStoreId, culture, ct);
     }
 
     public async Task IndexProductAsync(Guid productRootId, CancellationToken ct = default)
     {
-        var provider = await searchProviderManager.GetActiveProviderAsync(ct);
-        await provider.IndexProductAsync(productRootId, ct);
+        using (var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct))
+        {
+            await lease.Provider.IndexProductAsync(productRootId, ct);
+        }
+
         await InvalidateCachesAsync(ct);
     }
 
     public async Task RemoveProductAsync(Guid productRootId, CancellationToken ct = default)
     {
-        var provider = await searchProviderManager.GetActiveProviderAsync(ct);
-        await provider.RemoveProductAsync(productRootId, ct);
+        using (var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct))
+        {
+            await lease.Provider.RemoveProductAsync(productRootId, ct);
+        }
+
         await InvalidateCachesAsync(ct);
     }
 
     public async Task RebuildIndexAsync(CancellationToken ct = default)
     {
-        var provider = await searchProviderManager.GetActiveProviderAsync(ct);
-        await provider.RebuildIndexAsync(ct);
+        using (var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct))
+        {
+            await lease.Provider.RebuildIndexAsync(ct);
+        }
+
         await InvalidateCachesAsync(ct);
     }
 
     public async Task<SearchIndexStats> GetStatsAsync(CancellationToken ct = default)
     {
-        var provider = await searchProviderManager.GetActiveProviderAsync(ct);
-        return await provider.GetStatsAsync(ct);
+        using var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct);
+        return await lease.Provider.GetStatsAsync(ct);
     }
 
     private async Task InvalidateCachesAsync(CancellationToken ct)

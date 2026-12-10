@@ -5,6 +5,7 @@ namespace Merchello.Core.DataSync.Dtos;
 public class DataSyncSessionDto
 {
     public Guid Id { get; set; }
+    public Guid? StoreId { get; set; }
     public DataSyncEntityType EntityType { get; set; }
     public string EntityTypeLabel { get; set; } = string.Empty;
     public string SourceAdapterAlias { get; set; } = string.Empty;

@@ -1,4 +1,5 @@
 import type { UmbPropertyEditorConfigCollection } from "@umbraco-cms/backoffice/property-editor";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 export interface AutomateSelectOption {
   name: string;
@@ -128,8 +129,10 @@ export function buildSelectOptions(params: BuildSelectOptionsParams): AutomateSe
 
   if (!matchedExisting && selectedValue.length > 0) {
     const label = isDynamicBindingValue(selectedValue)
-      ? `Expression: ${selectedValue}`
-      : `Saved value (${selectedValue})`;
+      ? (lookupLocalizedTerm("merchelloAutomate_expressionValue", selectedValue) ??
+        `Expression: ${selectedValue}`)
+      : (lookupLocalizedTerm("merchelloAutomate_savedValue", selectedValue) ??
+        `Saved value (${selectedValue})`);
 
     options.push({
       name: label,

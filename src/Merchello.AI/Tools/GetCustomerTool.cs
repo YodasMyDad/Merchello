@@ -98,11 +98,11 @@ public sealed class GetCustomerTool(
         return new
         {
             customerId = customer.Id,
-            email = customer.Email,
-            firstName = customer.FirstName,
-            lastName = customer.LastName,
+            email = MerchelloAIOutputSanitizer.RedactText(customer.Email),
+            firstName = MerchelloAIOutputSanitizer.WrapText(customer.FirstName),
+            lastName = MerchelloAIOutputSanitizer.WrapText(customer.LastName),
             memberKey = customer.MemberKey,
-            tags = customer.Tags,
+            tags = MerchelloAIOutputSanitizer.WrapList(customer.Tags),
             isFlagged = customer.IsFlagged,
             acceptsMarketing = customer.AcceptsMarketing,
             hasAccountTerms = customer.HasAccountTerms,

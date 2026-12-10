@@ -20,6 +20,7 @@ import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-p
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/product-image.element.js";
 
 interface SelectedProduct {
@@ -188,9 +189,10 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
     if (error) {
       // Still try to show the IDs as not found
+      const unknownLabel = localizeTerm(this, "merchelloCommon_unknown", "Unknown");
       this._selection = ids.map((id) => ({
         id,
-        name: "Unknown",
+        name: unknownLabel,
         sku: null,
         price: 0,
         imageUrl: null,
@@ -203,12 +205,18 @@ export class MerchelloPropertyEditorUiProductPickerElement
     }
 
     // Map the lookup results, preserving order from stored value
+    const unknownLabel = localizeTerm(this, "merchelloCommon_unknown", "Unknown");
+    const productNotFoundLabel = localizeTerm(
+      this,
+      "merchelloSettings_pickerProductNotFound",
+      "Product not found",
+    );
     const selection: SelectedProduct[] = ids.map((id) => {
       const variant = data?.find((v) => v.id === id);
       if (variant?.found) {
         return {
           id: variant.id,
-          name: variant.name ?? variant.rootName ?? "Unknown",
+          name: variant.name ?? variant.rootName ?? unknownLabel,
           sku: variant.sku ?? null,
           price: variant.price ?? 0,
           imageUrl: variant.imageUrl ?? null,
@@ -217,7 +225,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
       } else {
         return {
           id,
-          name: "Product not found",
+          name: productNotFoundLabel,
           sku: null,
           price: 0,
           imageUrl: null,
@@ -318,10 +326,12 @@ export class MerchelloPropertyEditorUiProductPickerElement
       return html`
         <uui-button
           look="placeholder"
-          label="Select product"
+          label=${localizeTerm(this, "merchelloCommon_selectProduct", "Select product")}
           @click=${this.#openPicker}
           ?disabled=${this.readonly || this._isLoading}>
-          ${this._isLoading ? "Loading..." : "Select a product..."}
+          ${this._isLoading
+            ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+            : localizeTerm(this, "merchelloSettings_pickerSelectProductPlaceholder", "Select a product...")}
         </uui-button>
       `;
     }
@@ -334,8 +344,8 @@ export class MerchelloPropertyEditorUiProductPickerElement
               <uui-icon name="icon-alert"></uui-icon>
             </div>
             <div class="product-details">
-              <span class="product-name">Product not found</span>
-              <span class="product-id">ID: ${selected.id}</span>
+              <span class="product-name">${localizeTerm(this, "merchelloSettings_pickerProductNotFound", "Product not found")}</span>
+              <span class="product-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", selected.id)}</span>
             </div>
           </div>
           ${!this.readonly
@@ -344,14 +354,14 @@ export class MerchelloPropertyEditorUiProductPickerElement
                   <uui-button
                     compact
                     look="secondary"
-                    label="Change"
+                    label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                     @click=${this.#openPicker}>
                     <uui-icon name="icon-edit"></uui-icon>
                   </uui-button>
                   <uui-button
                     compact
                     look="secondary"
-                    label="Clear"
+                    label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                     @click=${this.#onClear}>
                     <uui-icon name="icon-trash"></uui-icon>
                   </uui-button>
@@ -382,14 +392,14 @@ export class MerchelloPropertyEditorUiProductPickerElement
                 <uui-button
                   compact
                   look="secondary"
-                  label="Change"
+                  label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                   @click=${this.#openPicker}>
                   <uui-icon name="icon-edit"></uui-icon>
                 </uui-button>
                 <uui-button
                   compact
                   look="secondary"
-                  label="Clear"
+                  label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                   @click=${this.#onClear}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -402,6 +412,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
   #renderMultiSelect(): unknown {
     const canAddMore = !this.readonly && this._selection.length < this._maxItems;
+    const addProductLabel = localizeTerm(this, "merchelloSettings_pickerAddProduct", "Add product");
 
     return html`
       <div class="product-list">
@@ -415,10 +426,12 @@ export class MerchelloPropertyEditorUiProductPickerElement
         ? html`
             <uui-button
               look="placeholder"
-              label="Add product"
+              label=${addProductLabel}
               @click=${this.#openPicker}
               ?disabled=${this._isLoading}>
-              ${this._isLoading ? "Loading..." : "Add product"}
+              ${this._isLoading
+                ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+                : addProductLabel}
             </uui-button>
           `
         : nothing}
@@ -434,15 +447,15 @@ export class MerchelloPropertyEditorUiProductPickerElement
             <uui-icon name="icon-alert"></uui-icon>
           </div>
           <div class="product-details">
-            <span class="product-name">Product not found</span>
-            <span class="product-id">ID: ${item.id}</span>
+            <span class="product-name">${localizeTerm(this, "merchelloSettings_pickerProductNotFound", "Product not found")}</span>
+            <span class="product-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", item.id)}</span>
           </div>
           ${!this.readonly
             ? html`
                 <uui-button
                   compact
                   look="secondary"
-                  label="Remove"
+                  label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   @click=${() => this.#onRemove(item.id)}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -470,7 +483,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
               <uui-button
                 compact
                 look="secondary"
-                label="Remove"
+                label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                 @click=${() => this.#onRemove(item.id)}>
                 <uui-icon name="icon-trash"></uui-icon>
               </uui-button>
@@ -592,7 +605,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
     }
 
     .product-item .product-price {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     .drag-handle {

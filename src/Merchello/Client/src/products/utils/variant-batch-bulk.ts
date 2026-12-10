@@ -1,5 +1,6 @@
 import type { VariantBatchEditableField } from "@products/modals/variant-batch-update-modal.token.js";
 import type { ProductVariantDto } from "@products/types/product.types.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 export type SupportedVariantBatchBulkField = Exclude<VariantBatchEditableField, "trackStock">;
 
@@ -20,24 +21,24 @@ export function parseVariantBatchBulkValue(
 ): ParseVariantBatchBulkValueResult {
   switch (field) {
     case "price":
-      return parseNonNegativeNumber(rawValue, "Price");
+      return parseNonNegativeNumber(rawValue, lookupLocalizedTerm("merchelloCommon_price") ?? "Price");
     case "previousPrice":
-      return parseNonNegativeNumber(rawValue, "Previous Price");
+      return parseNonNegativeNumber(rawValue, lookupLocalizedTerm("merchelloProducts_previousPrice") ?? "Previous Price");
     case "costOfGoods":
-      return parseNonNegativeNumber(rawValue, "Cost of goods");
+      return parseNonNegativeNumber(rawValue, lookupLocalizedTerm("merchelloProducts_costOfGoods") ?? "Cost of goods");
     case "stock":
-      return parseNonNegativeInteger(rawValue, "Stock");
+      return parseNonNegativeInteger(rawValue, lookupLocalizedTerm("merchelloProducts_stock") ?? "Stock");
     case "reorderPoint": {
       const text = typeof rawValue === "string" ? rawValue.trim() : String(rawValue);
       if (text === "") return { value: null };
-      return parseNonNegativeInteger(rawValue, "Reorder Point");
+      return parseNonNegativeInteger(rawValue, lookupLocalizedTerm("merchelloProducts_reorderPoint") ?? "Reorder Point");
     }
     case "onSale":
-      return parseBoolean(rawValue, "On Sale");
+      return parseBoolean(rawValue, lookupLocalizedTerm("merchelloProducts_onSale") ?? "On Sale");
     case "availableForPurchase":
-      return parseBoolean(rawValue, "Visible On Website");
+      return parseBoolean(rawValue, lookupLocalizedTerm("merchelloProducts_visibleOnWebsite") ?? "Visible On Website");
     case "canPurchase":
-      return parseBoolean(rawValue, "Allow Purchase");
+      return parseBoolean(rawValue, lookupLocalizedTerm("merchelloProducts_allowPurchase") ?? "Allow Purchase");
     case "sku":
     case "gtin":
     case "supplierSku":
@@ -45,7 +46,7 @@ export function parseVariantBatchBulkValue(
       return { value: typeof rawValue === "string" ? rawValue : String(rawValue) };
     default:
       return {
-        error: `Bulk apply is not supported for ${field}.`,
+        error: lookupLocalizedTerm("merchelloProducts_bulkApplyNotSupported", field) ?? `Bulk apply is not supported for ${field}.`,
       };
   }
 }
@@ -105,11 +106,19 @@ export function applyVariantBatchBulkValue(
 function parseNonNegativeInteger(rawValue: string | boolean, fieldLabel: string): ParseVariantBatchBulkValueResult {
   const valueText = typeof rawValue === "string" ? rawValue.trim() : String(rawValue);
   if (!/^-?\d+$/.test(valueText)) {
-    return { error: `${fieldLabel} must be a whole number.` };
+    return {
+      error:
+        lookupLocalizedTerm("merchelloProducts_fieldMustBeWholeNumber", fieldLabel) ??
+        `${fieldLabel} must be a whole number.`,
+    };
   }
   const parsed = Number.parseInt(valueText, 10);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    return { error: `${fieldLabel} must be 0 or greater.` };
+    return {
+      error:
+        lookupLocalizedTerm("merchelloProducts_fieldMustBeNonNegative", fieldLabel) ??
+        `${fieldLabel} must be 0 or greater.`,
+    };
   }
   return { value: parsed };
 }
@@ -119,11 +128,19 @@ function parseNonNegativeNumber(rawValue: string | boolean, fieldLabel: string):
   const parsed = Number.parseFloat(valueText);
 
   if (!Number.isFinite(parsed)) {
-    return { error: `${fieldLabel} must be a valid number.` };
+    return {
+      error:
+        lookupLocalizedTerm("merchelloProducts_fieldMustBeValidNumber", fieldLabel) ??
+        `${fieldLabel} must be a valid number.`,
+    };
   }
 
   if (parsed < 0) {
-    return { error: `${fieldLabel} must be 0 or greater.` };
+    return {
+      error:
+        lookupLocalizedTerm("merchelloProducts_fieldMustBeNonNegative", fieldLabel) ??
+        `${fieldLabel} must be 0 or greater.`,
+    };
   }
 
   return { value: parsed };
@@ -143,5 +160,9 @@ function parseBoolean(rawValue: string | boolean, fieldLabel: string): ParseVari
     return { value: false };
   }
 
-  return { error: `Select true or false for ${fieldLabel}.` };
+  return {
+    error:
+      lookupLocalizedTerm("merchelloProducts_selectTrueOrFalseForField", fieldLabel) ??
+      `Select true or false for ${fieldLabel}.`,
+  };
 }

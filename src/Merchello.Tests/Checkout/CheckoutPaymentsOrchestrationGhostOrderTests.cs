@@ -666,6 +666,13 @@ public class CheckoutPaymentsOrchestrationGhostOrderTests : IClassFixture<Servic
         var group = shippingResult.WarehouseGroups.First();
         var selectedOption = group.AvailableShippingOptions.First();
 
+        await _checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = "GB",
+            ShippingAmountOverride = selectedOption.Cost
+        });
+
         var session = new CheckoutSession
         {
             BasketId = basket.Id,

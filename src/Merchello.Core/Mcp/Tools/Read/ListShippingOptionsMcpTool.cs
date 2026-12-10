@@ -2,11 +2,15 @@ using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Tools.Read;
 
-public class ListShippingOptionsMcpTool(IShippingOptionService shippingOptionService) : IMcpTool
+public class ListShippingOptionsMcpTool(
+    IShippingOptionService shippingOptionService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpTool
 {
     public string Name => "list_shipping_options";
     public string Description => "Lists shipping options with regional costs, weight tiers, postcode rules, and delivery estimates.";
@@ -23,6 +27,18 @@ public class ListShippingOptionsMcpTool(IShippingOptionService shippingOptionSer
     {
         var warehouseId = McpToolJsonHelper.GetOptionalGuid(arguments, "warehouseId");
         var list = await shippingOptionService.GetAllAsync(ct);
+        if (storeContext != null &&
+            multiStoreService != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+            if (allowedWarehouseIds != null)
+            {
+                list = list.Where(o => allowedWarehouseIds.Contains(o.WarehouseId)).ToList();
+            }
+        }
+
         if (warehouseId.HasValue)
         {
             list = list.Where(o => o.WarehouseId == warehouseId.Value).ToList();

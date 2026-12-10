@@ -23,6 +23,29 @@ public interface ICheckoutDtoMapper
     CheckoutBasketDto MapBasketToDto(Basket basket, StorefrontDisplayContext displayContext);
 
     /// <summary>
+    /// Maps basket data to a checkout response DTO using a provided display context and resolves
+    /// missing product thumbnail URLs from catalog media.
+    /// </summary>
+    async Task<CheckoutBasketDto> MapBasketToDtoAsync(
+        Basket basket,
+        StorefrontDisplayContext displayContext,
+        CancellationToken ct = default)
+    {
+        var dto = MapBasketToDto(basket, displayContext);
+        await PopulateLineItemImagesAsync(dto.LineItems, ct);
+        return dto;
+    }
+
+    /// <summary>
+    /// Resolves missing or raw-media-GUID <see cref="CheckoutLineItemDto.ImageUrl"/> values
+    /// from product/root catalog images.
+    /// </summary>
+    Task PopulateLineItemImagesAsync(
+        IEnumerable<CheckoutLineItemDto> lineItems,
+        CancellationToken ct = default)
+        => Task.CompletedTask;
+
+    /// <summary>
     /// Maps grouped shipping options to checkout DTOs.
     /// </summary>
     List<ShippingGroupDto> MapOrderGroupsToDto(

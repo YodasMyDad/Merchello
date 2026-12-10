@@ -8,6 +8,7 @@ import type {
 } from "@products/types/element-type.types.js";
 import "@umbraco-cms/backoffice/property";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Event detail containing all element property values
@@ -121,7 +122,7 @@ export class MerchelloProductElementPropertiesElement extends UmbElementMixin(Li
           </umb-property-dataset>
         ` : html`
           <div class="empty-state">
-            <p>No properties configured for this tab.</p>
+            <p>${localizeTerm(this, "merchelloProducts_noPropertiesForTab", "No properties configured for this tab.")}</p>
           </div>
         `}
       </div>

@@ -40,61 +40,64 @@ public sealed class GetOrderAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
-        var warehouseService = scope.ServiceProvider.GetService<IWarehouseService>();
-
-        var order = await invoiceService.GetOrderWithDetailsAsync(orderId, cancellationToken);
-        if (order is null)
+        return await RunInOrderStoreScopeAsync(scope.ServiceProvider, context, orderId, async () =>
         {
-            context.LogInfo($"Order {orderId} was not found.");
-            return SuccessWithOutcome(
-                MerchelloAutomateConstants.Outcomes.NotFound,
-                new GetOrderActionOutput { Found = false, OrderId = orderId });
-        }
+            var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+            var warehouseService = scope.ServiceProvider.GetService<IWarehouseService>();
 
-        string? warehouseName = null;
-        if (warehouseService is not null && order.WarehouseId != Guid.Empty)
-        {
-            var warehouse = await warehouseService.GetWarehouseByIdAsync(order.WarehouseId, cancellationToken);
-            warehouseName = warehouse?.Name;
-        }
-
-        var lineItems = (order.LineItems ?? [])
-            .Select(li => new AutomateOrderLineItem
+            var order = await invoiceService.GetOrderWithDetailsAsync(orderId, cancellationToken);
+            if (order is null)
             {
-                LineItemId = li.Id,
-                ProductId = li.ProductId,
-                Sku = li.Sku,
-                Name = li.Name,
-                LineItemType = li.LineItemType.ToString(),
-                Quantity = li.Quantity,
-                Amount = li.Amount,
-                AmountInStoreCurrency = li.AmountInStoreCurrency
-            })
-            .ToList();
+                context.LogInfo($"Order {orderId} was not found.");
+                return SuccessWithOutcome(
+                    MerchelloAutomateConstants.Outcomes.NotFound,
+                    new GetOrderActionOutput { Found = false, OrderId = orderId });
+            }
 
-        var output = new GetOrderActionOutput
-        {
-            Found = true,
-            OrderId = order.Id,
-            InvoiceId = order.InvoiceId,
-            InvoiceNumber = order.Invoice?.InvoiceNumber ?? string.Empty,
-            WarehouseId = order.WarehouseId,
-            WarehouseName = warehouseName,
-            Status = order.Status.ToString(),
-            ShippingProviderKey = order.ShippingProviderKey,
-            ShippingServiceCode = order.ShippingServiceCode,
-            ShippingServiceName = order.ShippingServiceName,
-            ShippingCost = order.ShippingCost,
-            ShippingCostInStoreCurrency = order.ShippingCostInStoreCurrency,
-            FulfilmentProviderReference = order.FulfilmentProviderReference,
-            FulfilmentRetryCount = order.FulfilmentRetryCount,
-            ShipmentCount = order.Shipments?.Count ?? 0,
-            LineItems = lineItems,
-            DateCreatedUtc = order.DateCreated
-        };
+            string? warehouseName = null;
+            if (warehouseService is not null && order.WarehouseId != Guid.Empty)
+            {
+                var warehouse = await warehouseService.GetWarehouseByIdAsync(order.WarehouseId, cancellationToken);
+                warehouseName = warehouse?.Name;
+            }
 
-        context.LogInfo($"Loaded order {order.Id} (status: {output.Status}, line items: {lineItems.Count}).");
-        return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Found, output);
+            var lineItems = (order.LineItems ?? [])
+                .Select(li => new AutomateOrderLineItem
+                {
+                    LineItemId = li.Id,
+                    ProductId = li.ProductId,
+                    Sku = li.Sku,
+                    Name = li.Name,
+                    LineItemType = li.LineItemType.ToString(),
+                    Quantity = li.Quantity,
+                    Amount = li.Amount,
+                    AmountInStoreCurrency = li.AmountInStoreCurrency
+                })
+                .ToList();
+
+            var output = new GetOrderActionOutput
+            {
+                Found = true,
+                OrderId = order.Id,
+                InvoiceId = order.InvoiceId,
+                InvoiceNumber = order.Invoice?.InvoiceNumber ?? string.Empty,
+                WarehouseId = order.WarehouseId,
+                WarehouseName = warehouseName,
+                Status = order.Status.ToString(),
+                ShippingProviderKey = order.ShippingProviderKey,
+                ShippingServiceCode = order.ShippingServiceCode,
+                ShippingServiceName = order.ShippingServiceName,
+                ShippingCost = order.ShippingCost,
+                ShippingCostInStoreCurrency = order.ShippingCostInStoreCurrency,
+                FulfilmentProviderReference = order.FulfilmentProviderReference,
+                FulfilmentRetryCount = order.FulfilmentRetryCount,
+                ShipmentCount = order.Shipments?.Count ?? 0,
+                LineItems = lineItems,
+                DateCreatedUtc = order.DateCreated
+            };
+
+            context.LogInfo($"Loaded order {order.Id} (status: {output.Status}, line items: {lineItems.Count}).");
+            return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Found, output);
+        }, cancellationToken);
     }
 }

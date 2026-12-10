@@ -27,10 +27,10 @@ Use this skill when setting up, integrating, or extending **Merchello** (`Umbrac
 When both servers are connected (see `references/umbraco-mcp-pairing.md`):
 
 - **`@umbraco-cms/mcp-dev`** owns CMS schema/content: Document Types, Element Types (custom product properties), Data Types, Media, and CMS pages.
-- **`/merchello/mcp`** owns commerce setup (all writes are human-approved Backoffice staging):
-  1. Audit with `get_setup_status`, `get_store_settings`, `list_health_checks`.
-  2. Stage store/tax/shipping config with `stage_store_setup`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup` → hand the developer the Backoffice diff link to confirm (`APPLY SETUP`).
-  3. Stage catalog CSV/JSON imports with `stage_product_import` (+ `get_datasync_session_grid`, `apply_datasync_autofix`, `patch_datasync_session`) → developer reviews and clicks **Commit**.
+- **`/merchello/mcp`** owns commerce setup (MCP `2025-11-25`, 91 tools, 9 resources, 5 resource templates, 11 prompts; filter per request via `?modes=onboarding,catalog`, `?collections=...`, `?slices=...`, `?readonly=true`, and target multi-store via `X-Merchello-Store`; all writes are human-approved Backoffice staging):
+  1. Audit with `get_setup_status`, `get_store_settings`, `list_stores`, `list_health_checks`, `export_store_config`.
+  2. Stage store/tax/shipping/markets config with `stage_store_setup`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup`, `stage_manage_market`, `stage_manage_price_list` → hand the developer the Backoffice diff link to confirm (track status with `list_proposals` / `get_proposal`).
+  3. Stage catalog CSV/JSON imports with `stage_product_import` (+ `get_datasync_session_grid`, `apply_datasync_autofix`, `patch_datasync_session`), product bundles via `stage_product_bundle`, and multi-language translations via `stage_product_translation` → developer reviews and approves in Backoffice.
   4. Configure gateways via `stage_provider_handoff` with non-sensitive fields only → developer enters secrets directly in Backoffice password inputs.
 
 ### 3. Build Storefront Views or Headless SPA
@@ -42,7 +42,7 @@ Follow Merchello's single-source-of-truth invariants (see `references/storefront
   - Product display prices: **check `displayContext.CatalogPricesIncludeTax`!** When `true` (Gross Pricing), `Model.Price` already includes tax — **never** multiply by `(1 + taxRate / 100m)`. Prefer `Model.SelectedVariant.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService)` for tax-safe display math and `IPriceResolutionService.ResolveProductPriceAsync(...)` when Markets / Fixed Price Lists / B2B Member Group tiers apply.
   - Stock availability: `IStorefrontContextService.GetProductAvailabilityAsync()` (never raw `Model.TotalStock`).
   - Exchange rate convention: display **multiplies** (`storeAmount * exchangeRate`); invoice creation **divides** (`storeAmount / exchangeRate`).
-- **Built-in checkout & drop-in widgets:** Single-page checkout mounts at `/checkout/*` (`EnableCheckout = true`). Drop-in zero-CDN web components live at `/App_Plugins/Merchello/js/storefront/mini-cart.js` (`<merchello-mini-cart>`) and `/App_Plugins/Merchello/js/storefront/account-portal.js` (`<merchello-account-portal>`).
+- **Built-in checkout & drop-in widgets:** Single-page checkout mounts at `/checkout/*` (`EnableCheckout = true`). Drop-in zero-CDN web components live at `/App_Plugins/Merchello/js/storefront/widgets.js` (or individual `*.js` scripts for `<merchello-mini-cart>`, `<merchello-add-to-cart>`, `<merchello-country-switcher>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-product-availability>`, `<merchello-gift-card-balance>`, `<merchello-account-portal>`) alongside 12 customizable RCL Razor widgets (`<merchello-storefront-head />`, `<merchello-price />`, `<merchello-product-card />`, `<merchello-products />`).
 - **Headless / Multi-Store / i18n:** Use Umbraco Content Delivery API (Merchello picker converters emit public DTOs automatically) plus `/api/merchello/storefront/catalog/*` (backed by `ISearchProvider`), `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` with optional `X-Merchello-Store` and `Accept-Language` headers.
 
 ### 4. Build & Register Custom Providers

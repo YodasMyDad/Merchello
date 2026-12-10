@@ -109,6 +109,18 @@ public sealed class StageProductImportTool(
             }
         }
 
+        if (args.DefaultWarehouseId.HasValue)
+        {
+            var allowedWarehouseIds = await MerchelloAIStoreScopeHelper.GetAllowedWarehouseIdsAsync(
+                scope.ServiceProvider,
+                cancellationToken);
+            if (allowedWarehouseIds is not null && !allowedWarehouseIds.Contains(args.DefaultWarehouseId.Value))
+            {
+                return MerchelloAIToolResults.InvalidArgument(
+                    $"Warehouse '{args.DefaultWarehouseId.Value}' is not available in the active store.");
+            }
+        }
+
         var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();
         var (userKey, userName) = authorizer.GetCurrentUser();
         var fileName = string.IsNullOrWhiteSpace(args.FileName)
@@ -154,7 +166,7 @@ public sealed class StageProductImportTool(
 
         var req = scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext?.Request;
         var baseUrl = req != null && req.Host.HasValue ? $"{req.Scheme}://{req.Host}" : string.Empty;
-        var reviewPath = $"/umbraco/section/merchello/workspace/merchello-product-import-export?sessionId={session.Id:D}";
+        var reviewPath = $"/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId={session.Id:D}";
         var reviewUrl = string.IsNullOrWhiteSpace(baseUrl) ? reviewPath : $"{baseUrl}{reviewPath}";
 
         return new

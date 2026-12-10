@@ -98,6 +98,7 @@ public interface IDiscountService
     /// <summary>
     /// Generates a unique discount code.
     /// </summary>
+    [Obsolete("Use GenerateUniqueCodeAsync instead to avoid synchronous blocking on database I/O.")]
     string GenerateUniqueCode(int length = 8);
 
     /// <summary>

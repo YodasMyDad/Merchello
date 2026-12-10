@@ -109,7 +109,7 @@ export class MerchelloForgotPasswordModalElement extends LightDomElement {
           <button
             type="button"
             @click=${() => this.engine.closeForgotPasswordModal()}
-            class="absolute top-3 right-3 checkout-icon-button text-gray-400 hover:text-gray-700"
+            class="absolute top-3 end-3 checkout-icon-button text-gray-400 hover:text-gray-700"
             aria-label=${this.engine.t("checkout.close", "Close")}
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">

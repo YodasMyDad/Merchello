@@ -1,6 +1,7 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<Category>
 @using System.Text.Json
 @using Merchello.Site.Shared.Helpers
+@using Merchello.Site.Shared.Services
 @{
     Layout = "Website.cshtml";
     var vm = Model.ViewModel;
@@ -294,15 +295,13 @@
                             @foreach (var product in vm.Products.Items)
                             {
                                 <div class="col">
-                                    @await Component.InvokeAsync("ProductBox", new
-                                    {
-                                        product = product,
-                                        displayContext = vm.DisplayContext,
-                                        preloadedImageGuid = vm.ProductImages.GetValueOrDefault(product.Id),
-                                        hasPreloadedImage = true,
-                                        headingTag = "h3",
-                                        preferVariantUrl = vm.SelectedFilterKeys.Count > 0
-                                    })
+                                    <merchello-product-card product="product"
+                                                            display-context="vm.DisplayContext"
+                                                            preloaded-image-guid="@vm.ProductImages.GetValueOrDefault(product.Id)"
+                                                            has-preloaded-image="true"
+                                                            fallback-image-url="@StarterProductImageCatalog.GetProductImagePath(product.ProductRoot?.RootName ?? product.Name, product.ProductRoot?.ProductType?.Name)"
+                                                            heading-tag="h3"
+                                                            prefer-variant-url="@(vm.SelectedFilterKeys.Count > 0)" />
                                 </div>
                             }
                         </div>

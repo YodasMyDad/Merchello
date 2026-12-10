@@ -20,6 +20,7 @@ import type {
 } from "@orders/modals/customer-orders-modal.token.js";
 import { MERCHELLO_GENERATE_STATEMENT_MODAL } from "@orders/modals/generate-statement-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-customer-orders-modal")
 export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
@@ -53,7 +54,11 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
   private async _loadData(): Promise<void> {
     const email = this.data?.email;
     if (!email) {
-      this._errorMessage = "No customer email provided";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_noCustomerEmailProvided",
+        "No customer email provided",
+      );
       this._isLoading = false;
       return;
     }
@@ -125,7 +130,7 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     const modalContext = this.#modalManager?.open(this, MERCHELLO_GENERATE_STATEMENT_MODAL, {
       data: {
         customerId,
-        customerName: this.data?.customerName ?? "Customer",
+        customerName: this.data?.customerName ?? localizeTerm(this, "merchelloOrders_customer", "Customer"),
         currencyCode: this._outstandingBalance?.currencyCode ?? getCurrencyCode(),
       },
     });
@@ -136,8 +141,13 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     if (result?.downloaded) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Statement generated",
-          message: `PDF statement downloaded for ${this.data?.customerName ?? "customer"}.`,
+          headline: localizeTerm(this, "merchelloOrders_statementGenerated", "Statement generated"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_statementDownloadedMessage",
+            "PDF statement downloaded for %0%.",
+            this.data?.customerName ?? localizeTerm(this, "merchelloOrders_customerLowercase", "customer"),
+          ),
         },
       });
     }
@@ -148,14 +158,15 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
   }
 
   private _renderErrorState(): unknown {
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
     return html`
       <div class="error-message" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
         ${this.data?.email
           ? html`
-              <uui-button look="secondary" compact label="Retry" @click=${this._loadData}>
-                Retry
+              <uui-button look="secondary" compact label=${retryLabel} @click=${this._loadData}>
+                ${retryLabel}
               </uui-button>
             `
           : nothing}
@@ -167,8 +178,8 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     return html`
       <merchello-empty-state
         icon="icon-receipt-dollar"
-        headline="No orders found"
-        message="This customer has no orders.">
+        headline=${localizeTerm(this, "merchelloOrders_emptyHeadline", "No orders found")}
+        message=${localizeTerm(this, "merchelloOrders_customerHasNoOrders", "This customer has no orders.")}>
       </merchello-empty-state>
     `;
   }
@@ -193,11 +204,12 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
       return nothing;
     }
 
+    const customerSegmentsLabel = localizeTerm(this, "merchelloOrders_customerSegments", "Customer segments");
     return html`
-      <section class="segment-strip" aria-label="Customer segments">
+      <section class="segment-strip" aria-label=${customerSegmentsLabel}>
         <span class="segment-strip__label">
           <uui-icon name="icon-users"></uui-icon>
-          Customer segments
+          ${customerSegmentsLabel}
         </span>
         <div class="segment-badges">
         ${this._segments.map(
@@ -221,43 +233,66 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
 
     const balance = this._outstandingBalance;
     const hasOverdue = balance.overdueCount > 0;
+    const viewOutstandingLabel = localizeTerm(
+      this,
+      "merchelloOrders_viewOutstandingInvoices",
+      "View Outstanding Invoices",
+    );
+    const generateStatementLabel = localizeTerm(this, "merchelloOrders_generateStatement", "Generate Statement");
 
     return html`
       <div class="account-summary">
         <div class="account-summary__header">
           <uui-icon name="icon-wallet"></uui-icon>
-          <span>Account Customer</span>
+          <span>${localizeTerm(this, "merchelloOrders_accountCustomer", "Account Customer")}</span>
         </div>
         <div class="account-summary__stats">
           <div class="account-stat">
-            <span class="account-stat__label">Outstanding</span>
+            <span class="account-stat__label">${localizeTerm(this, "merchello_outstanding", "Outstanding")}</span>
             <span class="account-stat__value ${hasOverdue ? 'has-overdue' : ''}">
               ${formatCurrency(balance.totalOutstanding, balance.currencyCode)}
             </span>
             ${balance.invoiceCount > 0
-              ? html`<span class="account-stat__detail">${balance.invoiceCount} invoice${balance.invoiceCount !== 1 ? 's' : ''}</span>`
+              ? html`<span class="account-stat__detail">
+                  ${balance.invoiceCount === 1
+                    ? localizeTerm(this, "merchelloOrders_invoiceCountSingular", "%0% invoice", balance.invoiceCount)
+                    : localizeTerm(this, "merchelloOrders_invoiceCountPlural", "%0% invoices", balance.invoiceCount)}
+                </span>`
               : nothing}
           </div>
           ${hasOverdue
             ? html`
                 <div class="account-stat account-stat--overdue">
-                  <span class="account-stat__label">Overdue</span>
+                  <span class="account-stat__label">${localizeTerm(this, "merchelloStatus_overdue", "Overdue")}</span>
                   <span class="account-stat__value account-stat__value--danger">
                     ${formatCurrency(balance.totalOverdue, balance.currencyCode)}
                   </span>
-                  <span class="account-stat__detail">${balance.overdueCount} invoice${balance.overdueCount !== 1 ? 's' : ''}</span>
+                  <span class="account-stat__detail">
+                    ${balance.overdueCount === 1
+                      ? localizeTerm(this, "merchelloOrders_invoiceCountSingular", "%0% invoice", balance.overdueCount)
+                      : localizeTerm(this, "merchelloOrders_invoiceCountPlural", "%0% invoices", balance.overdueCount)}
+                  </span>
                 </div>
               `
             : nothing}
           ${balance.creditLimit != null
             ? html`
                 <div class="account-stat">
-                  <span class="account-stat__label">Credit Limit</span>
+                  <span class="account-stat__label">${localizeTerm(this, "merchelloOrders_creditLimit", "Credit Limit")}</span>
                   <span class="account-stat__value">
                     ${formatCurrency(balance.creditLimit, balance.currencyCode)}
                   </span>
                   ${balance.availableCredit != null
-                    ? html`<span class="account-stat__detail ${balance.creditLimitExceeded ? 'exceeded' : ''}">${balance.creditLimitExceeded ? 'Exceeded' : `${formatCurrency(balance.availableCredit, balance.currencyCode)} available`}</span>`
+                    ? html`<span class="account-stat__detail ${balance.creditLimitExceeded ? 'exceeded' : ''}">
+                        ${balance.creditLimitExceeded
+                          ? localizeTerm(this, "merchelloOrders_exceeded", "Exceeded")
+                          : localizeTerm(
+                              this,
+                              "merchelloOrders_creditAvailable",
+                              "%0% available",
+                              formatCurrency(balance.availableCredit, balance.currencyCode),
+                            )}
+                      </span>`
                     : nothing}
                 </div>
               `
@@ -268,23 +303,23 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
             ? html`
                 <uui-button
                   look="secondary"
-                  label="View Outstanding Invoices"
+                  label=${viewOutstandingLabel}
                   class="account-summary__action"
                   @click=${this._handleViewOutstanding}
                 >
-                  View Outstanding Invoices
+                  ${viewOutstandingLabel}
                   <uui-icon name="icon-arrow-right"></uui-icon>
                 </uui-button>
               `
             : nothing}
           <uui-button
             look="secondary"
-            label="Generate Statement"
+            label=${generateStatementLabel}
             class="account-summary__action"
             @click=${this._handleGenerateStatement}
           >
             <uui-icon name="icon-document"></uui-icon>
-            Generate Statement
+            ${generateStatementLabel}
           </uui-button>
         </div>
       </div>
@@ -305,18 +340,23 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const customerName = this.data?.customerName ?? "Customer";
+    const customerName = this.data?.customerName ?? localizeTerm(this, "merchelloOrders_customer", "Customer");
     const orderCount = this._orders.length;
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
 
     return html`
-      <umb-body-layout headline="Orders for ${customerName}">
+      <umb-body-layout
+        headline=${localizeTerm(this, "merchelloOrders_ordersForCustomerHeadline", "Orders for %0%", customerName)}
+      >
         <div id="main">
           ${!this._isLoading ? this._renderSegmentBadges() : nothing}
           ${!this._isLoading ? this._renderAccountSummary() : nothing}
           ${!this._isLoading && !this._errorMessage && orderCount > 0
             ? html`
                 <div class="summary">
-                  ${orderCount} order${orderCount !== 1 ? "s" : ""} found
+                  ${orderCount === 1
+                    ? localizeTerm(this, "merchelloOrders_ordersFoundSingular", "%0% order found", orderCount)
+                    : localizeTerm(this, "merchelloOrders_ordersFoundPlural", "%0% orders found", orderCount)}
                 </div>
               `
             : nothing}
@@ -324,8 +364,8 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button label="Close" look="secondary" @click=${this._handleClose}>
-            Close
+          <uui-button label=${closeLabel} look="secondary" @click=${this._handleClose}>
+            ${closeLabel}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -502,12 +542,12 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     }
 
     .account-summary__action uui-icon {
-      margin-left: var(--uui-size-space-2);
+      margin-inline-start: var(--uui-size-space-2);
     }
 
     .account-summary__action uui-icon:first-child {
-      margin-left: 0;
-      margin-right: var(--uui-size-space-2);
+      margin-inline-start: 0;
+      margin-inline-end: var(--uui-size-space-2);
     }
   `,
   ];

@@ -8,6 +8,7 @@ public class CustomerAddressDto
     public Guid CustomerId { get; set; }
     public string? Label { get; set; }
     public AddressType AddressType { get; set; }
+    public string AddressTypeLabel { get; set; } = string.Empty;
     public bool IsDefault { get; set; }
     public string? Name { get; set; }
     public string? Company { get; set; }
@@ -21,4 +22,5 @@ public class CustomerAddressDto
     public string? CountryCode { get; set; }
     public string? Phone { get; set; }
     public DateTime DateCreated { get; set; }
+    public DateTime DateUpdated { get; set; }
 }

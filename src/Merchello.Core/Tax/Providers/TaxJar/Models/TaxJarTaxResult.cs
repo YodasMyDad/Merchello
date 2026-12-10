@@ -31,6 +31,9 @@ public class TaxJarTaxResult
     [JsonPropertyName("tax_source")]
     public string? TaxSource { get; set; }
 
+    [JsonPropertyName("exemption_type")]
+    public string? ExemptionType { get; set; }
+
     [JsonPropertyName("jurisdictions")]
     public TaxJarJurisdictions? Jurisdictions { get; set; }
 

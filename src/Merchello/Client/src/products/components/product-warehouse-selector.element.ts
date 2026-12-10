@@ -7,6 +7,7 @@ import {
   getWarehouseSetupState,
 } from "@products/utils/warehouse-setup.js";
 import { getWarehouseDetailHref } from "@shared/utils/navigation.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 export interface WarehouseSelectionChangeDetail {
   warehouseId: string;
@@ -43,22 +44,50 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
 
     return html`
       <div class="selection-summary" role="status" aria-live="polite">
-        <span><strong>${summary.selectedCount}</strong> selected</span>
+        <span>${localizeTerm(this, "merchelloCommon_itemsSelected", "%0% selected", summary.selectedCount)}</span>
         ${summary.selectedCount === 0
-          ? html`<span>Select at least one warehouse for physical products</span>`
+          ? html`<span>
+              ${localizeTerm(
+                this,
+                "merchelloProducts_selectWarehouseForPhysical",
+                "Select at least one warehouse for physical products",
+              )}
+            </span>`
           : summary.selectedNeedsSetupCount > 0
           ? html`<span class="summary-warning">
               <uui-icon name="icon-alert"></uui-icon>
-              ${summary.selectedNeedsSetupCount} selected warehouse${summary.selectedNeedsSetupCount === 1 ? " needs" : "s need"} setup
+              ${summary.selectedNeedsSetupCount === 1
+                ? localizeTerm(
+                    this,
+                    "merchelloProducts_warehouseNeedsSetupSingle",
+                    "1 selected warehouse needs setup",
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloProducts_warehousesNeedSetupPlural",
+                    "%0% selected warehouses need setup",
+                    summary.selectedNeedsSetupCount,
+                  )}
             </span>`
           : html`<span class="summary-ok">
               <uui-icon name="icon-check"></uui-icon>
-              Selected warehouses are configured
+              ${localizeTerm(this, "merchelloProducts_selectedWarehousesConfigured", "Selected warehouses are configured")}
             </span>`}
         ${summary.missingSelectedIdsCount > 0
           ? html`<span class="summary-warning">
               <uui-icon name="icon-alert"></uui-icon>
-              ${summary.missingSelectedIdsCount} selected warehouse reference${summary.missingSelectedIdsCount === 1 ? " no longer exists" : "s no longer exist"}
+              ${summary.missingSelectedIdsCount === 1
+                ? localizeTerm(
+                    this,
+                    "merchelloProducts_missingWarehouseRefSingle",
+                    "1 selected warehouse reference no longer exists",
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloProducts_missingWarehouseRefsPlural",
+                    "%0% selected warehouse references no longer exist",
+                    summary.missingSelectedIdsCount,
+                  )}
             </span>`
           : nothing}
       </div>
@@ -66,22 +95,30 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
   }
 
   private _renderWarehouseRow(warehouse: WarehouseListDto): unknown {
-    const warehouseName = warehouse.name || "Unnamed Warehouse";
+    const warehouseName =
+      warehouse.name || localizeTerm(this, "merchelloProducts_unnamedWarehouse", "Unnamed Warehouse");
     const isSelected = this._isSelected(warehouse.id);
     const setupState = getWarehouseSetupState(warehouse);
     const code = warehouse.code ? ` (${warehouse.code})` : "";
-    const address = warehouse.addressSummary || "No address summary";
+    const address =
+      warehouse.addressSummary || localizeTerm(this, "merchelloProducts_noAddressSummary", "No address summary");
     const serviceRegionCount = warehouse.serviceRegionCount ?? 0;
     const shippingOptionCount = warehouse.shippingOptionCount ?? 0;
+    const selectWarehouseLabel = localizeTerm(
+      this,
+      "merchelloProducts_selectWarehouse",
+      "Select %0%",
+      warehouseName,
+    );
 
     return html`
       <div class="warehouse-row ${isSelected ? "selected" : ""} ${setupState.needsSetup ? "warning" : ""}">
         <div class="toggle-column">
           <uui-toggle
-            label="Select ${warehouseName}"
+            label=${selectWarehouseLabel}
             .checked=${isSelected}
             @change=${(e: Event) => this._handleToggleChange(warehouse.id, e)}>
-            <uui-visually-hidden>Select ${warehouseName}</uui-visually-hidden>
+            <uui-visually-hidden>${selectWarehouseLabel}</uui-visually-hidden>
           </uui-toggle>
         </div>
 
@@ -93,16 +130,22 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
             ${this.showConfigureLinks
               ? html`
                   <a class="configure-link" href=${getWarehouseDetailHref(warehouse.id)}>
-                    Configure
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                   </a>
                 `
               : nothing}
           </div>
 
           <div class="warehouse-meta">
-            <span>Regions: <strong>${serviceRegionCount}</strong></span>
-            <span>Shipping options: <strong>${shippingOptionCount}</strong></span>
-            <span>Address: ${address}</span>
+            <span>
+              ${localizeTerm(this, "merchelloProducts_regionsLabel", "Regions:")}
+              <strong>${serviceRegionCount}</strong>
+            </span>
+            <span>
+              ${localizeTerm(this, "merchelloProducts_shippingOptionsLabel", "Shipping options:")}
+              <strong>${shippingOptionCount}</strong>
+            </span>
+            <span>${localizeTerm(this, "merchelloProducts_addressLabel", "Address:")} ${address}</span>
           </div>
 
           ${setupState.warningMessage
@@ -120,7 +163,13 @@ export class MerchelloProductWarehouseSelectorElement extends UmbElementMixin(Li
 
   override render() {
     if (this.warehouses.length === 0) {
-      return html`<p class="empty-state">No warehouses available. Create a warehouse first.</p>`;
+      return html`<p class="empty-state">
+        ${localizeTerm(
+          this,
+          "merchelloProducts_noWarehousesAvailable",
+          "No warehouses available. Create a warehouse first.",
+        )}
+      </p>`;
     }
 
     return html`

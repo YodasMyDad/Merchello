@@ -68,6 +68,7 @@ public class ProductService(
         var result = new CrudResult<bool>();
         var shouldCheckDefaultReassignment = false;
         Guid? productRootId = null;
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
 
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
         {
@@ -89,6 +90,13 @@ public class ProductService(
                         {
                             // Need to check the product separately for new warehouse assignments
                             var product = await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == parameters.VariantId, cancellationToken);
+                            productRootId = product?.ProductRootId;
+                            if (allowedProductRootIds != null &&
+                                (!productRootId.HasValue || !allowedProductRootIds.Contains(productRootId.Value)))
+                            {
+                                result.AddErrorMessage("Variant not found");
+                                return false;
+                            }
 
                             productWarehouse = new ProductWarehouse
                             {
@@ -120,18 +128,24 @@ public class ProductService(
                                 if (product.Default && parameters.Stock == 0)
                                 {
                                     shouldCheckDefaultReassignment = true;
-                                    productRootId = product.ProductRootId;
                                 }
                                 // Check if a non-default variant is becoming available (new record with stock > 0)
                                 else if (!product.Default && parameters.Stock > 0)
                                 {
                                     shouldCheckDefaultReassignment = true;
-                                    productRootId = product.ProductRootId;
                                 }
                             }
                         }
                         else
                         {
+                            productRootId = productWarehouse.Product?.ProductRootId;
+                            if (allowedProductRootIds != null &&
+                                (!productRootId.HasValue || !allowedProductRootIds.Contains(productRootId.Value)))
+                            {
+                                result.AddErrorMessage("Variant not found");
+                                return false;
+                            }
+
                             var oldStock = productWarehouse.Stock;
                             var oldAvailable = oldStock - productWarehouse.ReservedStock;
 
@@ -161,13 +175,11 @@ public class ProductService(
                                 if (productWarehouse.Product.Default && newAvailable <= 0)
                                 {
                                     shouldCheckDefaultReassignment = true;
-                                    productRootId = productWarehouse.Product.ProductRootId;
                                 }
                                 // Check if non-default variant becoming available (was 0, now > 0)
                                 else if (!productWarehouse.Product.Default && oldAvailable <= 0 && newAvailable > 0)
                                 {
                                     shouldCheckDefaultReassignment = true;
-                                    productRootId = productWarehouse.Product.ProductRootId;
                                 }
                             }
                         }
@@ -242,9 +254,14 @@ public class ProductService(
         }
 
         // After scope disposes, check if we need to reassign default
-        if (shouldCheckDefaultReassignment && productRootId.HasValue)
+        if (result.Success && shouldCheckDefaultReassignment && productRootId.HasValue)
         {
             await EnsureDefaultVariantIsAvailableAsync(productRootId.Value, cancellationToken);
+        }
+
+        if (result.Success && productRootId.HasValue)
+        {
+            await PublishProductSavedNotificationByIdAsync(productRootId.Value, cancellationToken);
         }
 
         return result;
@@ -422,6 +439,11 @@ public class ProductService(
         Guid productRootId,
         CancellationToken cancellationToken = default)
     {
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            return null;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
 
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -538,6 +560,7 @@ public class ProductService(
         CancellationToken cancellationToken)
     {
         var result = new CrudResult<bool>();
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         using var scope = efCoreScopeProvider.CreateScope();
 
         await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -546,6 +569,11 @@ public class ProductService(
                 .Include(p => p.ExcludedShippingOptions)
                 .Where(variantFilter)
                 .ToListAsync(cancellationToken);
+
+            if (allowedProductRootIds != null)
+            {
+                variants = variants.Where(v => allowedProductRootIds.Contains(v.ProductRootId)).ToList();
+            }
 
             return await UpdateShippingExclusionsAsync(
                 db, variants, excludedShippingOptionIds, result, notFoundMessage, cancellationToken);
@@ -610,6 +638,7 @@ public class ProductService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         using var scope = efCoreScopeProvider.CreateScope();
 
         await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -619,7 +648,8 @@ public class ProductService(
                 .Include(p => p.ProductWarehouses)
                 .FirstOrDefaultAsync(p => p.Id == variantId, cancellationToken);
 
-            if (targetVariant == null)
+            if (targetVariant == null ||
+                (allowedProductRootIds != null && !allowedProductRootIds.Contains(targetVariant.ProductRootId)))
             {
                 result.AddErrorMessage("Variant not found");
                 return false;
@@ -1749,6 +1779,11 @@ public class ProductService(
     /// </summary>
     public async Task<ProductRootDetailDto?> GetProductRootWithDetails(Guid productRootId, CancellationToken cancellationToken = default)
     {
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            return null;
+        }
+
         var lowStockThreshold = await GetLowStockThresholdAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -2009,6 +2044,26 @@ public class ProductService(
 
         result.ResultObject = productRoot;
 
+        // If created while scoped to a catalog-restricted store, assign the new ProductRoot to that store
+        // so subsequent reads (e.g. CreateProduct's GetProductRootWithDetails) remain visible to that store.
+        if (productRoot != null &&
+            storeContext != null &&
+            multiStoreService != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowedIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowedIds != null && !allowedIds.Contains(productRoot.Id))
+            {
+                var updatedIds = new List<Guid>(allowedIds) { productRoot.Id };
+                await multiStoreService.SetStoreProductsAsync(
+                    storeContext.CurrentStoreId,
+                    true,
+                    updatedIds,
+                    cancellationToken);
+            }
+        }
+
         // Publish "After" notification
         if (result.ResultObject != null)
         {
@@ -2026,6 +2081,12 @@ public class ProductService(
     public async Task<CrudResult<ProductRoot>> UpdateProductRoot(Guid productRootId, UpdateProductRootDto request, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<ProductRoot>();
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            result.AddErrorMessage("Product root not found");
+            return result;
+        }
+
         ProductRoot? productRoot = null;
         MerchelloStoreRuntimeSettings? runtimeSettings = null;
         if (request.WarehouseIds == null && request.IsDigitalProduct == false && _storeSettingsService != null)
@@ -2337,6 +2398,12 @@ public class ProductService(
     public async Task<CrudResult<bool>> DeleteProductRoot(Guid productRootId, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            result.AddErrorMessage("Product root not found");
+            return result;
+        }
+
         string? productName = null;
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -2408,6 +2475,11 @@ public class ProductService(
     /// </summary>
     public async Task<Product?> GetVariant(Guid productRootId, Guid variantId, CancellationToken cancellationToken = default)
     {
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            return null;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -2432,6 +2504,13 @@ public class ProductService(
     /// </summary>
     public async Task<CrudResult<Product>> UpdateVariant(Guid productRootId, Guid variantId, UpdateVariantDto request, CancellationToken cancellationToken = default)
     {
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            var notFoundResult = new CrudResult<Product>();
+            notFoundResult.AddErrorMessage("Variant not found");
+            return notFoundResult;
+        }
+
         const int maxRetryAttempts = 3;
 
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
@@ -2646,6 +2725,8 @@ public class ProductService(
                     await EnsureDefaultVariantIsAvailableAsync(productRootId, cancellationToken);
                 }
 
+                await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken);
+
                 result.ResultObject = variant;
                 return result;
             }
@@ -2741,6 +2822,12 @@ public class ProductService(
     public async Task<CrudResult<List<ProductOption>>> SaveProductOptions(Guid productRootId, List<SaveProductOptionDto> options, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<List<ProductOption>>();
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            result.AddErrorMessage("Product root not found");
+            return result;
+        }
+
         List<ProductOption> savedOptions = [];
         VariantChangeDescriptor changeDescriptor = new();
 
@@ -2938,6 +3025,11 @@ public class ProductService(
         {
             logger.LogDebug("SaveProductOptions: Saved {OptionCount} options for product {ProductRootId}, no variant changes needed",
                 options.Count, productRootId);
+        }
+
+        if (result.Success)
+        {
+            await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken);
         }
 
         return result;
@@ -3805,6 +3897,7 @@ public class ProductService(
         var idList = variantIds.ToList();
         if (idList.Count == 0) return [];
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         var distinctIds = idList.Distinct().ToList();
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -3821,6 +3914,11 @@ public class ProductService(
 
                 foreach (var variant in variants)
                 {
+                    if (allowedProductRootIds != null && !allowedProductRootIds.Contains(variant.ProductRootId))
+                    {
+                        continue;
+                    }
+
                     variantMap[variant.Id] = variant;
                 }
             }
@@ -4247,6 +4345,7 @@ public class ProductService(
         AddonPricePreviewRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         using var scope = efCoreScopeProvider.CreateScope();
 
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -4257,7 +4356,8 @@ public class ProductService(
                 .Include(p => p.ProductRoot)
                 .FirstOrDefaultAsync(p => p.Id == variantId, cancellationToken);
 
-            if (variant == null)
+            if (variant == null ||
+                (allowedProductRootIds != null && !allowedProductRootIds.Contains(variant.ProductRootId)))
             {
                 return null;
             }
@@ -4293,6 +4393,46 @@ public class ProductService(
 
         scope.Complete();
         return result;
+    }
+
+    private async Task<HashSet<Guid>?> GetActiveStoreAllowedProductRootIdsAsync(CancellationToken cancellationToken)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+    }
+
+    private async Task<bool> IsProductRootAllowedInActiveStoreAsync(Guid productRootId, CancellationToken cancellationToken)
+    {
+        var allowedIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        return allowedIds == null || allowedIds.Contains(productRootId);
+    }
+
+    private async Task PublishProductSavedNotificationByIdAsync(Guid productRootId, CancellationToken cancellationToken)
+    {
+        ProductRoot? savedRoot;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            savedRoot = await scope.ExecuteWithContextAsync(async db =>
+                await db.RootProducts
+                    .AsNoTracking()
+                    .Include(pr => pr.Products)
+                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken));
+            scope.Complete();
+        }
+
+        if (savedRoot != null)
+        {
+            await notificationPublisher.PublishAsync(
+                new ProductSavedNotification(savedRoot),
+                cancellationToken);
+        }
     }
 
     #endregion

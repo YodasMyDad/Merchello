@@ -740,6 +740,11 @@ public class OpenAiProductFeedGenerator(
             }
 
             var cell = values[i] ?? string.Empty;
+            if (ShouldNeutralizeFormula(cell))
+            {
+                cell = "'" + cell;
+            }
+
             if (delimiter == '\t')
             {
                 // TSV: sanitize tabs and newlines cleanly; quote only if quotes/tabs/newlines remain
@@ -765,6 +770,28 @@ public class OpenAiProductFeedGenerator(
 
         sb.Append('\n');
         await writer.WriteAsync(sb.ToString());
+    }
+
+    private static bool ShouldNeutralizeFormula(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        var first = value[0];
+        if (first is '=' or '@' or '\t' or '\r')
+        {
+            return true;
+        }
+
+        if (first is '+' or '-')
+        {
+            // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns
+            return !decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+        }
+
+        return false;
     }
 
     private static string SanitizeShippingToken(string value) =>

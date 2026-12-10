@@ -31,4 +31,8 @@ internal static class DiagnosticIds
     public const string NoInMemoryPagingAfterToListAsync = "MERCH027";
     public const string NoMultipleExecuteWithContextOnSameScope = "MERCH028";
     public const string NoAwaitAfterEfCoreScopeComplete = "MERCH029";
+    public const string NoExecutionContextSuppressFlowWithStoreContext = "MERCH030";
+    public const string RequireStoreScopeOnProviderManagerCallForEntity = "MERCH031";
+    public const string NoFailOpenNullServiceAuthorization = "MERCH032";
+    public const string RequireStoreIdQueryFilterOrScope = "MERCH033";
 }

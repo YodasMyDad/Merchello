@@ -17,10 +17,12 @@ public class ProductSyncRunFactory
         string? requestedByUserName,
         string inputFileName,
         string inputFilePath,
-        object options)
+        object options,
+        Guid? storeId = null)
     {
         return new ProductSyncRun
         {
+            StoreId = storeId,
             Direction = ProductSyncDirection.Import,
             Profile = profile,
             Status = ProductSyncRunStatus.Queued,
@@ -37,10 +39,12 @@ public class ProductSyncRunFactory
         ProductSyncProfile profile,
         string? requestedByUserId,
         string? requestedByUserName,
-        object options)
+        object options,
+        Guid? storeId = null)
     {
         return new ProductSyncRun
         {
+            StoreId = storeId,
             Direction = ProductSyncDirection.Export,
             Profile = profile,
             Status = ProductSyncRunStatus.Queued,

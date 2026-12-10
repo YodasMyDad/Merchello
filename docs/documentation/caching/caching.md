@@ -58,22 +58,40 @@ When a tag name differs from its cache key prefix, `MerchelloCacheRefresher.Reso
 - `shipping-quotes` → `shipping-quote:` *(automatically invalidated by `ShippingProviderManager` whenever a shipping provider is saved, toggled, or deleted)*
 - `protocols` → `merchello:protocols:`
 
-## Verified Cache Keys & Tags
+## Verified Cache Keys, Multi-Store Partitioning &amp; Tags
 
-Canonical constants live in [`Constants.CacheKeys`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L112) and [`Constants.CacheTags`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L125):
+Canonical constants live in [`Constants.CacheKeys`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs), [`Constants.CacheTags`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs), and [`StoreCacheKeyHelper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Caching/StoreCacheKeyHelper.cs):
+
+### Multi-Store Cache Key Isolation (`StoreCacheKeyHelper`)
+
+All store-scoped caches partition keys and tags by `storeId` so multi-store configurations, markets, price lists, translations, catalog views, and search results never leak across stores:
+
+- **Key:** `StoreCacheKeyHelper.BuildKey(storeId, domain, key)` &rarr; `merchello:s:{storeId:N}:{domain}:{key}`
+- **Domain tag:** `StoreCacheKeyHelper.BuildTag(storeId, domain)` &rarr; `merchello:s:{storeId:N}:{domain}`
+- **Store-wide tag:** `StoreCacheKeyHelper.BuildStoreTag(storeId)` &rarr; `merchello:s:{storeId:N}`
+
+### Search Provider Cache Invalidation Guard
+
+`MerchelloProviderCacheInvalidationHandler` (handling `MerchelloCacheRefresherNotification`) refreshes `SearchProviderManager` **only** when `ClearAll == true`, `Tag == "providers"`, or `Tag == "search-providers"` (`SearchProviderManager.SearchProvidersCacheTag`)—intentionally ignoring `Constants.CacheTags.Search` (`"merchello:search"`) so high-frequency catalog/search result invalidations never thrash the active search provider instance.
+
+### Core Cache Keys &amp; Tags Table
 
 | Prefix / Key | Tag | Purpose | Source |
 | --- | --- | --- | --- |
 | `merchello:exchange-rates:` | `merchello-exchange-rates` | Currency exchange rates *(prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
-| `shipping-quote:` | `shipping-quotes` | Dynamic carrier rate quotes *(not `merchello:shipping:`; prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
+| `shipping-quote:` | `shipping-quotes` | Dynamic carrier rate quotes *(prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
 | `merchello:locality:` / `merchello:locality:regions:` | `merchello:locality:` | Countries and regions | `Constants.CacheKeys` |
 | `merchello:tax-rate:` | `merchello:tax` | Tax rate lookups by country/region | `Constants.CacheKeys` |
 | `merchello:store-settings:` | `merchello:store-settings` | Runtime store configuration *(30m TTL with negative caching)* | `Constants.CacheKeys` |
+| `merchello:stores:` | `merchello:stores` | Multi-store directory and domain routing lookups | `Constants.CacheKeys` |
+| `merchello:markets:` / `merchello:price-lists:` | `merchello:markets` / `merchello:price-lists` | Regional Markets and fixed per-currency Price Lists | `Constants.CacheKeys` |
+| `merchello:translations:` | `merchello:translations` | Catalog, shipping, and email translations | `Constants.CacheKeys` |
+| `merchello:catalog:` / `merchello:search:` | `merchello:catalog` / `merchello:search` | Headless catalog projections and search query responses | `Constants.CacheKeys` |
 | `merchello:products:google-shopping-taxonomy:` | `merchello:products:google-shopping-taxonomy` | Google Shopping taxonomy | `Constants.CacheKeys` |
 | `merchello:product-feeds:` | - | Rendered product feeds | `ProductFeedService` |
 | `merchello:protocols:manifest:` / `capabilities:` / `signing-keys` / `agent-profile:` | `protocols` | UCP manifests, capabilities, ES256 keys, agent profiles *(prefix mapped via `ResolvePrefixForTag`)* | `ProtocolCacheKeys` |
 | `merchello:google-auto-discount:public-key` | - | Google auto-discount signing key | `GoogleAutoDiscountService` |
-| `merchello:upsells:active` | - | Active upsell rules *(uses `IMemoryCache`)* | `UpsellService` |
+| `merchello:upsells:active` | `merchello:upsells` | Active upsell rules *(cached via `ICacheService`)* | `UpsellService` |
 
 Other scoped storage conventions:
 - **Checkout session keys:** `MerchelloCheckout_` prefix (`Constants.CacheKeys.CheckoutSessionPrefix`) and `"Basket"` (`BasketSessionKey`).

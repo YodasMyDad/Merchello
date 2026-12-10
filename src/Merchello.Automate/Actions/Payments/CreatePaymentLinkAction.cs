@@ -32,43 +32,46 @@ public sealed class CreatePaymentLinkAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var paymentLinkService = scope.ServiceProvider.GetRequiredService<IPaymentLinkService>();
-
-        var providerAlias = settings.ProviderAlias?.Trim();
-        if (string.IsNullOrWhiteSpace(providerAlias))
+        return await RunInInvoiceStoreScopeAsync(scope.ServiceProvider, context, invoiceId, async () =>
         {
-            var providers = await paymentLinkService.GetPaymentLinkProvidersAsync(cancellationToken);
-            providerAlias = providers.FirstOrDefault()?.Alias;
+            var paymentLinkService = scope.ServiceProvider.GetRequiredService<IPaymentLinkService>();
+
+            var providerAlias = settings.ProviderAlias?.Trim();
             if (string.IsNullOrWhiteSpace(providerAlias))
             {
-                return FailValidation(
-                    "No payment provider supporting payment links is currently enabled, and no ProviderAlias was specified.");
+                var providers = await paymentLinkService.GetPaymentLinkProvidersAsync(cancellationToken);
+                providerAlias = providers.FirstOrDefault()?.Alias;
+                if (string.IsNullOrWhiteSpace(providerAlias))
+                {
+                    return FailValidation(
+                        "No payment provider supporting payment links is currently enabled, and no ProviderAlias was specified.");
+                }
             }
-        }
 
-        var result = await paymentLinkService.CreatePaymentLinkAsync(
-            invoiceId,
-            providerAlias,
-            FormatActorName(context),
-            cancellationToken);
+            var result = await paymentLinkService.CreatePaymentLinkAsync(
+                invoiceId,
+                providerAlias,
+                FormatActorName(context),
+                cancellationToken);
 
-        if (!result.Success || result.ResultObject is null || string.IsNullOrWhiteSpace(result.ResultObject.PaymentUrl))
-        {
-            return FailFromCrudResult(context, result, $"Failed to create payment link for invoice {invoiceId}.");
-        }
+            if (!result.Success || result.ResultObject is null || string.IsNullOrWhiteSpace(result.ResultObject.PaymentUrl))
+            {
+                return FailFromCrudResult(context, result, $"Failed to create payment link for invoice {invoiceId}.");
+            }
 
-        var link = result.ResultObject;
-        context.LogInfo($"Created payment link for invoice {invoiceId} via provider '{link.ProviderAlias ?? providerAlias}'.");
-        return Success(new CreatePaymentLinkActionOutput
-        {
-            InvoiceId = invoiceId,
-            PaymentUrl = link.PaymentUrl,
-            ProviderLinkId = link.ProviderLinkId,
-            ProviderAlias = link.ProviderAlias ?? providerAlias,
-            ProviderDisplayName = link.ProviderDisplayName,
-            Amount = link.Amount,
-            CurrencyCode = link.CurrencyCode,
-            CreatedAtUtc = link.CreatedAt
-        });
+            var link = result.ResultObject;
+            context.LogInfo($"Created payment link for invoice {invoiceId} via provider '{link.ProviderAlias ?? providerAlias}'.");
+            return Success(new CreatePaymentLinkActionOutput
+            {
+                InvoiceId = invoiceId,
+                PaymentUrl = link.PaymentUrl,
+                ProviderLinkId = link.ProviderLinkId,
+                ProviderAlias = link.ProviderAlias ?? providerAlias,
+                ProviderDisplayName = link.ProviderDisplayName,
+                Amount = link.Amount,
+                CurrencyCode = link.CurrencyCode,
+                CreatedAtUtc = link.CreatedAt
+            });
+        }, cancellationToken);
     }
 }

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
 namespace Merchello.Automate.Actions.GiftCards;
@@ -58,6 +59,15 @@ public sealed class IssueGiftCardActionSettings
         Description = "When checked, activates the gift card immediately and triggers delivery notifications.",
         SortOrder = 8)]
     public bool ActivateImmediately { get; set; } = true;
+
+    [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        SupportsBindings = true,
+        Group = "Advanced",
+        SortOrder = 9)]
+    public string? StoreId { get; set; }
 
     [Field(
         Label = "Suppress Re-Triggering",

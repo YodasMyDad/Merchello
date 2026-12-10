@@ -656,6 +656,65 @@ public class StripePaymentProviderTests
         result2.IsCumulativeRefundAmount.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task ProcessWebhookAsync_ChargeRefundedWithoutExpandedRefunds_FetchesCanonicalRefundIdFromApiToPreventDuplicates()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/refunds")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "object": "list",
+                  "data": [
+                    {
+                      "id": "re_canonical_999",
+                      "object": "refund",
+                      "amount": 2500,
+                      "currency": "usd",
+                      "status": "succeeded",
+                      "payment_intent": "pi_orig_999"
+                    }
+                  ]
+                }
+                """));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.NotFound, "{}"));
+        });
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var payload = $$"""
+        {
+          "id": "evt_charge_ref_fetch",
+          "object": "event",
+          "type": "charge.refunded",
+          "data": {
+            "object": {
+              "id": "ch_fetch_999",
+              "object": "charge",
+              "amount": 10000,
+              "amount_refunded": 2500,
+              "currency": "usd",
+              "payment_intent": "pi_orig_999",
+              "metadata": { "invoiceId": "{{invoiceId}}" }
+            }
+          }
+        }
+        """;
+
+        var result = await harness.Provider.ProcessWebhookAsync(payload, BuildSignedHeaders(payload));
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.RefundCompleted);
+        result.TransactionId.ShouldBe("re_canonical_999");
+        result.Amount.ShouldBe(25.00m);
+        result.IsCumulativeRefundAmount.ShouldBeFalse();
+        result.OriginalTransactionId.ShouldBe("pi_orig_999");
+        harness.Handler.Requests.ShouldContain(r => r.Method == HttpMethod.Get && r.Uri.AbsolutePath == "/v1/refunds");
+    }
+
     [Theory]
     [InlineData("refund.created", "succeeded", WebhookEventType.RefundCompleted)]
     [InlineData("refund.updated", "succeeded", WebhookEventType.RefundCompleted)]

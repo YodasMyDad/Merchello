@@ -7,8 +7,9 @@ import type { TestShippingProviderDto, TestShippingProviderResultDto } from "@sh
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import type { SelectOption } from "@shared/types/index.js";
-import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDate, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const STORAGE_KEY = "merchello-test-provider-form";
 
@@ -182,7 +183,11 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   private async _handleTest(): Promise<void> {
     if (this._isTesting) return;
     if (!this._warehouseId || !this._countryCode) {
-      this._errorMessage = "Please select a warehouse and destination country.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloShipping_selectWarehouseAndCountry",
+        "Please select a warehouse and destination country.",
+      );
       return;
     }
 
@@ -193,7 +198,11 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
     const configId = this.data?.configuration.id;
     if (!configId) {
-      this._errorMessage = "Configuration ID missing.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloShipping_configurationIdMissing",
+        "Configuration ID missing.",
+      );
       this._isTesting = false;
       return;
     }
@@ -232,9 +241,13 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   // Select options builders
   private _getWarehouseOptions(): SelectOption[] {
     return [
-      { name: "Select warehouse...", value: "", selected: !this._warehouseId },
+      {
+        name: localizeTerm(this, "merchelloShipping_selectWarehouse", "Select warehouse..."),
+        value: "",
+        selected: !this._warehouseId,
+      },
       ...this._warehouses.map((w) => ({
-        name: w.name || w.code || "Unnamed Warehouse",
+        name: w.name || w.code || localizeTerm(this, "merchelloWarehouses_unnamedWarehouse", "Unnamed Warehouse"),
         value: w.id,
         selected: w.id === this._warehouseId,
       })),
@@ -243,7 +256,11 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
   private _getCountryOptions(): SelectOption[] {
     return [
-      { name: "Select country...", value: "", selected: !this._countryCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_selectCountry", "Select country..."),
+        value: "",
+        selected: !this._countryCode,
+      },
       ...this._countries.map((c) => ({
         name: c.name,
         value: c.code,
@@ -254,11 +271,21 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
   private _getRegionOptions(): SelectOption[] {
     if (this._isLoadingRegions) {
-      return [{ name: "Loading...", value: "", selected: true }];
+      return [
+        {
+          name: localizeTerm(this, "merchelloCommon_loading", "Loading..."),
+          value: "",
+          selected: true,
+        },
+      ];
     }
 
     return [
-      { name: "All regions", value: "", selected: !this._regionCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_allRegions", "All regions"),
+        value: "",
+        selected: !this._regionCode,
+      },
       ...this._regions.map((r) => ({
         name: r.name,
         value: r.regionCode,
@@ -272,31 +299,39 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     const currencySymbol = getCurrencySymbol();
 
     return html`
-      <uui-box headline="Origin">
-        <umb-property-layout label="Warehouse" description="The warehouse to ship from" ?mandatory=${true}>
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_origin", "Origin")}>
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloWarehouses_warehouse", "Warehouse")}
+          description=${localizeTerm(this, "merchelloShipping_warehouseShipFromDescription", "The warehouse to ship from")}
+          ?mandatory=${true}>
           <uui-select
             slot="editor"
-            label="Warehouse"
+            label=${localizeTerm(this, "merchelloWarehouses_warehouse", "Warehouse")}
             .options=${this._getWarehouseOptions()}
             @change=${(e: Event) => (this._warehouseId = (e.target as HTMLSelectElement).value)}
           ></uui-select>
         </umb-property-layout>
       </uui-box>
 
-      <uui-box headline="Destination">
-        <umb-property-layout label="Country" description="Destination country" ?mandatory=${true}>
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_destination", "Destination")}>
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloCommon_country", "Country")}
+          description=${localizeTerm(this, "merchelloShipping_destinationCountry", "Destination Country")}
+          ?mandatory=${true}>
           <uui-select
             slot="editor"
-            label="Country"
+            label=${localizeTerm(this, "merchelloCommon_country", "Country")}
             .options=${this._getCountryOptions()}
             @change=${this._handleCountryChange}
           ></uui-select>
         </umb-property-layout>
 
-        <umb-property-layout label="State/Province" description="Narrow down to a specific region">
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
+          description=${localizeTerm(this, "merchelloShipping_narrowToRegionDescription", "Narrow down to a specific region")}>
           <uui-select
             slot="editor"
-            label="State/Province"
+            label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
             .options=${this._getRegionOptions()}
             ?disabled=${!this._countryCode || this._isLoadingRegions}
             @change=${(e: Event) =>
@@ -304,34 +339,39 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
           ></uui-select>
         </umb-property-layout>
 
-        <umb-property-layout label="Postal Code" description="Required for accurate rate quotes from most carriers">
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloCommon_postcode", "Postcode")}
+          description=${localizeTerm(this, "merchelloShipping_postcodeQuotesDescription", "Required for accurate rate quotes from most carriers")}>
           <uui-input
             slot="editor"
-            label="Postal Code"
+            label=${localizeTerm(this, "merchelloCommon_postcode", "Postcode")}
             type="text"
             .value=${this._postalCode}
-            placeholder="e.g., SW1A 1AA"
+            placeholder=${localizeTerm(this, "merchelloShipping_postcodePlaceholder", "e.g., SW1A 1AA")}
             @input=${(e: Event) => (this._postalCode = (e.target as HTMLInputElement).value)}
           ></uui-input>
         </umb-property-layout>
 
-        <umb-property-layout label="City">
+        <umb-property-layout label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}>
           <uui-input
             slot="editor"
-            label="City"
+            label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
             type="text"
             .value=${this._city}
-            placeholder="e.g., London"
+            placeholder=${localizeTerm(this, "merchelloShipping_cityPlaceholder", "e.g., London")}
             @input=${(e: Event) => (this._city = (e.target as HTMLInputElement).value)}
           ></uui-input>
         </umb-property-layout>
       </uui-box>
 
-      <uui-box headline="Package">
-        <umb-property-layout label="Weight (kg)" description="Package weight" ?mandatory=${true}>
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_package", "Package")}>
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloShipping_weightKg", "Weight (kg)")}
+          description=${localizeTerm(this, "merchelloShipping_packageWeightDescription", "Package weight")}
+          ?mandatory=${true}>
           <uui-input
             slot="editor"
-            label="Weight"
+            label=${localizeTerm(this, "merchelloCommon_weight", "Weight")}
             type="number"
             min="0.01"
             step="0.1"
@@ -341,42 +381,46 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
           ></uui-input>
         </umb-property-layout>
 
-        <umb-property-layout label="Dimensions (cm)" description="Length x Width x Height (optional)">
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloShipping_dimensionsCm", "Dimensions (cm)")}
+          description=${localizeTerm(this, "merchelloShipping_dimensionsDescription", "Length × Width × Height (optional)")}>
           <div slot="editor" class="dimensions-group">
             <uui-input
-              label="Length"
+              label=${localizeTerm(this, "merchelloShipping_length", "Length")}
               type="number"
               min="0"
               step="1"
               .value=${this._lengthCm}
-              placeholder="L"
+              placeholder=${localizeTerm(this, "merchelloShipping_lengthShort", "L")}
               @input=${(e: Event) => (this._lengthCm = (e.target as HTMLInputElement).value)}
             ></uui-input>
             <uui-input
-              label="Width"
+              label=${localizeTerm(this, "merchelloShipping_width", "Width")}
               type="number"
               min="0"
               step="1"
               .value=${this._widthCm}
-              placeholder="W"
+              placeholder=${localizeTerm(this, "merchelloShipping_widthShort", "W")}
               @input=${(e: Event) => (this._widthCm = (e.target as HTMLInputElement).value)}
             ></uui-input>
             <uui-input
-              label="Height"
+              label=${localizeTerm(this, "merchelloShipping_height", "Height")}
               type="number"
               min="0"
               step="1"
               .value=${this._heightCm}
-              placeholder="H"
+              placeholder=${localizeTerm(this, "merchelloShipping_heightShort", "H")}
               @input=${(e: Event) => (this._heightCm = (e.target as HTMLInputElement).value)}
             ></uui-input>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout label="Item Value (${currencySymbol})" description="Used for value-based shipping calculations (e.g., free shipping thresholds)">
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloShipping_itemValueWithCurrency", "Item Value (%0%)", currencySymbol)}
+          description=${localizeTerm(this, "merchelloShipping_itemValueDescription", "Used for value-based shipping calculations (e.g., free shipping thresholds)")}>
           <uui-input
             slot="editor"
-            label="Item Value"
+            label=${localizeTerm(this, "merchelloShipping_itemValue", "Item Value")}
             type="number"
             min="0"
             step=${getCurrencyStep()}
@@ -400,7 +444,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     const hasConfigured = configuredLevels.length > 0;
 
     return html`
-      <uui-box headline="Results">
+      <uui-box headline=${localizeTerm(this, "merchelloShipping_results", "Results")}>
         ${errors.length > 0
           ? html`
               <div class="result-errors">
@@ -415,7 +459,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
         ${hasConfigured
           ? html`
               <div class="results-group">
-                <h4>Configured Service Types</h4>
+                <h4>${localizeTerm(this, "merchelloShipping_configuredServiceTypes", "Configured Service Types")}</h4>
                 <div class="service-levels">
                   ${configuredLevels.map((level) => this._renderServiceLevelCard(level, true))}
                 </div>
@@ -426,7 +470,11 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
         ${otherLevels.length > 0
           ? html`
               <div class="results-group">
-                <h4>${hasConfigured ? "Other Available Services" : "Available Service Types"}</h4>
+                <h4>
+                  ${hasConfigured
+                    ? localizeTerm(this, "merchelloShipping_otherAvailableServices", "Other Available Services")
+                    : localizeTerm(this, "merchelloShipping_availableServiceTypes", "Available Service Types")}
+                </h4>
                 <div class="service-levels">
                   ${otherLevels.map((level) => this._renderServiceLevelCard(level, false))}
                 </div>
@@ -435,7 +483,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
           : nothing}
 
         ${serviceLevels.length === 0 && success
-          ? html`<p class="no-results">No service levels returned for this destination.</p>`
+          ? html`<p class="no-results">${localizeTerm(this, "merchelloShipping_noServiceLevelsReturned", "No service levels returned for this destination.")}</p>`
           : nothing}
       </uui-box>
     `;
@@ -460,17 +508,17 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
           </span>
           ${isValid
             ? html`<span class="service-cost">${formatCurrency(level.totalCost, level.currencyCode || undefined)}</span>`
-            : html`<span class="service-invalid">Invalid / Not Available</span>`}
+            : html`<span class="service-invalid">${localizeTerm(this, "merchelloShipping_invalidOrNotAvailable", "Invalid / Not Available")}</span>`}
         </div>
         ${isValid
           ? html`
               <div class="service-details">
                 <span class="service-code">${level.serviceCode}</span>
                 ${level.transitTime
-                  ? html`<span class="transit-time">Transit: ${level.transitTime}</span>`
+                  ? html`<span class="transit-time">${localizeTerm(this, "merchelloShipping_transitTime", "Transit: %0%", level.transitTime)}</span>`
                   : nothing}
                 ${level.estimatedDeliveryDate
-                  ? html`<span class="delivery-date">Est. delivery: ${new Date(level.estimatedDeliveryDate).toLocaleDateString()}</span>`
+                  ? html`<span class="delivery-date">${localizeTerm(this, "merchelloShipping_estimatedDelivery", "Est. delivery: %0%", formatDate(level.estimatedDeliveryDate))}</span>`
                   : nothing}
               </div>
               ${level.description
@@ -483,15 +531,17 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const providerName = this.data?.configuration.displayName ?? "Provider";
+    const providerName =
+      this.data?.configuration.displayName ?? localizeTerm(this, "merchelloShipping_provider", "Provider");
+    const modalHeadline = localizeTerm(this, "merchelloShipping_testNamedProvider", "Test %0%", providerName);
 
     if (this._isLoadingData) {
       return html`
-        <umb-body-layout headline="Test ${providerName}">
+        <umb-body-layout headline=${modalHeadline}>
           <div id="main">
             <div class="loading">
               <uui-loader></uui-loader>
-              <span>Loading...</span>
+              <span>${localizeTerm(this, "merchelloCommon_loading", "Loading...")}</span>
             </div>
           </div>
         </umb-body-layout>
@@ -499,7 +549,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     }
 
     return html`
-      <umb-body-layout headline="Test ${providerName}">
+      <umb-body-layout headline=${modalHeadline}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -509,10 +559,10 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
                   <uui-button
                     look="secondary"
                     compact
-                    label="Dismiss error"
+                    label=${localizeTerm(this, "merchelloShipping_dismissError", "Dismiss error")}
                     @click=${() => (this._errorMessage = null)}
                   >
-                    Dismiss
+                    ${localizeTerm(this, "merchelloShipping_dismiss", "Dismiss")}
                   </uui-button>
                 </div>
               `
@@ -523,18 +573,23 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button label="Close" look="secondary" @click=${this._handleClose}>
-            Close
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            look="secondary"
+            @click=${this._handleClose}>
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
           <uui-button
-            label="Test Provider"
+            label=${localizeTerm(this, "merchelloShipping_testProvider", "Test Provider")}
             look="primary"
             color="positive"
             ?disabled=${this._isTesting || !this._warehouseId || !this._countryCode}
             @click=${this._handleTest}
           >
             ${this._isTesting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isTesting ? "Testing..." : "Test Provider"}
+            ${this._isTesting
+              ? localizeTerm(this, "merchelloCommon_testing", "Testing...")
+              : localizeTerm(this, "merchelloShipping_testProvider", "Test Provider")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -602,7 +657,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
     }
@@ -614,7 +669,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
     .result-errors ul {
       margin: 0;
-      padding-left: var(--uui-size-space-4);
+      padding-inline-start: var(--uui-size-space-4);
     }
 
     .service-levels {

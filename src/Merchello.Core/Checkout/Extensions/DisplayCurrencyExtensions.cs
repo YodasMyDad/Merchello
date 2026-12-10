@@ -64,10 +64,15 @@ public static class DisplayCurrencyExtensions
                                          li.IsTaxable && li.TaxRate > 0m));
 
         // Use basket's effective shipping tax rate when context rate is null (proportional mode),
-        // honor Market-level PricesIncludeTax override on the basket, and never inflate prices with tax for exempt buyers.
-        var effectiveCatalogPricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax);
+        // honor Market/PriceList-level PricesIncludeTax override on the basket, and never inflate prices with tax for exempt buyers.
+        var parsedPricesOverride = false;
+        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesOverride) &&
+                                          bool.TryParse(rawPricesOverride, out parsedPricesOverride);
+        var effectiveCatalogPricesIncludeTax = hasPricesIncludeTaxOverride
+            ? parsedPricesOverride
+            : (basket.MarketId.HasValue
+                ? basket.PricesIncludeTax
+                : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax));
         var effectiveDisplayPricesIncTax = isTaxExemptBasket && !effectiveCatalogPricesIncludeTax
             ? false
             : displayContext.DisplayPricesIncTax;

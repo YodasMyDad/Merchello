@@ -18,7 +18,7 @@ description: Install Merchello on Umbraco 17 LTS (2.x) or Umbraco 18 (3.x) via t
 
     **Best for:** Brand-new stores, demos, or learning Merchello patterns quickly.
 
-    Includes a pre-wired Umbraco project with Razor storefront views, 8 ViewComponents, and pre-exported uSync starter content.
+    Includes a pre-wired Umbraco project with Razor storefront views, built-in Merchello widgets (live search, country switcher, slide-over mini-cart, product cards), studio photography, and pre-exported uSync starter content.
 
     [:octicons-arrow-right-24: Starter Site instructions](#option-1-starter-site-template-new-projects)
 
@@ -28,7 +28,7 @@ description: Install Merchello on Umbraco 17 LTS (2.x) or Umbraco 18 (3.x) via t
 
     **Best for:** Existing Umbraco sites or custom Razor / headless SPA storefronts.
 
-    Adds the Merchello backoffice section, migrations, REST APIs, virtual product routing, and built-in `/checkout/*` views.
+    Adds the Merchello backoffice section, migrations, 21 drop-in storefront widgets, REST APIs, virtual product routing, and built-in `/checkout/*` views.
 
     [:octicons-arrow-right-24: NuGet instructions](#option-2-nuget-package-existing-project)
 
@@ -114,7 +114,7 @@ await app.RunAsync();
     `AddMerchello()` ([Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) is idempotent and registers:
 
     - **Database & config:** `MerchelloDbContext` and 17 `IOptions<T>` types (18 bindings across `Merchello:*`, incl. `DataSync`, `Mcp`, `Authorization`).
-    - **Services, factories & plugins:** Application services, **50** singleton domain factories, `ExtensionManager` (**17** plugin interfaces), built-in MCP server (OAuth 2.1 + PKCE, scoped API keys, 63 tools, 7 resources, 8 prompts, guarded proposals), and SSRF-safe `HttpClient`s.
+    - **Services, factories & plugins:** Application services, **50** singleton domain factories, `ExtensionManager` (**17** plugin interfaces), built-in MCP server (OAuth 2.1 + PKCE, scoped API keys, 91 tools, 9 resources, 5 resource templates, 11 prompts, guarded proposals), and SSRF-safe `HttpClient`s.
     - **Startup & security handlers:** `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler` (enables Manual/Purchase Order), `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler` (idempotent 18-verb backfill), `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, and `LogStoreConfigurationDiagnosticsHandler`.
     - **Routing, host & jobs:** Optional `ProductContentFinder`/`CheckoutContentFinder`, `SectionAccessMerchello` + granular RBAC policies, 3 ASP.NET rate limiters (`downloads`, `ucp`, `mcp-oauth`), OpenAPI docs (`merchello`, `merchello-storefront`), SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and **24** hosted background jobs (see [Background Jobs](../background-jobs/background-jobs.md)).
 
@@ -203,23 +203,35 @@ await app.RunAsync();
 
 <div class="grid cards" markdown="1">
 
--   :material-layers-triple-outline:{ .lg .middle .merch-icon } **[How Merchello Works](./project-structure.md)**
+-   :material-compass-outline:{ .lg .middle .merch-icon--emerald } **[Choose Your Storefront Approach](./ways-to-build.md)**
 
     ---
 
-    Understand Umbraco vs Merchello boundaries and explore all 17 pluggable extension points.
+    Compare all 5 ways to build—Starter Site, Drop-In Widgets, Custom Razor, Headless SPA, and Multi-Store.
 
--   :material-hammer-wrench:{ .lg .middle .merch-icon } **[Build Your Store](./build-your-store.md)**
+-   :material-widgets-outline:{ .lg .middle .merch-icon } **[Storefront Widgets Overview](../widgets/index.md)**
 
     ---
 
-    Step-by-step code walkthrough for category, product, mini-cart, and basket pages.
+    Add live search, country switcher, slide-over mini-cart, product shelves, and account portal in minutes.
 
 -   :material-storefront-outline:{ .lg .middle .merch-icon } **[Starter Site Walkthrough](./starter-site-walkthrough.md)**
 
     ---
 
-    Guided tour of controllers, Razor views, ViewComponents, and routing in `Merchello.Site`.
+    Guided tour of views, built-in widgets, controllers, and studio photography in `Merchello.Site`.
+
+-   :material-hammer-wrench:{ .lg .middle .merch-icon } **[Add a Store to an Existing Site](./build-your-store.md)**
+
+    ---
+
+    Step-by-step guide with both Widget-First (5 min) and Custom Razor code walkthroughs.
+
+-   :material-layers-triple-outline:{ .lg .middle .merch-icon } **[How Merchello Works](./project-structure.md)**
+
+    ---
+
+    Understand Umbraco vs Merchello boundaries and explore all 17 pluggable extension points.
 
 -   :material-check-decagram-outline:{ .lg .middle .merch-icon--emerald } **[Go-Live Checklist](./go-live-checklist.md)**
 

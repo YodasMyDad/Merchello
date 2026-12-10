@@ -319,7 +319,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
 
         const quote = await requestExpressQuote(
           {
-            countryCode: address.country ?? config.country ?? "US",
+            countryCode: address.country ?? config.countryCode ?? config.country ?? "US",
             regionCode: address.state ?? null,
             postalCode: address.postal_code ?? null,
             townCity: address.city ?? null,
@@ -356,7 +356,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
 
         const quote = await requestExpressQuote(
           {
-            countryCode: lastShippingAddress?.country ?? config.country ?? "US",
+            countryCode: lastShippingAddress?.country ?? config.countryCode ?? config.country ?? "US",
             regionCode: lastShippingAddress?.state ?? null,
             postalCode: lastShippingAddress?.postal_code ?? null,
             townCity: lastShippingAddress?.city ?? null,
@@ -437,7 +437,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
               amount: latestQuotedTotal,
               currency: latestQuotedCurrency,
               selectedShippingKey: latestSelectedShippingKey ?? null,
-              countryCode: shippingAddr?.countryCode || lastShippingAddress?.country || config.country || null,
+              countryCode: shippingAddr?.countryCode || lastShippingAddress?.country || config.countryCode || config.country || null,
               regionCode: shippingAddr?.region || lastShippingAddress?.state || null,
               postalCode: shippingAddr?.postalCode || lastShippingAddress?.postal_code || null,
               acceptedTerms: consentCtx?.acceptedTerms,
@@ -462,11 +462,15 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           if (!stripeInstance.confirmPayment) {
             throw new Error("Stripe.js confirmPayment is unavailable.");
           }
+          const checkoutBaseUrl = (window.MerchelloPayment?.checkoutBaseUrl?.trim() || "/checkout").replace(/\/+$/, "");
+          const resolvedReturnUrl = /^https?:\/\//i.test(checkoutBaseUrl)
+            ? `${checkoutBaseUrl}/return?provider=stripe`
+            : `${window.location.origin}${checkoutBaseUrl.startsWith("/") ? checkoutBaseUrl : `/${checkoutBaseUrl}`}/return?provider=stripe`;
           const confirmResult = await stripeInstance.confirmPayment({
             elements: elementsInstance,
             clientSecret,
             confirmParams: {
-              return_url: `${window.location.origin}/checkout/return?provider=stripe`,
+              return_url: resolvedReturnUrl,
             },
             redirect: "if_required",
           });
@@ -564,8 +568,5 @@ window.MerchelloExpressAdapters["stripe"] = stripeExpressAdapter;
 window.MerchelloExpressAdapters["stripe:applepay"] = stripeExpressAdapter;
 window.MerchelloExpressAdapters["stripe:googlepay"] = stripeExpressAdapter;
 window.MerchelloExpressAdapters["stripe:link"] = stripeExpressAdapter;
-window.MerchelloExpressAdapters["stripe:amazonpay"] = stripeExpressAdapter;
-window.MerchelloExpressAdapters["stripe:paypal"] = stripeExpressAdapter;
-window.MerchelloExpressAdapters["stripe:klarna"] = stripeExpressAdapter;
 
 export default stripeExpressAdapter;

@@ -18,6 +18,7 @@ import type {
 import { formatCurrency } from "@shared/utils/formatting.js";
 import type { CreateOrderModalData, CreateOrderModalValue } from "@orders/modals/create-order-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 function createEmptyAddress(): AddressDto {
   return {
@@ -251,7 +252,13 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         if (data.creditWarningLevel === "exceeded") {
           this._creditWarning = {
             type: "danger",
-            message: `Credit limit exceeded: ${formatCurrency(data.totalOutstanding, data.currencyCode)} outstanding exceeds ${formatCurrency(customer.creditLimit, data.currencyCode)} limit`,
+            message: localizeTerm(
+              this,
+              "merchelloOrders_creditLimitExceededMessage",
+              "Credit limit exceeded: %0% outstanding exceeds %1% limit",
+              formatCurrency(data.totalOutstanding, data.currencyCode),
+              formatCurrency(customer.creditLimit, data.currencyCode),
+            ),
             outstanding: data.totalOutstanding,
             creditLimit: customer.creditLimit,
             currencyCode: data.currencyCode,
@@ -259,7 +266,14 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         } else if (data.creditWarningLevel === "warning") {
           this._creditWarning = {
             type: "warning",
-            message: `Customer has ${formatCurrency(data.totalOutstanding, data.currencyCode)} outstanding of ${formatCurrency(customer.creditLimit, data.currencyCode)} limit (${Math.round(data.creditUtilizationPercent ?? 0)}% utilized)`,
+            message: localizeTerm(
+              this,
+              "merchelloOrders_creditLimitWarningMessage",
+              "Customer has %0% outstanding of %1% limit (%2%% utilised)",
+              formatCurrency(data.totalOutstanding, data.currencyCode),
+              formatCurrency(customer.creditLimit, data.currencyCode),
+              Math.round(data.creditUtilizationPercent ?? 0),
+            ),
             outstanding: data.totalOutstanding,
             creditLimit: customer.creditLimit,
             currencyCode: data.currencyCode,
@@ -334,44 +348,54 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   private _validateForm(): boolean {
     const errors: Record<string, string> = {};
 
+    const nameRequired = localizeTerm(this, "merchelloOrders_nameRequired", "Name is required");
+    const addressRequired = localizeTerm(this, "merchelloOrders_addressRequired", "Address is required");
+    const cityRequired = localizeTerm(this, "merchelloOrders_cityRequired", "Town / City is required");
+    const postcodeRequired = localizeTerm(this, "merchelloOrders_postcodeRequired", "Postcode is required");
+    const countryRequired = localizeTerm(this, "merchelloOrders_countryRequired", "Country is required");
+
     // Billing address validation
     if (!this._billingAddress.name?.trim()) {
-      errors["billing.name"] = "Name is required";
+      errors["billing.name"] = nameRequired;
     }
     if (!this._billingAddress.email?.trim()) {
-      errors["billing.email"] = "Email is required";
+      errors["billing.email"] = localizeTerm(this, "merchelloOrders_emailRequired", "Email is required");
     } else if (!this._isValidEmail(this._billingAddress.email)) {
-      errors["billing.email"] = "Please enter a valid email address";
+      errors["billing.email"] = localizeTerm(
+        this,
+        "merchelloOrders_validEmailRequired",
+        "Please enter a valid email address",
+      );
     }
     if (!this._billingAddress.addressOne?.trim()) {
-      errors["billing.addressOne"] = "Address is required";
+      errors["billing.addressOne"] = addressRequired;
     }
     if (!this._billingAddress.townCity?.trim()) {
-      errors["billing.townCity"] = "Town/City is required";
+      errors["billing.townCity"] = cityRequired;
     }
     if (!this._billingAddress.postalCode?.trim()) {
-      errors["billing.postalCode"] = "Postal code is required";
+      errors["billing.postalCode"] = postcodeRequired;
     }
     if (!this._billingAddress.countryCode) {
-      errors["billing.countryCode"] = "Country is required";
+      errors["billing.countryCode"] = countryRequired;
     }
 
     // Shipping address validation (only if using separate shipping)
     if (this._useShippingAddress) {
       if (!this._shippingAddress.name?.trim()) {
-        errors["shipping.name"] = "Name is required";
+        errors["shipping.name"] = nameRequired;
       }
       if (!this._shippingAddress.addressOne?.trim()) {
-        errors["shipping.addressOne"] = "Address is required";
+        errors["shipping.addressOne"] = addressRequired;
       }
       if (!this._shippingAddress.townCity?.trim()) {
-        errors["shipping.townCity"] = "Town/City is required";
+        errors["shipping.townCity"] = cityRequired;
       }
       if (!this._shippingAddress.postalCode?.trim()) {
-        errors["shipping.postalCode"] = "Postal code is required";
+        errors["shipping.postalCode"] = postcodeRequired;
       }
       if (!this._shippingAddress.countryCode) {
-        errors["shipping.countryCode"] = "Country is required";
+        errors["shipping.countryCode"] = countryRequired;
       }
     }
 
@@ -387,7 +411,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   private _getCountryOptions(prefix: "billing" | "shipping"): Array<{ name: string; value: string; selected?: boolean }> {
     const address = prefix === "billing" ? this._billingAddress : this._shippingAddress;
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Select country...", value: "", selected: !address.countryCode }
+      {
+        name: localizeTerm(this, "merchelloOrders_selectCountryPlaceholder", "Select country..."),
+        value: "",
+        selected: !address.countryCode,
+      },
     ];
 
     this._countries.forEach(c => {
@@ -404,7 +432,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   /** Options for past shipping address dropdown */
   private get _pastShippingAddressOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Select an address...", value: "", selected: this._selectedPastShippingIndex === "" }
+      {
+        name: localizeTerm(this, "merchelloOrders_selectAddressPlaceholder", "Select an address..."),
+        value: "",
+        selected: this._selectedPastShippingIndex === "",
+      },
     ];
 
     if (this._selectedCustomer) {
@@ -412,7 +444,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         const indexValue = i.toString();
         const label = [addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ");
         options.push({
-          name: label || "Saved address",
+          name: label || localizeTerm(this, "merchelloOrders_savedAddress", "Saved address"),
           value: indexValue,
           selected: this._selectedPastShippingIndex === indexValue
         });
@@ -428,8 +460,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     if (!this._validateForm()) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Validation Error",
-          message: "Please fill in all required fields.",
+          headline: localizeTerm(this, "merchelloOrders_validationError", "Validation Error"),
+          message: localizeTerm(this, "merchelloOrders_fillRequiredFieldsMessage", "Please fill in all required fields."),
         },
       });
       return;
@@ -464,7 +496,8 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       };
       this.modalContext?.submit();
     } else {
-      this._errorMessage = data?.errorMessage ?? "Failed to create order";
+      this._errorMessage =
+        data?.errorMessage ?? localizeTerm(this, "merchelloOrders_failedToCreateOrder", "Failed to create order");
     }
   }
 
@@ -486,9 +519,13 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     if (this._isFormDirty() && this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Discard New Order",
-          content: "Discard the customer and address details you entered?",
-          confirmLabel: "Discard",
+          headline: localizeTerm(this, "merchelloOrders_discardNewOrderHeadline", "Discard New Order"),
+          content: localizeTerm(
+            this,
+            "merchelloOrders_discardNewOrderConfirm",
+            "Discard the customer and address details you entered?",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloOrders_discard", "Discard"),
           color: "danger",
         },
       });
@@ -506,7 +543,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     return html`
       <div class="loading">
         <uui-loader></uui-loader>
-        <span>Loading...</span>
+        <span>${localizeTerm(this, "merchelloCommon_loading", "Loading...")}</span>
       </div>
     `;
   }
@@ -547,12 +584,14 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
     return html`
       <umb-property-layout
-        label="Country"
+        label=${localizeTerm(this, "merchelloCommon_country", "Country")}
         ?mandatory=${true}
         ?invalid=${!!error}>
         <div slot="editor" class="field-editor">
           <uui-select
-            label="${prefix === "billing" ? "Billing" : "Shipping"} country"
+            label=${prefix === "billing"
+              ? localizeTerm(this, "merchelloOrders_billingCountryLabel", "Billing country")
+              : localizeTerm(this, "merchelloOrders_shippingCountryLabel", "Shipping country")}
             .options=${this._getCountryOptions(prefix)}
             @change=${(e: Event) => {
               const select = e.target as HTMLSelectElement;
@@ -584,14 +623,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     const isLoading = prefix === "billing" ? this._isLoadingBillingRegions : this._isLoadingShippingRegions;
     const updateFn = prefix === "billing" ? this._updateBillingField : this._updateShippingField;
     const hasCountry = !!address.countryCode;
+    const regionLabel = localizeTerm(this, "merchelloCommon_region", "County / State");
 
     // Show loading state
     if (isLoading) {
       return html`
-        <umb-property-layout label="County/State">
+        <umb-property-layout label=${regionLabel}>
           <div slot="editor" class="region-loading">
             <uui-loader-circle></uui-loader-circle>
-            <span>Loading regions...</span>
+            <span>${localizeTerm(this, "merchelloOrders_loadingRegions", "Loading regions...")}</span>
           </div>
         </umb-property-layout>
       `;
@@ -600,7 +640,11 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     // Show dropdown if regions exist for the country
     if (hasCountry && regions.length > 0) {
       const options: Array<{ name: string; value: string; selected?: boolean }> = [
-        { name: "Select region...", value: "", selected: !address.regionCode }
+        {
+          name: localizeTerm(this, "merchelloOrders_selectRegionPlaceholder", "Select region..."),
+          value: "",
+          selected: !address.regionCode,
+        },
       ];
       regions.forEach(r => {
         options.push({
@@ -611,10 +655,12 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       });
 
       return html`
-        <umb-property-layout label="County/State">
+        <umb-property-layout label=${regionLabel}>
           <uui-select
             slot="editor"
-            label="${prefix === "billing" ? "Billing" : "Shipping"} county or state"
+            label=${prefix === "billing"
+              ? localizeTerm(this, "merchelloOrders_billingRegionLabel", "Billing county or state")
+              : localizeTerm(this, "merchelloOrders_shippingRegionLabel", "Shipping county or state")}
             .options=${options}
             @change=${(e: Event) => {
               const select = e.target as HTMLSelectElement;
@@ -628,7 +674,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     }
 
     // Fallback to text input when no regions or no country selected
-    return this._renderAddressField(prefix, "countyState", "County/State");
+    return this._renderAddressField(prefix, "countyState", regionLabel);
   }
 
   private _isAddressLookupAvailable(prefix: "billing" | "shipping"): boolean {
@@ -762,8 +808,10 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     if (error || !data?.success || !data.address) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Address Lookup Error",
-          message: data?.errorMessage ?? "Failed to resolve address",
+          headline: localizeTerm(this, "merchelloOrders_addressLookupError", "Address Lookup Error"),
+          message:
+            data?.errorMessage ??
+            localizeTerm(this, "merchelloOrders_failedToResolveAddress", "Failed to resolve address"),
         },
       });
       return;
@@ -828,17 +876,22 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     const isSearching = prefix === "billing" ? this._isSearchingBillingAddress : this._isSearchingShippingAddress;
     const showDropdown = prefix === "billing" ? this._showBillingAddressDropdown : this._showShippingAddressDropdown;
     const lookupQuery = prefix === "billing" ? this._billingLookupQuery : this._shippingLookupQuery;
+    const findAddressLabel = localizeTerm(this, "merchelloOrders_findAddress", "Find address");
 
     return html`
       <div class="address-lookup-wrapper">
         <umb-property-layout
-          label="Find address"
-          description="Start typing to search for an address">
+          label=${findAddressLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloOrders_findAddressDescription",
+            "Start typing to search for an address",
+          )}>
           <div slot="editor" class="search-input-wrapper">
             <uui-input
               type="text"
-              label="Find address"
-              placeholder="Start typing address..."
+              label=${findAddressLabel}
+              placeholder=${localizeTerm(this, "merchelloOrders_findAddressPlaceholder", "Start typing address...")}
               .value=${lookupQuery}
               @input=${(e: Event) => this._handleAddressLookupInput(prefix, e)}
               @blur=${() => this._handleDropdownBlur(prefix)}
@@ -884,18 +937,27 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   private _renderBillingAddressForm() {
+    const searchCustomerLabel = localizeTerm(this, "merchelloOrders_searchExistingCustomer", "Search existing customer");
     return html`
-      <uui-box headline="Billing Address">
+      <uui-box headline=${localizeTerm(this, "merchelloOrders_billingAddressHeadline", "Billing Address")}>
         <!-- Customer Search -->
         <div class="customer-search-wrapper">
           <umb-property-layout
-            label="Search existing customer"
-            description="Search by email or name to auto-fill customer details">
+            label=${searchCustomerLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloOrders_searchExistingCustomerDescription",
+              "Search by email or name to auto-fill customer details",
+            )}>
             <div slot="editor" class="search-input-wrapper">
               <uui-input
                 type="text"
-                label="Search existing customer"
-                placeholder="Search by email or name..."
+                label=${searchCustomerLabel}
+                placeholder=${localizeTerm(
+                  this,
+                  "merchelloOrders_searchExistingCustomerPlaceholder",
+                  "Search by email or name...",
+                )}
                 @input=${this._handleCustomerSearchInput}
                 @blur=${() => this._handleDropdownBlur("customer")}
                 @keydown=${(e: KeyboardEvent) => this._handleDropdownKeydown("customer", e)}
@@ -932,8 +994,16 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
           ${this._selectedCustomer ? html`
             <div class="selected-customer">
-              <span>Selected: <strong>${this._selectedCustomer.name}</strong> (${this._selectedCustomer.email})</span>
-              <uui-button compact look="secondary" label="Clear customer" @click=${this._clearSelectedCustomer}>
+              <span>
+                ${localizeTerm(this, "merchelloOrders_selectedCustomerPrefix", "Selected:")}
+                <strong>${this._selectedCustomer.name}</strong> (${this._selectedCustomer.email})
+              </span>
+              <uui-button
+                compact
+                look="secondary"
+                label=${localizeTerm(this, "merchelloOrders_clearCustomerLabel", "Clear customer")}
+                @click=${this._clearSelectedCustomer}
+              >
                 <uui-icon name="icon-delete"></uui-icon>
               </uui-button>
             </div>
@@ -948,33 +1018,39 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="address-fields">
-          ${this._renderAddressField("billing", "name", "Name", "text", true)}
-          ${this._renderAddressField("billing", "email", "Email", "email", true)}
-          ${this._renderAddressField("billing", "phone", "Phone", "tel")}
-          ${this._renderAddressField("billing", "company", "Company")}
+          ${this._renderAddressField("billing", "name", localizeTerm(this, "merchelloCommon_name", "Name"), "text", true)}
+          ${this._renderAddressField("billing", "email", localizeTerm(this, "merchelloCommon_email", "Email"), "email", true)}
+          ${this._renderAddressField("billing", "phone", localizeTerm(this, "merchelloCommon_phone", "Phone"), "tel")}
+          ${this._renderAddressField("billing", "company", localizeTerm(this, "merchelloOrders_company", "Company"))}
           ${this._renderCountrySelect("billing")}
           ${this._renderAddressLookup("billing")}
-          ${this._renderAddressField("billing", "addressOne", "Address Line 1", "text", true)}
-          ${this._renderAddressField("billing", "addressTwo", "Address Line 2")}
-          ${this._renderAddressField("billing", "townCity", "Town/City", "text", true)}
+          ${this._renderAddressField("billing", "addressOne", localizeTerm(this, "merchelloOrders_addressLine1", "Address Line 1"), "text", true)}
+          ${this._renderAddressField("billing", "addressTwo", localizeTerm(this, "merchelloOrders_addressLine2", "Address Line 2"))}
+          ${this._renderAddressField("billing", "townCity", localizeTerm(this, "merchelloCommon_city", "Town / City"), "text", true)}
           ${this._renderRegionSelect("billing")}
-          ${this._renderAddressField("billing", "postalCode", "Postal Code", "text", true)}
+          ${this._renderAddressField("billing", "postalCode", localizeTerm(this, "merchelloCommon_postcode", "Postcode"), "text", true)}
         </div>
       </uui-box>
     `;
   }
 
   private _renderShippingAddressForm() {
+    const shipDifferentLabel = localizeTerm(this, "merchelloOrders_shipToDifferentAddress", "Ship to different address");
     return html`
-      <uui-box headline="Shipping Address">
+      <uui-box headline=${localizeTerm(this, "merchelloOrders_shippingAddressHeadline", "Shipping Address")}>
         <umb-property-layout
-          label="Ship to different address"
-          description="Enable to enter a separate shipping address">
+          label=${shipDifferentLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloOrders_shipToDifferentAddressDescription",
+            "Enable to enter a separate shipping address",
+          )}>
           <uui-toggle
             slot="editor"
-            label="Ship to different address"
+            label=${shipDifferentLabel}
             .checked=${this._useShippingAddress}
             @change=${this._toggleShippingAddress}>
+            <uui-visually-hidden>${shipDifferentLabel}</uui-visually-hidden>
           </uui-toggle>
         </umb-property-layout>
 
@@ -982,11 +1058,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           <!-- Past shipping addresses dropdown -->
           ${this._selectedCustomer && this._selectedCustomer.pastShippingAddresses.length > 0 ? html`
             <umb-property-layout
-              label="Use a past shipping address"
-              description="Select from customer's previous shipping addresses">
+              label=${localizeTerm(this, "merchelloOrders_usePastShippingAddress", "Use a past shipping address")}
+              description=${localizeTerm(
+                this,
+                "merchelloOrders_usePastShippingAddressDescription",
+                "Select from customer's previous shipping addresses",
+              )}>
               <uui-select
                 slot="editor"
-                label="Past shipping address"
+                label=${localizeTerm(this, "merchelloOrders_pastShippingAddressLabel", "Past shipping address")}
                 .options=${this._pastShippingAddressOptions}
                 @change=${(e: Event) => {
                   const raw = (e.target as HTMLSelectElement).value;
@@ -1002,16 +1082,16 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
           ` : nothing}
 
           <div class="address-fields">
-            ${this._renderAddressField("shipping", "name", "Name", "text", true)}
-            ${this._renderAddressField("shipping", "phone", "Phone", "tel")}
-            ${this._renderAddressField("shipping", "company", "Company")}
+            ${this._renderAddressField("shipping", "name", localizeTerm(this, "merchelloCommon_name", "Name"), "text", true)}
+            ${this._renderAddressField("shipping", "phone", localizeTerm(this, "merchelloCommon_phone", "Phone"), "tel")}
+            ${this._renderAddressField("shipping", "company", localizeTerm(this, "merchelloOrders_company", "Company"))}
             ${this._renderCountrySelect("shipping")}
             ${this._renderAddressLookup("shipping")}
-            ${this._renderAddressField("shipping", "addressOne", "Address Line 1", "text", true)}
-            ${this._renderAddressField("shipping", "addressTwo", "Address Line 2")}
-            ${this._renderAddressField("shipping", "townCity", "Town/City", "text", true)}
+            ${this._renderAddressField("shipping", "addressOne", localizeTerm(this, "merchelloOrders_addressLine1", "Address Line 1"), "text", true)}
+            ${this._renderAddressField("shipping", "addressTwo", localizeTerm(this, "merchelloOrders_addressLine2", "Address Line 2"))}
+            ${this._renderAddressField("shipping", "townCity", localizeTerm(this, "merchelloCommon_city", "Town / City"), "text", true)}
             ${this._renderRegionSelect("shipping")}
-            ${this._renderAddressField("shipping", "postalCode", "Postal Code", "text", true)}
+            ${this._renderAddressField("shipping", "postalCode", localizeTerm(this, "merchelloCommon_postcode", "Postcode"), "text", true)}
           </div>
         ` : nothing}
       </uui-box>
@@ -1019,19 +1099,29 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   }
 
   override render() {
+    const createOrderHeadline = localizeTerm(this, "merchelloOrders_createOrderHeadline", "Create Order");
     if (this._isLoading) {
-      return html`<umb-body-layout headline="Create Order">${this._renderLoading()}</umb-body-layout>`;
+      return html`<umb-body-layout headline=${createOrderHeadline}>${this._renderLoading()}</umb-body-layout>`;
     }
 
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const createAndEditLabel = localizeTerm(this, "merchelloOrders_createAndEdit", "Create & Edit");
+
     return html`
-      <umb-body-layout headline="Create Order">
+      <umb-body-layout headline=${createOrderHeadline}>
         <div id="main">
           <!-- Info banner -->
           <div class="info-banner">
             <uui-icon name="icon-info"></uui-icon>
             <div>
-              <strong>Quick start</strong>
-              <p>Enter customer details and click Create &amp; Edit. You'll then be able to add products, discounts, and configure shipping in the full order editor.</p>
+              <strong>${localizeTerm(this, "merchelloOrders_quickStart", "Quick start")}</strong>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_createOrderQuickStartDescription",
+                  "Enter customer details and click Create & Edit. You'll then be able to add products, discounts, and configure shipping in the full order editor.",
+                )}
+              </p>
             </div>
           </div>
 
@@ -1048,21 +1138,21 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
 
         <div slot="actions">
           <uui-button
-            label="Cancel"
+            label=${cancelLabel}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Cancel
+            ${cancelLabel}
           </uui-button>
           <uui-button
-            label="Create & Edit"
+            label=${createAndEditLabel}
             look="primary"
             color="positive"
             @click=${this._handleSave}
             ?disabled=${this._isSaving}
           >
-            ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : "Create & Edit"}
+            ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : createAndEditLabel}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -1138,7 +1228,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     }
 
     .search-input-wrapper uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
     }
 
     .customer-dropdown {
@@ -1163,7 +1253,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       border: none;
       border-bottom: 1px solid var(--uui-color-border);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .customer-option:last-child {
@@ -1226,7 +1316,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       border: none;
       border-bottom: 1px solid var(--uui-color-border);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .address-suggestion:last-child {
@@ -1269,7 +1359,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
-      border-left: 3px solid var(--uui-color-interactive);
+      border-inline-start: 3px solid var(--uui-color-interactive);
     }
 
     .info-banner uui-icon {

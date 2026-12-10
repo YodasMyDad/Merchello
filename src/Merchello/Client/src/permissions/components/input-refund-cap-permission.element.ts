@@ -4,6 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UmbChangeEvent } from "@umbraco-cms/backoffice/event";
 import { getStoreSettings } from "@api/store-settings.js";
 import { getCurrencyStep } from "@shared/utils/formatting.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import {
   MERCHELLO_PERMISSIONS,
   MERCHELLO_REFUND_CAP_SCHEMA_TYPE,
@@ -114,7 +115,11 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
     const trimmed = this._maxRefundAmountInput.trim();
     const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
     if (!Number.isFinite(parsed) || parsed < 0) {
-      this._validationError = "Enter a non-negative refund limit in store currency.";
+      this._validationError = localizeTerm(
+        this,
+        "merchelloSettings_refundCapValidationNegative",
+        "Enter a non-negative refund limit in store currency.",
+      );
       return;
     }
 
@@ -155,6 +160,16 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
 
   override render() {
     const step = getCurrencyStep(this._currencyCode);
+    const limitToggleLabel = localizeTerm(
+      this,
+      "merchelloSettings_refundCapLimitToggleLabel",
+      "Limit maximum refund amount",
+    );
+    const cumulativeLabel = localizeTerm(
+      this,
+      "merchelloSettings_refundCapCumulativeLabel",
+      "Enforce limit cumulatively per invoice",
+    );
 
     return html`
       <div class="refund-cap-editor">
@@ -163,7 +178,13 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
               <div class="info-notice" role="status">
                 <uui-icon name="icon-info"></uui-icon>
                 <span>
-                  Grant <strong>Process Refunds</strong> in the Merchello permissions section above for this cap to take effect.
+                  ${localizeTerm(this, "merchelloSettings_refundCapGrantNoticePrefix", "Grant")}
+                  <strong>${localizeTerm(this, "merchelloPermissions_paymentsRefundLabel", "Process Refunds")}</strong>
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_refundCapGrantNoticeSuffix",
+                    "in the Merchello permissions section above for this cap to take effect.",
+                  )}
                 </span>
               </div>
             `
@@ -172,13 +193,17 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
         <div class="toggle-row">
           <uui-toggle
             id="limit-refund-toggle"
-            label="Limit maximum refund amount"
+            label=${limitToggleLabel}
             .checked=${this._isCapped}
             @change=${this._handleToggleCapped}>
-            Limit maximum refund amount
+            ${limitToggleLabel}
           </uui-toggle>
           <p class="hint">
-            When disabled, members of this group with Process Refunds can refund any refundable amount.
+            ${localizeTerm(
+              this,
+              "merchelloSettings_refundCapLimitToggleHint",
+              "When disabled, members of this group with Process Refunds can refund any refundable amount.",
+            )}
           </p>
         </div>
 
@@ -187,7 +212,12 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
               <div class="cap-fields">
                 <uui-form-layout-item>
                   <uui-label slot="label" for="refund-cap-amount" required>
-                    Maximum refund amount (${this._currencyCode})
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_refundCapMaxAmountLabel",
+                      "Maximum refund amount (%0%)",
+                      this._currencyCode,
+                    )}
                   </uui-label>
                   <uui-input
                     id="refund-cap-amount"
@@ -195,7 +225,11 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
                     min="0"
                     step=${step}
                     .value=${this._maxRefundAmountInput}
-                    label="Maximum refund amount in store currency"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloSettings_refundCapMaxAmountAria",
+                      "Maximum refund amount in store currency",
+                    )}
                     @input=${this._handleAmountInput}>
                     ${this._currencySymbol
                       ? html`<span slot="prepend" class="currency-prefix">${this._currencySymbol}</span>`
@@ -204,20 +238,29 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
                   <div slot="description">
                     ${this._validationError
                       ? html`<span class="field-error" role="alert">${this._validationError}</span>`
-                      : html`<span class="hint">Evaluated in canonical store currency (${this._currencyCode}) across all presentment currencies.</span>`}
+                      : html`<span class="hint">${localizeTerm(
+                          this,
+                          "merchelloSettings_refundCapMaxAmountHint",
+                          "Evaluated in canonical store currency (%0%) across all presentment currencies.",
+                          this._currencyCode,
+                        )}</span>`}
                   </div>
                 </uui-form-layout-item>
 
                 <div class="cumulative-field">
                   <uui-checkbox
                     id="refund-cap-cumulative"
-                    label="Enforce limit cumulatively per invoice"
+                    label=${cumulativeLabel}
                     .checked=${this._enforcePerInvoiceCumulative}
                     @change=${this._handleCumulativeToggle}>
-                    Enforce limit cumulatively per invoice
+                    ${cumulativeLabel}
                   </uui-checkbox>
                   <p class="hint">
-                    Prevents splitting a large refund into multiple smaller refunds on the same invoice to bypass the limit.
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_refundCapCumulativeHint",
+                      "Prevents splitting a large refund into multiple smaller refunds on the same invoice to bypass the limit.",
+                    )}
                   </p>
                 </div>
               </div>
@@ -248,7 +291,7 @@ export class MerchelloInputRefundCapPermissionElement extends UmbElementMixin(Li
       gap: var(--uui-size-space-2);
       padding: var(--uui-size-space-3);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);

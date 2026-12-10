@@ -6,6 +6,7 @@ import {
   property,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Shared placeholder component for workspaces that are not yet implemented.
@@ -27,7 +28,7 @@ export class MerchelloWorkspacePlaceholderElement extends UmbElementMixin(LitEle
   @property({ type: String }) icon = "icon-settings";
 
   /** Title text displayed as main heading */
-  @property({ type: String }) title = "Coming Soon";
+  @property({ type: String }) title = "";
 
   /** Primary description text */
   @property({ type: String }) description = "";
@@ -36,13 +37,15 @@ export class MerchelloWorkspacePlaceholderElement extends UmbElementMixin(LitEle
   @property({ type: String }) hint = "";
 
   override render() {
+    const displayTitle = this.title || localizeTerm(this, "merchelloCommon_comingSoon", "Coming soon");
+
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="content">
-          <uui-box headline=${this.title}>
+          <uui-box headline=${displayTitle}>
             <div class="placeholder">
               <uui-icon name=${this.icon}></uui-icon>
-              <h2>${this.title}</h2>
+              <h2>${displayTitle}</h2>
               <p>${this.description}</p>
               ${this.hint ? html`<p class="hint">${this.hint}</p>` : ""}
             </div>

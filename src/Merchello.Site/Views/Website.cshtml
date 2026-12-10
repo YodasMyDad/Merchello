@@ -73,11 +73,14 @@
 
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.css">
 
+    <merchello-storefront-head home-url="@homeUrl"
+                               basket-url="@basketUrl"
+                               checkout-url="@checkoutUrl"
+                               path-prefix="@StorefrontSiteHelper.GetStorePathPrefix(Context, root)" />
+
     <link href="~/css/styles.css" rel="stylesheet" asp-append-version="true" />
 
     <style>[x-cloak] { display: none !important; }</style>
-
-    @await Component.InvokeAsync("StorefrontCurrency", new { siteRoot = root })
 
     @await RenderSectionAsync("Head", required: false)
 </head>
@@ -92,35 +95,7 @@
                     Complimentary standard shipping on qualifying orders &middot; Worldwide delivery
                 </p>
 
-                <div class="dropdown">
-                    <button type="button"
-                            class="site-topbar-country dropdown-toggle"
-                            data-bs-toggle="dropdown"
-                            aria-expanded="false"
-                            :disabled="$store.country.isLoading"
-                            :aria-label="'Shipping country: ' + ($store.country.name || 'Select country') + ', currency ' + ($store.currency.code || '')">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                            <circle cx="12" cy="12" r="9.5" />
-                            <path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19" />
-                        </svg>
-                        <span x-text="($store.country.name || 'Select country') + ($store.currency.code ? ' (' + $store.currency.code + ')' : '')"></span>
-                    </button>
-                    <ul class="dropdown-menu dropdown-menu-end site-dropdown-menu site-country-menu">
-                        <li class="dropdown-header">Shipping Country &amp; Currency</li>
-                        <template x-for="country in $store.country.countries" :key="country.code">
-                            <li>
-                                <button type="button"
-                                        class="dropdown-item d-flex align-items-center justify-content-between gap-2"
-                                        :class="{ 'active': country.code === $store.country.code }"
-                                        :aria-current="country.code === $store.country.code ? 'true' : null"
-                                        @@click="$store.country.setCountry(country.code)">
-                                    <span x-text="country.name"></span>
-                                    <span class="small opacity-75" x-text="country.code"></span>
-                                </button>
-                            </li>
-                        </template>
-                    </ul>
-                </div>
+                @await Component.InvokeAsync("MerchelloCountrySwitcher", new { appearance = "dark", reloadOnChange = true })
             </div>
         </div>
 
@@ -185,52 +160,28 @@
                     </nav>
 
                     <div class="site-header-utility">
-                        <!-- Compact Country Picker for Mobile/Tablet -->
-                        <div class="dropdown d-lg-none">
-                            <button type="button"
-                                    class="site-utility-btn site-country-btn dropdown-toggle"
-                                    data-bs-toggle="dropdown"
-                                    aria-expanded="false"
-                                    :disabled="$store.country.isLoading"
-                                    :aria-label="'Shipping country: ' + ($store.country.name || 'Select country') + ', currency ' + ($store.currency.code || '')">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                                    <circle cx="12" cy="12" r="9.5" />
-                                    <path d="M2.5 12h19M12 2.5a14.5 14.5 0 0 1 0 19M12 2.5a14.5 14.5 0 0 0 0 19" />
-                                </svg>
-                                <span x-text="($store.country.code || 'Region') + ($store.currency.symbol ? ' · ' + $store.currency.symbol : '')"></span>
-                            </button>
-                            <ul class="dropdown-menu dropdown-menu-end site-dropdown-menu site-country-menu">
-                                <li class="dropdown-header">Shipping Country &amp; Currency</li>
-                                <template x-for="country in $store.country.countries" :key="'m-' + country.code">
-                                    <li>
-                                        <button type="button"
-                                                class="dropdown-item d-flex align-items-center justify-content-between gap-2"
-                                                :class="{ 'active': country.code === $store.country.code }"
-                                                :aria-current="country.code === $store.country.code ? 'true' : null"
-                                                @@click="$store.country.setCountry(country.code)">
-                                            <span x-text="country.name"></span>
-                                            <span class="small opacity-75" x-text="country.code"></span>
-                                        </button>
-                                    </li>
-                                </template>
-                            </ul>
-                        </div>
+                        <!-- Instant Catalog Search Widget -->
+                        @await Component.InvokeAsync("MerchelloProductSearch", new
+                        {
+                            placeholder = "Search store...",
+                            cssClass = "site-header-search d-none d-xl-block"
+                        })
 
-                        <a class="site-basket-btn @(IsCurrentPath(basketUrl) ? "is-active" : "")"
-                           href="@basketUrl"
-                           @(IsCurrentPath(basketUrl) ? Html.Raw("aria-current=\"page\"") : null)
-                           :aria-label="'Basket, ' + $store.basket.count + ($store.basket.count === 1 ? ' item' : ' items')">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
-                            </svg>
-                            <span class="d-none d-sm-inline">Basket</span>
-                            <span x-show="$store.basket.count > 0"
-                                  x-text="$store.basket.count"
-                                  class="site-basket-badge"
-                                  aria-hidden="true"
-                                  x-cloak></span>
-                        </a>
+                        <!-- Compact Country Picker for Mobile/Tablet -->
+                        @await Component.InvokeAsync("MerchelloCountrySwitcher", new
+                        {
+                            compact = true,
+                            reloadOnChange = true,
+                            cssClass = "d-lg-none"
+                        })
+
+                        <!-- Drop-In Mini-Cart Drawer Widget -->
+                        @await Component.InvokeAsync("MerchelloMiniCart", new
+                        {
+                            checkoutUrl = checkoutUrl,
+                            basketUrl = basketUrl,
+                            triggerLabel = "Basket"
+                        })
                     </div>
                 </div>
             </div>
@@ -248,7 +199,11 @@
             <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close navigation menu"></button>
         </div>
         <div class="offcanvas-body d-flex flex-column justify-content-between">
-            <nav aria-label="Mobile navigation">
+            <div>
+                <div class="mb-3">
+                    @await Component.InvokeAsync("MerchelloProductSearch", new { placeholder = "Search store..." })
+                </div>
+                <nav aria-label="Mobile navigation">
                 <ul class="site-mobile-nav-list">
                     <li>
                         <a class="site-mobile-nav-link @(IsCurrentPath(homeUrl) ? "is-active" : "")"
@@ -288,6 +243,7 @@
                     </li>
                 </ul>
             </nav>
+            </div>
 
             <div class="site-mobile-drawer-footer" x-show="$store.country.countries.length > 0" x-cloak>
                 <label for="mobileCountrySelect" class="form-label small fw-semibold mb-2">

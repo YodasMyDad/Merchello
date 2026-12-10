@@ -14,6 +14,7 @@ import type {
   UpsellStyleModalData,
   UpsellStyleModalValue,
 } from "@upsells/modals/upsell-style-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type UpsellSurfaceKey = keyof UpsellDisplayStylesDto;
 type UpsellElementKey = keyof UpsellSurfaceStyleDto;
@@ -29,40 +30,104 @@ interface ElementDefinition {
   label: string;
 }
 
-const SURFACE_DEFINITIONS: SurfaceDefinition[] = [
-  { key: "checkoutInline", label: "Checkout Inline", description: "Collapsed/expandable inline checkout offers." },
-  { key: "checkoutInterstitial", label: "Checkout Interstitial", description: "Interstitial offer step before checkout form." },
-  { key: "orderBump", label: "Order Bump", description: "Compact toggleable order bump shown during checkout." },
-  { key: "postPurchase", label: "Post-Purchase", description: "Offer page shown after payment before confirmation." },
-  { key: "basket", label: "Basket", description: "Basket/cart recommendation surfaces." },
-  { key: "productPage", label: "Product Page", description: "Recommendations shown on product detail pages." },
-  { key: "confirmation", label: "Confirmation", description: "Recommendations shown on order confirmation." },
-  { key: "email", label: "Email", description: "Transactional email recommendation blocks." },
+const SURFACE_KEYS: UpsellSurfaceKey[] = [
+  "checkoutInline",
+  "checkoutInterstitial",
+  "orderBump",
+  "postPurchase",
+  "basket",
+  "productPage",
+  "confirmation",
+  "email",
 ];
 
-const ELEMENT_DEFINITIONS: ElementDefinition[] = [
-  { key: "container", label: "Container" },
-  { key: "heading", label: "Heading" },
-  { key: "message", label: "Message" },
-  { key: "productCard", label: "Product Card" },
-  { key: "productName", label: "Product Name" },
-  { key: "productDescription", label: "Product Description" },
-  { key: "productPrice", label: "Price" },
-  { key: "badge", label: "Badge" },
-  { key: "button", label: "Primary Button" },
-  { key: "secondaryButton", label: "Secondary Button" },
-  { key: "variantSelector", label: "Variant Selector" },
-  { key: "statusText", label: "Status Text" },
+const ELEMENT_KEYS: UpsellElementKey[] = [
+  "container",
+  "heading",
+  "message",
+  "productCard",
+  "productName",
+  "productDescription",
+  "productPrice",
+  "badge",
+  "button",
+  "secondaryButton",
+  "variantSelector",
+  "statusText",
 ];
 
-const BORDER_STYLE_OPTIONS = [
-  { value: "", label: "Default" },
-  { value: "none", label: "None" },
-  { value: "solid", label: "Solid" },
-  { value: "dashed", label: "Dashed" },
-  { value: "dotted", label: "Dotted" },
-  { value: "double", label: "Double" },
-];
+function getSurfaceDefinitions(host: object | undefined): SurfaceDefinition[] {
+  return [
+    {
+      key: "checkoutInline",
+      label: localizeTerm(host, "merchelloUpsells_surfaceCheckoutInline", "Checkout Inline"),
+      description: localizeTerm(host, "merchelloUpsells_surfaceCheckoutInlineDescription", "Collapsed/expandable inline checkout offers."),
+    },
+    {
+      key: "checkoutInterstitial",
+      label: localizeTerm(host, "merchelloUpsells_surfaceCheckoutInterstitial", "Checkout Interstitial"),
+      description: localizeTerm(host, "merchelloUpsells_surfaceCheckoutInterstitialDescription", "Interstitial offer step before checkout form."),
+    },
+    {
+      key: "orderBump",
+      label: localizeTerm(host, "merchelloUpsells_modeOrderBump", "Order Bump"),
+      description: localizeTerm(host, "merchelloUpsells_surfaceOrderBumpDescription", "Compact toggleable order bump shown during checkout."),
+    },
+    {
+      key: "postPurchase",
+      label: localizeTerm(host, "merchelloUpsells_surfacePostPurchase", "Post-Purchase"),
+      description: localizeTerm(host, "merchelloUpsells_surfacePostPurchaseDescription", "Offer page shown after payment before confirmation."),
+    },
+    {
+      key: "basket",
+      label: localizeTerm(host, "merchelloUpsells_locationBasket", "Basket"),
+      description: localizeTerm(host, "merchelloUpsells_surfaceBasketDescription", "Basket/cart recommendation surfaces."),
+    },
+    {
+      key: "productPage",
+      label: localizeTerm(host, "merchelloUpsells_surfaceProductPage", "Product Page"),
+      description: localizeTerm(host, "merchelloUpsells_surfaceProductPageDescription", "Recommendations shown on product detail pages."),
+    },
+    {
+      key: "confirmation",
+      label: localizeTerm(host, "merchelloUpsells_locationConfirmation", "Confirmation"),
+      description: localizeTerm(host, "merchelloUpsells_surfaceConfirmationDescription", "Recommendations shown on order confirmation."),
+    },
+    {
+      key: "email",
+      label: localizeTerm(host, "merchelloCommon_email", "Email"),
+      description: localizeTerm(host, "merchelloUpsells_surfaceEmailDescription", "Transactional email recommendation blocks."),
+    },
+  ];
+}
+
+function getElementDefinitions(host: object | undefined): ElementDefinition[] {
+  return [
+    { key: "container", label: localizeTerm(host, "merchelloUpsells_elementContainer", "Container") },
+    { key: "heading", label: localizeTerm(host, "merchelloUpsells_heading", "Heading") },
+    { key: "message", label: localizeTerm(host, "merchelloUpsells_message", "Message") },
+    { key: "productCard", label: localizeTerm(host, "merchelloUpsells_elementProductCard", "Product Card") },
+    { key: "productName", label: localizeTerm(host, "merchelloUpsells_elementProductName", "Product Name") },
+    { key: "productDescription", label: localizeTerm(host, "merchelloUpsells_elementProductDescription", "Product Description") },
+    { key: "productPrice", label: localizeTerm(host, "merchelloCommon_price", "Price") },
+    { key: "badge", label: localizeTerm(host, "merchelloUpsells_elementBadge", "Badge") },
+    { key: "button", label: localizeTerm(host, "merchelloUpsells_elementPrimaryButton", "Primary Button") },
+    { key: "secondaryButton", label: localizeTerm(host, "merchelloUpsells_elementSecondaryButton", "Secondary Button") },
+    { key: "variantSelector", label: localizeTerm(host, "merchelloUpsells_elementVariantSelector", "Variant Selector") },
+    { key: "statusText", label: localizeTerm(host, "merchelloUpsells_elementStatusText", "Status Text") },
+  ];
+}
+
+function getBorderStyleOptions(host: object | undefined): Array<{ value: string; label: string }> {
+  return [
+    { value: "", label: localizeTerm(host, "merchelloCommon_default", "Default") },
+    { value: "none", label: localizeTerm(host, "merchelloCommon_none", "None") },
+    { value: "solid", label: localizeTerm(host, "merchelloUpsells_borderSolid", "Solid") },
+    { value: "dashed", label: localizeTerm(host, "merchelloUpsells_borderDashed", "Dashed") },
+    { value: "dotted", label: localizeTerm(host, "merchelloUpsells_borderDotted", "Dotted") },
+    { value: "double", label: localizeTerm(host, "merchelloUpsells_borderDouble", "Double") },
+  ];
+}
 
 const ALLOWED_BORDER_STYLES = new Set(["none", "solid", "dashed", "dotted", "double"]);
 const SAFE_COLOR_REGEX =
@@ -246,9 +311,13 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
     if (this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Reset All Styles",
-          content: "Reset style overrides across all surfaces back to storefront defaults?",
-          confirmLabel: "Reset All",
+          headline: localizeTerm(this, "merchelloUpsells_resetAllStylesHeadline", "Reset All Styles"),
+          content: localizeTerm(
+            this,
+            "merchelloUpsells_resetAllStylesConfirm",
+            "Reset style overrides across all surfaces back to storefront defaults?",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloUpsells_resetAll", "Reset All"),
           color: "danger",
         },
       });
@@ -279,13 +348,13 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   private _normalizeStyles(styles: UpsellDisplayStylesDto): UpsellDisplayStylesDto | undefined {
     const normalized: UpsellDisplayStylesDto = {};
 
-    for (const surface of SURFACE_DEFINITIONS) {
-      const sourceSurface = styles[surface.key] as UpsellSurfaceStyleDto | undefined;
+    for (const surfaceKey of SURFACE_KEYS) {
+      const sourceSurface = styles[surfaceKey] as UpsellSurfaceStyleDto | undefined;
       if (!sourceSurface) continue;
 
       const nextSurface: UpsellSurfaceStyleDto = {};
-      for (const element of ELEMENT_DEFINITIONS) {
-        const sourceElement = sourceSurface[element.key] as UpsellElementStyleDto | undefined;
+      for (const elementKey of ELEMENT_KEYS) {
+        const sourceElement = sourceSurface[elementKey] as UpsellElementStyleDto | undefined;
         if (!sourceElement) continue;
 
         const nextElement: UpsellElementStyleDto = {
@@ -298,11 +367,11 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
         };
 
         if (this._isElementStyleEmpty(nextElement)) continue;
-        nextSurface[element.key] = nextElement;
+        nextSurface[elementKey] = nextElement;
       }
 
       if (this._isSurfaceStyleEmpty(nextSurface)) continue;
-      normalized[surface.key] = nextSurface;
+      normalized[surfaceKey] = nextSurface;
     }
 
     return this._isDisplayStylesEmpty(normalized) ? undefined : normalized;
@@ -318,11 +387,11 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   }
 
   private _isSurfaceStyleEmpty(style: UpsellSurfaceStyleDto): boolean {
-    return ELEMENT_DEFINITIONS.every((element) => !style[element.key]);
+    return ELEMENT_KEYS.every((elementKey) => !style[elementKey]);
   }
 
   private _isDisplayStylesEmpty(styles: UpsellDisplayStylesDto): boolean {
-    return SURFACE_DEFINITIONS.every((surface) => !styles[surface.key]);
+    return SURFACE_KEYS.every((surfaceKey) => !styles[surfaceKey]);
   }
 
   private _toInlineStyle(style?: UpsellElementStyleDto): string {
@@ -374,22 +443,23 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   private _renderElementEditor(element: ElementDefinition): unknown {
     const surfaceKey = this._activeSurface;
     const style = this._getElementStyle(surfaceKey, element.key);
+    const borderStyleOptions = getBorderStyleOptions(this);
 
     return html`
       <uui-box headline=${element.label}>
         <div class="element-editor">
           <div class="element-grid">
-            ${this._renderColorPicker(surfaceKey, element.key, "textColor", "Text color", style.textColor)}
-            ${this._renderColorPicker(surfaceKey, element.key, "backgroundColor", "Background", style.backgroundColor)}
-            ${this._renderColorPicker(surfaceKey, element.key, "borderColor", "Border color", style.borderColor)}
+            ${this._renderColorPicker(surfaceKey, element.key, "textColor", localizeTerm(this, "merchelloUpsells_textColour", "Text colour"), style.textColor)}
+            ${this._renderColorPicker(surfaceKey, element.key, "backgroundColor", localizeTerm(this, "merchelloUpsells_background", "Background"), style.backgroundColor)}
+            ${this._renderColorPicker(surfaceKey, element.key, "borderColor", localizeTerm(this, "merchelloUpsells_borderColour", "Border colour"), style.borderColor)}
           </div>
 
           <div class="element-grid">
             <div class="field-row">
-              <label>Border style</label>
+              <label>${localizeTerm(this, "merchelloUpsells_borderStyle", "Border style")}</label>
               <uui-select
-                label=${`${element.label} border style`}
-                .options=${BORDER_STYLE_OPTIONS.map((opt) => ({
+                label=${localizeTerm(this, "merchelloUpsells_elementBorderStyle", "%0% border style", element.label)}
+                .options=${borderStyleOptions.map((opt) => ({
                   name: opt.label,
                   value: opt.value,
                   selected: (style.borderStyle ?? "") === opt.value,
@@ -399,24 +469,24 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
             </div>
 
             <div class="field-row">
-              <label>Border width (0-${MAX_BORDER_WIDTH}px)</label>
+              <label>${localizeTerm(this, "merchelloUpsells_borderWidthRange", "Border width (0-%0%px)", MAX_BORDER_WIDTH)}</label>
               <uui-input
                 type="number"
                 min="0"
                 max=${String(MAX_BORDER_WIDTH)}
-                label=${`${element.label} border width`}
+                label=${localizeTerm(this, "merchelloUpsells_elementBorderWidth", "%0% border width", element.label)}
                 .value=${style.borderWidth != null ? String(style.borderWidth) : ""}
                 @input=${(e: Event) => this._handleNumberChange(surfaceKey, element.key, "borderWidth", e)}
               ></uui-input>
             </div>
 
             <div class="field-row">
-              <label>Border radius (0-${MAX_BORDER_RADIUS}px)</label>
+              <label>${localizeTerm(this, "merchelloUpsells_borderRadiusRange", "Border radius (0-%0%px)", MAX_BORDER_RADIUS)}</label>
               <uui-input
                 type="number"
                 min="0"
                 max=${String(MAX_BORDER_RADIUS)}
-                label=${`${element.label} border radius`}
+                label=${localizeTerm(this, "merchelloUpsells_elementBorderRadius", "%0% border radius", element.label)}
                 .value=${style.borderRadius != null ? String(style.borderRadius) : ""}
                 @input=${(e: Event) => this._handleNumberChange(surfaceKey, element.key, "borderRadius", e)}
               ></uui-input>
@@ -427,10 +497,10 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
             <uui-button
               look="secondary"
               compact
-              label=${`Clear ${element.label}`}
+              label=${localizeTerm(this, "merchelloUpsells_clearElement", "Clear %0%", element.label)}
               @click=${() => this._clearElement(surfaceKey, element.key)}
             >
-              Clear ${element.label}
+              ${localizeTerm(this, "merchelloUpsells_clearElement", "Clear %0%", element.label)}
             </uui-button>
           </div>
         </div>
@@ -439,7 +509,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   }
 
   private _renderPreviewHeading(surfaceStyle: UpsellSurfaceStyleDto): unknown {
-    const heading = this.data?.heading?.trim() || "Complete your order";
+    const heading = this.data?.heading?.trim() || localizeTerm(this, "merchelloUpsells_previewDefaultHeading", "Complete your order");
     return html`
       <h3
         class="preview-heading"
@@ -449,7 +519,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   }
 
   private _renderPreviewMessage(surfaceStyle: UpsellSurfaceStyleDto): unknown {
-    const message = this.data?.message?.trim() || "Customers often add this item too.";
+    const message = this.data?.message?.trim() || localizeTerm(this, "merchelloUpsells_previewDefaultMessage", "Customers often add this item too.");
     return html`
       <p
         class="preview-message"
@@ -465,31 +535,37 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
       <div class="preview-card" style=${this._toInlineStyle(surfaceStyle.productCard)}>
         <div class="preview-image"></div>
         <div class="preview-content">
-          <div class="preview-product-name" style=${this._toInlineStyle(surfaceStyle.productName)}>Premium Pillow Set</div>
+          <div class="preview-product-name" style=${this._toInlineStyle(surfaceStyle.productName)}>${localizeTerm(this, "merchelloUpsells_previewProductName", "Premium Pillow Set")}</div>
           <div class="preview-product-description" style=${this._toInlineStyle(surfaceStyle.productDescription)}>
-            Soft support with hotel-grade comfort.
+            ${localizeTerm(this, "merchelloUpsells_previewProductDescription", "Soft support with hotel-grade comfort.")}
           </div>
           <div class="preview-price-row">
             <span class="preview-price" style=${this._toInlineStyle(surfaceStyle.productPrice)}>${previewPrice}</span>
-            <span class="preview-badge" style=${this._toInlineStyle(surfaceStyle.badge)}>Top seller</span>
+            <span class="preview-badge" style=${this._toInlineStyle(surfaceStyle.badge)}>${localizeTerm(this, "merchelloUpsells_previewBadge", "Top seller")}</span>
           </div>
 
           <div class="preview-variant-wrap">
-            <select aria-label="Preview variant" class="preview-select" style=${this._toInlineStyle(surfaceStyle.variantSelector)}>
-              <option>Standard</option>
-              <option>King</option>
+            <select aria-label=${localizeTerm(this, "merchelloUpsells_previewVariantLabel", "Preview variant")} class="preview-select" style=${this._toInlineStyle(surfaceStyle.variantSelector)}>
+              <option>${localizeTerm(this, "merchelloUpsells_previewVariantStandard", "Standard")}</option>
+              <option>${localizeTerm(this, "merchelloUpsells_previewVariantKing", "King")}</option>
             </select>
           </div>
 
           <div class="preview-buttons">
             <button type="button" class="preview-primary" style=${this._toInlineStyle(surfaceStyle.button)}>
-              ${this._previewAddedState ? "Added" : "Add to Order"}
+              ${this._previewAddedState
+                ? localizeTerm(this, "merchelloUpsells_previewAdded", "Added")
+                : localizeTerm(this, "merchelloUpsells_previewAddToOrder", "Add to Order")}
             </button>
-            <button type="button" class="preview-secondary" style=${this._toInlineStyle(surfaceStyle.secondaryButton)}>No Thanks</button>
+            <button type="button" class="preview-secondary" style=${this._toInlineStyle(surfaceStyle.secondaryButton)}>
+              ${localizeTerm(this, "merchelloUpsells_previewNoThanks", "No Thanks")}
+            </button>
           </div>
 
           <p class="preview-status" style=${this._toInlineStyle(surfaceStyle.statusText)}>
-            ${this._previewAddedState ? "Added to basket" : "Ready to add"}
+            ${this._previewAddedState
+              ? localizeTerm(this, "merchelloUpsells_previewAddedToBasket", "Added to basket")
+              : localizeTerm(this, "merchelloUpsells_previewReadyToAdd", "Ready to add")}
           </p>
         </div>
       </div>
@@ -509,15 +585,17 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const activeSurfaceDefinition = SURFACE_DEFINITIONS.find((x) => x.key === this._activeSurface);
+    const surfaceDefinitions = getSurfaceDefinitions(this);
+    const elementDefinitions = getElementDefinitions(this);
+    const activeSurfaceDefinition = surfaceDefinitions.find((x) => x.key === this._activeSurface);
     const hasAnyStyles = !this._isDisplayStylesEmpty(this._styles);
 
     return html`
-      <umb-body-layout headline="Upsell Style Customization">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloUpsells_styleModalHeadline", "Upsell Style Customisation")}>
         <div id="main">
           <div class="surface-tabs">
             <uui-tab-group>
-              ${SURFACE_DEFINITIONS.map((surface) => html`
+              ${surfaceDefinitions.map((surface) => html`
                 <uui-tab
                   label=${surface.label}
                   ?active=${surface.key === this._activeSurface}
@@ -534,27 +612,27 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
                 <uui-button
                   look="secondary"
                   color="danger"
-                  label="Clear active surface"
+                  label=${localizeTerm(this, "merchelloUpsells_clearActiveSurface", "Clear active surface")}
                   @click=${() => this._clearSurface(this._activeSurface)}
                 >
-                  Clear Surface
+                  ${localizeTerm(this, "merchelloUpsells_clearSurface", "Clear Surface")}
                 </uui-button>
                 <uui-button
                   look="secondary"
                   color="danger"
-                  label="Reset all styles"
+                  label=${localizeTerm(this, "merchelloUpsells_resetAllStyles", "Reset all styles")}
                   ?disabled=${!hasAnyStyles}
                   @click=${this._resetAllStyles}
                 >
-                  Reset All
+                  ${localizeTerm(this, "merchelloUpsells_resetAll", "Reset All")}
                 </uui-button>
               </div>
 
-              ${ELEMENT_DEFINITIONS.map((element) => this._renderElementEditor(element))}
+              ${elementDefinitions.map((element) => this._renderElementEditor(element))}
             </div>
 
             <div class="preview-column">
-              <uui-box headline="Live Preview">
+              <uui-box headline=${localizeTerm(this, "merchelloUpsells_livePreview", "Live Preview")}>
                 <div class="preview-wrapper">
                   ${this._renderSurfacePreview()}
                 </div>
@@ -562,10 +640,14 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
                   <uui-button
                     look="secondary"
                     compact
-                    label=${this._previewAddedState ? "Show default state" : "Show added state"}
+                    label=${this._previewAddedState
+                      ? localizeTerm(this, "merchelloUpsells_showDefaultState", "Show Default State")
+                      : localizeTerm(this, "merchelloUpsells_showAddedState", "Show Added State")}
                     @click=${() => { this._previewAddedState = !this._previewAddedState; }}
                   >
-                    ${this._previewAddedState ? "Show Default State" : "Show Added State"}
+                    ${this._previewAddedState
+                      ? localizeTerm(this, "merchelloUpsells_showDefaultState", "Show Default State")
+                      : localizeTerm(this, "merchelloUpsells_showAddedState", "Show Added State")}
                   </uui-button>
                 </div>
               </uui-box>
@@ -573,8 +655,8 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
           </div>
         </div>
 
-        <uui-button slot="actions" look="secondary" label="Cancel" @click=${this._handleCancel}>Cancel</uui-button>
-        <uui-button slot="actions" look="primary" color="positive" label="Apply styles" @click=${this._handleSave}>Apply Styles</uui-button>
+        <uui-button slot="actions" look="secondary" label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")} @click=${this._handleCancel}>${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}</uui-button>
+        <uui-button slot="actions" look="primary" color="positive" label=${localizeTerm(this, "merchelloUpsells_applyStyles", "Apply Styles")} @click=${this._handleSave}>${localizeTerm(this, "merchelloUpsells_applyStyles", "Apply Styles")}</uui-button>
       </umb-body-layout>
     `;
   }
@@ -619,7 +701,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
       flex-direction: column;
       gap: var(--uui-size-space-4);
       overflow: auto;
-      padding-right: var(--uui-size-space-2);
+      padding-inline-end: var(--uui-size-space-2);
     }
 
     .preview-column {

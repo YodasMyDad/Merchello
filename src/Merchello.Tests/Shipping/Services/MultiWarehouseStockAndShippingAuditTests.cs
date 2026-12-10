@@ -692,8 +692,8 @@ public class MultiWarehouseStockAndShippingAuditTests : IClassFixture<ServiceTes
 
         // Step 4: Create a Preparing shipment for qty 2 (Order -> Processing; WH-2: Stock=8, Reserved=3).
         // Another customer reserves 3 units at WH-2 -> WH-2: Stock=8, Reserved=6.
-        // Cancelling Processing Order 1 MUST release ONLY the 3 unallocated units (NOT all 5!),
-        // preserving Customer 2's 3-unit reservation!
+        // Cancelling Order 1 MUST cancel the Preparing shipment (reversing its 2 allocated units: Stock=8 -> 10)
+        // AND release ONLY the 3 unallocated reserved units (NOT all 5!), preserving Customer 2's 3-unit reservation!
         var shipment3Result = await _shipmentService.CreateShipmentAsync(new CreateShipmentParameters
         {
             OrderId = order1.Id,
@@ -708,8 +708,11 @@ public class MultiWarehouseStockAndShippingAuditTests : IClassFixture<ServiceTes
 
         using (var db3 = _fixture.CreateDbContext())
         {
+            var shipment3 = await db3.Shipments.FirstAsync(s => s.Id == shipment3Result.ResultObject!.Id);
+            shipment3.Status.ShouldBe(ShipmentStatus.Cancelled);
+
             var pw2 = await db3.ProductWarehouses.FirstAsync(pw => pw.ProductId == product.Id && pw.WarehouseId == wh2.Id);
-            pw2.Stock.ShouldBe(8);
+            pw2.Stock.ShouldBe(10); // Preparing shipment allocation reversed (S07-01)
             pw2.ReservedStock.ShouldBe(3); // Customer 2's 3-unit reservation is completely intact!
         }
     }

@@ -515,6 +515,7 @@ public class RevolutPaymentProviderTests
     {
         HttpRequestMessage? capturedRequest = null;
 
+        var invoiceId = Guid.NewGuid();
         var handler = new StubHttpMessageHandler((req, _) =>
         {
             capturedRequest = req;
@@ -522,6 +523,7 @@ public class RevolutPaymentProviderTests
                 {
                   "id": "rev_ord_status_1",
                   "state": "{{revolutState}}",
+                  "merchant_order_ext_ref": "{{invoiceId}}",
                   "amount": 2500,
                   "currency": "EUR"
                 }
@@ -534,7 +536,7 @@ public class RevolutPaymentProviderTests
 
         var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
-            InvoiceId = Guid.NewGuid(),
+            InvoiceId = invoiceId,
             ProviderAlias = "revolut",
             SessionId = "rev_ord_status_1",
             Amount = 25m,
@@ -1250,6 +1252,53 @@ public class RevolutPaymentProviderTests
         disputeResult.OriginalTransactionId.ShouldBe("rev_sim_ord_2");
         disputeResult.TransactionId.ShouldNotBeNull();
         disputeResult.TransactionId!.StartsWith("rev_disp_", StringComparison.Ordinal).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CapturePaymentAsync_AndOrderCompletedWebhook_PreferCapturedAmountOverFullAuthorizedOrderAmount()
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/capture", StringComparison.Ordinal))
+            {
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {
+                      "id": "rev_ord_partial_cap",
+                      "state": "completed",
+                      "amount": 5000,
+                      "captured_amount": 1500,
+                      "currency": "GBP"
+                    }
+                    """));
+            }
+
+            return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "rev_ord_partial_cap",
+                  "state": "completed",
+                  "amount": 5000,
+                  "captured_amount": 1500,
+                  "currency": "GBP",
+                  "merchant_order_data": { "reference": "{{invoiceId}}" }
+                }
+                """));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var captureResult = await provider.CapturePaymentAsync("rev_ord_partial_cap", 15.00m, "GBP");
+        captureResult.Success.ShouldBeTrue();
+        captureResult.AmountCaptured.ShouldBe(15.00m);
+
+        var webhookResult = await provider.ProcessWebhookAsync(
+            """{"event":"ORDER_COMPLETED","order_id":"rev_ord_partial_cap"}""",
+            new Dictionary<string, string>());
+        webhookResult.Success.ShouldBeTrue();
+        webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        webhookResult.Amount.ShouldBe(15.00m);
+        webhookResult.InvoiceId.ShouldBe(invoiceId);
     }
 
     private sealed class StubHttpMessageHandler(

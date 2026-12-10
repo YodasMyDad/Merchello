@@ -1,0 +1,212 @@
+/* ==========================================================================
+   Merchello Storefront Widgets — Opt-In Lightweight Stylesheet
+   Customize via CSS custom properties (--merchello-*) on :root or any container.
+   ========================================================================== */
+
+:where(:root) {
+  --merchello-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --merchello-bg: #ffffff;
+  --merchello-surface-subtle: #f3f4f6;
+  --merchello-ink: #111827;
+  --merchello-muted: #6b7280;
+  --merchello-border: #e5e7eb;
+  --merchello-border-subtle: #f3f4f6;
+  --merchello-accent: #111827;
+  --merchello-accent-contrast: #ffffff;
+  --merchello-sale: #b91c1c;
+  --merchello-success: #0f6d43;
+  --merchello-danger: #b91c1c;
+  --merchello-radius: 10px;
+  --merchello-radius-pill: 9999px;
+  --merchello-grid-gap: 1.25rem;
+}
+
+/* Price widget */
+.merchello-price {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-family: var(--merchello-font);
+  color: var(--merchello-ink);
+}
+
+.merchello-price__current {
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.merchello-price__current--sale {
+  color: var(--merchello-sale);
+}
+
+.merchello-price__compare {
+  font-size: 0.875rem;
+  color: var(--merchello-muted);
+  text-decoration: line-through;
+}
+
+.merchello-price__tax-note {
+  font-size: 0.78rem;
+  color: var(--merchello-muted);
+}
+
+/* Product Grid widget */
+.merchello-product-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--merchello-grid-columns, 4), minmax(0, 1fr));
+  gap: var(--merchello-grid-gap);
+  font-family: var(--merchello-font);
+}
+
+@media (max-width: 1024px) {
+  .merchello-product-grid {
+    grid-template-columns: repeat(min(var(--merchello-grid-columns, 4), 3), minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .merchello-product-grid {
+    grid-template-columns: repeat(min(var(--merchello-grid-columns, 4), 2), minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+}
+
+.merchello-product-grid__empty {
+  padding: 2rem;
+  text-align: center;
+  border: 1px dashed var(--merchello-border);
+  border-radius: var(--merchello-radius);
+  color: var(--merchello-muted);
+  font-family: var(--merchello-font);
+}
+
+/* Product Card widget */
+.merchello-product-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--merchello-bg);
+  border: 1px solid var(--merchello-border);
+  border-radius: var(--merchello-radius);
+  overflow: hidden;
+  font-family: var(--merchello-font);
+  color: var(--merchello-ink);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.merchello-product-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(17, 24, 39, 0.08);
+}
+
+.merchello-product-card__media {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: var(--merchello-surface-subtle);
+  overflow: hidden;
+}
+
+.merchello-product-card__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.merchello-product-card__placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  color: var(--merchello-muted);
+}
+
+.merchello-product-card__monogram {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.merchello-product-card__badges {
+  position: absolute;
+  inset-block-start: 0.65rem;
+  inset-inline-start: 0.65rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.merchello-product-card__badge {
+  display: inline-block;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--merchello-radius-pill);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--merchello-accent);
+  color: var(--merchello-accent-contrast);
+}
+
+.merchello-product-card__badge--sale {
+  background: var(--merchello-sale);
+  color: #ffffff;
+}
+
+.merchello-product-card__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 0.4rem;
+  padding: 0.9rem;
+}
+
+.merchello-product-card__eyebrow {
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--merchello-muted);
+}
+
+.merchello-product-card__title {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.35;
+}
+
+.merchello-product-card__link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.merchello-product-card__link:hover {
+  text-decoration: underline;
+}
+
+.merchello-product-card__pricing {
+  margin-bottom: auto;
+}
+
+.merchello-product-card__actions {
+  margin-top: 0.65rem;
+}
+
+.merchello-product-card__actions merchello-add-to-cart {
+  width: 100%;
+}
+
+.merchello-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -4,6 +4,9 @@
     <!-- Merchello.Site is copied verbatim into Merchello.StarterSite.Template as a standalone project,
          so it must keep explicit inline PackageReference versions. -->
     <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectName)' != 'Merchello.Site' AND '$(MSBuildProjectName)' != 'Merchello.StarterSite.Template'">true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled Condition="'$(ManagePackageVersionsCentrally)' == 'true'">true</CentralPackageTransitivePinningEnabled>
+    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == '' AND ('$(MSBuildProjectName)' == 'Merchello.Automate' OR '$(MSBuildProjectName)' == 'Merchello.Tests')">[17.6.0, 18.0.0)</UmbracoCmsPackageVersion>
+    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == '' AND '$(MSBuildProjectName)' == 'Merchello.AI'">[17.5.0, 18.0.0)</UmbracoCmsPackageVersion>
     <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[17.4.0, 18.0.0)</UmbracoCmsPackageVersion>
     <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[17.9.0, 18.0.0)</UmbracoAiPackageVersion>
     <UmbracoAutomatePackageVersion Condition="'$(UmbracoAutomatePackageVersion)' == ''">[17.6.0, 18.0.0)</UmbracoAutomatePackageVersion>
@@ -38,9 +41,21 @@
 
   <!-- Entity Framework Core & Microsoft Extensions (.NET 10) -->
   <ItemGroup>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
+  </ItemGroup>
+
+  <!-- Transitive Security Pins (clear NU1902/NU1903 advisories across Umbraco/EF transitive graph) -->
+  <ItemGroup>
+    <PackageVersion Include="MessagePack" Version="3.1.12" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Identity.Core" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.OpenApi" Version="2.9.0" />
+    <PackageVersion Include="OpenTelemetry.Api" Version="1.21.0" />
+    <PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
   </ItemGroup>
 
   <!-- Core Libraries -->

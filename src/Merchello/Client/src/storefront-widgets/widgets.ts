@@ -1,0 +1,20 @@
+import "./account-portal.element.js";
+import "./add-to-cart.element.js";
+import "./country-switcher.element.js";
+import "./gift-card-balance.element.js";
+import "./mini-cart.element.js";
+import "./product-availability.element.js";
+import "./product-grid.element.js";
+import "./product-search.element.js";
+import "./upsells.element.js";
+
+export { MERCHELLO_EVENTS, dispatchMerchelloEvent } from "./widget-utils.js";
+export { MerchelloAccountPortalElement } from "./account-portal.element.js";
+export { MerchelloAddToCartElement } from "./add-to-cart.element.js";
+export { MerchelloCountrySwitcherElement } from "./country-switcher.element.js";
+export { MerchelloGiftCardBalanceElement } from "./gift-card-balance.element.js";
+export { MerchelloMiniCartElement } from "./mini-cart.element.js";
+export { MerchelloProductAvailabilityElement } from "./product-availability.element.js";
+export { MerchelloProductGridElement } from "./product-grid.element.js";
+export { MerchelloProductSearchElement } from "./product-search.element.js";
+export { MerchelloUpsellsElement } from "./upsells.element.js";

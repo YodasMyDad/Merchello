@@ -36,6 +36,8 @@ public class CustomerService(
     IServiceProvider? serviceProvider = null) : ICustomerService
 {
     private const int SqlInClauseChunkSize = 500;
+    private static readonly SemaphoreSlim[] CustomerDeleteLocks =
+        Enumerable.Range(0, 128).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     /// <inheritdoc />
     public async Task<Customer?> GetByIdAsync(Guid customerId, CancellationToken ct = default)
@@ -113,7 +115,7 @@ public class CustomerService(
             var customer = await db.Customers
                 .AsNoTracking()
                 .Where(c => c.Id == customerId)
-                .Select(c => new { c.TaxExempt })
+                .Select(c => new { c.TaxExempt, c.Email })
                 .FirstOrDefaultAsync(ct);
 
             if (customer == null)
@@ -142,6 +144,29 @@ public class CustomerService(
             }
 
             if (await db.Subscriptions.AsNoTracking().AnyAsync(s => s.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            var normalizedEmail = customer.Email?.Trim().ToLowerInvariant();
+
+            if (await db.GiftCards.AsNoTracking().AnyAsync(
+                    gc => gc.IssuedToCustomerId == customerId ||
+                          gc.PurchasedByCustomerId == customerId ||
+                          (!string.IsNullOrEmpty(normalizedEmail) &&
+                           gc.RecipientEmail != null &&
+                           gc.RecipientEmail.ToLower() == normalizedEmail),
+                    ct))
+            {
+                return true;
+            }
+
+            if (await db.DraftOrders.AsNoTracking().AnyAsync(
+                    d => d.CustomerId == customerId ||
+                         (!string.IsNullOrEmpty(normalizedEmail) &&
+                          d.CustomerEmail != null &&
+                          d.CustomerEmail.ToLower() == normalizedEmail),
+                    ct))
             {
                 return true;
             }
@@ -526,6 +551,10 @@ public class CustomerService(
     {
         var result = new CrudResult<bool>();
 
+        var deleteLock = CustomerDeleteLocks[(customerId.GetHashCode() & int.MaxValue) % CustomerDeleteLocks.Length];
+        await deleteLock.WaitAsync(ct);
+        try
+        {
         // First, fetch the customer and check financial/legal ledger blockers
         Customer? customer;
         List<string> blockers;
@@ -573,6 +602,50 @@ public class CustomerService(
         {
             result.AddErrorMessage(deletingNotification.CancelReason ?? "Customer deletion cancelled");
             return result;
+        }
+
+        // Re-check financial/legal blockers immediately BEFORE revoking any vaulted payment methods externally
+        // so concurrent orders/subscriptions/drafts created before revocation do not lose vaulted cards.
+        if (savedPaymentMethodIds.Count > 0)
+        {
+            using (var recheckScope = efCoreScopeProvider.CreateScope())
+            {
+                var (recheckedCustomer, recheckedBlockers, latestMethodIds) = await recheckScope.ExecuteWithContextAsync(async db =>
+                {
+                    var found = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == customerId, ct);
+                    if (found == null)
+                    {
+                        return ((Customer?)null, new List<string>(), new List<Guid>());
+                    }
+
+                    var foundBlockers = await GetDeleteBlockersAsync(db, customerId, found.Email, ct);
+                    var methodIds = foundBlockers.Count == 0
+                        ? await db.SavedPaymentMethods
+                            .AsNoTracking()
+                            .Where(m => m.CustomerId == customerId)
+                            .Select(m => m.Id)
+                            .ToListAsync(ct)
+                        : [];
+
+                    return (found, foundBlockers, methodIds);
+                });
+                recheckScope.Complete();
+
+                if (recheckedCustomer == null)
+                {
+                    result.AddErrorMessage("Customer not found");
+                    return result;
+                }
+
+                if (recheckedBlockers.Count > 0)
+                {
+                    result.AddErrorMessage(
+                        $"Cannot delete customer because they have existing {string.Join(", ", recheckedBlockers)}. Use GDPR Erasure / Anonymization instead.");
+                    return result;
+                }
+
+                savedPaymentMethodIds = latestMethodIds;
+            }
         }
 
         // Revoke vaulted payment methods at providers BEFORE deleting the customer row
@@ -740,8 +813,14 @@ public class CustomerService(
                 }
 
                 // Detach zero-balance gift card references & scrub recipient PII when deleted customer was recipient
+                // (including unlinked zero-balance gift cards matched by RecipientEmail)
                 var zeroBalanceGiftCards = await db.GiftCards
-                    .Where(gc => gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId)
+                    .Where(gc => gc.PurchasedByCustomerId == customerId ||
+                                 gc.IssuedToCustomerId == customerId ||
+                                 (gc.IssuedToCustomerId == null &&
+                                  !string.IsNullOrEmpty(normalizedEmail) &&
+                                  gc.RecipientEmail != null &&
+                                  gc.RecipientEmail.ToLower() == normalizedEmail))
                     .ToListAsync(ct);
                 foreach (var giftCard in zeroBalanceGiftCards)
                 {
@@ -750,7 +829,10 @@ public class CustomerService(
                         giftCard.PurchasedByCustomerId = null;
                     }
 
-                    if (giftCard.IssuedToCustomerId == customerId)
+                    if (giftCard.IssuedToCustomerId == customerId ||
+                        (giftCard.IssuedToCustomerId == null &&
+                         !string.IsNullOrWhiteSpace(giftCard.RecipientEmail) &&
+                         string.Equals(giftCard.RecipientEmail.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase)))
                     {
                         giftCard.IssuedToCustomerId = null;
                         giftCard.RecipientEmail = null;
@@ -883,6 +965,11 @@ public class CustomerService(
         }
 
         return result;
+        }
+        finally
+        {
+            deleteLock.Release();
+        }
     }
 
     /// <inheritdoc />

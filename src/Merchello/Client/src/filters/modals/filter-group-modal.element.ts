@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { FilterGroupModalData, FilterGroupModalValue } from "@filters/modals/filter-group-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const FILTER_GROUP_FORM_ID = "MerchelloFilterGroupForm";
 
@@ -43,7 +44,7 @@ export class MerchelloFilterGroupModalElement extends UmbModalBaseElement<
 
     const errors: Record<string, string> = {};
     if (!this._name.trim()) {
-      errors.name = "Filter group name is required";
+      errors.name = localizeTerm(this, "merchelloFilters_groupNameRequired", "Filter group name is required");
     }
 
     this._errors = errors;
@@ -62,7 +63,9 @@ export class MerchelloFilterGroupModalElement extends UmbModalBaseElement<
     if (this._isEditMode) {
       const filterGroupId = this.data?.filterGroup?.id;
       if (!filterGroupId) {
-        this._errors = { general: "Filter group ID is missing" };
+        this._errors = {
+          general: localizeTerm(this, "merchelloFilters_groupIdMissing", "Filter group ID is missing"),
+        };
         this._isSaving = false;
         return;
       }
@@ -101,9 +104,15 @@ export class MerchelloFilterGroupModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const headline = this._isEditMode ? "Edit Filter Group" : "Add Filter Group";
-    const saveLabel = this._isEditMode ? "Save Changes" : "Create Filter Group";
-    const submitLabel = this._isSaving ? "Saving..." : saveLabel;
+    const headline = this._isEditMode
+      ? localizeTerm(this, "merchelloFilters_editGroupHeadline", "Edit filter group")
+      : localizeTerm(this, "merchelloFilters_addGroup", "Add filter group");
+    const saveLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+      : localizeTerm(this, "merchelloFilters_createGroup", "Create filter group");
+    const submitLabel = this._isSaving
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : saveLabel;
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -121,18 +130,26 @@ export class MerchelloFilterGroupModalElement extends UmbModalBaseElement<
             <uui-form>
               <form id=${FILTER_GROUP_FORM_ID} @submit=${this._handleSave}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="filter-group-name" required>Filter Group Name</uui-label>
+                  <uui-label slot="label" for="filter-group-name" required>
+                    ${localizeTerm(this, "merchelloFilters_groupNameLabel", "Filter group name")}
+                  </uui-label>
                   <uui-input
                     id="filter-group-name"
                     name="filterGroupName"
-                    label="Filter group name"
+                    label=${localizeTerm(this, "merchelloFilters_groupNameLabel", "Filter group name")}
                     maxlength="255"
                     required
-                    placeholder="e.g., Color, Size, Material"
+                    placeholder=${localizeTerm(this, "merchelloFilters_groupNamePlaceholder", "e.g., Colour, Size, Material")}
                     .value=${this._name}
                     @input=${this._handleNameInput}>
                   </uui-input>
-                  <span class="hint">Use a clear label shown to merchandisers when assigning filter values.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloFilters_groupNameHint",
+                      "Use a clear label shown to merchandisers when assigning filter values.",
+                    )}
+                  </span>
                   ${this._errors.name ? html`<span class="error" role="alert">${this._errors.name}</span>` : nothing}
                 </uui-form-layout-item>
               </form>
@@ -140,8 +157,12 @@ export class MerchelloFilterGroupModalElement extends UmbModalBaseElement<
           </uui-box>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"

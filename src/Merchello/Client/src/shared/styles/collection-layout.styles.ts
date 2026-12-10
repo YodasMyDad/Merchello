@@ -15,7 +15,7 @@ export const collectionLayoutStyles = css`
     justify-content: flex-end;
     flex-wrap: wrap;
     gap: var(--uui-size-space-2);
-    margin-left: auto;
+    margin-inline-start: auto;
     flex-shrink: 0;
   }
 
@@ -51,7 +51,7 @@ export const collectionLayoutStyles = css`
   }
 
   .search-box uui-icon[slot="prepend"] {
-    margin-left: 2px;
+    margin-inline-start: 2px;
     color: var(--uui-color-text-alt);
   }
 

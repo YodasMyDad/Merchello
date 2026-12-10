@@ -37,29 +37,47 @@ public sealed class GetLowStockProductsAction(
         var limit = Math.Clamp(settings.MaxResults ?? hardCap, 1, hardCap);
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
-
-        var lowStock = await warehouseService.GetLowStockProducts(warehouseId, cancellationToken);
-        var items = lowStock.Take(limit).Select(item => new AutomateLowStockProductItem
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
-            ProductId = item.ProductId,
-            ProductName = item.ProductName,
-            Sku = item.Sku,
-            Stock = item.Stock,
-            ReservedStock = item.ReservedStock,
-            AvailableStock = item.AvailableStock,
-            ReorderPoint = item.ReorderPoint,
-            ReorderQuantity = item.ReorderQuantity
-        }).ToList();
+            if (warehouseId.HasValue &&
+                await ValidateStoreWarehouseAndProductAccessAsync(
+                    scope.ServiceProvider,
+                    warehouseId,
+                    productRootId: null,
+                    productId: null,
+                    cancellationToken) is { } accessDenied)
+            {
+                return accessDenied;
+            }
 
-        context.LogInfo($"Retrieved {lowStock.Count} low-stock product(s); returning {items.Count}.");
-        return Success(new GetLowStockProductsActionOutput
-        {
-            WarehouseId = warehouseId,
-            TotalCount = lowStock.Count,
-            ReturnedCount = items.Count,
-            HasMore = lowStock.Count > items.Count,
-            Products = items
-        });
+            var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
+
+            var lowStock = await GetScopedLowStockProductsAsync(
+                scope.ServiceProvider,
+                warehouseService,
+                warehouseId,
+                cancellationToken);
+            var items = lowStock.Take(limit).Select(item => new AutomateLowStockProductItem
+            {
+                ProductId = item.ProductId,
+                ProductName = item.ProductName,
+                Sku = item.Sku,
+                Stock = item.Stock,
+                ReservedStock = item.ReservedStock,
+                AvailableStock = item.AvailableStock,
+                ReorderPoint = item.ReorderPoint,
+                ReorderQuantity = item.ReorderQuantity
+            }).ToList();
+
+            context.LogInfo($"Retrieved {lowStock.Count} low-stock product(s); returning {items.Count}.");
+            return Success(new GetLowStockProductsActionOutput
+            {
+                WarehouseId = warehouseId,
+                TotalCount = lowStock.Count,
+                ReturnedCount = items.Count,
+                HasMore = lowStock.Count > items.Count,
+                Products = items
+            });
+        }, cancellationToken, context);
     }
 }

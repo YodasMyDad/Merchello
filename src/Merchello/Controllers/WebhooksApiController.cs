@@ -5,6 +5,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Dtos;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Models.Enums;
+using Merchello.Core.Webhooks.Services;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Webhooks.Services.Parameters;
 using Microsoft.AspNetCore.Authorization;
@@ -421,6 +422,7 @@ public class WebhooksApiController(
             AuthTypeDisplay = GetAuthTypeDisplay(subscription.AuthType),
             AuthHeaderName = subscription.AuthHeaderName,
             HasAuthHeaderValue = !string.IsNullOrEmpty(subscription.AuthHeaderValue),
+            HasCustomHeaders = subscription.Headers is { Count: > 0 },
             SuccessCount = subscription.SuccessCount,
             FailureCount = subscription.FailureCount,
             LastTriggeredUtc = subscription.LastTriggeredUtc,
@@ -430,7 +432,12 @@ public class WebhooksApiController(
             ApiVersion = subscription.ApiVersion,
             TimeoutSeconds = subscription.TimeoutSeconds,
             FilterExpression = subscription.FilterExpression,
-            Headers = subscription.Headers,
+            Headers = subscription.Headers is { Count: > 0 }
+                ? subscription.Headers.ToDictionary(
+                    kvp => kvp.Key,
+                    _ => WebhookService.MaskedHeaderValuePlaceholder,
+                    StringComparer.OrdinalIgnoreCase)
+                : [],
             RecentDeliveries = deliveries.Select(d => MapToDto(d)).ToList()
         };
     }

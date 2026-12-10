@@ -50,10 +50,17 @@ public sealed class GetStoreOverviewTool(
 
         var config = await storeSettingsService.GetStoreConfigurationAsync(cancellationToken);
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-        var productCount = await productService.GetProductCountAsync(cancellationToken);
+        var productCount = await MerchelloAIStoreScopeHelper.GetScopedProductCountAsync(
+            scope.ServiceProvider,
+            productService,
+            cancellationToken);
         var customerCount = await customerService.GetCountAsync(cancellationToken);
         var warehouses = await warehouseService.GetWarehouses(cancellationToken);
-        var lowStockItems = await warehouseService.GetLowStockProducts(cancellationToken: cancellationToken);
+        var lowStockItems = await MerchelloAIStoreScopeHelper.GetScopedLowStockProductsAsync(
+            scope.ServiceProvider,
+            warehouseService,
+            requestedWarehouseId: null,
+            cancellationToken);
         var activeDiscounts = await discountService.QueryAsync(
             new DiscountQueryParameters
             {
@@ -65,8 +72,8 @@ public sealed class GetStoreOverviewTool(
 
         return new
         {
-            storeName = config.Store.Name,
-            websiteUrl = config.Store.WebsiteUrl,
+            storeName = MerchelloAIOutputSanitizer.RedactText(config.Store.Name),
+            websiteUrl = MerchelloAIOutputSanitizer.RedactText(config.Store.WebsiteUrl),
             storeCurrencyCode = runtime.Merchello.StoreCurrencyCode,
             defaultShippingCountry = runtime.Merchello.DefaultShippingCountry,
             displayPricesIncTax = config.Store.DisplayPricesIncTax,
@@ -84,7 +91,7 @@ public sealed class GetStoreOverviewTool(
             warehouses = warehouses.Select(w => new
             {
                 id = w.Id,
-                name = w.Name,
+                name = MerchelloAIOutputSanitizer.WrapText(w.Name),
                 code = w.Code
             }).ToList()
         };

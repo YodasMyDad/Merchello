@@ -39,30 +39,33 @@ public sealed class CancelInvoiceAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+        return await RunInInvoiceStoreScopeAsync(scope.ServiceProvider, context, invoiceId, async () =>
+        {
+            var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
 
-        using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-        var result = await invoiceService.CancelInvoiceAsync(
-            new CancelInvoiceParameters
+            using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+            var result = await invoiceService.CancelInvoiceAsync(
+                new CancelInvoiceParameters
+                {
+                    InvoiceId = invoiceId,
+                    Reason = settings.Reason.Trim(),
+                    AuthorId = GetActorUserId(context),
+                    AuthorName = FormatActorName(context)
+                },
+                cancellationToken);
+
+            if (!result.Success)
+            {
+                return FailFromCrudResult(context, result, $"Failed to cancel invoice {invoiceId}.");
+            }
+
+            context.LogInfo($"Cancelled invoice {invoiceId} ({result.ResultObject} orders cancelled).");
+            return Success(new CancelInvoiceActionOutput
             {
                 InvoiceId = invoiceId,
-                Reason = settings.Reason.Trim(),
-                AuthorId = GetActorUserId(context),
-                AuthorName = FormatActorName(context)
-            },
-            cancellationToken);
-
-        if (!result.Success)
-        {
-            return FailFromCrudResult(context, result, $"Failed to cancel invoice {invoiceId}.");
-        }
-
-        context.LogInfo($"Cancelled invoice {invoiceId} ({result.ResultObject} orders cancelled).");
-        return Success(new CancelInvoiceActionOutput
-        {
-            InvoiceId = invoiceId,
-            CancelledOrderCount = result.ResultObject,
-            Reason = settings.Reason.Trim()
-        });
+                CancelledOrderCount = result.ResultObject,
+                Reason = settings.Reason.Trim()
+            });
+        }, cancellationToken);
     }
 }

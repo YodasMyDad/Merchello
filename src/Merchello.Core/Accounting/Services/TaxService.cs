@@ -80,7 +80,7 @@ public class TaxService(
         var creatingNotification = new TaxGroupCreatingNotification(taxGroup);
         if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
         {
-            result.AddErrorMessage("Tax group creation was cancelled by a notification handler");
+            result.AddErrorMessage(creatingNotification.CancelReason ?? "Tax group creation was cancelled by a notification handler");
             return result;
         }
 
@@ -165,7 +165,7 @@ public class TaxService(
                 var savingNotification = new TaxGroupSavingNotification(existing);
                 if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
                 {
-                    result.AddErrorMessage("Tax group update was cancelled by a notification handler");
+                    result.AddErrorMessage(savingNotification.CancelReason ?? "Tax group update was cancelled by a notification handler");
                     return false;
                 }
 
@@ -210,9 +210,10 @@ public class TaxService(
         var result = new CrudResult<bool>();
         string taxGroupName = string.Empty;
 
+        bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var taxGroup = await db.TaxGroups
                     .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
@@ -237,7 +238,7 @@ public class TaxService(
                 var deletingNotification = new TaxGroupDeletingNotification(taxGroup);
                 if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
                 {
-                    result.AddErrorMessage("Tax group deletion was cancelled by a notification handler");
+                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Tax group deletion was cancelled by a notification handler");
                     return false;
                 }
 
@@ -246,15 +247,23 @@ public class TaxService(
 
                 db.TaxGroups.Remove(taxGroup);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
 
                 result.ResultObject = true;
                 return true;
             });
-            scope.Complete();
+
+            if (deleted && result.Success)
+            {
+                scope.Complete();
+            }
         }
 
         // Publish deleted notification (informational)
-        if (result.Success)
+        if (deleted && result.Success)
         {
             await InvalidateTaxCacheAsync(cancellationToken);
             await notificationPublisher.PublishAsync(new TaxGroupDeletedNotification(taxGroupId, taxGroupName), cancellationToken);
@@ -657,7 +666,7 @@ public class TaxService(
         var creatingNotification = new ShippingTaxOverrideCreatingNotification(entity);
         if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
         {
-            result.AddErrorMessage("Shipping tax override creation was cancelled by a notification handler");
+            result.AddErrorMessage(creatingNotification.CancelReason ?? "Shipping tax override creation was cancelled by a notification handler");
             return result;
         }
 
@@ -758,7 +767,7 @@ public class TaxService(
                 var savingNotification = new ShippingTaxOverrideSavingNotification(existing);
                 if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
                 {
-                    result.AddErrorMessage("Shipping tax override update was cancelled by a notification handler");
+                    result.AddErrorMessage(savingNotification.CancelReason ?? "Shipping tax override update was cancelled by a notification handler");
                     return false;
                 }
 
@@ -805,9 +814,10 @@ public class TaxService(
         string countryCode = string.Empty;
         string? regionCode = null;
 
+        bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var entity = await db.ShippingTaxOverrides
                     .ApplyStoreScope(storeContext, o => o.StoreId)
@@ -823,7 +833,7 @@ public class TaxService(
                 var deletingNotification = new ShippingTaxOverrideDeletingNotification(entity);
                 if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
                 {
-                    result.AddErrorMessage("Shipping tax override deletion was cancelled by a notification handler");
+                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Shipping tax override deletion was cancelled by a notification handler");
                     return false;
                 }
 
@@ -833,15 +843,23 @@ public class TaxService(
 
                 db.ShippingTaxOverrides.Remove(entity);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
 
                 result.ResultObject = true;
                 return true;
             });
-            scope.Complete();
+
+            if (deleted && result.Success)
+            {
+                scope.Complete();
+            }
         }
 
         // Publish deleted notification (informational)
-        if (result.Success)
+        if (deleted && result.Success)
         {
             await InvalidateTaxCacheAsync(cancellationToken);
             await notificationPublisher.PublishAsync(

@@ -1,5 +1,23 @@
-import { LitElement, html, css, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
+import { property, state } from "lit/decorators.js";
+import {
+  MERCHELLO_EVENTS,
+  booleanAttrConverter,
+  buildStorefrontHeaders,
+  createWidgetInstanceId,
+  defineCustomElement,
+  dispatchMerchelloEvent,
+  formatCurrencyFallback,
+  formatCustomPropertyValue,
+  formatWidgetString,
+  getMonogram,
+  resolveBasketUrl,
+  resolveCheckoutUrl,
+  resolveSafeImageUrl,
+  resolveStoreKey,
+  resolveWidgetCulture,
+  resolveWidgetDirection,
+} from "./widget-utils.js";
 
 export interface MiniCartSelectedOption {
   optionName?: string;
@@ -12,9 +30,11 @@ export interface MiniCartItem {
   productRootName?: string | null;
   sku?: string | null;
   quantity: number;
+  lineItemType?: string | null;
   selectedOptions?: MiniCartSelectedOption[];
   customProperties?: Record<string, string> | null;
   formattedDisplayLineTotal?: string | null;
+  formattedDisplayLineTotalWithAddons?: string | null;
   formattedLineTotal?: string | null;
   imageUrl?: string | null;
 }
@@ -22,14 +42,32 @@ export interface MiniCartItem {
 export interface MiniCartBasket {
   items: MiniCartItem[];
   itemCount: number;
+  subTotal?: number;
+  displaySubTotal?: number;
+  taxInclusiveDisplaySubTotal?: number;
+  displayDiscount?: number;
+  taxInclusiveDisplayDiscount?: number;
+  displayCurrencyCode?: string | null;
+  displayCurrencySymbol?: string | null;
+  exchangeRate?: number;
+  displayPricesIncTax?: boolean;
+  taxIncludedMessage?: string | null;
   formattedDisplaySubTotal?: string | null;
+  formattedTaxInclusiveDisplaySubTotal?: string | null;
+  formattedDisplayDiscount?: string | null;
+  formattedTaxInclusiveDisplayDiscount?: string | null;
   formattedSubTotal?: string | null;
   formattedDisplayTotal?: string | null;
   formattedTotal?: string | null;
   isEmpty: boolean;
 }
 
-@customElement("merchello-mini-cart")
+function isDisplayableCartItem(item: MiniCartItem): boolean {
+  if (!item.lineItemType) return true;
+  const type = item.lineItemType.toLowerCase();
+  return type === "product" || type === "custom" || type === "giftcard";
+}
+
 export class MerchelloMiniCartElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/storefront";
@@ -37,55 +75,170 @@ export class MerchelloMiniCartElement extends LitElement {
   @property({ type: String, attribute: "checkout-url" })
   public checkoutUrl = "";
 
+  @property({ type: String, attribute: "basket-url" })
+  public basketUrl = "";
+
   @property({ type: String, attribute: "store-key" })
   public storeKey = "";
 
-  @property({ type: Boolean, attribute: "show-trigger" })
+  @property({ type: Boolean, attribute: "show-trigger", converter: booleanAttrConverter })
   public showTrigger = true;
+
+  @property({ type: String, attribute: "trigger-label" })
+  public triggerLabel = "Cart";
+
+  @property({ type: Boolean, attribute: "open-on-add", converter: booleanAttrConverter })
+  public openOnAdd = false;
+
+  @property({ type: Boolean, attribute: "show-promo-code", converter: booleanAttrConverter })
+  public showPromoCode = true;
+
+  @property({ type: Number, attribute: "free-shipping-threshold" })
+  public freeShippingThreshold = 0;
 
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _open = false;
   @state() private _loading = false;
+  @state() private _busyItemId: string | null = null;
+  @state() private _applyingDiscount = false;
   @state() private _basket: MiniCartBasket = { items: [], itemCount: 0, isEmpty: true };
   @state() private _discountCode = "";
   @state() private _message = "";
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
+
+  private _loadedLocalizationCulture: string | null = null;
+  private _localizationPromise: Promise<void> | null = null;
+
+  private readonly _originId = createWidgetInstanceId("mini-cart");
+  private _refreshScheduled = false;
+  private _scheduledRefreshToken = 0;
+  private _refreshRequestId = 0;
+  private _refreshAbortController: AbortController | null = null;
+  private _previousFocus: HTMLElement | null = null;
+
+  private _scheduleRefresh(): void {
+    if (this._refreshScheduled) return;
+    this._refreshScheduled = true;
+    const token = ++this._scheduledRefreshToken;
+    queueMicrotask(() => {
+      if (token !== this._scheduledRefreshToken) return;
+      this._refreshScheduled = false;
+      if (this.isConnected) {
+        void this.refresh();
+      }
+    });
+  }
+
+  private _syncOverlayPopover(open: boolean): void {
+    const overlay = this.shadowRoot?.querySelector<HTMLElement>(".overlay");
+    if (!overlay) return;
+    if (open && typeof overlay.showPopover === "function") {
+      try {
+        if (!overlay.matches(":popover-open")) {
+          overlay.showPopover();
+        }
+      } catch {
+        // Ignore in environments where the top-layer Popover API is unavailable (e.g. jsdom)
+      }
+    } else if (!open && typeof overlay.hidePopover === "function") {
+      try {
+        if (overlay.matches(":popover-open")) {
+          overlay.hidePopover();
+        }
+      } catch {
+        // Ignore when already closed or unsupported
+      }
+    }
+  }
+
+  private _openDrawer(): void {
+    if (!this._open) {
+      this._previousFocus =
+        (this.shadowRoot?.activeElement as HTMLElement | null) ??
+        (document.activeElement as HTMLElement | null);
+      this._open = true;
+      void this.updateComplete.then(() => {
+        if (!this._open) return;
+        this._syncOverlayPopover(true);
+        const closeBtn = this.shadowRoot?.querySelector<HTMLElement>(".close-btn");
+        const drawer = this.shadowRoot?.querySelector<HTMLElement>(".drawer");
+        (closeBtn ?? drawer)?.focus();
+      });
+    }
+  }
 
   private readonly _onExternalCartUpdated = (e: Event): void => {
-    const customEvent = e as CustomEvent<{ source?: string }>;
-    if (customEvent.detail?.source === "mini-cart") {
+    const customEvent = e as CustomEvent<{
+      source?: string;
+      originId?: string;
+      action?: string;
+      productId?: string;
+      openCart?: boolean;
+    }>;
+    if (customEvent.detail?.originId && customEvent.detail.originId === this._originId) {
       return;
     }
-    void this.refresh();
+    const detail = customEvent.detail;
+    const isAddAction = detail?.action === "add" || Boolean(detail?.productId);
+    const shouldOpen =
+      detail?.openCart === true || (this.openOnAdd && isAddAction && detail?.openCart !== false);
+    if (shouldOpen) {
+      this._openDrawer();
+    }
+    this._scheduleRefresh();
   };
 
-  private _resolveStoreKey(): string | null {
-    const explicit = this.storeKey?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { storeKey?: string | null } }).merchelloStore?.storeKey?.trim();
-    if (fromWindow) return fromWindow;
-    const fromMeta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
-    if (fromMeta) return fromMeta;
-    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
-    return fromQuery || null;
-  }
+  private readonly _onOpenCart = (): void => {
+    this.open();
+  };
 
-  private _resolveCheckoutUrl(): string {
-    const explicit = this.checkoutUrl?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { checkoutUrl?: string | null } }).merchelloStore?.checkoutUrl?.trim();
-    return fromWindow || "/checkout";
-  }
+  private readonly _onLocaleChanged = (): void => {
+    this._scheduleRefresh();
+  };
+
+  private readonly _onKeyDown = (e: KeyboardEvent): void => {
+    if (!this._open) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      this.close();
+      return;
+    }
+    if (e.key === "Tab") {
+      const drawer = this.shadowRoot?.querySelector<HTMLElement>(".drawer");
+      if (!drawer) return;
+      const focusables = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => !el.hasAttribute("hidden"));
+      if (focusables.length === 0) {
+        e.preventDefault();
+        drawer.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = this.shadowRoot?.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !drawer.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !drawer.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
 
   private _buildHeaders(extra?: Record<string, string>): Record<string, string> | undefined {
-    const storeKey = this._resolveStoreKey();
-    if (!storeKey && !extra) return undefined;
-    const headers: Record<string, string> = { ...(extra ?? {}) };
-    if (storeKey) {
-      headers["X-Merchello-Store"] = storeKey;
-    }
-    return headers;
+    return buildStorefrontHeaders(resolveStoreKey(this.storeKey), extra);
   }
 
   private _checkoutApiUrl(path: string): string {
@@ -96,24 +249,123 @@ export class MerchelloMiniCartElement extends LitElement {
     return `/api/merchello/checkout${path}`;
   }
 
+  private _resolveCulture(): string {
+    return resolveWidgetCulture(this.culture);
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
+  }
+
+  private async _ensureLocalizationLoaded(): Promise<void> {
+    const targetCulture = this._resolveCulture();
+    this._dir = resolveWidgetDirection(targetCulture);
+    if (this._loadedLocalizationCulture === targetCulture) {
+      if (this._localizationPromise) {
+        await this._localizationPromise;
+      }
+      return;
+    }
+
+    this._loadedLocalizationCulture = targetCulture;
+    const base = this.apiBase.replace(/\/+$/, "");
+    const query = targetCulture ? `?culture=${encodeURIComponent(targetCulture)}` : "";
+    const url = `${base}/localization${query}`;
+    const headers = this._buildHeaders();
+
+    const loadTask = (async () => {
+      try {
+        const res = await fetch(url, {
+          credentials: this.credentials,
+          ...(headers ? { headers } : {}),
+        });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as {
+          culture?: unknown;
+          direction?: unknown;
+          isRtl?: unknown;
+          strings?: unknown;
+        } | null;
+        if (
+          data &&
+          typeof data === "object" &&
+          data.strings &&
+          typeof data.strings === "object" &&
+          !Array.isArray(data.strings)
+        ) {
+          this._strings = data.strings as Record<string, string>;
+          const explicitDir =
+            typeof data.direction === "string"
+              ? data.direction
+              : data.isRtl === true
+                ? "rtl"
+                : data.isRtl === false
+                  ? "ltr"
+                  : undefined;
+          const resolvedCulture = typeof data.culture === "string" ? data.culture : targetCulture;
+          this._dir = resolveWidgetDirection(resolvedCulture, explicitDir);
+        }
+      } catch {
+        // Gracefully fall back to built-in English strings when /localization is unavailable
+      }
+    })();
+
+    this._localizationPromise = loadTask;
+    await loadTask;
+    if (this._localizationPromise === loadTask) {
+      this._localizationPromise = null;
+    }
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
-    window.addEventListener("merchello:cart-updated", this._onExternalCartUpdated);
+    window.addEventListener(MERCHELLO_EVENTS.CART_UPDATED, this._onExternalCartUpdated);
+    window.addEventListener(MERCHELLO_EVENTS.OPEN_CART, this._onOpenCart);
+    window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
+    window.addEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
+    window.addEventListener("keydown", this._onKeyDown);
     void this.refresh();
+  }
+
+  protected override updated(changedProperties: PropertyValues): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("culture")) {
+      void this._ensureLocalizationLoaded();
+    }
+    if (this._open) {
+      this._syncOverlayPopover(true);
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    window.removeEventListener("merchello:cart-updated", this._onExternalCartUpdated);
+    this._syncOverlayPopover(false);
+    window.removeEventListener(MERCHELLO_EVENTS.CART_UPDATED, this._onExternalCartUpdated);
+    window.removeEventListener(MERCHELLO_EVENTS.OPEN_CART, this._onOpenCart);
+    window.removeEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
+    window.removeEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
+    window.removeEventListener("keydown", this._onKeyDown);
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
+    this._refreshAbortController?.abort();
+    this._refreshAbortController = null;
   }
 
   public open(): void {
-    this._open = true;
-    void this.refresh();
+    this._openDrawer();
+    this._scheduleRefresh();
   }
 
   public close(): void {
+    if (!this._open) return;
+    this._syncOverlayPopover(false);
     this._open = false;
+    const trigger = this.shadowRoot?.querySelector<HTMLElement>(".trigger");
+    const restoreTarget = this._previousFocus && this._previousFocus.isConnected ? this._previousFocus : trigger;
+    this._previousFocus = null;
+    void this.updateComplete.then(() => {
+      restoreTarget?.focus();
+    });
   }
 
   public toggle(): void {
@@ -125,38 +377,88 @@ export class MerchelloMiniCartElement extends LitElement {
   }
 
   public async refresh(): Promise<void> {
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
+    const requestId = ++this._refreshRequestId;
+    this._refreshAbortController?.abort();
+    const controller = new AbortController();
+    this._refreshAbortController = controller;
+
     this._loading = true;
     try {
       const headers = this._buildHeaders();
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, {
-        credentials: this.credentials,
-        ...(headers ? { headers } : {}),
-      });
+      const [, res] = await Promise.all([
+        this._ensureLocalizationLoaded(),
+        fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, {
+          credentials: this.credentials,
+          signal: controller.signal,
+          ...(headers ? { headers } : {}),
+        }),
+      ]);
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
       if (res.ok) {
         const data = (await res.json()) as {
           items?: MiniCartItem[];
           lineItems?: MiniCartItem[];
           itemCount?: number;
+          subTotal?: number;
+          displaySubTotal?: number;
+          taxInclusiveDisplaySubTotal?: number;
+          displayDiscount?: number;
+          taxInclusiveDisplayDiscount?: number;
+          displayCurrencyCode?: string;
+          displayCurrencySymbol?: string;
+          currencySymbol?: string;
+          exchangeRate?: number;
+          displayPricesIncTax?: boolean;
+          taxIncludedMessage?: string | null;
           formattedDisplaySubTotal?: string;
+          formattedTaxInclusiveDisplaySubTotal?: string;
+          formattedDisplayDiscount?: string;
+          formattedTaxInclusiveDisplayDiscount?: string;
           formattedSubTotal?: string;
           formattedDisplayTotal?: string;
           formattedTotal?: string;
           isEmpty?: boolean;
         };
-        const items = data.items ?? data.lineItems ?? [];
+        if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+          return;
+        }
+        const rawItems = data.items ?? data.lineItems ?? [];
+        const items = rawItems.filter(isDisplayableCartItem);
         const itemCount = data.itemCount ?? items.reduce((sum, i) => sum + (i.quantity || 0), 0);
         this._basket = {
           items,
           itemCount,
+          subTotal: data.subTotal,
+          displaySubTotal: data.displaySubTotal,
+          taxInclusiveDisplaySubTotal: data.taxInclusiveDisplaySubTotal,
+          displayDiscount: data.displayDiscount,
+          taxInclusiveDisplayDiscount: data.taxInclusiveDisplayDiscount,
+          displayCurrencyCode: data.displayCurrencyCode,
+          displayCurrencySymbol: data.displayCurrencySymbol ?? data.currencySymbol,
+          exchangeRate: data.exchangeRate,
+          displayPricesIncTax: data.displayPricesIncTax,
+          taxIncludedMessage: data.taxIncludedMessage,
           formattedDisplaySubTotal: data.formattedDisplaySubTotal ?? data.formattedSubTotal,
+          formattedTaxInclusiveDisplaySubTotal: data.formattedTaxInclusiveDisplaySubTotal,
+          formattedDisplayDiscount: data.formattedDisplayDiscount,
+          formattedTaxInclusiveDisplayDiscount: data.formattedTaxInclusiveDisplayDiscount,
           formattedDisplayTotal: data.formattedDisplayTotal ?? data.formattedTotal,
           isEmpty: data.isEmpty ?? items.length === 0,
         };
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
       // Silent network failure in mini-cart widget
     } finally {
-      this._loading = false;
+      if (requestId === this._refreshRequestId) {
+        this._loading = false;
+      }
     }
   }
 
@@ -166,6 +468,7 @@ export class MerchelloMiniCartElement extends LitElement {
       return;
     }
     this._message = "";
+    this._busyItemId = lineItemId;
     try {
       const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/update`, {
         method: "POST",
@@ -175,18 +478,27 @@ export class MerchelloMiniCartElement extends LitElement {
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
-        this._message = data.errorMessage || data.message || "Unable to update quantity.";
+        this._message = data.errorMessage || data.message || this._t("cart.updateQuantityError", "Unable to update quantity.");
         return;
       }
       await this.refresh();
-      window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+        source: "mini-cart",
+        originId: this._originId,
+        action: "update",
+        itemCount: this._basket.itemCount,
+        formattedDisplayTotal: this._basket.formattedDisplayTotal || this._basket.formattedTotal || "",
+      });
     } catch {
-      this._message = "Unable to update quantity right now.";
+      this._message = this._t("cart.updateQuantityNetworkError", "Unable to update quantity right now.");
+    } finally {
+      this._busyItemId = null;
     }
   }
 
   private async _removeItem(lineItemId: string): Promise<void> {
     this._message = "";
+    this._busyItemId = lineItemId;
     try {
       const headers = this._buildHeaders();
       const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`, {
@@ -196,20 +508,29 @@ export class MerchelloMiniCartElement extends LitElement {
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
-        this._message = data.errorMessage || data.message || "Unable to remove item.";
+        this._message = data.errorMessage || data.message || this._t("cart.removeItemError", "Unable to remove item.");
         return;
       }
       await this.refresh();
-      window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+        source: "mini-cart",
+        originId: this._originId,
+        action: "remove",
+        itemCount: this._basket.itemCount,
+        formattedDisplayTotal: this._basket.formattedDisplayTotal || this._basket.formattedTotal || "",
+      });
     } catch {
-      this._message = "Unable to remove item right now.";
+      this._message = this._t("cart.removeItemNetworkError", "Unable to remove item right now.");
+    } finally {
+      this._busyItemId = null;
     }
   }
 
   private async _applyDiscount(e: Event): Promise<void> {
     e.preventDefault();
     const code = this._discountCode.trim();
-    if (!code) return;
+    if (!code || this._applyingDiscount) return;
+    this._applyingDiscount = true;
     this._message = "";
     try {
       const res = await fetch(this._checkoutApiUrl("/discount/apply"), {
@@ -224,165 +545,433 @@ export class MerchelloMiniCartElement extends LitElement {
         errorMessage?: string;
       };
       this._message = data.success
-        ? `Applied ${code.toUpperCase()}`
-        : data.errorMessage || data.message || "Invalid code";
+        ? this._t("cart.discountApplied", "Applied {0}", code.toUpperCase())
+        : data.errorMessage || data.message || this._t("cart.invalidCode", "Invalid code");
       if (data.success) {
         this._discountCode = "";
         await this.refresh();
-        window.dispatchEvent(new CustomEvent("merchello:cart-updated", { detail: { source: "mini-cart" } }));
+        dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+          source: "mini-cart",
+          originId: this._originId,
+          action: "discount",
+          itemCount: this._basket.itemCount,
+          formattedDisplayTotal: this._basket.formattedDisplayTotal || this._basket.formattedTotal || "",
+        });
       }
     } catch {
-      this._message = "Unable to apply discount code right now.";
+      this._message = this._t("cart.applyDiscountNetworkError", "Unable to apply discount code right now.");
+    } finally {
+      this._applyingDiscount = false;
     }
   }
 
+  private _renderFreeShippingProgress() {
+    if (!this.freeShippingThreshold || this.freeShippingThreshold <= 0 || this._basket.isEmpty) {
+      return nothing;
+    }
+
+    const rate =
+      typeof this._basket.exchangeRate === "number" &&
+      Number.isFinite(this._basket.exchangeRate) &&
+      this._basket.exchangeRate > 0
+        ? this._basket.exchangeRate
+        : 1;
+    const effectiveThreshold = this.freeShippingThreshold * rate;
+
+    const currentAmount =
+      this._basket.displayPricesIncTax && this._basket.taxInclusiveDisplaySubTotal != null
+        ? this._basket.taxInclusiveDisplaySubTotal
+        : (this._basket.displaySubTotal ?? this._basket.subTotal ?? 0);
+    const remaining = Math.max(0, effectiveThreshold - currentAmount);
+    const percent =
+      effectiveThreshold > 0
+        ? Math.min(100, Math.max(0, Math.round((currentAmount / effectiveThreshold) * 100)))
+        : 100;
+    const locale = this._resolveCulture() || undefined;
+    const formattedRemaining = this._basket.displayCurrencyCode
+      ? formatCurrencyFallback(remaining, this._basket.displayCurrencyCode, locale)
+      : `${this._basket.displayCurrencySymbol || ""}${remaining.toLocaleString(locale, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`;
+
+    return html`
+      <div class="shipping-progress" part="shipping-progress">
+        <div class="shipping-progress-text">
+          ${remaining <= 0
+            ? html`<strong>${this._t("cart.freeShippingUnlockedLabel", "Unlocked!")}</strong> ${this._t("cart.freeShippingUnlockedMessage", "You qualify for free shipping.")}`
+            : this._t("cart.freeShippingRemaining", "Add {0} more for free shipping.", formattedRemaining)}
+        </div>
+        <div
+          class="shipping-progress-track"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow=${percent}
+          aria-label=${this._t("cart.freeShippingProgressAria", "Free shipping progress")}
+        >
+          <div class="shipping-progress-bar" style="width: ${percent}%"></div>
+        </div>
+      </div>
+    `;
+  }
+
   override render() {
+    const checkoutHref = resolveCheckoutUrl(this.checkoutUrl);
+    const basketHref = resolveBasketUrl(this.basketUrl);
+    const displaySubTotal =
+      this._basket.displayPricesIncTax && this._basket.formattedTaxInclusiveDisplaySubTotal
+        ? this._basket.formattedTaxInclusiveDisplaySubTotal
+        : (this._basket.formattedDisplaySubTotal || this._basket.formattedSubTotal);
+    const displayDiscount =
+      this._basket.displayPricesIncTax && this._basket.formattedTaxInclusiveDisplayDiscount
+        ? this._basket.formattedTaxInclusiveDisplayDiscount
+        : (this._basket.formattedDisplayDiscount || "");
+    const hasDiscount =
+      (this._basket.displayPricesIncTax && (this._basket.taxInclusiveDisplayDiscount ?? 0) > 0) ||
+      (this._basket.displayDiscount ?? 0) > 0;
+
+    const hasCustomTriggerLabel = this.hasAttribute("trigger-label") && this.triggerLabel.trim().length > 0;
+    const localizedTrigger =
+      !hasCustomTriggerLabel && typeof this._strings["cart.trigger"] === "string" && this._strings["cart.trigger"].trim()
+        ? this._t("cart.trigger", "Cart ({0})", this._basket.itemCount)
+        : null;
+
     return html`
       ${this.showTrigger
         ? html`
             <button
               type="button"
               class="trigger"
-              aria-label="Open shopping cart"
+              part="trigger"
+              dir=${this._dir}
+              aria-label=${this._t("cart.openAriaLabelWithCount", "Open shopping cart ({0} items)", this._basket.itemCount)}
+              aria-expanded=${this._open ? "true" : "false"}
               @click=${() => this.toggle()}
             >
-              Cart (${this._basket.itemCount})
+              <svg class="trigger-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
+              </svg>
+              ${localizedTrigger
+                ? html`<span class="trigger-label" part="badge">${localizedTrigger}</span>`
+                : html`
+                    <span class="trigger-label">${this.triggerLabel}</span>
+                    <span class="trigger-badge ${this._basket.itemCount === 0 ? "is-zero" : ""}" part="badge">
+                      (${this._basket.itemCount})
+                    </span>
+                  `}
             </button>
           `
         : nothing}
 
       ${this._open
         ? html`
-            <div class="backdrop" @click=${() => this.close()}></div>
-            <aside class="drawer" role="dialog" aria-label="Shopping cart">
-              <header class="drawer-header">
-                <h3>Your Cart (${this._basket.itemCount})</h3>
-                <button type="button" class="close-btn" aria-label="Close cart" @click=${() => this.close()}>×</button>
+            <div class="overlay" popover="manual" part="overlay">
+              <div class="backdrop" part="backdrop" @click=${() => this.close()}></div>
+              <aside class="drawer" part="drawer" dir=${this._dir} role="dialog" aria-modal="true" aria-label=${this._t("cart.drawerAriaLabel", "Shopping cart")} tabindex="-1">
+              <header class="drawer-header" part="header">
+                <h3>${this._t("cart.title", "Your Cart")} (${this._basket.itemCount})</h3>
+                <button type="button" class="close-btn" part="close-button" aria-label=${this._t("cart.closeAriaLabel", "Close cart")} @click=${() => this.close()}>×</button>
               </header>
 
-              <div class="drawer-body">
+              ${this._renderFreeShippingProgress()}
+
+              <div class="drawer-body" part="body">
                 ${this._loading && this._basket.items.length === 0
-                  ? html`<p class="muted">Loading cart...</p>`
+                  ? html`<p class="muted">${this._t("cart.loading", "Loading cart...")}</p>`
                   : this._basket.isEmpty
-                    ? html`<p class="muted">Your cart is empty.</p>`
+                    ? html`<p class="muted empty-state">${this._t("cart.empty", "Your cart is empty.")}</p>`
                     : html`
-                        <ul class="items">
-                          ${this._basket.items.map(
-                            (item) => html`
-                              <li class="item">
-                                <div class="item-info">
-                                  <div>
-                                    <strong>${item.productRootName || item.name}</strong>
-                                    ${item.selectedOptions && item.selectedOptions.length > 0
-                                      ? html`<div class="item-meta">${item.selectedOptions.map((o) => `${o.optionName ?? ""}: ${o.valueName ?? ""}`).join(" • ")}</div>`
-                                      : nothing}
-                                    ${item.customProperties && Object.keys(item.customProperties).length > 0
-                                      ? html`<div class="item-meta">${Object.entries(item.customProperties).map(([k, v]) => `${k}: ${v}`).join(" • ")}</div>`
-                                      : nothing}
+                        <ul class="items" part="items">
+                          ${this._basket.items.map((item) => {
+                            const safeImg = resolveSafeImageUrl(item.imageUrl);
+                            const title = item.productRootName || item.name;
+                            const lineTotal =
+                              item.formattedDisplayLineTotalWithAddons ||
+                              item.formattedDisplayLineTotal ||
+                              item.formattedLineTotal ||
+                              "";
+                            const isBusy = this._busyItemId === item.id;
+                            return html`
+                              <li class="item" part="item">
+                                <div class="item-row">
+                                  <div class="item-thumb">
+                                    ${safeImg
+                                      ? html`<img src=${safeImg} alt=${title} loading="lazy" />`
+                                      : html`<span class="item-monogram" aria-hidden="true">${getMonogram(title)}</span>`}
                                   </div>
-                                  <span>${item.formattedDisplayLineTotal || item.formattedLineTotal || ""}</span>
-                                </div>
-                                <div class="qty-row">
-                                  <button type="button" aria-label="Decrease quantity" @click=${() => void this._updateQty(item.id, item.quantity - 1)}>−</button>
-                                  <span>${item.quantity}</span>
-                                  <button type="button" aria-label="Increase quantity" @click=${() => void this._updateQty(item.id, item.quantity + 1)}>+</button>
-                                  <button type="button" class="remove" @click=${() => void this._removeItem(item.id)}>Remove</button>
+                                  <div class="item-content">
+                                    <div class="item-info">
+                                      <div>
+                                        <strong>${title}</strong>
+                                        ${item.selectedOptions && item.selectedOptions.length > 0
+                                          ? html`<div class="item-meta">${item.selectedOptions.map((o) => `${o.optionName ?? ""}: ${o.valueName ?? ""}`).join(" • ")}</div>`
+                                          : nothing}
+                                        ${item.customProperties && Object.keys(item.customProperties).length > 0
+                                          ? html`<div class="item-meta">${Object.entries(item.customProperties).map(([k, v]) => `${k}: ${formatCustomPropertyValue(v, this._t("cart.uploadedFile", "Uploaded file"))}`).join(" • ")}</div>`
+                                          : nothing}
+                                      </div>
+                                      <span class="item-price">${lineTotal}</span>
+                                    </div>
+                                    <div class="qty-row">
+                                      <button type="button" ?disabled=${isBusy} aria-label=${this._t("cart.decreaseQuantity", "Decrease quantity")} @click=${() => void this._updateQty(item.id, item.quantity - 1)}>−</button>
+                                      <span>${item.quantity}</span>
+                                      <button type="button" ?disabled=${isBusy} aria-label=${this._t("cart.increaseQuantity", "Increase quantity")} @click=${() => void this._updateQty(item.id, item.quantity + 1)}>+</button>
+                                      <button type="button" class="remove" ?disabled=${isBusy} @click=${() => void this._removeItem(item.id)}>${this._t("cart.remove", "Remove")}</button>
+                                    </div>
+                                  </div>
                                 </div>
                               </li>
-                            `,
-                          )}
+                            `;
+                          })}
                         </ul>
 
-                        <form class="promo-row" @submit=${(e: Event) => void this._applyDiscount(e)}>
-                          <input
-                            placeholder="Discount code"
-                            .value=${this._discountCode}
-                            @input=${(e: Event) => (this._discountCode = (e.target as HTMLInputElement).value)}
-                          />
-                          <button type="submit">Apply</button>
-                        </form>
-                        ${this._message ? html`<p class="muted">${this._message}</p>` : nothing}
+                        ${this.showPromoCode
+                          ? html`
+                              <form class="promo-row" part="promo-form" @submit=${(e: Event) => void this._applyDiscount(e)}>
+                                <input
+                                  placeholder=${this._t("cart.discountCodePlaceholder", "Discount code")}
+                                  aria-label=${this._t("cart.discountCodePlaceholder", "Discount code")}
+                                  ?disabled=${this._applyingDiscount}
+                                  .value=${this._discountCode}
+                                  @input=${(e: Event) => (this._discountCode = (e.target as HTMLInputElement).value)}
+                                />
+                                <button type="submit" ?disabled=${this._applyingDiscount}>
+                                  ${this._applyingDiscount
+                                    ? this._t("checkout.applying", "Applying...")
+                                    : this._t("cart.apply", "Apply")}
+                                </button>
+                              </form>
+                            `
+                          : nothing}
+                        ${this._message ? html`<p class="muted" role="status">${this._message}</p>` : nothing}
                       `}
               </div>
 
               ${!this._basket.isEmpty
                 ? html`
-                    <footer class="drawer-footer">
+                    <footer class="drawer-footer" part="footer">
+                      ${displaySubTotal && hasDiscount
+                        ? html`
+                            <div class="summary-row">
+                              <span>${this._t("cart.subtotal", "Subtotal")}</span>
+                              <span>${displaySubTotal}</span>
+                            </div>
+                            <div class="summary-row discount">
+                              <span>${this._t("cart.discount", "Discount")}</span>
+                              <span>-${displayDiscount}</span>
+                            </div>
+                          `
+                        : nothing}
                       <div class="total-row">
-                        <span>Total</span>
+                        <span>${this._t("cart.total", "Total")}</span>
                         <strong>${this._basket.formattedDisplayTotal || this._basket.formattedTotal || ""}</strong>
                       </div>
-                      <a class="checkout-btn" href=${this._resolveCheckoutUrl()}>Proceed to Checkout</a>
+                      ${this._basket.displayPricesIncTax && this._basket.taxIncludedMessage
+                        ? html`<p class="tax-included-note">${this._basket.taxIncludedMessage}</p>`
+                        : nothing}
+                      <a class="checkout-btn" part="checkout-button" href=${checkoutHref}>${this._t("cart.checkout", "Proceed to Checkout")}</a>
+                      ${basketHref
+                        ? html`<a class="basket-link" part="basket-link" href=${basketHref}>${this._t("cart.viewFullBasket", "View Full Basket")}</a>`
+                        : nothing}
                     </footer>
                   `
                 : nothing}
-            </aside>
+              </aside>
+            </div>
           `
         : nothing}
     `;
   }
 
   static override readonly styles = css`
-    :host { font-family: var(--merchello-font, system-ui, -apple-system, sans-serif); }
+    :host {
+      display: inline-block;
+      font-family: var(--merchello-font, system-ui, -apple-system, sans-serif);
+      color: var(--merchello-ink, #111827);
+    }
     .trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       padding: 8px 14px;
-      border-radius: 999px;
+      border-radius: var(--merchello-radius-pill, 999px);
       border: 1px solid var(--merchello-border, #d1d5db);
       background: var(--merchello-bg, #ffffff);
+      color: var(--merchello-ink, #111827);
       cursor: pointer;
+      font: inherit;
+      font-size: 0.9rem;
       font-weight: 600;
+      line-height: 1.2;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    .trigger:hover {
+      border-color: var(--merchello-accent, #111827);
+    }
+    .trigger-icon { flex-shrink: 0; }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      overflow: visible;
+      z-index: 9998;
     }
     .backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.4);
+      background: rgba(0, 0, 0, 0.42);
       z-index: 9998;
     }
     .drawer {
       position: fixed;
-      top: 0;
-      right: 0;
-      bottom: 0;
-      width: min(400px, 94vw);
+      inset-block: 0;
+      inset-inline-end: 0;
+      width: min(420px, 94vw);
       background: var(--merchello-bg, #ffffff);
+      color: var(--merchello-ink, #111827);
       z-index: 9999;
       display: flex;
       flex-direction: column;
-      box-shadow: -8px 0 24px rgba(0, 0, 0, 0.15);
+      box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16);
+    }
+    .drawer[dir="rtl"] {
+      box-shadow: 8px 0 28px rgba(0, 0, 0, 0.16);
     }
     .drawer-header, .drawer-footer {
       padding: 16px 20px;
       border-bottom: 1px solid var(--merchello-border, #e5e7eb);
     }
     .drawer-header { display: flex; justify-content: space-between; align-items: center; }
-    .drawer-header h3 { margin: 0; }
-    .close-btn { border: none; background: transparent; font-size: 1.5rem; cursor: pointer; }
+    .drawer-header h3 { margin: 0; font-size: 1.05rem; }
+    .close-btn {
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-size: 1.5rem;
+      line-height: 1;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
+    .shipping-progress {
+      padding: 10px 20px;
+      background: var(--merchello-surface-subtle, #f9fafb);
+      border-bottom: 1px solid var(--merchello-border, #e5e7eb);
+      font-size: 0.84rem;
+    }
+    .shipping-progress-text { margin-bottom: 6px; }
+    .shipping-progress-track {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--merchello-border, #e5e7eb);
+      overflow: hidden;
+    }
+    .shipping-progress-bar {
+      height: 100%;
+      background: var(--merchello-success, #0f6d43);
+      transition: width 220ms ease;
+    }
     .drawer-body { flex: 1; overflow-y: auto; padding: 16px 20px; }
     .drawer-footer { border-bottom: none; border-top: 1px solid var(--merchello-border, #e5e7eb); }
-    .items { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
-    .item { border-bottom: 1px solid #f3f4f6; padding-bottom: 12px; }
-    .item-info { display: flex; justify-content: space-between; gap: 8px; }
-    .item-meta { color: #6b7280; font-size: 0.8rem; margin-top: 2px; }
+    .items { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+    .item { border-bottom: 1px solid var(--merchello-border-subtle, #f3f4f6); padding-bottom: 14px; }
+    .item-row { display: flex; gap: 12px; align-items: flex-start; }
+    .item-thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--merchello-surface-subtle, #f3f4f6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .item-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .item-monogram { font-size: 0.85rem; font-weight: 700; color: var(--merchello-muted, #6b7280); }
+    .item-content { flex: 1; min-width: 0; }
+    .item-info { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+    .item-price { font-weight: 600; white-space: nowrap; }
+    .item-meta { color: var(--merchello-muted, #6b7280); font-size: 0.8rem; margin-top: 2px; }
     .qty-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-    .qty-row button { padding: 4px 10px; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer; }
-    .qty-row .remove { margin-left: auto; color: #b91c1c; border-color: #fecaca; }
+    .qty-row button {
+      padding: 4px 10px;
+      border: 1px solid var(--merchello-border, #d1d5db);
+      background: var(--merchello-bg, #ffffff);
+      color: inherit;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .qty-row button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .qty-row .remove { margin-inline-start: auto; color: var(--merchello-danger, #b91c1c); border-color: #fecaca; font-size: 0.82rem; }
     .promo-row { display: flex; gap: 8px; margin-top: 16px; }
-    .promo-row input { flex: 1; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; }
-    .promo-row button { padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #f9fafb; cursor: pointer; }
+    .promo-row input {
+      flex: 1;
+      padding: 8px 10px;
+      border: 1px solid var(--merchello-border, #d1d5db);
+      border-radius: 6px;
+      font: inherit;
+    }
+    .promo-row button {
+      padding: 8px 14px;
+      border: 1px solid var(--merchello-border, #d1d5db);
+      border-radius: 6px;
+      background: var(--merchello-surface-subtle, #f9fafb);
+      color: inherit;
+      cursor: pointer;
+      font: inherit;
+      font-weight: 600;
+    }
+    .promo-row button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.9rem;
+      color: var(--merchello-muted, #6b7280);
+      margin-bottom: 6px;
+    }
+    .summary-row.discount { color: var(--merchello-success, #0f6d43); }
     .total-row { display: flex; justify-content: space-between; font-size: 1.05rem; margin-bottom: 12px; }
+    .tax-included-note {
+      margin: -6px 0 12px;
+      font-size: 0.78rem;
+      color: var(--merchello-muted, #6b7280);
+      text-align: right;
+    }
     .checkout-btn {
       display: block;
       text-align: center;
       padding: 12px;
-      border-radius: 8px;
+      border-radius: var(--merchello-radius, 8px);
       background: var(--merchello-accent, #111827);
-      color: #ffffff;
+      color: var(--merchello-accent-contrast, #ffffff);
       text-decoration: none;
       font-weight: 600;
     }
-    .muted { color: #6b7280; font-size: 0.9rem; }
+    .basket-link {
+      display: block;
+      text-align: center;
+      margin-top: 8px;
+      padding: 8px;
+      font-size: 0.88rem;
+      color: var(--merchello-ink, #111827);
+      text-decoration: underline;
+    }
+    .muted { color: var(--merchello-muted, #6b7280); font-size: 0.9rem; }
+    .empty-state { text-align: center; padding: 28px 0; }
   `;
 }
+
+defineCustomElement("merchello-mini-cart", MerchelloMiniCartElement);
 
 declare global {
   interface HTMLElementTagNameMap {

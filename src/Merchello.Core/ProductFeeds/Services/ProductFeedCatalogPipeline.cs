@@ -79,7 +79,11 @@ internal sealed class ProductFeedCatalogPipeline(
         public required decimal ConversionRate { get; init; }
         public required bool TaxInclusive { get; init; }
         public required bool IncludeTaxInShipping { get; init; }
+        public required bool PricesIncludeTax { get; init; }
+        public required bool ShippingPricesIncludeTax { get; init; }
+        public required string HomeTaxCountryCode { get; init; }
         public required ShippingTaxConfigurationResult ShippingTaxConfig { get; init; }
+        public required ShippingTaxConfigurationResult HomeShippingTaxConfig { get; init; }
         public required HashSet<string> EnabledProviderKeys { get; init; }
         public required Dictionary<string, bool> UsesLiveRatesLookup { get; init; }
         public required Dictionary<string, string> ProviderDisplayNames { get; init; }
@@ -87,6 +91,7 @@ internal sealed class ProductFeedCatalogPipeline(
         public HashSet<Guid>? AllowedProductRootIds { get; init; }
         public required ProductFeedRunContext RunContext { get; init; }
         public Dictionary<Guid, decimal> TaxRatesByGroup { get; } = new();
+        public Dictionary<Guid, decimal> HomeTaxRatesByGroup { get; } = new();
         public Dictionary<string, string?> MediaUrlCache { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -171,6 +176,13 @@ internal sealed class ProductFeedCatalogPipeline(
 
         var taxInclusive = feed.IncludeTaxInPrice ?? !TaxExclusiveCountries.Contains(feed.CountryCode);
         var includeTaxInShipping = options.IncludeTaxInShipping ?? taxInclusive;
+        var pricesIncludeTax = effectiveMerchello.PricesIncludeTax;
+        var shippingPricesIncludeTax = effectiveMerchello.ShippingPricesIncludeTax;
+        var homeTaxCountryCode = !string.IsNullOrWhiteSpace(effectiveMerchello.HomeTaxCountryCode)
+            ? effectiveMerchello.HomeTaxCountryCode.Trim().ToUpperInvariant()
+            : (!string.IsNullOrWhiteSpace(effectiveMerchello.DefaultShippingCountry)
+                ? effectiveMerchello.DefaultShippingCountry.Trim().ToUpperInvariant()
+                : Constants.FallbackCountryCode);
 
         var shippingTaxConfig = ShippingTaxConfigurationResult.NotTaxed();
         if (includeTaxInShipping && taxProviderManager != null)
@@ -188,11 +200,35 @@ internal sealed class ProductFeedCatalogPipeline(
             }
         }
 
+        var homeShippingTaxConfig = ShippingTaxConfigurationResult.NotTaxed();
+        if (shippingPricesIncludeTax && taxProviderManager != null)
+        {
+            if (includeTaxInShipping && string.Equals(homeTaxCountryCode, feed.CountryCode, StringComparison.OrdinalIgnoreCase))
+            {
+                homeShippingTaxConfig = shippingTaxConfig;
+            }
+            else
+            {
+                try
+                {
+                    homeShippingTaxConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(
+                        homeTaxCountryCode,
+                        null,
+                        cancellationToken) ?? ShippingTaxConfigurationResult.NotTaxed();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to resolve home shipping tax configuration for feed {FeedId}; gross shipping VAT back-out will default to zero.", feed.Id);
+                }
+            }
+        }
+
         Dictionary<Guid, int> variantCountByRoot;
         HashSet<Guid>? allowedProductRootIds = null;
+        Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>> explodedBundleStock;
         using (var countScope = efCoreScopeProvider.CreateScope())
         {
-            (variantCountByRoot, allowedProductRootIds) = await countScope.ExecuteWithContextAsync(async db =>
+            (variantCountByRoot, allowedProductRootIds, explodedBundleStock) = await countScope.ExecuteWithContextAsync(async db =>
             {
                 var counts = await db.Products
                     .AsNoTracking()
@@ -219,7 +255,8 @@ internal sealed class ProductFeedCatalogPipeline(
                     }
                 }
 
-                return (counts, allowed);
+                var bundleStock = await LoadExplodedBundleStockAsync(db, allowed, cancellationToken);
+                return (counts, allowed, bundleStock);
             });
             countScope.Complete();
         }
@@ -236,6 +273,10 @@ internal sealed class ProductFeedCatalogPipeline(
             LowStockThreshold = Math.Max(1, effectiveMerchello.LowStockThreshold),
             GeneratedAtUtc = DateTime.UtcNow
         };
+        if (explodedBundleStock.Count > 0)
+        {
+            runContext.SetState(ProductFeedValueHelpers.ExplodedBundleStockStateKey, explodedBundleStock);
+        }
 
         await PreloadReferencedResolversAsync(
             runContext,
@@ -266,7 +307,11 @@ internal sealed class ProductFeedCatalogPipeline(
             ConversionRate = conversionRate,
             TaxInclusive = taxInclusive,
             IncludeTaxInShipping = includeTaxInShipping,
+            PricesIncludeTax = pricesIncludeTax,
+            ShippingPricesIncludeTax = shippingPricesIncludeTax,
+            HomeTaxCountryCode = homeTaxCountryCode,
             ShippingTaxConfig = shippingTaxConfig,
+            HomeShippingTaxConfig = homeShippingTaxConfig,
             EnabledProviderKeys = enabledProviderKeys,
             UsesLiveRatesLookup = usesLiveRatesLookup,
             ProviderDisplayNames = providerDisplayNames,
@@ -455,7 +500,8 @@ internal sealed class ProductFeedCatalogPipeline(
             product,
             root,
             feed.CountryCode,
-            options.ScopeStockToTargetCountry);
+            options.ScopeStockToTargetCountry,
+            run.RunContext);
 
         if (run.FilterConfig.ExcludeOutOfStock && availability != "in_stock")
         {
@@ -500,7 +546,12 @@ internal sealed class ProductFeedCatalogPipeline(
         var gtin = string.IsNullOrWhiteSpace(product.Gtin) ? null : product.Gtin.Trim();
 
         var productTaxRate = await ResolveProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
-        var (currentFormatted, currentConverted) = FormatPrice(product.Price, productTaxRate, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+        var homeProductTaxRate = await ResolveHomeProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
+        var (currentFormatted, currentConverted) = FormatCatalogPrice(
+            run,
+            product.Price,
+            homeProductTaxRate,
+            productTaxRate);
         var hasValidSale = options.IncludeSalePrice && ProductFeedValueHelpers.HasValidSale(product);
         string regularPriceFormatted;
         decimal regularPriceConverted;
@@ -509,7 +560,11 @@ internal sealed class ProductFeedCatalogPipeline(
 
         if (hasValidSale)
         {
-            var (prevFormatted, prevConverted) = FormatPrice(product.PreviousPrice!.Value, productTaxRate, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+            var (prevFormatted, prevConverted) = FormatCatalogPrice(
+                run,
+                product.PreviousPrice!.Value,
+                homeProductTaxRate,
+                productTaxRate);
             regularPriceFormatted = prevFormatted;
             regularPriceConverted = prevConverted;
             salePriceFormatted = currentFormatted;
@@ -529,14 +584,15 @@ internal sealed class ProductFeedCatalogPipeline(
             product.CostOfGoods > 0m &&
             product.Price > 0m)
         {
-            var cogsRatio = product.CostOfGoods / product.Price;
+            var netUnitPrice = NormalizeCatalogAmountToNet(product.Price, run.PricesIncludeTax, homeProductTaxRate);
+            var cogsRatio = netUnitPrice > 0m ? product.CostOfGoods / netUnitPrice : 0m;
             if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
             {
-                // Google requires COGS tax-exclusive
+                // Google requires COGS tax-exclusive; compute profit margin on matching net basis
                 (cogsFormatted, _) = FormatPrice(product.CostOfGoods, productTaxRate, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
-                var profitMargin = product.Price - product.CostOfGoods;
-                var minPrice = product.CostOfGoods + profitMargin * (run.AutoDiscountConfig.MinProfitMarginPercent / 100m);
-                (autoPricingMinPriceFormatted, _) = FormatPrice(minPrice, productTaxRate, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+                var profitMargin = netUnitPrice - product.CostOfGoods;
+                var minPriceNet = product.CostOfGoods + profitMargin * (run.AutoDiscountConfig.MinProfitMarginPercent / 100m);
+                (autoPricingMinPriceFormatted, _) = FormatPrice(minPriceNet, productTaxRate, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
             }
         }
 
@@ -579,12 +635,13 @@ internal sealed class ProductFeedCatalogPipeline(
             run,
             product,
             totalWeightKg,
-            productTaxRate);
+            productTaxRate,
+            homeProductTaxRate);
 
         var productTypePath = ResolveProductTypePath(root);
         var productCategory = FirstNonEmpty(root.GoogleShoppingFeedCategory, options.DefaultProductCategory);
         var sellableStock = options.IncludeInventoryQuantity
-            ? ProductFeedValueHelpers.ResolveSellableStock(product, root, feed.CountryCode, options.ScopeStockToTargetCountry)
+            ? ProductFeedValueHelpers.ResolveSellableStock(product, root, feed.CountryCode, options.ScopeStockToTargetCountry, run.RunContext)
             : null;
 
         var resolverContext = new ProductFeedResolverContext
@@ -776,6 +833,85 @@ internal sealed class ProductFeedCatalogPipeline(
         return rate;
     }
 
+    private async Task<decimal> ResolveHomeProductTaxRateAsync(
+        PreparedRun run,
+        Guid taxGroupId,
+        CancellationToken cancellationToken)
+    {
+        var needsHomeProportionalShipping = run.Options.IncludeShippingRates &&
+                                            run.ShippingPricesIncludeTax &&
+                                            run.HomeShippingTaxConfig.Mode == ShippingTaxMode.Proportional;
+        if (!run.PricesIncludeTax && !needsHomeProportionalShipping)
+        {
+            return 0m;
+        }
+
+        if (string.Equals(run.HomeTaxCountryCode, run.Feed.CountryCode, StringComparison.OrdinalIgnoreCase) &&
+            run.TaxRatesByGroup.TryGetValue(taxGroupId, out var sameCountryRate))
+        {
+            return sameCountryRate;
+        }
+
+        if (run.HomeTaxRatesByGroup.TryGetValue(taxGroupId, out var cachedHomeRate))
+        {
+            return cachedHomeRate;
+        }
+
+        var rate = await taxService.GetApplicableRateAsync(taxGroupId, run.HomeTaxCountryCode, null, cancellationToken);
+        run.HomeTaxRatesByGroup[taxGroupId] = rate;
+        return rate;
+    }
+
+    private static decimal NormalizeCatalogAmountToNet(
+        decimal catalogAmount,
+        bool catalogIncludesTax,
+        decimal homeTaxRatePercent)
+    {
+        if (!catalogIncludesTax || homeTaxRatePercent <= 0m)
+        {
+            return catalogAmount;
+        }
+
+        return catalogAmount / (1m + (homeTaxRatePercent / 100m));
+    }
+
+    private (string Formatted, decimal Converted) FormatCatalogPrice(
+        PreparedRun run,
+        decimal catalogAmount,
+        decimal homeTaxRatePercent,
+        decimal feedTaxRatePercent)
+    {
+        // When catalog prices already include home VAT and the feed exports tax-inclusive prices for the
+        // same home country, preserve the exact catalog gross price to avoid double taxation or rounding drift.
+        if (run.PricesIncludeTax &&
+            run.TaxInclusive &&
+            string.Equals(run.HomeTaxCountryCode, run.Feed.CountryCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return FormatPrice(catalogAmount, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+        }
+
+        var netBase = NormalizeCatalogAmountToNet(catalogAmount, run.PricesIncludeTax, homeTaxRatePercent);
+        return FormatPrice(netBase, feedTaxRatePercent, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+    }
+
+    private (string Formatted, decimal Converted) FormatShippingPrice(
+        PreparedRun run,
+        decimal shippingBaseCost,
+        string targetCountryCode,
+        decimal homeShippingTaxRate,
+        decimal targetShippingTaxRate)
+    {
+        if (run.ShippingPricesIncludeTax &&
+            run.IncludeTaxInShipping &&
+            string.Equals(run.HomeTaxCountryCode, targetCountryCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return FormatPrice(shippingBaseCost, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+        }
+
+        var netShipping = NormalizeCatalogAmountToNet(shippingBaseCost, run.ShippingPricesIncludeTax, homeShippingTaxRate);
+        return FormatPrice(netShipping, targetShippingTaxRate, run.IncludeTaxInShipping, run.ConversionRate, run.FeedCurrency);
+    }
+
     private (string Formatted, decimal Converted) FormatPrice(
         decimal baseAmount,
         decimal taxRatePercent,
@@ -796,7 +932,8 @@ internal sealed class ProductFeedCatalogPipeline(
         PreparedRun run,
         Product product,
         decimal? totalWeightKg,
-        decimal productTaxRate)
+        decimal productTaxRate,
+        decimal homeProductTaxRate)
     {
         if (product.ProductRoot.IsDigitalProduct)
         {
@@ -868,7 +1005,8 @@ internal sealed class ProductFeedCatalogPipeline(
 
             if (run.Options.IncludeShippingRates)
             {
-                var shippingTaxRate = ResolveEffectiveShippingTaxRate(run, productTaxRate);
+                var shippingTaxRate = ResolveEffectiveShippingTaxRate(run.ShippingTaxConfig, run.IncludeTaxInShipping, productTaxRate);
+                var homeShippingTaxRate = ResolveEffectiveShippingTaxRate(run.HomeShippingTaxConfig, run.ShippingPricesIncludeTax, homeProductTaxRate);
                 foreach (var option in eligible)
                 {
                     if (run.UsesLiveRatesLookup.GetValueOrDefault(option.ProviderKey, false))
@@ -887,12 +1025,12 @@ internal sealed class ProductFeedCatalogPipeline(
                         continue;
                     }
 
-                    var (costFormatted, costConverted) = FormatPrice(
+                    var (costFormatted, costConverted) = FormatShippingPrice(
+                        run,
                         baseCost.Value,
-                        shippingTaxRate,
-                        run.IncludeTaxInShipping,
-                        run.ConversionRate,
-                        run.FeedCurrency);
+                        countryCode,
+                        homeShippingTaxRate,
+                        shippingTaxRate);
 
                     shippingRates.Add(new ProductFeedResolvedShippingRate
                     {
@@ -918,21 +1056,215 @@ internal sealed class ProductFeedCatalogPipeline(
         return (shippingLabel, shippingRates);
     }
 
-    private static decimal ResolveEffectiveShippingTaxRate(PreparedRun run, decimal productTaxRate)
+    private static decimal ResolveEffectiveShippingTaxRate(
+        ShippingTaxConfigurationResult shippingTaxConfig,
+        bool includeTaxInShipping,
+        decimal productTaxRate)
     {
-        if (!run.IncludeTaxInShipping)
+        if (!includeTaxInShipping)
         {
             return 0m;
         }
 
-        return run.ShippingTaxConfig.Mode switch
+        return shippingTaxConfig.Mode switch
         {
             ShippingTaxMode.NotTaxed => 0m,
-            ShippingTaxMode.FixedRate => run.ShippingTaxConfig.Rate ?? 0m,
+            ShippingTaxMode.FixedRate => shippingTaxConfig.Rate ?? 0m,
             ShippingTaxMode.Proportional => productTaxRate,
             ShippingTaxMode.ProviderCalculated => 0m,
             _ => 0m
         };
+    }
+
+    private static async Task<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>> LoadExplodedBundleStockAsync(
+        MerchelloDbContext db,
+        HashSet<Guid>? allowedProductRootIds,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>();
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return result;
+        }
+
+        var bundleQuery = db.Products
+            .AsNoTracking()
+            .Where(p => p.IsBundle &&
+                        p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+                        !p.RemoveFromFeed);
+
+        if (allowedProductRootIds != null)
+        {
+            var allowedList = allowedProductRootIds.ToList();
+            bundleQuery = bundleQuery.Where(p => allowedList.Contains(p.ProductRootId));
+        }
+
+        var bundles = await bundleQuery
+            .Select(p => new { p.Id, p.ProductRootId })
+            .ToListAsync(cancellationToken);
+
+        if (bundles.Count == 0)
+        {
+            return result;
+        }
+
+        var allComponents = await db.ProductBundleComponents
+            .AsNoTracking()
+            .Include(c => c.ComponentProduct)
+            .Where(c => !c.IsOptional && c.Quantity > 0)
+            .OrderBy(c => c.SortOrder)
+            .ToListAsync(cancellationToken);
+
+        var componentsByBundle = allComponents
+            .GroupBy(c => c.BundleProductId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var bundleRootIds = bundles.Select(b => b.ProductRootId).Distinct().ToList();
+        var rootWarehouses = await db.ProductRootWarehouses
+            .AsNoTracking()
+            .Where(prw => bundleRootIds.Contains(prw.ProductRootId))
+            .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
+            .ToListAsync(cancellationToken);
+
+        var warehousesByRoot = rootWarehouses
+            .GroupBy(x => x.ProductRootId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.WarehouseId).Distinct().ToList());
+
+        var leafByBundle = new Dictionary<Guid, Dictionary<Guid, int>>(bundles.Count);
+        var allLeafProductIds = new HashSet<Guid>();
+
+        foreach (var bundle in bundles)
+        {
+            var leaves = ExpandBundleLeavesInMemory(bundle.Id, componentsByBundle);
+            leafByBundle[bundle.Id] = leaves;
+            foreach (var leafId in leaves.Keys)
+            {
+                allLeafProductIds.Add(leafId);
+            }
+        }
+
+        var componentStockLookup = new Dictionary<(Guid ProductId, Guid WarehouseId), (int Stock, int Reserved, bool TrackStock)>();
+        if (allLeafProductIds.Count > 0)
+        {
+            foreach (var chunk in allLeafProductIds.Chunk(500))
+            {
+                var chunkIds = chunk.ToList();
+                var rows = await db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => chunkIds.Contains(pw.ProductId))
+                    .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.Stock, pw.ReservedStock, pw.TrackStock })
+                    .ToListAsync(cancellationToken);
+                foreach (var row in rows)
+                {
+                    componentStockLookup[(row.ProductId, row.WarehouseId)] = (row.Stock, row.ReservedStock, row.TrackStock);
+                }
+            }
+        }
+
+        foreach (var bundle in bundles)
+        {
+            var leaves = leafByBundle[bundle.Id];
+            var whIds = warehousesByRoot.TryGetValue(bundle.ProductRootId, out var rootWhIds) && rootWhIds.Count > 0
+                ? rootWhIds
+                : componentStockLookup.Keys
+                    .Where(k => leaves.ContainsKey(k.ProductId))
+                    .Select(k => k.WarehouseId)
+                    .Distinct()
+                    .ToList();
+
+            var perWarehouse = new Dictionary<Guid, (int AvailableStock, bool IsTracked)>();
+            foreach (var warehouseId in whIds)
+            {
+                if (leaves.Count == 0)
+                {
+                    perWarehouse[warehouseId] = (0, true);
+                    continue;
+                }
+
+                var floorMin = int.MaxValue;
+                var anyTracked = false;
+                var missingComponent = false;
+
+                foreach (var (compId, requiredPerBundle) in leaves)
+                {
+                    if (!componentStockLookup.TryGetValue((compId, warehouseId), out var pw))
+                    {
+                        missingComponent = true;
+                        break;
+                    }
+
+                    if (!pw.TrackStock)
+                    {
+                        continue;
+                    }
+
+                    anyTracked = true;
+                    var compAvail = Math.Max(0, pw.Stock - pw.Reserved);
+                    var kitsPossible = compAvail / Math.Max(1, requiredPerBundle);
+                    if (kitsPossible < floorMin)
+                    {
+                        floorMin = kitsPossible;
+                    }
+                }
+
+                if (missingComponent)
+                {
+                    perWarehouse[warehouseId] = (0, true);
+                }
+                else if (!anyTracked)
+                {
+                    perWarehouse[warehouseId] = (int.MaxValue, false);
+                }
+                else
+                {
+                    perWarehouse[warehouseId] = (floorMin == int.MaxValue ? 0 : floorMin, true);
+                }
+            }
+
+            result[bundle.Id] = perWarehouse;
+        }
+
+        return result;
+    }
+
+    private static Dictionary<Guid, int> ExpandBundleLeavesInMemory(
+        Guid bundleProductId,
+        Dictionary<Guid, List<ProductBundleComponent>> componentsByBundle)
+    {
+        var leafTotals = new Dictionary<Guid, int>();
+        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
+        queue.Enqueue((bundleProductId, 1, [bundleProductId]));
+
+        const int maxDepthNodes = 256;
+        var expandedCount = 0;
+
+        while (queue.Count > 0 && expandedCount < maxDepthNodes)
+        {
+            var (currentId, currentMultiplier, path) = queue.Dequeue();
+            expandedCount++;
+
+            if (!componentsByBundle.TryGetValue(currentId, out var comps))
+            {
+                continue;
+            }
+
+            foreach (var comp in comps)
+            {
+                var nextQty = Math.Max(1, comp.Quantity) * currentMultiplier;
+                if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
+                    !path.Contains(comp.ComponentProductId))
+                {
+                    var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
+                    queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
+                }
+                else
+                {
+                    leafTotals[comp.ComponentProductId] = leafTotals.GetValueOrDefault(comp.ComponentProductId) + nextQty;
+                }
+            }
+        }
+
+        return leafTotals;
     }
 
     private async Task<string?> ResolveConfiguredValueAsync(

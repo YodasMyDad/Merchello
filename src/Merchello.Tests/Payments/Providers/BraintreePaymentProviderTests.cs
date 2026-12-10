@@ -865,4 +865,100 @@ public class BraintreePaymentProviderTests
         capturedSaleReq.PaymentMethodNonce.ShouldBe("lp-nonce-abc");
         capturedSaleReq.OrderId.ShouldBe(invoiceId.ToString());
     }
+
+    [Fact]
+    public async Task HandleLocalPaymentCompleted_FailsClosed_WhenAmountMissingOrCurrencyAccountUnmapped()
+    {
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["merchantAccountIdsByCurrency"] = "USD:usd_acct"
+        }, isTestMode: true));
+
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        // 1. Missing/zero amount must fail closed without calling SaleAsync
+        var zeroAmountXml = $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <notification>
+                <kind>local_payment_completed</kind>
+                <timestamp type="datetime">2026-01-01T00:00:00Z</timestamp>
+                <subject>
+                    <local-payment>
+                        <payment-id>PAYID-LP-ZERO</payment-id>
+                        <order-id>{Guid.NewGuid()}</order-id>
+                        <currency-iso-code>USD</currency-iso-code>
+                        <payment-method-nonce>lp-nonce-zero</payment-method-nonce>
+                    </local-payment>
+                </subject>
+            </notification>
+            """;
+        var zeroDoc = new XmlDocument();
+        zeroDoc.LoadXml(zeroAmountXml);
+        var zeroNotification = new WebhookNotification(new NodeWrapper(zeroDoc.DocumentElement!), gatewayMock.Object);
+
+        var zeroResult = await _provider.ProcessBraintreeNotificationAsync(
+            zeroNotification,
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(zeroAmountXml)));
+        zeroResult.Success.ShouldBeFalse();
+        txGatewayMock.Verify(t => t.SaleAsync(It.IsAny<TransactionRequest>()), Times.Never);
+
+        // 2. Unmapped currency with multi-currency mapping configured must fail closed
+        var unmappedCurrencyXml = $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <notification>
+                <kind>local_payment_completed</kind>
+                <timestamp type="datetime">2026-01-01T00:00:00Z</timestamp>
+                <subject>
+                    <local-payment>
+                        <payment-id>PAYID-LP-EUR</payment-id>
+                        <order-id>{Guid.NewGuid()}</order-id>
+                        <amount>35.00</amount>
+                        <currency-iso-code>EUR</currency-iso-code>
+                        <payment-method-nonce>lp-nonce-eur</payment-method-nonce>
+                    </local-payment>
+                </subject>
+            </notification>
+            """;
+        var unmappedDoc = new XmlDocument();
+        unmappedDoc.LoadXml(unmappedCurrencyXml);
+        var unmappedNotification = new WebhookNotification(new NodeWrapper(unmappedDoc.DocumentElement!), gatewayMock.Object);
+
+        var unmappedResult = await _provider.ProcessBraintreeNotificationAsync(
+            unmappedNotification,
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(unmappedCurrencyXml)));
+        unmappedResult.Success.ShouldBeFalse();
+        txGatewayMock.Verify(t => t.SaleAsync(It.IsAny<TransactionRequest>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("manual", "authorize")]
+    [InlineData("automatic", "capture")]
+    public async Task GetExpressCheckoutClientConfigAsync_EmitsPayPalIntentMatchingCaptureMode(
+        string captureMode,
+        string expectedIntent)
+    {
+        var clientTokenMock = new Mock<IClientTokenGateway>();
+        clientTokenMock.Setup(c => c.GenerateAsync(It.IsAny<ClientTokenRequest>())).ReturnsAsync("ct_pp_intent");
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.ClientToken).Returns(clientTokenMock.Object);
+
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["captureMode"] = captureMode
+        }, isTestMode: true));
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var config = await _provider.GetExpressCheckoutClientConfigAsync("paypal", 50m, "USD");
+        config.ShouldNotBeNull();
+        config!.SdkConfig!["intent"].ShouldBe(expectedIntent);
+    }
 }

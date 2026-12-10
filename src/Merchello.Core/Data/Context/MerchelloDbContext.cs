@@ -259,7 +259,9 @@ public class MerchelloDbContext : DbContext
         }
     }
 
-    private static DbContextOptions<MerchelloDbContext> ConfigureOptions(DbContextOptions<MerchelloDbContext> options)
+    internal static DbContextOptions<MerchelloDbContext> ConfigureOptions(
+        DbContextOptions<MerchelloDbContext> options,
+        IServiceProvider? fallbackServiceProvider = null)
     {
         // If a provider is already configured (normal runtime and design-time factories), keep existing options.
         if (options.Extensions.Any(extension => extension.Info.IsDatabaseProvider))
@@ -268,14 +270,18 @@ public class MerchelloDbContext : DbContext
         }
 
         var coreOptionsExtension = options.Extensions.OfType<CoreOptionsExtension>().FirstOrDefault();
-        var serviceProvider = coreOptionsExtension?.ApplicationServiceProvider ?? StaticServiceProvider.Instance;
+        var serviceProvider = coreOptionsExtension?.ApplicationServiceProvider
+            ?? fallbackServiceProvider
+            ?? StaticServiceProvider.Instance;
         if (serviceProvider is null)
         {
             return options;
         }
 
-        var connectionStrings = serviceProvider.GetRequiredService<IOptionsMonitor<ConnectionStrings>>().CurrentValue;
-        if (string.IsNullOrWhiteSpace(connectionStrings.ProviderName) || string.IsNullOrWhiteSpace(connectionStrings.ConnectionString))
+        var connectionStrings = serviceProvider.GetService<IOptionsMonitor<ConnectionStrings>>()?.CurrentValue;
+        if (connectionStrings is null ||
+            string.IsNullOrWhiteSpace(connectionStrings.ProviderName) ||
+            string.IsNullOrWhiteSpace(connectionStrings.ConnectionString))
         {
             return options;
         }

@@ -44,28 +44,31 @@ public sealed class CheckCustomerSegmentAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var segmentService = scope.ServiceProvider.GetRequiredService<ICustomerSegmentService>();
-
-        var segment = await segmentService.GetByIdAsync(segmentId, cancellationToken);
-        if (segment is null)
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, storeIdOrKey: null, async () =>
         {
-            return FailValidation($"Customer segment {segmentId} does not exist.");
-        }
+            var segmentService = scope.ServiceProvider.GetRequiredService<ICustomerSegmentService>();
 
-        var isMember = await segmentService.IsCustomerInSegmentAsync(segmentId, customerId, cancellationToken);
-        var output = new CheckCustomerSegmentActionOutput
-        {
-            CustomerId = customerId,
-            SegmentId = segmentId,
-            SegmentName = segment.Name,
-            IsMember = isMember
-        };
+            var segment = await segmentService.GetByIdAsync(segmentId, cancellationToken);
+            if (segment is null)
+            {
+                return FailValidation($"Customer segment {segmentId} does not exist.");
+            }
 
-        var outcome = isMember
-            ? MerchelloAutomateConstants.Outcomes.InSegment
-            : MerchelloAutomateConstants.Outcomes.NotInSegment;
+            var isMember = await segmentService.IsCustomerInSegmentAsync(segmentId, customerId, cancellationToken);
+            var output = new CheckCustomerSegmentActionOutput
+            {
+                CustomerId = customerId,
+                SegmentId = segmentId,
+                SegmentName = segment.Name,
+                IsMember = isMember
+            };
 
-        context.LogInfo($"Customer {customerId} membership in segment '{segment.Name}': {isMember}.");
-        return SuccessWithOutcome(outcome, output);
+            var outcome = isMember
+                ? MerchelloAutomateConstants.Outcomes.InSegment
+                : MerchelloAutomateConstants.Outcomes.NotInSegment;
+
+            context.LogInfo($"Customer {customerId} membership in segment '{segment.Name}': {isMember}.");
+            return SuccessWithOutcome(outcome, output);
+        }, cancellationToken, context);
     }
 }

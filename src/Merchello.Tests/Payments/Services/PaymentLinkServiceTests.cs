@@ -81,7 +81,12 @@ public class PaymentLinkServiceTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task CreatePaymentLinkAsync_ReturnsError_WhenProviderNotFound()
     {
-        // Arrange - provider manager returns null for unknown alias
+        // Arrange - create an unpaid invoice and provider manager returns null for unknown alias
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 100m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
         var pmMock = new Mock<IPaymentProviderManager>();
         pmMock.Setup(m => m.GetProviderAsync("nonexistent", true, It.IsAny<CancellationToken>()))
               .ReturnsAsync((RegisteredPaymentProvider?)null);
@@ -89,7 +94,7 @@ public class PaymentLinkServiceTests : IClassFixture<ServiceTestFixture>
         var service = CreateService(pmMock);
 
         // Act
-        var result = await service.CreatePaymentLinkAsync(Guid.NewGuid(), "nonexistent", "admin");
+        var result = await service.CreatePaymentLinkAsync(invoice.Id, "nonexistent", "admin");
 
         // Assert
         result.Success.ShouldBeFalse();
@@ -99,7 +104,12 @@ public class PaymentLinkServiceTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task CreatePaymentLinkAsync_ReturnsError_WhenProviderDoesNotSupportPaymentLinks()
     {
-        // Arrange - provider with SupportsPaymentLinks = false
+        // Arrange - create an unpaid invoice and provider with SupportsPaymentLinks = false
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 100m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
         var mockProvider = new Mock<IPaymentProvider>();
         mockProvider.Setup(p => p.Metadata).Returns(new PaymentProviderMetadata
         {
@@ -118,7 +128,7 @@ public class PaymentLinkServiceTests : IClassFixture<ServiceTestFixture>
         var service = CreateService(pmMock);
 
         // Act
-        var result = await service.CreatePaymentLinkAsync(Guid.NewGuid(), "manual", "admin");
+        var result = await service.CreatePaymentLinkAsync(invoice.Id, "manual", "admin");
 
         // Assert
         result.Success.ShouldBeFalse();

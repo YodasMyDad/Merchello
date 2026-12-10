@@ -1,58 +1,96 @@
 ---
 title: Product Bundles & Composite Kits
-description: Sell fixed kits and configurable component bundles with dynamic warehouse floor-stock calculation, atomic component inventory reservation, COGS rollups, and exploded packing slips.
+description: Sell fixed kits and configurable component bundles with dynamic warehouse floor-stock calculation, atomic component inventory reservation, COGS rollups, cycle validation, and exploded packing slips.
 ---
 
 # Product Bundles &amp; Composite Kits
 
-Selling gift sets, starter kits, or multi-SKU furniture sets usually breaks inventory accuracy: either you manually pre-allocate stock into a separate SKU or risk overselling a component that just ran out individually.
+<p class="merch-lead">
+  Sell gift sets, starter kits, and multi-SKU bundles without overselling individual components. Merchello computes live warehouse availability dynamically from component stock, atomically reserves every component SKU on checkout, rolls up live COGS, and explodes component pick lines onto Packing Slips and Pick Lists.
+</p>
 
-Merchello supports both **`PrePacked`** and **`ExplodeComponents`** bundles—calculating real-time warehouse availability dynamically from component stock (`min(floor(componentAvailable / qty))`), atomically reserving and allocating every component SKU through `IInventoryService`, rolling up component COGS, and exploding component pick lines onto PDF Packing Slips and Pick Lists.
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/products (Product Bundle &amp; Kit)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Product Bundle and Kit Configuration Panel](../assets/screenshots/backoffice-product-bundles.png){ loading=lazy }
+
+<figcaption><strong>Product Bundle &amp; Kit Configuration:</strong> Choose <code>Explode Components</code> or <code>Pre-Packed</code>, pick component variants via the built-in Product Picker, and monitor live Component COGS rollup automatically.</figcaption>
+</figure>
 
 ## Dynamic Floor-Stock &amp; Fulfilment Flow
 
 ```mermaid
 flowchart LR
-    B["Bundle SKU: Starter Kit\n(2x Coffee Bag + 1x Mug)"] --> Stock["Dynamic Stock Calculator\nCoffee: 11 avail -> floor(11/2) = 5\nMug: 8 avail -> floor(8/1) = 8\nBundle Available = min(5, 8) = 5"]
-    Stock --> Inv["IInventoryService (ExplodeComponents)\nAtomically reserves 2x Coffee + 1x Mug\nEmits linked InventoryMovements"]
-    Inv --> Doc["PDF Packing Slip &amp; Pick List\nRenders component SKUs + quantities\nfor warehouse pickers"]
+    B["Bundle SKU: Starter Kit<br/>(2x Coffee Bag + 1x Mug)"] --> Stock["Dynamic Stock Calculator<br/>Coffee: 11 avail → floor(11/2) = 5<br/>Mug: 8 avail → floor(8/1) = 8<br/>Bundle Available = min(5, 8) = 5"]
+    Stock --> Inv["IInventoryService (ExplodeComponents)<br/>Atomically reserves 2x Coffee + 1x Mug<br/>Emits linked InventoryMovements"]
+    Inv --> Doc["PDF Packing Slip &amp; Pick List<br/>Renders component SKUs + quantities<br/>for warehouse pickers"]
 ```
 
-## Two Fulfilment Modes
+## Two Fulfilment Modes (`BundleFulfilmentMode`)
 
-| Mode | When to Use | Inventory Behavior |
-| --- | --- | --- |
-| **`PrePacked`** | Kits already boxed on the shelf under their own barcode | Tracks stock directly on the bundle SKU's own `ProductWarehouse` rows. |
-| **`ExplodeComponents`** | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips &amp; 3PL payloads. |
+| Mode | Enum Value | When to Use | Inventory Behavior |
+| --- | :---: | --- | --- |
+| **`PrePacked`** | `0` | Kits already boxed on the shelf under their own barcode | Tracks stock directly on the bundle SKU's own `ProductWarehouse` rows. |
+| **`ExplodeComponents`** | `1` | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips &amp; 3PL payloads. |
 
 ## Merchant Setup (Backoffice First)
 
-1. Open any product under **Catalog &amp; Marketing &gt; Products** (select the target variant if the product has multiple variants) and open the **Product Bundle &amp; Kit Configuration** panel.
-2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components** from the fulfilment mode selector.
-3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are automatically excluded), then set the required **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
-4. Review the live **Component COGS** and **Available Floor Stock** metrics and click **Save Bundle Configuration**.
+1. Open any product under **Merchello &rarr; Catalog &amp; Marketing &rarr; Products** (select the target variant if the product has multiple variants) and scroll to **Product Bundle &amp; Kit Configuration**.
+2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components**.
+3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are excluded automatically), then set **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
+4. Review the live **Component COGS** rollup and click **Save Bundle Configuration**.
 
-!!! tip "Automatic COGS Rollup"
-    When `ExplodeComponents` is active, Merchello can compute the bundle's total component cost of goods automatically so margin reports stay accurate even when component costs change.
+### Graph &amp; Validation Rules
 
-## Developer Customization (C#)
+`ProductBundleService` automatically guards against broken bundle graphs:
+
+- Duplicate component IDs are deduplicated by summing quantities; entries with `Quantity <= 0` are dropped.
+- Direct self-inclusion (`ComponentProductId == productId`) and indirect cycles (`A -> B -> A`, checked via BFS) are rejected with clear validation messages.
+- Nested leaf resolution (`ResolveLeafComponentQuantitiesAsync`) tracks per-branch paths and caps expansion at `256` nodes.
+
+## Developer Usage (C# &amp; Admin API)
+
+### Backoffice API (`ProductsApiController`)
+
+- `GET /umbraco/api/v1/products/{productId:guid}/bundle-components?warehouseId={optional}` &rarr; returns `ProductBundleConfigDto` (`ProductId`, `IsBundle`, `FulfilmentMode`, `ComputedComponentCogs`, `ComputedAvailableStock`, `Components`).
+- `PUT /umbraco/api/v1/products/{productId:guid}/bundle-components` with `SaveProductBundleConfigDto` (`IsBundle`, `FulfilmentMode`, `Components`) &rarr; saves and returns the recalculated `ProductBundleConfigDto`.
+
+### C# Service (`IProductBundleService`)
 
 ```csharp
+// Save bundle configuration programmatically
+var saved = await productBundleService.SaveBundleConfigAsync(
+    bundleProductId,
+    new SaveProductBundleConfigDto
+    {
+        IsBundle = true,
+        FulfilmentMode = BundleFulfilmentMode.ExplodeComponents,
+        Components =
+        [
+            new ProductBundleComponentInputDto { ComponentProductId = teeVariantId, Quantity = 1 },
+            new ProductBundleComponentInputDto { ComponentProductId = mugVariantId, Quantity = 1 }
+        ]
+    },
+    cancellationToken);
+
 // Calculate live bundle availability for a specific warehouse
 var availableUnits = await productBundleService.CalculateBundleAvailableStockAsync(
-    bundleProductId,
-    warehouseId,
-    cancellationToken);
+    bundleProductId, warehouseId, cancellationToken);
 
 // Explode an order's bundle line items for custom 3PL / warehouse integrations
 var pickLines = await productBundleService.ExplodeBundleAsync(
-    bundleProductId,
-    bundleQuantity: 3,
-    cancellationToken);
+    bundleProductId, bundleQuantity: 3, cancellationToken);
 ```
+
+### Storefront Rendering
+
+- Merchello's built-in `ProductCard` widget (`Views/Shared/Merchello/Widgets/ProductCard.cshtml` in the Starter Site) automatically badges bundle products when `product.IsBundle` is `true`.
+- Call `IProductBundleService.GetBundleConfigAsync(variant.Id)` on your product detail page (or inspect bundle component data in `CatalogProductDetailDto`) to display included items and savings to shoppers.
 
 ## Related Guides
 
-- [Inventory and Stock](inventory-and-stock.md)
-- [Custom Order Statuses &amp; Print/Export Documents](../orders/custom-statuses-and-documents.md)
-- [Variants, Options, and Add-ons](variants-and-options.md)
+- [Inventory and Stock](inventory-and-stock.md) &middot; [Custom Order Statuses &amp; Print/Export Documents](../orders/custom-statuses-and-documents.md) &middot; [Variants, Options, and Add-ons](variants-and-options.md)

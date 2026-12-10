@@ -198,7 +198,7 @@ public class CheckoutStateService(
             }
         }
 
-        var basketDto = checkoutDtoMapper.MapBasketToDto(basket, displayContext);
+        var basketDto = await checkoutDtoMapper.MapBasketToDtoAsync(basket, displayContext, ct);
         var billingAddress = checkoutDtoMapper.MapAddressToDto(
             HasAnyAddressContent(session.BillingAddress) ? session.BillingAddress : basket.BillingAddress);
         var shippingAddress = checkoutDtoMapper.MapAddressToDto(

@@ -43,6 +43,8 @@ public class CustomerAccountPortalTests : IClassFixture<ServiceTestFixture>
         create1.Success.ShouldBeTrue();
         var addr1 = create1.ResultObject!;
         addr1.IsDefault.ShouldBeTrue();
+        addr1.AddressTypeLabel.ShouldBe(nameof(AddressType.Both));
+        addr1.DateUpdated.ShouldNotBe(default);
 
         // Creating a second default Shipping address clears the overlapping default on addr1
         var create2 = await addressService.CreateAsync(alice.Id, new CreateCustomerAddressDto

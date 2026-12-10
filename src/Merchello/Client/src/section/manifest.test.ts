@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { manifests, MERCHELLO_MENU_LOGISTICS_ALIAS } from "@section/manifest.js";
 
 interface PermissionCondition {
@@ -103,5 +104,13 @@ describe("section grouped sidebar RBAC invariants", () => {
       );
       expect(storeModeCondition?.match).toMatch(/^(simple|advanced)$/);
     }
+  });
+
+  it("S13-03: grants Import & Export sidebar visibility for ordersRead and ordersWrite", () => {
+    const importExportItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.ImportExport");
+    expect(importExportItem).toBeDefined();
+    const verbs = getPermissionVerbs(importExportItem?.conditions);
+    expect(verbs.has(MERCHELLO_PERMISSIONS.ordersRead)).toBe(true);
+    expect(verbs.has(MERCHELLO_PERMISSIONS.ordersWrite)).toBe(true);
   });
 });

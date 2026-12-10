@@ -89,12 +89,12 @@ public sealed class GetDiscountsTool(
             items = result.Items.Select(d => new
             {
                 discountId = d.Id,
-                name = d.Name,
-                description = d.Description,
+                name = MerchelloAIOutputSanitizer.WrapText(d.Name),
+                description = MerchelloAIOutputSanitizer.WrapText(d.Description),
                 status = d.Status.ToString(),
                 category = d.Category.ToString(),
                 method = d.Method.ToString(),
-                code = d.Code,
+                code = MerchelloAIOutputSanitizer.RedactText(d.Code),
                 valueType = d.ValueType.ToString(),
                 value = d.Value,
                 currencyCode = storeCurrencyCode,

@@ -69,7 +69,7 @@ The **Merchello** sidebar organizes operations into four RBAC-gated Umbraco menu
 
 ## Extending the Backoffice
 
-- **Umbraco Manifests:** Standard manifests under `src/Merchello/Client/src/*/manifest.ts` for sections, workspaces, modals, dashboards, AI/Automate adapters, and property editors.
+- **Umbraco Manifests &amp; Extension Points:** Standard manifests under `src/Merchello/Client/src/*/manifest.ts` for sections, workspaces, modals, dashboards, AI/Automate adapters, property editors, and official [Backoffice UI Extension Manifests](../extending/ui-extension-manifests.md) (`merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction`).
 - **Merchello Actions:** Add custom server-side or Lit sidebar/download actions via [`IMerchelloAction`](../advanced/actions-system.md).
 - **UI Conventions:** See [docs/internal/backoffice-ui.md](https://github.com/YodasMyDad/Merchello/blob/main/docs/internal/backoffice-ui.md) for UUI primitives, `umb-property` wiring, contrast, and manifest casing (`pathname` vs `pathName`).
 

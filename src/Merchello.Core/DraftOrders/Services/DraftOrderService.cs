@@ -1334,20 +1334,40 @@ public class DraftOrderService(
                 : defaultCountry;
         var regionCode = draft.ShippingAddress.CountyState?.RegionCode ?? draft.BillingAddress.CountyState?.RegionCode;
 
+        var runtime = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
+        var shippingPricesIncludeTax = runtime?.Merchello.ShippingPricesIncludeTax ?? false;
+        var roundingMode = runtime?.Merchello.OrderRoundingMode ?? Core.Settings.Models.OrderRoundingMode.Default;
+        var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
+        var homeCountry = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
+            ? runtime!.Merchello.HomeTaxCountryCode!
+            : defaultCountry;
+
         var calcItems = new List<LineItem>();
         for (var i = 0; i < incomingItems.Count; i++)
         {
             var dtoItem = incomingItems[i];
             decimal taxRate = 0m;
-            if (!draft.TaxExempt && dtoItem.IsTaxable)
+            if (dtoItem.IsTaxable)
             {
-                if (dtoItem.TaxRate.HasValue)
+                if (!draft.TaxExempt)
                 {
-                    taxRate = dtoItem.TaxRate.Value;
+                    if (dtoItem.TaxRate.HasValue)
+                    {
+                        taxRate = dtoItem.TaxRate.Value;
+                    }
+                    else if (dtoItem.TaxGroupId.HasValue)
+                    {
+                        taxRate = await taxService.GetApplicableRateAsync(dtoItem.TaxGroupId.Value, countryCode, regionCode, ct);
+                    }
                 }
-                else if (dtoItem.TaxGroupId.HasValue)
+                else if (pricesIncludeTax && !dtoItem.TaxGroupId.HasValue && dtoItem.TaxRate.HasValue)
                 {
-                    taxRate = await taxService.GetApplicableRateAsync(dtoItem.TaxGroupId.Value, countryCode, regionCode, ct);
+                    // Preserve embedded home VAT rate on custom gross-priced taxable items so
+                    // TaxCalculationService (and draft checkout) can strip embedded home VAT while charging 0 tax.
+                    taxRate = dtoItem.TaxRate.Value;
                 }
             }
 
@@ -1390,24 +1410,27 @@ public class DraftOrderService(
                 -draft.DiscountAmount));
         }
 
-        var runtime = storeSettingsService != null
-            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
-            : null;
-        var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
-        var shippingPricesIncludeTax = runtime?.Merchello.ShippingPricesIncludeTax ?? false;
-        var roundingMode = runtime?.Merchello.OrderRoundingMode ?? Core.Settings.Models.OrderRoundingMode.Default;
-        var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
-        var homeCountry = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
-            ? runtime!.Merchello.HomeTaxCountryCode!
-            : defaultCountry;
-
         Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
-        if (pricesIncludeTax && (draft.TaxExempt || enableCrossBorderDynamicVat))
+        decimal? homeTaxRate = null;
+        if ((pricesIncludeTax || shippingPricesIncludeTax) && (draft.TaxExempt || enableCrossBorderDynamicVat))
         {
             homeTaxRatesByGroup = new Dictionary<Guid, decimal>();
             foreach (var gid in calcItems.Where(c => c.TaxGroupId.HasValue).Select(c => c.TaxGroupId!.Value).Distinct())
             {
                 homeTaxRatesByGroup[gid] = await taxService.GetApplicableRateAsync(gid, homeCountry, null, ct);
+            }
+
+            if (shippingPricesIncludeTax)
+            {
+                var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, ct);
+                if (homeShipConfig is { Mode: Core.Tax.Providers.Models.ShippingTaxMode.FixedRate, Rate: > 0m })
+                {
+                    homeTaxRate = homeShipConfig.Rate;
+                }
+                else if (homeShipConfig is { Mode: Core.Tax.Providers.Models.ShippingTaxMode.NotTaxed })
+                {
+                    homeTaxRate = 0m;
+                }
             }
         }
 
@@ -1429,6 +1452,7 @@ public class DraftOrderService(
             ShippingPricesIncludeTax = shippingPricesIncludeTax,
             IsTaxExempt = draft.TaxExempt,
             EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
+            HomeTaxRate = homeTaxRate,
             HomeTaxRatesByGroup = homeTaxRatesByGroup
         });
 

@@ -23,6 +23,7 @@ import "@umbraco-cms/backoffice/member";
 import "@shared/components/tag-input.element.js";
 import "@shared/components/actions-dropdown.element.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 const CUSTOMER_EDIT_FORM_ID = "MerchelloCustomerEditForm";
 
@@ -189,21 +190,29 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     const errors: Record<string, string> = {};
 
     if (!this._validateEmail(this._email)) {
-      errors.email = "Enter a valid email address.";
+      errors.email = localizeTerm(this, "merchelloCustomers_validEmailRequired", "Enter a valid email address.");
     }
 
     if (this._hasAccountTerms && this._paymentTermsDays) {
       const terms = Number(this._paymentTermsDays);
       const isWholeNumber = /^\d+$/.test(this._paymentTermsDays);
       if (!isWholeNumber || !Number.isFinite(terms) || terms < 1 || terms > 365) {
-        errors.paymentTermsDays = "Payment terms must be a whole number from 1 to 365.";
+        errors.paymentTermsDays = localizeTerm(
+          this,
+          "merchelloCustomers_paymentTermsValidation",
+          "Payment terms must be a whole number from 1 to 365.",
+        );
       }
     }
 
     if (this._hasAccountTerms && this._creditLimit) {
       const limit = Number(this._creditLimit);
       if (!Number.isFinite(limit) || limit < 0) {
-        errors.creditLimit = "Credit limit must be zero or greater.";
+        errors.creditLimit = localizeTerm(
+          this,
+          "merchelloCustomers_creditLimitValidation",
+          "Credit limit must be zero or greater.",
+        );
       }
     }
 
@@ -358,9 +367,14 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
     const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Customer",
-        content: `Permanently delete ${customer.email}? This revokes any saved payment methods and removes the customer record. Customers with orders or financial history cannot be hard-deleted and must use GDPR Anonymization instead.`,
-        confirmLabel: "Delete Customer",
+        headline: localizeTerm(this, "merchelloCustomers_deleteCustomer", "Delete customer"),
+        content: localizeTerm(
+          this,
+          "merchelloCustomers_deleteCustomerConfirmMessage",
+          "Permanently delete %0%? This revokes any saved payment methods and removes the customer record. Customers with orders or financial history cannot be hard-deleted and must use GDPR Anonymisation instead.",
+          customer.email,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCustomers_deleteCustomer", "Delete customer"),
         color: "danger",
       },
     });
@@ -407,6 +421,20 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     this._memberKey = target.value ?? "";
   }
 
+  private _getAddressTypeLabel(addressTypeLabel: string | null | undefined, addressType?: number): string {
+    const normalized = (addressTypeLabel ?? "").trim().toLowerCase();
+    if (normalized === "billing" || (!normalized && addressType === 1)) {
+      return localizeTerm(this, "merchelloCustomers_addressTypeBilling", "Billing");
+    }
+    if (normalized === "shipping" || (!normalized && addressType === 2)) {
+      return localizeTerm(this, "merchelloCustomers_addressTypeShipping", "Shipping");
+    }
+    if (normalized === "both" || (!normalized && addressType === 3)) {
+      return localizeTerm(this, "merchelloCustomers_addressTypeBoth", "Billing & shipping");
+    }
+    return addressTypeLabel || localizeTerm(this, "merchelloCommon_address", "Address");
+  }
+
   private _renderDescription(field: string, fallbackText: string): unknown {
     if (this._errors[field]) {
       return html`<span class="field-error" role="alert">${this._errors[field]}</span>`;
@@ -427,7 +455,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout>
         <div id="header" slot="header">
-          <h3>${isEdit ? (isReadOnly ? "Customer details" : "Edit customer") : "Add customer"}</h3>
+          <h3>
+            ${isEdit
+              ? isReadOnly
+                ? localizeTerm(this, "merchelloCustomers_customerDetails", "Customer details")
+                : localizeTerm(this, "merchelloCustomers_editCustomer", "Edit customer")
+              : localizeTerm(this, "merchelloCustomers_addCustomer", "Add customer")}
+          </h3>
           ${isEdit
             ? html`
                 <merchello-actions-dropdown
@@ -443,11 +477,20 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                 <div class="anonymized-banner" role="status">
                   <uui-icon name="icon-lock"></uui-icon>
                   <div>
-                    <strong>Customer PII Anonymized (Read-only)</strong>
+                    <strong>${localizeTerm(this, "merchelloCustomers_anonymisedReadOnlyTitle", "Customer PII anonymised (read-only)")}</strong>
                     <div>
-                      This customer was anonymized${customer?.dateAnonymizedUtc
-                        ? ` on ${formatDateTime(customer.dateAnonymizedUtc)}`
-                        : ""}. Profile edits, merges, and further erasure are permanently disabled.
+                      ${customer?.dateAnonymizedUtc
+                        ? localizeTerm(
+                            this,
+                            "merchelloCustomers_anonymisedReadOnlyWithDate",
+                            "This customer was anonymised on %0%. Profile edits, merges, and further erasure are permanently disabled.",
+                            formatDateTime(customer.dateAnonymizedUtc),
+                          )
+                        : localizeTerm(
+                            this,
+                            "merchelloCustomers_anonymisedReadOnlyWithoutDate",
+                            "This customer was anonymised. Profile edits, merges, and further erasure are permanently disabled.",
+                          )}
                     </div>
                   </div>
                 </div>
@@ -465,9 +508,9 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
           <uui-form>
             <form id=${CUSTOMER_EDIT_FORM_ID} @submit=${this._handleSubmit}>
-              <uui-box headline="Customer details">
+              <uui-box headline=${localizeTerm(this, "merchelloCustomers_customerDetails", "Customer details")}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-email" required>Email</uui-label>
+                  <uui-label slot="label" for="customer-email" required>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-label>
                   <uui-input
                     id="customer-email"
                     name="customer-email"
@@ -480,16 +523,23 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                       this._email = (e.target as HTMLInputElement).value;
                       this._clearFieldError("email");
                     }}
-                    placeholder="customer@example.com"
-                    label="Email address">
+                    placeholder=${localizeTerm(this, "merchelloCustomers_emailPlaceholder", "customer@example.com")}
+                    label=${localizeTerm(this, "merchelloCustomers_emailAddress", "Email address")}>
                   </uui-input>
                   <div slot="description">
-                    ${this._renderDescription("email", "Primary contact and identity for this customer record.")}
+                    ${this._renderDescription(
+                      "email",
+                      localizeTerm(
+                        this,
+                        "merchelloCustomers_emailDescription",
+                        "Primary contact and identity for this customer record.",
+                      ),
+                    )}
                   </div>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-firstName">First name</uui-label>
+                  <uui-label slot="label" for="customer-firstName">${localizeTerm(this, "merchelloCustomers_firstName", "First name")}</uui-label>
                   <uui-input
                     id="customer-firstName"
                     name="customer-firstName"
@@ -499,13 +549,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     @input=${(e: Event) => {
                       this._firstName = (e.target as HTMLInputElement).value;
                     }}
-                    placeholder="Jane"
-                    label="First name">
+                    placeholder=${localizeTerm(this, "merchelloCustomers_firstNamePlaceholder", "Jane")}
+                    label=${localizeTerm(this, "merchelloCustomers_firstName", "First name")}>
                   </uui-input>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-lastName">Last name</uui-label>
+                  <uui-label slot="label" for="customer-lastName">${localizeTerm(this, "merchelloCustomers_lastName", "Last name")}</uui-label>
                   <uui-input
                     id="customer-lastName"
                     name="customer-lastName"
@@ -515,13 +565,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     @input=${(e: Event) => {
                       this._lastName = (e.target as HTMLInputElement).value;
                     }}
-                    placeholder="Smith"
-                    label="Last name">
+                    placeholder=${localizeTerm(this, "merchelloCustomers_lastNamePlaceholder", "Smith")}
+                    label=${localizeTerm(this, "merchelloCustomers_lastName", "Last name")}>
                   </uui-input>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-phone">Phone</uui-label>
+                  <uui-label slot="label" for="customer-phone">${localizeTerm(this, "merchelloCommon_phone", "Phone")}</uui-label>
                   <uui-input
                     id="customer-phone"
                     name="customer-phone"
@@ -532,13 +582,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     @input=${(e: Event) => {
                       this._phone = (e.target as HTMLInputElement).value;
                     }}
-                    placeholder="+44 7700 900123"
-                    label="Phone number">
+                    placeholder=${localizeTerm(this, "merchelloCustomers_phonePlaceholder", "+44 7700 900123")}
+                    label=${localizeTerm(this, "merchelloCustomers_phoneNumber", "Phone number")}>
                   </uui-input>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-notes">Notes</uui-label>
+                  <uui-label slot="label" for="customer-notes">${localizeTerm(this, "merchelloCommon_notes", "Notes")}</uui-label>
                   <uui-textarea
                     id="customer-notes"
                     name="customer-notes"
@@ -548,30 +598,38 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                     @input=${(e: Event) => {
                       this._notes = (e.target as HTMLTextAreaElement).value;
                     }}
-                    placeholder="Internal merchant notes about this customer"
-                    label="Customer notes">
+                    placeholder=${localizeTerm(this, "merchelloCustomers_notesPlaceholder", "Internal merchant notes about this customer")}
+                    label=${localizeTerm(this, "merchelloCustomers_customerNotes", "Customer notes")}>
                   </uui-textarea>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-tax-exempt">Tax exempt</uui-label>
+                  <uui-label slot="label" for="customer-tax-exempt">${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}</uui-label>
                   <uui-toggle
                     id="customer-tax-exempt"
-                    label="Tax exempt"
+                    label=${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}
                     ?disabled=${isReadOnly}
                     .checked=${this._taxExempt}
                     @change=${(e: Event) => {
                       this._taxExempt = (e.target as HTMLInputElement).checked;
                     }}>
-                    <uui-visually-hidden>Tax exempt</uui-visually-hidden>
+                    <uui-visually-hidden>${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}</uui-visually-hidden>
                   </uui-toggle>
-                  <div slot="description" class="hint">Exempt this customer from tax calculation where supported.</div>
+                  <div slot="description" class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloCustomers_taxExemptDescription",
+                      "Exempt this customer from tax calculation where supported.",
+                    )}
+                  </div>
                 </uui-form-layout-item>
 
                 ${this._taxExempt
                   ? html`
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="customer-tax-exemption-number">Tax exemption certificate / ID</uui-label>
+                        <uui-label slot="label" for="customer-tax-exemption-number">
+                          ${localizeTerm(this, "merchelloCustomers_taxExemptionNumber", "Tax exemption certificate / ID")}
+                        </uui-label>
                         <uui-input
                           id="customer-tax-exemption-number"
                           name="customer-tax-exemption-number"
@@ -581,78 +639,100 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                           @input=${(e: Event) => {
                             this._taxExemptionNumber = (e.target as HTMLInputElement).value;
                           }}
-                          placeholder="e.g., VAT-123456 or EXEMPT-2026"
-                          label="Tax exemption certificate or ID">
+                          placeholder=${localizeTerm(
+                            this,
+                            "merchelloCustomers_taxExemptionNumberPlaceholder",
+                            "e.g., VAT-123456 or EXEMPT-2026",
+                          )}
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCustomers_taxExemptionNumberLabel",
+                            "Tax exemption certificate or ID",
+                          )}>
                         </uui-input>
-                        <div slot="description" class="hint">Optional exemption certificate or resale ID passed to external tax providers and recorded on orders.</div>
+                        <div slot="description" class="hint">
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_taxExemptionNumberDescription",
+                            "Optional exemption certificate or resale ID passed to external tax providers and recorded on orders.",
+                          )}
+                        </div>
                       </uui-form-layout-item>
                     `
                   : nothing}
 
                 <uui-form-layout-item>
-                  <uui-label slot="label">Linked member</uui-label>
+                  <uui-label slot="label">${localizeTerm(this, "merchelloCustomers_linkedMember", "Linked member")}</uui-label>
                   <umb-input-member
                     max="1"
                     ?readonly=${isReadOnly}
                     .value=${this._memberKey}
                     @change=${this._handleMemberChange}>
                   </umb-input-member>
-                  <div slot="description" class="hint">Link this customer to an Umbraco member account.</div>
+                  <div slot="description" class="hint">
+                    ${localizeTerm(this, "merchelloCustomers_linkedMemberDescription", "Link this customer to an Umbraco member account.")}
+                  </div>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label">Tags</uui-label>
+                  <uui-label slot="label">${localizeTerm(this, "merchelloCommon_tags", "Tags")}</uui-label>
                   <merchello-tag-input
                     ?disabled=${isReadOnly}
                     .tags=${this._tags}
                     .suggestions=${this._allTags}
-                    placeholder="Add tag"
+                    placeholder=${localizeTerm(this, "merchelloCustomers_addTagPlaceholder", "Add tag")}
                     @tags-changed=${(e: CustomEvent<{ tags: string[] }>) => {
                       if (!isReadOnly) {
                         this._tags = e.detail.tags;
                       }
                     }}>
                   </merchello-tag-input>
-                  <div slot="description" class="hint">Used for segmentation and filtering.</div>
+                  <div slot="description" class="hint">
+                    ${localizeTerm(this, "merchelloCustomers_tagsDescription", "Used for segmentation and filtering.")}
+                  </div>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-flagged">Flagged customer</uui-label>
+                  <uui-label slot="label" for="customer-flagged">${localizeTerm(this, "merchelloCustomers_flaggedCustomer", "Flagged customer")}</uui-label>
                   <uui-toggle
                     id="customer-flagged"
-                    label="Flagged customer"
+                    label=${localizeTerm(this, "merchelloCustomers_flaggedCustomer", "Flagged customer")}
                     ?disabled=${isReadOnly}
                     .checked=${this._isFlagged}
                     @change=${(e: Event) => {
                       this._isFlagged = (e.target as HTMLInputElement).checked;
                     }}>
-                    <uui-visually-hidden>Flagged customer</uui-visually-hidden>
+                    <uui-visually-hidden>${localizeTerm(this, "merchelloCustomers_flaggedCustomer", "Flagged customer")}</uui-visually-hidden>
                   </uui-toggle>
-                  <div slot="description" class="hint">Use for customers that need manual review.</div>
+                  <div slot="description" class="hint">
+                    ${localizeTerm(this, "merchelloCustomers_flaggedCustomerDescription", "Use for customers that need manual review.")}
+                  </div>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-marketing">Accepts marketing</uui-label>
+                  <uui-label slot="label" for="customer-marketing">${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}</uui-label>
                   <uui-toggle
                     id="customer-marketing"
-                    label="Accepts marketing"
+                    label=${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}
                     ?disabled=${isReadOnly}
                     .checked=${this._acceptsMarketing}
                     @change=${(e: Event) => {
                       this._acceptsMarketing = (e.target as HTMLInputElement).checked;
                     }}>
-                    <uui-visually-hidden>Accepts marketing</uui-visually-hidden>
+                    <uui-visually-hidden>${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}</uui-visually-hidden>
                   </uui-toggle>
-                  <div slot="description" class="hint">Customer opted in to marketing messages.</div>
+                  <div slot="description" class="hint">
+                    ${localizeTerm(this, "merchelloCustomers_acceptsMarketingDescription", "Customer opted in to marketing messages.")}
+                  </div>
                 </uui-form-layout-item>
               </uui-box>
 
-              <uui-box headline="Account terms">
+              <uui-box headline=${localizeTerm(this, "merchelloCustomers_accountTerms", "Account terms")}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="customer-account-terms">Allow account terms</uui-label>
+                  <uui-label slot="label" for="customer-account-terms">${localizeTerm(this, "merchelloCustomers_allowAccountTerms", "Allow account terms")}</uui-label>
                   <uui-toggle
                     id="customer-account-terms"
-                    label="Allow account terms"
+                    label=${localizeTerm(this, "merchelloCustomers_allowAccountTerms", "Allow account terms")}
                     ?disabled=${isReadOnly}
                     .checked=${this._hasAccountTerms}
                     @change=${(e: Event) => {
@@ -660,15 +740,17 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                       this._clearFieldError("paymentTermsDays");
                       this._clearFieldError("creditLimit");
                     }}>
-                    <uui-visually-hidden>Allow account terms</uui-visually-hidden>
+                    <uui-visually-hidden>${localizeTerm(this, "merchelloCustomers_allowAccountTerms", "Allow account terms")}</uui-visually-hidden>
                   </uui-toggle>
-                  <div slot="description" class="hint">Allow this customer to order with payment terms.</div>
+                  <div slot="description" class="hint">
+                    ${localizeTerm(this, "merchelloCustomers_allowAccountTermsDescription", "Allow this customer to order with payment terms.")}
+                  </div>
                 </uui-form-layout-item>
 
                 ${this._hasAccountTerms
                   ? html`
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="payment-terms">Payment terms (days)</uui-label>
+                        <uui-label slot="label" for="payment-terms">${localizeTerm(this, "merchelloCustomers_paymentTermsDays", "Payment terms (days)")}</uui-label>
                         <uui-input
                           id="payment-terms"
                           name="payment-terms"
@@ -682,15 +764,24 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                             this._clearFieldError("paymentTermsDays");
                           }}
                           placeholder="30"
-                          label="Payment terms in days">
+                          label=${localizeTerm(this, "merchelloCustomers_paymentTermsDaysLabel", "Payment terms in days")}>
                         </uui-input>
                         <div slot="description">
-                          ${this._renderDescription("paymentTermsDays", "Example: 30 for net 30 or 60 for net 60.")}
+                          ${this._renderDescription(
+                            "paymentTermsDays",
+                            localizeTerm(
+                              this,
+                              "merchelloCustomers_paymentTermsDaysDescription",
+                              "Example: 30 for net 30 or 60 for net 60.",
+                            ),
+                          )}
                         </div>
                       </uui-form-layout-item>
 
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="credit-limit">Credit limit (${getCurrencyCode()})</uui-label>
+                        <uui-label slot="label" for="credit-limit">
+                          ${localizeTerm(this, "merchelloCustomers_creditLimitWithCurrency", "Credit limit (%0%)", getCurrencyCode())}
+                        </uui-label>
                         <uui-input
                           id="credit-limit"
                           name="credit-limit"
@@ -704,10 +795,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                             this._clearFieldError("creditLimit");
                           }}
                           placeholder="5000.00"
-                          label="Credit limit">
+                          label=${localizeTerm(this, "merchelloCustomers_creditLimit", "Credit limit")}>
                         </uui-input>
                         <div slot="description">
-                          ${this._renderDescription("creditLimit", "Optional. Leave blank for no limit.")}
+                          ${this._renderDescription(
+                            "creditLimit",
+                            localizeTerm(this, "merchelloCustomers_creditLimitDescription", "Optional. Leave blank for no limit."),
+                          )}
                         </div>
                       </uui-form-layout-item>
                     `
@@ -716,19 +810,21 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
               ${isEdit
                 ? html`
-                    <uui-box headline="Saved addresses">
+                    <uui-box headline=${localizeTerm(this, "merchelloCustomers_savedAddresses", "Saved addresses")}>
                       ${this._isLoadingAddresses
                         ? html`<uui-loader></uui-loader>`
                         : this._addresses.length === 0
-                          ? html`<p class="hint">No saved addresses recorded for this customer.</p>`
+                          ? html`<p class="hint">${localizeTerm(this, "merchelloCustomers_noSavedAddresses", "No saved addresses recorded for this customer.")}</p>`
                           : html`
                               <div class="address-list">
                                 ${this._addresses.map(
                                   (addr) => html`
                                     <div class="address-card">
                                       <div class="address-card-header">
-                                        <strong>${addr.label || addr.addressTypeLabel || "Address"}</strong>
-                                        ${addr.isDefault ? html`<uui-tag color="positive" look="primary">Default</uui-tag>` : nothing}
+                                        <strong>${addr.label || this._getAddressTypeLabel(addr.addressTypeLabel, addr.addressType)}</strong>
+                                        ${addr.isDefault
+                                          ? html`<uui-tag color="positive" look="primary">${localizeTerm(this, "merchelloCommon_default", "Default")}</uui-tag>`
+                                          : nothing}
                                       </div>
                                       <div class="address-lines">
                                         ${addr.name ? html`<div>${addr.name}</div>` : nothing}
@@ -736,7 +832,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                                         ${addr.addressOne ? html`<div>${addr.addressOne}</div>` : nothing}
                                         ${addr.addressTwo ? html`<div>${addr.addressTwo}</div>` : nothing}
                                         <div>
-                                          ${[addr.townCity, addr.regionCode || addr.countyStateCode || addr.countyState, addr.postalCode]
+                                          ${[addr.townCity, addr.regionCode || addr.countyState, addr.postalCode]
                                             .filter(Boolean)
                                             .join(", ")}
                                         </div>
@@ -750,11 +846,11 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                             `}
                     </uui-box>
 
-                    <uui-box headline="Subscriptions">
+                    <uui-box headline=${localizeTerm(this, "merchello_subscriptions", "Subscriptions")}>
                       ${this._isLoadingSubscriptions
                         ? html`<uui-loader></uui-loader>`
                         : this._subscriptions.length === 0
-                          ? html`<p class="hint">No subscriptions found for this customer.</p>`
+                          ? html`<p class="hint">${localizeTerm(this, "merchelloCustomers_noSubscriptions", "No subscriptions found for this customer.")}</p>`
                           : html`
                               <div class="address-list">
                                 ${this._subscriptions.map((sub) => {
@@ -770,13 +866,22 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                                               ? "warning"
                                               : "default"}
                                           look="secondary">
-                                          ${sub.statusLabel || statusName}
+                                          ${localizeStatusLabel(this, sub.statusLabel || statusName)}
                                         </uui-tag>
                                       </div>
                                       <div class="address-lines">
                                         <div>${formatCurrency(sub.amount, sub.currencyCode)} × ${sub.quantity} (${sub.paymentProviderAlias})</div>
                                         ${sub.nextBillingDate
-                                          ? html`<div class="hint">Next billing: ${formatDateTime(sub.nextBillingDate)}</div>`
+                                          ? html`
+                                              <div class="hint">
+                                                ${localizeTerm(
+                                                  this,
+                                                  "merchelloCustomers_nextBilling",
+                                                  "Next billing: %0%",
+                                                  formatDateTime(sub.nextBillingDate),
+                                                )}
+                                              </div>
+                                            `
                                           : nothing}
                                       </div>
                                     </div>
@@ -790,18 +895,22 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
               ${hasPrivacyActions
                 ? html`
-                    <uui-box headline="Privacy &amp; Lifecycle">
+                    <uui-box headline=${localizeTerm(this, "merchelloCustomers_privacyAndLifecycle", "Privacy & lifecycle")}>
                       <p class="hint">
-                        Manage GDPR data subject requests, deduplicate duplicate customer records, or erase personal data while keeping statutory financial totals intact.
+                        ${localizeTerm(
+                          this,
+                          "merchelloCustomers_privacyAndLifecycleDescription",
+                          "Manage GDPR data subject requests, deduplicate duplicate customer records, or erase personal data while keeping statutory financial totals intact.",
+                        )}
                       </p>
                       <div class="lifecycle-actions">
                         ${this._canExportCustomers
                           ? html`
                               <uui-button
                                 look="secondary"
-                                label="Export Customer Data (DSAR)"
+                                label=${localizeTerm(this, "merchelloCustomers_exportCustomerDataDsar", "Export customer data (DSAR)")}
                                 @click=${this._openDsarModal}>
-                                Export Data (DSAR)
+                                ${localizeTerm(this, "merchelloCustomers_exportDataDsar", "Export data (DSAR)")}
                               </uui-button>
                             `
                           : nothing}
@@ -809,9 +918,9 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                           ? html`
                               <uui-button
                                 look="secondary"
-                                label="Merge into another customer"
+                                label=${localizeTerm(this, "merchelloCustomers_mergeIntoAnotherCustomer", "Merge into another customer")}
                                 @click=${this._openMergeModal}>
-                                Merge into Another Customer
+                                ${localizeTerm(this, "merchelloCustomers_mergeIntoAnotherCustomer", "Merge into another customer")}
                               </uui-button>
                             `
                           : nothing}
@@ -820,9 +929,13 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                               <uui-button
                                 look="secondary"
                                 color="danger"
-                                label="Anonymize or erase customer PII (GDPR)"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_anonymiseOrEraseLabel",
+                                  "Anonymise or erase customer PII (GDPR)",
+                                )}
                                 @click=${this._openEraseModal}>
-                                Anonymize / Erase PII (GDPR)
+                                ${localizeTerm(this, "merchelloCustomers_anonymiseErasePii", "Anonymise / Erase PII (GDPR)")}
                               </uui-button>
                             `
                           : nothing}
@@ -831,10 +944,12 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                               <uui-button
                                 look="outline"
                                 color="danger"
-                                label="Permanently delete customer"
+                                label=${localizeTerm(this, "merchelloCustomers_permanentlyDeleteCustomer", "Permanently delete customer")}
                                 ?disabled=${this._isDeleting}
                                 @click=${this._handleDeleteCustomer}>
-                                ${this._isDeleting ? "Deleting..." : "Delete Customer"}
+                                ${this._isDeleting
+                                  ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                                  : localizeTerm(this, "merchelloCustomers_deleteCustomer", "Delete customer")}
                               </uui-button>
                             `
                           : nothing}
@@ -848,23 +963,33 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
         <uui-button
           slot="actions"
-          label=${isReadOnly ? "Close" : "Cancel"}
+          label=${isReadOnly
+            ? localizeTerm(this, "merchelloCommon_close", "Close")
+            : localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           look="secondary"
           ?disabled=${this._isSaving || this._isDeleting}
           @click=${this._handleCancel}>
-          ${isReadOnly ? "Close" : "Cancel"}
+          ${isReadOnly
+            ? localizeTerm(this, "merchelloCommon_close", "Close")
+            : localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         ${!isReadOnly
           ? html`
               <uui-button
                 slot="actions"
-                label=${isEdit ? "Save changes" : "Create customer"}
+                label=${isEdit
+                  ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+                  : localizeTerm(this, "merchelloCustomers_createCustomer", "Create customer")}
                 look="primary"
                 color="positive"
                 form=${CUSTOMER_EDIT_FORM_ID}
                 type="submit"
                 ?disabled=${this._isSaving || this._isDeleting}>
-                ${this._isSaving ? "Saving..." : isEdit ? "Save changes" : "Create customer"}
+                ${this._isSaving
+                  ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                  : isEdit
+                    ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+                    : localizeTerm(this, "merchelloCustomers_createCustomer", "Create customer")}
               </uui-button>
             `
           : nothing}
@@ -975,7 +1100,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: var(--uui-type-small-size);
     }

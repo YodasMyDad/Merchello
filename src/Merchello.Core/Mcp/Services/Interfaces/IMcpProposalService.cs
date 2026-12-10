@@ -42,4 +42,9 @@ public interface IMcpProposalService
     Task<McpProposalDetailDto?> GetProposalAsync(
         Guid proposalId,
         CancellationToken ct = default);
+
+    Task<McpProposalDetailDto?> GetProposalForUserAsync(
+        Guid proposalId,
+        IUser currentUser,
+        CancellationToken ct = default) => GetProposalAsync(proposalId, ct);
 }

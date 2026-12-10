@@ -47,11 +47,95 @@ public sealed class TradeAccountDiscountRuleProvider : IDiscountRuleProvider
 
 ## 2. Custom Price &amp; Amount Adjusters (`IPriceAdjuster` / `IAmountAdjuster`)
 
-Auto-discovered by `ExtensionManager` and executed in priority order through `IPriceAdjusterPipeline` to apply custom surcharges, eco-levies, member rebates, or tiered adjustments cleanly inside `ICheckoutService.CalculateBasketAsync()`.
+Auto-discovered by `ExtensionManager` and executed in ascending `SortOrder` (default `1000`) through `IPriceAdjusterPipeline` inside `ICheckoutService.CalculateBasketAsync()`:
+
+- **`IPriceAdjuster` (pre-tax):** Runs before tax calculation — ideal for eco-levies, packaging surcharges, or member rebates that affect taxable subtotal.
+- **`IAmountAdjuster` (post-tax):** Runs after tax calculation — ideal for rounding adjustments, charitable round-ups, or non-taxable fees.
+
+```csharp
+using Merchello.Core.Accounting.Providers.Interfaces;
+using Merchello.Core.Accounting.Providers.Models;
+
+// Pre-tax adjuster example (e.g., pallet handling fee on large wholesale baskets)
+public sealed class WholesalePalletFeeAdjuster : IPriceAdjuster
+{
+    public string Alias => "wholesale-pallet-fee";
+    public int SortOrder => 500;
+
+    public Task ApplyPriceAdjustmentsAsync(
+        PriceAdjusterContext context,
+        CancellationToken cancellationToken = default)
+    {
+        var totalQty = context.Basket.LineItems.Sum(li => li.Quantity);
+        if (totalQty >= 50)
+        {
+            context.Adjustments.Add(new PriceAdjustment
+            {
+                Alias = Alias,
+                Label = "Pallet Handling Fee",
+                Amount = 25.00m
+            });
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+// Post-tax adjuster example (e.g., round order total to nearest whole unit)
+public sealed class CharitableRoundUpAdjuster : IAmountAdjuster
+{
+    public string Alias => "charitable-round-up";
+    public int SortOrder => 1000;
+
+    public Task ApplyAmountAdjustmentsAsync(
+        PriceAdjusterContext context,
+        CancellationToken cancellationToken = default)
+    {
+        var ceiling = Math.Ceiling(context.Total);
+        var delta = ceiling - context.Total;
+        if (delta > 0m)
+        {
+            context.Adjustments.Add(new PriceAdjustment
+            {
+                Alias = Alias,
+                Label = "Charity Round-Up",
+                Amount = delta
+            });
+        }
+
+        return Task.CompletedTask;
+    }
+}
+```
 
 ## 3. External Product Adapters (`IProductAdapter` &amp; `IProductPricingResolver`)
 
-Replace or decorate the default DB-backed `IProductAdapter` and `IProductPricingResolver` in DI to hydrate product snapshots from Umbraco content nodes, an ERP/PIM API, or compute custom formula prices from customer personalization inputs (`CustomPropertiesJson`):
+Replace or decorate the default DB-backed `IProductAdapter` and `IProductPricingResolver` in DI to hydrate product snapshots from Umbraco content nodes or an external ERP/PIM API, or compute dynamic formula prices from customer personalization inputs (`CustomProperties`):
+
+```csharp
+using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
+
+public sealed class ErpCatalogProductAdapter(IProductAdapter inner, IErpClient erpClient) : IProductAdapter
+{
+    public async Task<ProductAdapterSnapshot?> GetProductSnapshotAsync(
+        Guid productId,
+        CancellationToken ct = default)
+    {
+        var snapshot = await inner.GetProductSnapshotAsync(productId, ct);
+        if (snapshot is null) return null;
+
+        // Enrich unit price or availability from an external ERP/PIM in store currency
+        var liveErpPrice = await erpClient.TryGetPriceAsync(snapshot.Sku, ct);
+        return liveErpPrice.HasValue
+            ? snapshot with { UnitPriceInStoreCurrency = liveErpPrice.Value }
+            : snapshot;
+    }
+
+    public Task<ProductAdapterSnapshot?> TryResolveBySkuAsync(string sku, CancellationToken ct = default)
+        => inner.TryResolveBySkuAsync(sku, ct);
+}
+```
 
 ```csharp
 using Merchello.Core.Markets.Models;

@@ -8,6 +8,8 @@ using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -21,7 +23,8 @@ public class CustomerDataSyncProcessor(
     CustomerAddressFactory customerAddressFactory,
     DataSyncIssueFactory issueFactory,
     DataSyncRunRecordFactory recordFactory,
-    ILogger<CustomerDataSyncProcessor> logger) : IDataSyncEntityProcessor
+    ILogger<CustomerDataSyncProcessor> logger,
+    IStoreContext? storeContext = null) : IDataSyncEntityProcessor
 {
     private const int BatchSize = 100;
     private const string ShopifyCustomerIdKey = "Shopify:CustomerId";
@@ -415,6 +418,26 @@ public class CustomerDataSyncProcessor(
                 (customers, defaultAddresses) = await scope.ExecuteWithContextAsync(async db =>
                 {
                     var query = db.Customers.AsNoTracking().Where(c => !c.IsAnonymized);
+                    if (storeContext is { IsMultiStoreActive: true } &&
+                        !storeContext.GetScopeFilter().IsUnrestrictedAllStores)
+                    {
+                        var storeInvoiceCustomerIds = db.Invoices
+                            .AsNoTracking()
+                            .ApplyStoreScope(storeContext, i => i.StoreId)
+                            .Select(i => i.CustomerId);
+                        var storeRunIds = db.DataSyncRuns
+                            .AsNoTracking()
+                            .ApplyStoreScope(storeContext, r => r.StoreId)
+                            .Select(r => r.Id);
+                        var storeImportedCustomerIds = db.DataSyncRunRecords
+                            .AsNoTracking()
+                            .Where(r => r.EntityKind == "Customer" && storeRunIds.Contains(r.RunId))
+                            .Select(r => r.EntityId);
+                        query = query.Where(c =>
+                            storeInvoiceCustomerIds.Contains(c.Id) ||
+                            storeImportedCustomerIds.Contains(c.Id));
+                    }
+
                     if (lastId.HasValue)
                     {
                         var cursor = lastId.Value;

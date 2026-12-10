@@ -1,7 +1,14 @@
 @model CheckoutViewModel
+@using System.Text.Encodings.Web
+@using System.Text.Json
 @using Merchello.Models
 @{
     Layout = Model.LayoutViewName;
+    var jsonOptions = new JsonSerializerOptions
+    {
+        Encoder = JavaScriptEncoder.Default
+    };
 }
 
-<merchello-payment-return></merchello-payment-return>
+<script id="payment-return-localization" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.LocalizedStrings, jsonOptions))</script>
+<merchello-payment-return data-script-id="payment-return-localization"></merchello-payment-return>

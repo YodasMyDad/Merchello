@@ -6,6 +6,7 @@ import {
   property,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { SalesBreakdownDto } from "@analytics/types/analytics.types.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 
@@ -38,14 +39,14 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
     if (!this.data) return [];
 
     return [
-      { label: "Gross sales", value: this.data.grossSales, change: this.data.grossSalesChange },
-      { label: "Discounts", value: this.data.discounts, change: this.data.discountsChange, isNegative: true },
-      { label: "Returns", value: this.data.returns, change: this.data.returnsChange, isNegative: true },
-      { label: "Net sales", value: this.data.netSales, change: this.data.netSalesChange, isBold: true },
-      { label: "Shipping charges", value: this.data.shippingCharges, change: this.data.shippingChargesChange },
-      { label: "Return fees", value: this.data.returnFees, change: this.data.returnFeesChange },
-      { label: "Taxes", value: this.data.taxes, change: this.data.taxesChange },
-      { label: "Total sales", value: this.data.totalSales, change: this.data.totalSalesChange, isBold: true },
+      { label: localizeTerm(this, "merchelloAnalytics_grossSales", "Gross sales"), value: this.data.grossSales, change: this.data.grossSalesChange },
+      { label: localizeTerm(this, "merchello_discounts", "Discounts"), value: this.data.discounts, change: this.data.discountsChange, isNegative: true },
+      { label: localizeTerm(this, "merchelloAnalytics_returns", "Returns"), value: this.data.returns, change: this.data.returnsChange, isNegative: true },
+      { label: localizeTerm(this, "merchelloAnalytics_netSales", "Net sales"), value: this.data.netSales, change: this.data.netSalesChange, isBold: true },
+      { label: localizeTerm(this, "merchelloAnalytics_shippingCharges", "Shipping charges"), value: this.data.shippingCharges, change: this.data.shippingChargesChange },
+      { label: localizeTerm(this, "merchelloAnalytics_returnFees", "Return fees"), value: this.data.returnFees, change: this.data.returnFeesChange },
+      { label: localizeTerm(this, "merchelloAnalytics_taxes", "Taxes"), value: this.data.taxes, change: this.data.taxesChange },
+      { label: localizeTerm(this, "merchelloAnalytics_totalSales", "Total sales"), value: this.data.totalSales, change: this.data.totalSalesChange, isBold: true },
     ];
   }
 
@@ -94,7 +95,7 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
 
   override render() {
     return html`
-      <uui-box headline="Total sales breakdown">
+      <uui-box headline=${localizeTerm(this, "merchelloAnalytics_totalSalesBreakdown", "Total sales breakdown")}>
         ${this.isLoading
           ? html`
               <div class="loading">
@@ -102,14 +103,14 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
               </div>
             `
           : !this.data
-            ? html`<div class="empty">No data available</div>`
+            ? html`<div class="empty">${localizeTerm(this, "merchelloAnalytics_noDataAvailable", "No data available")}</div>`
             : html`
                 <uui-table class="breakdown-table">
                   <uui-table-head>
-                    <uui-table-head-cell>Metric</uui-table-head-cell>
-                    <uui-table-head-cell class="value-cell">Amount</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloAnalytics_metric", "Metric")}</uui-table-head-cell>
+                    <uui-table-head-cell class="value-cell">${localizeTerm(this, "merchelloCommon_amount", "Amount")}</uui-table-head-cell>
                     ${this.showChange
-                      ? html`<uui-table-head-cell class="change-cell">Change</uui-table-head-cell>`
+                      ? html`<uui-table-head-cell class="change-cell">${localizeTerm(this, "merchelloAnalytics_change", "Change")}</uui-table-head-cell>`
                       : ""}
                   </uui-table-head>
                   ${this._getRows().map((row) => this._renderRow(row))}
@@ -159,12 +160,12 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
     }
 
     .value-cell {
-      text-align: right;
+      text-align: end;
       font-variant-numeric: tabular-nums;
     }
 
     .change-cell {
-      text-align: right;
+      text-align: end;
       width: 80px;
     }
 

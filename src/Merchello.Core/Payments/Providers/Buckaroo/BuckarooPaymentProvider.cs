@@ -271,20 +271,9 @@ public class BuckarooPaymentProvider(
 
             if (string.Equals(normalizedMethod, "creditcard", StringComparison.Ordinal))
             {
+                // Let Buckaroo hosted checkout present selectable card brands rather than sending
+                // multiple conflicting primary card services in Services.ServiceList.
                 payload["ServicesSelectableByClient"] = SelectableCardBrands;
-                if (config.IsManualCapture)
-                {
-                    payload["Services"] = new
-                    {
-                        ServiceList = new[]
-                        {
-                            new { Name = "visa", Action = "Authorize" },
-                            new { Name = "mastercard", Action = "Authorize" },
-                            new { Name = "amex", Action = "Authorize" },
-                            new { Name = "maestro", Action = "Authorize" }
-                        }
-                    };
-                }
             }
             else
             {
@@ -854,38 +843,48 @@ public class BuckarooPaymentProvider(
                         _ => WebhookEventType.Unknown
                     };
 
+            var isAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && IsAuthorizeTransaction(txNode);
+
             string? originalTxKey = null;
-            if (isRefund)
+            if (txNode.TryGetProperty("OriginalTransactionKey", out var origEl) &&
+                !string.IsNullOrWhiteSpace(origEl.GetString()))
             {
-                if (txNode.TryGetProperty("OriginalTransactionKey", out var origEl))
-                {
-                    originalTxKey = origEl.GetString();
-                }
+                originalTxKey = origEl.GetString();
+            }
 
-                if (string.IsNullOrWhiteSpace(originalTxKey) &&
-                    txNode.TryGetProperty("RelatedTransactions", out var relEl) &&
-                    relEl.ValueKind == JsonValueKind.Array)
+            if (string.IsNullOrWhiteSpace(originalTxKey) &&
+                txNode.TryGetProperty("RelatedTransactions", out var relEl) &&
+                relEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var rel in relEl.EnumerateArray())
                 {
-                    foreach (var rel in relEl.EnumerateArray())
+                    if (rel.ValueKind != JsonValueKind.Object)
                     {
-                        if (rel.ValueKind != JsonValueKind.Object)
-                        {
-                            continue;
-                        }
+                        continue;
+                    }
 
-                        var relationType = rel.TryGetProperty("RelationType", out var rtEl) ? rtEl.GetString() : null;
-                        if (string.Equals(relationType, "refund", StringComparison.OrdinalIgnoreCase) &&
-                            rel.TryGetProperty("RelatedTransactionKey", out var rkEl) &&
-                            !string.IsNullOrWhiteSpace(rkEl.GetString()))
-                        {
-                            originalTxKey = rkEl.GetString();
-                            break;
-                        }
+                    var relationType = rel.TryGetProperty("RelationType", out var rtEl) ? rtEl.GetString() : null;
+                    var isMatchingRelation =
+                        (isCancelAuthorize &&
+                         (string.Equals(relationType, "cancelauthorize", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(relationType, "authorization", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(relationType, "authorize", StringComparison.OrdinalIgnoreCase))) ||
+                        (!isCancelAuthorize && isRefund &&
+                         string.Equals(relationType, "refund", StringComparison.OrdinalIgnoreCase)) ||
+                        (eventType == WebhookEventType.PaymentCompleted && !isAuthorizedOnly &&
+                         (string.Equals(relationType, "capture", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(relationType, "authorization", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(relationType, "authorize", StringComparison.OrdinalIgnoreCase)));
+
+                    if (isMatchingRelation &&
+                        rel.TryGetProperty("RelatedTransactionKey", out var rkEl) &&
+                        !string.IsNullOrWhiteSpace(rkEl.GetString()))
+                    {
+                        originalTxKey = rkEl.GetString();
+                        break;
                     }
                 }
             }
-
-            var isAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && IsAuthorizeTransaction(txNode);
 
             return Task.FromResult(new WebhookProcessingResult
             {
@@ -1076,7 +1075,7 @@ public class BuckarooPaymentProvider(
         var fullUri = new Uri(new Uri(config.BaseUrl), relativePath);
         var json = payload != null ? JsonSerializer.Serialize(payload) : string.Empty;
 
-        var request = new HttpRequestMessage(method, fullUri);
+        using var request = new HttpRequestMessage(method, fullUri);
         if (payload != null)
         {
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");

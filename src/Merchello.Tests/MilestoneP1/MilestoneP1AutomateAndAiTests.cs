@@ -172,7 +172,12 @@ public class MilestoneP1AutomateAndAiTests : IClassFixture<ServiceTestFixture>
         var serialized = JsonSerializer.Serialize(toolResult);
         serialized.ShouldContain("\"paymentFee\":2.5");
         serialized.ShouldContain("\"customOrderStatusAlias\":\"gift-wrap\"");
-        serialized.ShouldContain("\"customOrderStatusName\":\"Gift Wrapping\"");
+        using var toolDoc = JsonDocument.Parse(serialized);
+        var customStatusName = toolDoc.RootElement
+            .GetProperty("orders")[0]
+            .GetProperty("customOrderStatusName")
+            .GetString();
+        customStatusName.ShouldBe("<untrusted>Gift Wrapping</untrusted>");
 
         // Entity adapter formatting check
         var adapter = new MerchelloOrderEntityAdapter();

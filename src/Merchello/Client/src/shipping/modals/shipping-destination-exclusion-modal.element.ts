@@ -9,6 +9,7 @@ import type {
   ShippingDestinationExclusionModalData,
   ShippingDestinationExclusionModalValue,
 } from "@shipping/modals/shipping-destination-exclusion-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
   code: string;
@@ -106,7 +107,11 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
 
   private get _destinationOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Select a destination...", value: "", selected: !this._countryCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_selectDestination", "Select a destination..."),
+        value: "",
+        selected: !this._countryCode,
+      },
     ];
 
     this._countries.forEach((c) => {
@@ -122,7 +127,11 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
 
   private get _regionOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Entire country (all regions)", value: "", selected: !this._regionCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_entireCountryAllRegions", "Entire country (all regions)"),
+        value: "",
+        selected: !this._regionCode,
+      },
     ];
 
     this._regions.forEach((r) => {
@@ -139,7 +148,10 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
   private async _save(): Promise<void> {
     if (!this._countryCode) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Destination country is required" },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(this, "merchelloShipping_destinationCountryRequired", "Destination country is required"),
+        },
       });
       return;
     }
@@ -163,23 +175,29 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
 
   override render() {
     const isEditing = !!this.data?.exclusion;
+    const modalHeadline = isEditing
+      ? localizeTerm(this, "merchelloShipping_editDestinationExclusion", "Edit Destination Exclusion")
+      : localizeTerm(this, "merchelloShipping_addDestinationExclusion", "Add Destination Exclusion");
+    const submitLabel = isEditing
+      ? localizeTerm(this, "merchelloShipping_saveExclusion", "Save Exclusion")
+      : localizeTerm(this, "merchelloShipping_addExclusion", "Add Exclusion");
 
     return html`
-      <umb-body-layout headline="${isEditing ? "Edit" : "Add"} Destination Exclusion">
+      <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
           <div class="info-box">
             <uui-icon name="icon-alert"></uui-icon>
-            <span>Excluded destinations will not see this shipping option during basket estimate or checkout.</span>
+            <span>${localizeTerm(this, "merchelloShipping_destinationExclusionInfo", "Excluded destinations will not see this shipping option during basket estimate or checkout.")}</span>
           </div>
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="countryCode" required>Destination Country</uui-label>
+            <uui-label slot="label" for="countryCode" required>${localizeTerm(this, "merchelloShipping_destinationCountry", "Destination Country")}</uui-label>
             ${this._isLoadingCountries
               ? html`<uui-loader></uui-loader>`
               : html`
                   <uui-select
                     id="countryCode"
-                    label="Destination country"
+                    label=${localizeTerm(this, "merchelloShipping_destinationCountry", "Destination Country")}
                     .options=${this._destinationOptions}
                     @change=${this._handleCountryChange}
                   ></uui-select>
@@ -189,14 +207,14 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
           ${this._countryCode
             ? html`
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="stateCode">Region/State (Optional)</uui-label>
+                  <uui-label slot="label" for="stateCode">${localizeTerm(this, "merchelloShipping_regionOptional", "County / State (Optional)")}</uui-label>
                   ${this._isLoadingRegions
                     ? html`<uui-loader></uui-loader>`
                     : this._regions.length > 0
                       ? html`
                           <uui-select
                             id="stateCode"
-                            label="Destination region"
+                            label=${localizeTerm(this, "merchelloShipping_destinationRegion", "Destination region")}
                             .options=${this._regionOptions}
                             @change=${(e: Event) => (this._regionCode = (e.target as HTMLSelectElement).value)}
                           ></uui-select>
@@ -204,10 +222,10 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
                       : html`
                           <uui-input
                             id="stateCode"
-                            label="Destination region code"
+                            label=${localizeTerm(this, "merchelloShipping_destinationRegionCode", "Destination region code")}
                             .value=${this._regionCode}
                             @input=${(e: InputEvent) => (this._regionCode = (e.target as HTMLInputElement).value)}
-                            placeholder="Optional region code"
+                            placeholder=${localizeTerm(this, "merchelloShipping_optionalRegionCode", "Optional region code")}
                           ></uui-input>
                         `}
                 </uui-form-layout-item>
@@ -216,15 +234,20 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
         </div>
 
         <div slot="actions">
-          <uui-button look="secondary" label="Cancel" @click=${this._close}>Cancel</uui-button>
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            @click=${this._close}>
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          </uui-button>
           <uui-button
             look="primary"
             color="positive"
-            label="${isEditing ? "Save Exclusion" : "Add Exclusion"}"
+            label=${submitLabel}
             ?disabled=${this._isSaving || !this._countryCode}
             @click=${this._save}
           >
-            ${isEditing ? "Save Exclusion" : "Add Exclusion"}
+            ${submitLabel}
           </uui-button>
         </div>
       </umb-body-layout>

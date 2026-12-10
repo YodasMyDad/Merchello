@@ -9,21 +9,19 @@ import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collectio
 import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/product-type-picker-modal.token.js";
 import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-picker-modal.token.js";
 import { MERCHELLO_FILTER_PICKER_MODAL } from "@filters/modals/filter-picker-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
-const REC_TYPE_OPTIONS = [
-  { value: UpsellRecommendationType.ProductTypes, label: "Product types" },
-  { value: UpsellRecommendationType.ProductFilters, label: "Product filters" },
-  { value: UpsellRecommendationType.Collections, label: "Collections" },
-  { value: UpsellRecommendationType.SpecificProducts, label: "Specific products" },
-  { value: UpsellRecommendationType.Suppliers, label: "Suppliers" },
-];
-
-function getRecTypeSelectOptions(currentValue: UpsellRecommendationType): Array<{ name: string; value: string; selected: boolean }> {
-  return REC_TYPE_OPTIONS.map((opt) => ({
-    name: opt.label,
-    value: String(opt.value),
-    selected: opt.value === currentValue,
-  }));
+function getRecTypeSelectOptions(
+  host: object | undefined,
+  currentValue: UpsellRecommendationType,
+): Array<{ name: string; value: string; selected: boolean }> {
+  return [
+    { name: localizeTerm(host, "merchelloUpsells_ruleTypeProductTypes", "Product types"), value: String(UpsellRecommendationType.ProductTypes), selected: UpsellRecommendationType.ProductTypes === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_ruleTypeProductFilters", "Product filters"), value: String(UpsellRecommendationType.ProductFilters), selected: UpsellRecommendationType.ProductFilters === currentValue },
+    { name: localizeTerm(host, "merchello_collections", "Collections"), value: String(UpsellRecommendationType.Collections), selected: UpsellRecommendationType.Collections === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_ruleTypeSpecificProducts", "Specific products"), value: String(UpsellRecommendationType.SpecificProducts), selected: UpsellRecommendationType.SpecificProducts === currentValue },
+    { name: localizeTerm(host, "merchello_suppliers", "Suppliers"), value: String(UpsellRecommendationType.Suppliers), selected: UpsellRecommendationType.Suppliers === currentValue },
+  ];
 }
 
 interface SelectedChip {
@@ -285,12 +283,12 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
 
   private _getPickerLabel(type: UpsellRecommendationType): string {
     switch (type) {
-      case UpsellRecommendationType.ProductTypes: return "Select product types";
-      case UpsellRecommendationType.ProductFilters: return "Select filters";
-      case UpsellRecommendationType.Collections: return "Select collections";
-      case UpsellRecommendationType.SpecificProducts: return "Select products";
-      case UpsellRecommendationType.Suppliers: return "Select suppliers";
-      default: return "Select";
+      case UpsellRecommendationType.ProductTypes: return localizeTerm(this, "merchelloUpsells_selectProductTypes", "Select product types");
+      case UpsellRecommendationType.ProductFilters: return localizeTerm(this, "merchelloUpsells_selectFilters", "Select filters");
+      case UpsellRecommendationType.Collections: return localizeTerm(this, "merchelloUpsells_selectCollections", "Select collections");
+      case UpsellRecommendationType.SpecificProducts: return localizeTerm(this, "merchelloCommon_selectProducts", "Select products");
+      case UpsellRecommendationType.Suppliers: return localizeTerm(this, "merchelloUpsells_selectSuppliers", "Select suppliers");
+      default: return localizeTerm(this, "merchelloCommon_select", "Select");
     }
   }
 
@@ -299,14 +297,17 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
       ${this.rules.length === 0
         ? html`
             <div class="empty-state">
-              No recommendation rules added. Leave empty to display a message-only prompt (heading &amp; message only),
-              or add rules below to recommend products.
+              ${localizeTerm(
+                this,
+                "merchelloUpsells_noRecommendationRules",
+                "No recommendation rules added. Leave empty to display a message-only prompt (heading & message only), or add rules below to recommend products.",
+              )}
             </div>
           `
         : nothing}
       ${this.rules.map((rule, index) => this._renderRule(rule, index))}
-      <uui-button look="placeholder" @click=${this._handleAddRule} label="Add recommendation rule">
-        <uui-icon name="icon-add"></uui-icon> Add recommendation rule
+      <uui-button look="placeholder" @click=${this._handleAddRule} label=${localizeTerm(this, "merchelloUpsells_addRecommendationRule", "Add recommendation rule")}>
+        <uui-icon name="icon-add"></uui-icon> ${localizeTerm(this, "merchelloUpsells_addRecommendationRule", "Add recommendation rule")}
       </uui-button>
     `;
   }
@@ -319,15 +320,15 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
       <div class="rule-card">
         <div class="rule-header">
           <uui-select
-            label=${`Recommendation type for rule ${index + 1}`}
-            .options=${getRecTypeSelectOptions(rule.recommendationType)}
+            label=${localizeTerm(this, "merchelloUpsells_recommendationTypeRuleLabel", "Recommendation type for rule %0%", index + 1)}
+            .options=${getRecTypeSelectOptions(this, rule.recommendationType)}
             @change=${(e: Event) => this._handleTypeChange(index, (e.target as HTMLSelectElement).value as UpsellRecommendationType)}
           ></uui-select>
           <uui-button
             look="secondary"
             color="danger"
             compact
-            label=${`Remove recommendation rule ${index + 1}`}
+            label=${localizeTerm(this, "merchelloUpsells_removeRecommendationRuleLabel", "Remove recommendation rule %0%", index + 1)}
             @click=${() => this._handleRemoveRule(index)}
           >
             <uui-icon name="icon-trash"></uui-icon>
@@ -340,12 +341,12 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
               ? recChips.map((chip) => html`
                   <span class="chip">
                     <span>${chip.name}</span>
-                    <uui-button compact label=${`Remove ${chip.name}`} @click=${() => this._removeItem(index, rule, chip.id)}>
+                    <uui-button compact label=${localizeTerm(this, "merchelloUpsells_removeItem", "Remove %0%", chip.name)} @click=${() => this._removeItem(index, rule, chip.id)}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
                   </span>
                 `)
-              : html`<span class="empty-selection">No recommendation items selected yet.</span>`}
+              : html`<span class="empty-selection">${localizeTerm(this, "merchelloUpsells_noRecommendationItemsSelected", "No recommendation items selected yet.")}</span>`}
           </div>
           <uui-button look="outline" @click=${() => this._openPicker(index, rule)} label=${this._getPickerLabel(rule.recommendationType)}>
             ${this._getPickerLabel(rule.recommendationType)}
@@ -354,29 +355,29 @@ export class MerchelloUpsellRecommendationRuleBuilderElement extends UmbElementM
 
         <div class="filter-match">
           <uui-toggle
-            label="Match trigger filters"
+            label=${localizeTerm(this, "merchelloUpsells_matchTriggerFilters", "Match trigger filters")}
             .checked=${rule.matchTriggerFilters}
             @change=${(e: Event) => this._handleUpdateRule(index, { matchTriggerFilters: (e.target as HTMLInputElement).checked })}
-          >Match trigger filters</uui-toggle>
+          >${localizeTerm(this, "merchelloUpsells_matchTriggerFilters", "Match trigger filters")}</uui-toggle>
 
           ${rule.matchTriggerFilters
             ? html`
               <div class="filter-values">
-                <label>Narrow to specific filter values (leave empty to match ALL extracted values):</label>
+                <label>${localizeTerm(this, "merchelloUpsells_narrowFilterValuesLabel", "Narrow to specific filter values (leave empty to match ALL extracted values):")}</label>
                 <div class="tags">
                   ${matchFilterChips.length > 0
                     ? matchFilterChips.map((chip) => html`
                         <span class="chip chip-filter">
                           <span>${chip.name}</span>
-                          <uui-button compact label=${`Remove filter ${chip.name}`} @click=${() => this._removeFilter(index, rule, chip.id)}>
+                          <uui-button compact label=${localizeTerm(this, "merchelloUpsells_removeFilter", "Remove filter %0%", chip.name)} @click=${() => this._removeFilter(index, rule, chip.id)}>
                             <uui-icon name="icon-wrong"></uui-icon>
                           </uui-button>
                         </span>
                       `)
-                    : html`<span class="empty-selection">No filter values selected (all extracted values will be matched).</span>`}
+                    : html`<span class="empty-selection">${localizeTerm(this, "merchelloUpsells_noMatchFilterValues", "No filter values selected (all extracted values will be matched).")}</span>`}
                 </div>
-                <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label="Select filter values to match">
-                  Select filter values
+                <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label=${localizeTerm(this, "merchelloUpsells_selectFilterValuesToMatch", "Select filter values to match")}>
+                  ${localizeTerm(this, "merchelloUpsells_selectFilterValues", "Select filter values")}
                 </uui-button>
               </div>
             `

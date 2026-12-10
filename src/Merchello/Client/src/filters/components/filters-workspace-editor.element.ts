@@ -1,10 +1,13 @@
 import { html, css, customElement } from "@umbraco-cms/backoffice/external/lit";
 import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-filters-workspace-editor")
 export class MerchelloFiltersWorkspaceEditorElement extends UmbLitElement {
   override render() {
-    return html`<umb-workspace-editor headline="Filters" .enforceNoFooter=${true}></umb-workspace-editor>`;
+    return html`<umb-workspace-editor
+      headline=${localizeTerm(this, "merchello_filters", "Filters")}
+      .enforceNoFooter=${true}></umb-workspace-editor>`;
   }
 
   static override styles = [

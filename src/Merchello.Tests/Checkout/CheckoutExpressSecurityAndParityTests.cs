@@ -34,6 +34,7 @@ using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
+using Merchello.Core.Tax.Services.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
@@ -1164,6 +1165,282 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         mismatchResult3.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>().Success.ShouldBeFalse();
         providerMock.Verify(x => x.VoidPaymentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         providerMock.Verify(x => x.RefundPaymentAsync(It.IsAny<RefundRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task S05_01_ExternalTaxProvider_CrossBorderDynamicVat_StripsHomeVatAndAddsDestinationShippingVat()
+    {
+        // UK gross store (GBP, 20% home VAT on both products and shipping) selling in EUR (1 EUR = 0.80 GBP)
+        // to DE (19% destination VAT) via an external tax provider with EnableCrossBorderDynamicVat = true.
+        // Product £120.00 -> €150.00 gross -> €125.00 net + €23.75 DE VAT = €148.75.
+        // Shipping £12.00 -> €15.00 gross -> €12.50 net + €2.38 DE VAT = €14.88.
+        // Expected Total = €163.63, Tax = €26.13.
+        await WithStoreSettingsAsync(
+            s =>
+            {
+                s.StoreCurrencyCode = "GBP";
+                s.PricesIncludeTax = true;
+                s.ShippingPricesIncludeTax = true;
+                s.EnableCrossBorderDynamicVat = true;
+                s.HomeTaxCountryCode = "GB";
+                s.DefaultShippingCountry = "GB";
+            },
+            async () =>
+            {
+                _fixture.SetExchangeRate("EUR", "GBP", 0.80m);
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(20m));
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("DE", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(19m));
+
+                var dataBuilder = _fixture.CreateDataBuilder();
+                var taxGroup = dataBuilder.CreateTaxGroup("UK Standard 20%", 20m);
+                _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "GB", TaxPercentage = 20m });
+                _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "DE", TaxPercentage = 19m });
+                var warehouse = dataBuilder.CreateWarehouse("UK Main", "GB");
+                dataBuilder.AddServiceRegion(warehouse, "DE");
+                dataBuilder.CreateShippingOption("EU Express", warehouse, fixedCost: 12m);
+
+                var productRoot = dataBuilder.CreateProductRoot("Cross-Border Lamp", taxGroup);
+                var product = dataBuilder.CreateProduct("Cross-Border Lamp", productRoot, price: 120m);
+                product.Sku = "SKU-S05-01-DE";
+                dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+                dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+                await dataBuilder.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+
+                TaxOrchestrationRequest? capturedRequest = null;
+                var taxOrchMock = new Mock<ITaxOrchestrationService>();
+                taxOrchMock
+                    .Setup(x => x.CalculateAsync(It.IsAny<TaxOrchestrationRequest>(), It.IsAny<CancellationToken>()))
+                    .Callback<TaxOrchestrationRequest, CancellationToken>((req, _) => capturedRequest = req)
+                    .ReturnsAsync((TaxOrchestrationRequest req, CancellationToken _) =>
+                    {
+                        var lineNet = req.LineItems.Sum(li => li.Amount * li.Quantity);
+                        var lineTax = Math.Round(lineNet * 0.19m, 2, MidpointRounding.AwayFromZero);
+                        var shipTax = Math.Round(req.ShippingAmount * 0.19m, 2, MidpointRounding.AwayFromZero);
+                        return TaxOrchestrationResult.Provider(
+                            "avalara",
+                            TaxCalculationResult.Successful(
+                                totalTax: lineTax + shipTax,
+                                lineResults: req.LineItems.Select(li => new LineTaxResult
+                                {
+                                    Sku = li.Sku,
+                                    TaxRate = 19m,
+                                    TaxAmount = Math.Round(li.Amount * li.Quantity * 0.19m, 2, MidpointRounding.AwayFromZero),
+                                    IsTaxable = li.IsTaxable
+                                }).ToList(),
+                                shippingTax: shipTax,
+                                isEstimated: false));
+                    });
+
+                var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+                storeSettingsMock
+                    .Setup(x => x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new MerchelloStoreRuntimeSettings
+                    {
+                        Merchello = new MerchelloSettings
+                        {
+                            StoreCurrencyCode = "GBP",
+                            PricesIncludeTax = true,
+                            ShippingPricesIncludeTax = true,
+                            EnableCrossBorderDynamicVat = true,
+                            HomeTaxCountryCode = "GB",
+                            DefaultShippingCountry = "GB"
+                        }
+                    });
+
+                var storefrontContextMock = CreateMultiCurrencyStorefrontContextMock(
+                    storeCurrency: "GBP",
+                    presentmentCurrency: "EUR",
+                    presentmentSymbol: "€",
+                    presentmentToStoreRate: 0.80m,
+                    taxCountryCode: "DE",
+                    isShippingTaxable: true,
+                    shippingTaxRate: 19m);
+
+                var basket = _checkoutService.CreateBasket("GBP");
+                var lineItem = _checkoutService.CreateLineItem(product, 1);
+                await _checkoutService.AddToBasketAsync(basket, lineItem, "DE");
+                var address = dataBuilder.CreateTestAddress("de-buyer@example.com", "DE", "Max", "Mustermann");
+                basket.BillingAddress = address;
+                basket.ShippingAddress = address;
+
+                _fixture.DbContext.Baskets.Add(basket);
+                await _fixture.DbContext.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+                await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+                _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+
+                var expressService = CreateExpressService(
+                    storefrontContext: storefrontContextMock.Object,
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    taxProviderManager: _fixture.TaxProviderManagerMock.Object,
+                    storeCurrencyCode: "GBP",
+                    storeSettingsService: storeSettingsMock.Object,
+                    taxService: _fixture.GetService<ITaxService>(),
+                    taxOrchestrationService: taxOrchMock.Object);
+
+                var quoteResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+                {
+                    CountryCode = "DE",
+                    PostalCode = "10115",
+                    TownCity = "Berlin",
+                    ProviderAlias = "stripe"
+                });
+
+                quoteResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+                var quoteDto = quoteResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+                quoteDto.Success.ShouldBeTrue(quoteDto.ErrorMessage);
+                quoteDto.IsShippable.ShouldBeTrue(quoteDto.ErrorMessage);
+
+                // External tax provider must receive stripped ex-VAT net amounts in EUR with inclusive flags off
+                capturedRequest.ShouldNotBeNull();
+                capturedRequest!.PricesIncludeTax.ShouldBeFalse();
+                capturedRequest.ShippingPricesIncludeTax.ShouldBeFalse();
+                capturedRequest.LineItems.ShouldHaveSingleItem().Amount.ShouldBe(125.00m);
+                capturedRequest.ShippingAmount.ShouldBe(12.50m);
+
+                // Express total must include DE 19% product VAT (€23.75) AND DE 19% shipping VAT (€2.38)
+                quoteDto.Tax.ShouldBe(26.13m);
+                quoteDto.Total.ShouldBe(163.63m);
+            });
+    }
+
+    [Fact]
+    public async Task S14_07_CentralizedTax_CrossBorderDynamicVat_QuoteIntentProcessAndInvoiceParity()
+    {
+        // Home DE (19% VAT), Destination AT (20% VAT), gross store EUR with EnableCrossBorderDynamicVat = true.
+        // Product €119.00 gross @ 19% -> €100.00 net -> €120.00 gross @ 20% AT VAT (€20.00 VAT).
+        // Shipping €11.90 gross @ 19% -> €10.00 net -> €12.00 gross @ 20% AT VAT (€2.00 VAT).
+        // Expected Tax = €22.00, Total = €132.00 across Quote, Gateway PaymentIntent, and Persisted Invoice!
+        await WithStoreSettingsAsync(
+            s =>
+            {
+                s.StoreCurrencyCode = "EUR";
+                s.PricesIncludeTax = true;
+                s.ShippingPricesIncludeTax = true;
+                s.EnableCrossBorderDynamicVat = true;
+                s.HomeTaxCountryCode = "DE";
+                s.DefaultShippingCountry = "DE";
+            },
+            async () =>
+            {
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("DE", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(19m));
+                _fixture.TaxProviderManagerMock
+                    .Setup(m => m.GetShippingTaxConfigurationAsync("AT", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(20m));
+
+                var dataBuilder = _fixture.CreateDataBuilder();
+                var taxGroup = dataBuilder.CreateTaxGroup("EU Standard VAT", 19m);
+                _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "DE", TaxPercentage = 19m });
+                _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "AT", TaxPercentage = 20m });
+                var warehouse = dataBuilder.CreateWarehouse("Berlin Main", "DE");
+                dataBuilder.AddServiceRegion(warehouse, "DE");
+                dataBuilder.AddServiceRegion(warehouse, "AT");
+                dataBuilder.CreateShippingOption("EU Standard", warehouse, fixedCost: 11.90m);
+
+                var productRoot = dataBuilder.CreateProductRoot("Alpine Pack", taxGroup);
+                var product = dataBuilder.CreateProduct("Alpine Pack", productRoot, price: 119.00m);
+                product.Sku = "SKU-S14-07-DE-AT";
+                dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+                dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+
+                await dataBuilder.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+
+                var storefrontContextMock = CreateMultiCurrencyStorefrontContextMock(
+                    storeCurrency: "EUR",
+                    presentmentCurrency: "EUR",
+                    presentmentSymbol: "€",
+                    presentmentToStoreRate: 1m,
+                    taxCountryCode: "AT",
+                    isShippingTaxable: true,
+                    shippingTaxRate: 20m);
+
+                decimal capturedIntentAmount = -1m;
+                const string intentId = "pi_s14_07_dynamic_vat_at";
+                CreateStripeExpressParityProviderMock(
+                    "EUR",
+                    intentId,
+                    amount => capturedIntentAmount = amount,
+                    () => capturedIntentAmount);
+
+                var basket = _checkoutService.CreateBasket("EUR");
+                var lineItem = _checkoutService.CreateLineItem(product, 1);
+                await _checkoutService.AddToBasketAsync(basket, lineItem, "AT");
+                var address = dataBuilder.CreateTestAddress("at-buyer@example.at", "AT", "Anna", "Austria");
+                basket.BillingAddress = address;
+                basket.ShippingAddress = address;
+
+                _fixture.DbContext.Baskets.Add(basket);
+                await _fixture.DbContext.SaveChangesAsync();
+                _fixture.DbContext.ChangeTracker.Clear();
+                await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+                _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+                _fixture.MockHttpContext.HttpContext.Request.Scheme = "https";
+                _fixture.MockHttpContext.HttpContext.Request.Host = new HostString("store.example.test");
+
+                var expressService = CreateExpressService(
+                    storefrontContext: storefrontContextMock.Object,
+                    exchangeRateCache: _fixture.GetService<IExchangeRateCache>(),
+                    taxProviderManager: _fixture.TaxProviderManagerMock.Object,
+                    storeCurrencyCode: "EUR",
+                    storeSettingsService: _fixture.GetService<IMerchelloStoreSettingsService>(),
+                    taxService: _fixture.GetService<ITaxService>(),
+                    taxOrchestrationService: _fixture.GetService<ITaxOrchestrationService>());
+
+                var quoteResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+                {
+                    CountryCode = "AT",
+                    PostalCode = "1010",
+                    TownCity = "Vienna",
+                    ProviderAlias = "stripe"
+                });
+                quoteResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+                var quoteDto = quoteResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+                quoteDto.Success.ShouldBeTrue(quoteDto.ErrorMessage);
+                quoteDto.Tax.ShouldBe(22.00m);
+                quoteDto.Total.ShouldBe(132.00m);
+
+                var intentResult = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    CountryCode = "AT"
+                });
+                var intentDto = intentResult.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>();
+                intentDto.Success.ShouldBeTrue(intentDto.ErrorMessage);
+                capturedIntentAmount.ShouldBe(132.00m);
+
+                var processResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    PaymentToken = intentId,
+                    CustomerData = new ExpressCheckoutCustomerDataDto
+                    {
+                        Email = address.Email!,
+                        FullName = "Anna Austria",
+                        ShippingAddress = MapToExpressAddress(address),
+                        BillingAddress = MapToExpressAddress(address)
+                    }
+                });
+                var processDto = processResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+                processDto.Success.ShouldBeTrue(processDto.ErrorMessage);
+                processDto.InvoiceId.ShouldNotBeNull();
+
+                _fixture.DbContext.ChangeTracker.Clear();
+                var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == processDto.InvoiceId.Value);
+                invoice.Tax.ShouldBe(22.00m);
+                invoice.Total.ShouldBe(132.00m);
+                invoice.Total.ShouldBe(capturedIntentAmount);
+            });
     }
 
     private async Task WithStoreSettingsAsync(Action<MerchelloSettings> configure, Func<Task> action)

@@ -162,11 +162,6 @@ public sealed class NoMultipleExecuteWithContextOnSameScopeAnalyzer : Diagnostic
     {
         for (var current = invocation.Parent; current is not null; current = current.Parent)
         {
-            if (current is IAnonymousFunctionOperation or ILocalFunctionOperation)
-            {
-                return false;
-            }
-
             if (current is ILoopOperation loop)
             {
                 if (declaration is null || !IsDescendantOf(declaration, loop))
@@ -238,6 +233,94 @@ public sealed class NoMultipleExecuteWithContextOnSameScopeAnalyzer : Diagnostic
             }
 
             return firstCase is not null && secondCase is not null && !ReferenceEquals(firstCase, secondCase);
+        }
+
+        // Check early-exit pattern: `if (cond) { await scope.ExecuteWithContextAsync(...); return; }`
+        // followed sequentially by `await scope.ExecuteWithContextAsync(...);`
+        if (commonAncestor is IBlockOperation commonBlock)
+        {
+            return IsEarlyExitExclusiveInBlock(first, second, commonBlock)
+                || IsEarlyExitExclusiveInBlock(second, first, commonBlock);
+        }
+
+        return false;
+    }
+
+    private static bool IsEarlyExitExclusiveInBlock(IOperation earlier, IOperation later, IBlockOperation commonBlock)
+    {
+        var earlierStmtIndex = -1;
+        var laterStmtIndex = -1;
+        for (var i = 0; i < commonBlock.Operations.Length; i++)
+        {
+            var stmt = commonBlock.Operations[i];
+            if (IsDescendantOf(earlier, stmt))
+            {
+                earlierStmtIndex = i;
+            }
+
+            if (IsDescendantOf(later, stmt))
+            {
+                laterStmtIndex = i;
+            }
+        }
+
+        if (earlierStmtIndex < 0 || laterStmtIndex <= earlierStmtIndex)
+        {
+            return false;
+        }
+
+        // Walk from `earlier` up to `commonBlock.Operations[earlierStmtIndex]`.
+        // If `earlier` lies inside a conditional branch that always terminates (return/throw/break/continue),
+        // then execution cannot reach `later` after running `earlier`.
+        var earlierRootStmt = commonBlock.Operations[earlierStmtIndex];
+        for (var current = earlier.Parent; current is not null && !ReferenceEquals(current, commonBlock); current = current.Parent)
+        {
+            if (current is IConditionalOperation cond)
+            {
+                if (cond.WhenTrue is not null && IsDescendantOf(earlier, cond.WhenTrue) && AlwaysTerminates(cond.WhenTrue))
+                {
+                    return true;
+                }
+
+                if (cond.WhenFalse is not null && IsDescendantOf(earlier, cond.WhenFalse) && AlwaysTerminates(cond.WhenFalse))
+                {
+                    return true;
+                }
+            }
+
+            if (ReferenceEquals(current, earlierRootStmt))
+            {
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool AlwaysTerminates(IOperation operation)
+    {
+        if (operation is IReturnOperation or IThrowOperation or IBranchOperation)
+        {
+            return true;
+        }
+
+        if (operation is IBlockOperation block)
+        {
+            foreach (var stmt in block.Operations)
+            {
+                if (AlwaysTerminates(stmt))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (operation is IConditionalOperation cond)
+        {
+            return cond.WhenTrue is not null && cond.WhenFalse is not null
+                && AlwaysTerminates(cond.WhenTrue) && AlwaysTerminates(cond.WhenFalse);
         }
 
         return false;

@@ -6,6 +6,7 @@ import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagin
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getCurrencyCode } from "@api/store-settings.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 
@@ -131,19 +132,19 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
         <div class="statistics-grid">
           <div class="stat-card">
             <div class="stat-value">${this._statistics.totalMembers}</div>
-            <div class="stat-label">Total members</div>
+            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_totalMembers", "Total members")}</div>
           </div>
           <div class="stat-card">
             <div class="stat-value">${this._statistics.activeMembers}</div>
-            <div class="stat-label">Active members</div>
+            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_activeMembers", "Active members")}</div>
           </div>
           <div class="stat-card">
             <div class="stat-value">${this._formatCurrency(this._statistics.totalRevenue)}</div>
-            <div class="stat-label">Total revenue</div>
+            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_totalRevenue", "Total revenue")}</div>
           </div>
           <div class="stat-card">
             <div class="stat-value">${this._formatCurrency(this._statistics.averageOrderValue)}</div>
-            <div class="stat-label">Average order value</div>
+            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_fieldAverageOrderValue", "Average order value")}</div>
           </div>
         </div>
       </uui-box>
@@ -167,8 +168,12 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
     return html`
       <merchello-empty-state
         icon="icon-users"
-        headline="No matching customers"
-        message="No customers currently match the defined criteria.">
+        headline=${localizeTerm(this, "merchelloCustomers_noMatchingCustomers", "No matching customers")}
+        message=${localizeTerm(
+          this,
+          "merchelloCustomers_noMatchingCustomersDescription",
+          "No customers currently match the defined criteria.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -177,7 +182,7 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
     return html`
       <uui-table-row>
         <uui-table-cell>
-          <span class="customer-name">${customer.name || "N/A"}</span>
+          <span class="customer-name">${customer.name || localizeTerm(this, "merchelloCustomers_notAvailable", "N/A")}</span>
         </uui-table-cell>
         <uui-table-cell>${customer.email}</uui-table-cell>
         <uui-table-cell class="center">${customer.orderCount}</uui-table-cell>
@@ -191,10 +196,10 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
       <div class="table-container">
         <uui-table class="customers-table">
           <uui-table-head>
-            <uui-table-head-cell>Name</uui-table-head-cell>
-            <uui-table-head-cell>Email</uui-table-head-cell>
-            <uui-table-head-cell class="center">Orders</uui-table-head-cell>
-            <uui-table-head-cell class="right">Total spend</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
+            <uui-table-head-cell class="center">${localizeTerm(this, "merchello_orders", "Orders")}</uui-table-head-cell>
+            <uui-table-head-cell class="right">${localizeTerm(this, "merchelloCustomers_fieldTotalSpend", "Total spend")}</uui-table-head-cell>
           </uui-table-head>
           ${this._customers.map((customer) => this._renderCustomerRow(customer))}
         </uui-table>
@@ -222,15 +227,17 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
 
         <div class="header-actions">
           <span class="matching-count">
-            ${this._totalItems} customer${this._totalItems !== 1 ? "s" : ""} match${this._totalItems === 1 ? "es" : ""} the criteria
+            ${this._totalItems === 1
+              ? localizeTerm(this, "merchelloCustomers_matchingCustomersSingular", "%0% customer matches the criteria", this._totalItems)
+              : localizeTerm(this, "merchelloCustomers_matchingCustomersPlural", "%0% customers match the criteria", this._totalItems)}
           </span>
           <uui-button
             look="secondary"
-            label="Refresh preview"
+            label=${localizeTerm(this, "merchelloCustomers_refreshPreview", "Refresh preview")}
             @click=${this._handleRefresh}
             ?disabled=${this._isLoading}>
             <uui-icon name="icon-sync"></uui-icon>
-            Refresh preview
+            ${localizeTerm(this, "merchelloCustomers_refreshPreview", "Refresh preview")}
           </uui-button>
         </div>
 
@@ -325,7 +332,7 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
 
       uui-table-head-cell.right,
       uui-table-cell.right {
-        text-align: right;
+        text-align: end;
       }
 
       .customer-name {

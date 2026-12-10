@@ -15,6 +15,7 @@ using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -50,7 +51,9 @@ public class ProductSyncService(
     IOptions<MerchelloSettings> merchelloOptions,
     IOptions<ProductSyncSettings> options,
     ILogger<ProductSyncService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IProductSyncService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IProductSyncService
 {
     private const string NoTaxGroupName = "No Tax";
     private const string ShopifyVendorKey = "Shopify:Vendor";
@@ -135,6 +138,12 @@ public class ProductSyncService(
         var result = new CrudResult<ProductSyncRunDto>();
         request ??= new StartProductImportDto();
 
+        if (storeContext is { IsAllStoresScope: true })
+        {
+            result.AddErrorMessage("Please select a specific store before importing products.");
+            return result;
+        }
+
         EnsureCsvSize(csvStream, fileName);
 
         await RecoverStaleRunsAsync(recoverAllRunning: false, cancellationToken);
@@ -200,7 +209,8 @@ public class ProductSyncService(
                 new ProductSyncImportRunOptions
                 {
                     ContinueOnImageFailure = request.ContinueOnImageFailure
-                });
+                },
+                storeId: storeContext?.GetStampStoreId());
 
             var queued = false;
             try
@@ -260,11 +270,18 @@ public class ProductSyncService(
         var result = new CrudResult<ProductSyncRunDto>();
         request ??= new StartProductExportDto();
 
+        if (storeContext is { IsAllStoresScope: true })
+        {
+            result.AddErrorMessage("Please select a specific store before exporting products.");
+            return result;
+        }
+
         var run = runFactory.CreateExportRun(
             request.Profile,
             requestedByUserId,
             requestedByUserName,
-            new ProductSyncExportRunOptions());
+            new ProductSyncExportRunOptions(),
+            storeId: storeContext?.GetStampStoreId());
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -294,7 +311,9 @@ public class ProductSyncService(
         using var scope = efCoreScopeProvider.CreateScope();
         var data = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.ProductSyncRuns.AsNoTracking().AsQueryable();
+            var query = db.ProductSyncRuns
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, x => x.StoreId);
 
             if (direction.HasValue)
             {
@@ -338,6 +357,7 @@ public class ProductSyncService(
             run = await scope.ExecuteWithContextAsync(async db =>
                 await db.ProductSyncRuns
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken));
             scope.Complete();
         }
@@ -358,6 +378,16 @@ public class ProductSyncService(
         using var scope = efCoreScopeProvider.CreateScope();
         var data = await scope.ExecuteWithContextAsync(async db =>
         {
+            var runAccessible = await db.ProductSyncRuns
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, x => x.StoreId)
+                .AnyAsync(x => x.Id == runId, cancellationToken);
+
+            if (!runAccessible)
+            {
+                return (totalItems: 0, items: new List<ProductSyncIssue>());
+            }
+
             var query = db.ProductSyncIssues
                 .AsNoTracking()
                 .Where(x => x.RunId == runId);
@@ -402,6 +432,7 @@ public class ProductSyncService(
             run = await scope.ExecuteWithContextAsync(async db =>
                 await db.ProductSyncRuns
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
                     .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken));
             scope.Complete();
         }
@@ -493,6 +524,9 @@ public class ProductSyncService(
         {
             return false;
         }
+
+        var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, cancellationToken);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeTarget);
 
         try
         {
@@ -805,6 +839,7 @@ public class ProductSyncService(
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
             var mediaFolderCache = new Dictionary<MediaFolderKey, int>();
+            var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(run.StoreId, cancellationToken);
 
             foreach (var handleRows in rowsByHandle)
             {
@@ -823,6 +858,7 @@ public class ProductSyncService(
                         productTypeByName,
                         taxGroupByName,
                         mediaFolderCache,
+                        allowedProductRootIds,
                         issues,
                         cancellationToken);
 
@@ -865,35 +901,65 @@ public class ProductSyncService(
         Dictionary<string, ProductType> productTypeByName,
         Dictionary<string, TaxGroup> taxGroupByName,
         Dictionary<MediaFolderKey, int> mediaFolderCache,
+        HashSet<Guid>? allowedProductRootIds,
         List<ProductSyncIssue> issues,
         CancellationToken cancellationToken)
     {
         var existingRootId = await FindRootIdByHandleAsync(handle, cancellationToken);
-        if (!existingRootId.HasValue)
+        if (existingRootId.HasValue &&
+            allowedProductRootIds != null &&
+            !allowedProductRootIds.Contains(existingRootId.Value))
         {
-            var fallbackRootIds = await FindRootIdsBySkusAsync(
-                rows.Select(x => Normalize(x[ShopifyCsvSchema.VariantSku]))
-                    .Where(x => !string.IsNullOrWhiteSpace(x))
-                    .Cast<string>()
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList(),
-                cancellationToken);
+            issues.Add(issueFactory.Create(
+                run.Id,
+                ProductSyncIssueSeverity.Error,
+                ProductSyncStage.Matching,
+                "cross_store_handle_conflict",
+                $"Handle '{handle}' already belongs to another store and cannot be modified from this store.",
+                handle: handle));
+            return false;
+        }
 
-            if (fallbackRootIds.Count > 1)
+        var rowSkus = rows.Select(x => Normalize(x[ShopifyCsvSchema.VariantSku]))
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (rowSkus.Count > 0)
+        {
+            var skuMatchedRootIds = await FindRootIdsBySkusAsync(rowSkus, cancellationToken);
+            if (allowedProductRootIds != null &&
+                skuMatchedRootIds.Any(id => !allowedProductRootIds.Contains(id)))
             {
                 issues.Add(issueFactory.Create(
                     run.Id,
                     ProductSyncIssueSeverity.Error,
                     ProductSyncStage.Matching,
-                    "ambiguous_sku_match",
-                    "SKU fallback matched multiple product roots. Handle cannot be resolved.",
+                    "cross_store_sku_conflict",
+                    $"One or more SKUs on handle '{handle}' belong to another store and cannot be modified from this store.",
                     handle: handle));
                 return false;
             }
 
-            if (fallbackRootIds.Count == 1)
+            if (!existingRootId.HasValue)
             {
-                existingRootId = fallbackRootIds[0];
+                if (skuMatchedRootIds.Count > 1)
+                {
+                    issues.Add(issueFactory.Create(
+                        run.Id,
+                        ProductSyncIssueSeverity.Error,
+                        ProductSyncStage.Matching,
+                        "ambiguous_sku_match",
+                        "SKU fallback matched multiple product roots. Handle cannot be resolved.",
+                        handle: handle));
+                    return false;
+                }
+
+                if (skuMatchedRootIds.Count == 1)
+                {
+                    existingRootId = skuMatchedRootIds[0];
+                }
             }
         }
 
@@ -1093,6 +1159,7 @@ public class ProductSyncService(
             }
 
             productRootId = createResult.ResultObject.Id;
+            allowedProductRootIds?.Add(productRootId);
         }
         else
         {
@@ -1429,6 +1496,12 @@ public class ProductSyncService(
         int[] counters,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(run.StoreId, cancellationToken);
+        if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+        {
+            yield break;
+        }
+
         var batchSize = Math.Max(1, ExportBatchSize);
         var exportImageCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var nextRowNumber = 2;
@@ -1449,6 +1522,11 @@ public class ProductSyncService(
                         .Include(x => x.TaxGroup)
                         .Include(x => x.Products)
                         .AsSplitQuery();
+
+                    if (allowedProductRootIds != null)
+                    {
+                        query = query.Where(x => allowedProductRootIds.Contains(x.Id));
+                    }
 
                     if (lastId.HasValue)
                     {
@@ -3097,6 +3175,7 @@ public class ProductSyncService(
         return new ProductSyncRunDto
         {
             Id = run.Id,
+            StoreId = run.StoreId,
             Direction = run.Direction,
             Profile = run.Profile,
             Status = run.Status,
@@ -3134,5 +3213,34 @@ public class ProductSyncService(
             Field = issue.Field,
             DateCreatedUtc = issue.DateCreatedUtc
         };
+    }
+
+    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(Guid? runStoreId, CancellationToken cancellationToken)
+    {
+        if (multiStoreService == null)
+        {
+            return null;
+        }
+
+        Guid? targetStoreId = runStoreId;
+        if (!targetStoreId.HasValue || targetStoreId.Value == Guid.Empty)
+        {
+            if (storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty)
+            {
+                targetStoreId = storeContext.CurrentStoreId;
+            }
+            else if (storeContext == null || storeContext.IsDefaultStore)
+            {
+                var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+                targetStoreId = defaultStore?.Id;
+            }
+        }
+
+        if (!targetStoreId.HasValue || targetStoreId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedProductRootIdsAsync(targetStoreId.Value, cancellationToken);
     }
 }

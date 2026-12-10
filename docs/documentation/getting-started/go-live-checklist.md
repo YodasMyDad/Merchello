@@ -33,7 +33,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
 ## 3. Payments
 
-- [ ] **Disable Test / Sandbox Mode:** Enter live credentials under **Merchello > Providers > Payments**. Stripe (`sk_live_`/`pk_live_`/`rk_live_` vs `*_test_`) and Mollie (`live_*` vs `test_*`) key prefixes are validated against Test Mode on save.
+- [ ] **Disable Test / Sandbox Mode:** Enter live credentials under **Merchello &rarr; Configuration &amp; Developer &rarr; Providers &rarr; Payments**. Key prefixes are validated automatically against Test Mode on save for **5 providers**: Stripe (`*_live_` vs `*_test_`), Mollie (`live_` vs `test_`), Nets Easy (`live-*-key-` vs `test-*-key-`), Revolut (`sk_sandbox_` vs live `sk_`), and Amazon Pay (`LIVE-` vs `SANDBOX-`).
 - [ ] **Register production webhooks & signing secrets:** Point active gateways to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` (or `/{alias}/{storeKey}` for store overrides) and save live signing secrets ([Built-in Payment Providers](../payments/payment-providers.md)).
 - [ ] **Review Purchase Order availability:** Disable **Purchase Order** in checkout under **Providers > Payments > Manual Payment** unless B2B customers should place PO orders online.
 - [ ] **Check multi-currency & express wallets:** Map Braintree Merchant Account IDs per currency and verify Apple Pay domains where enabled.

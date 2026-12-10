@@ -22,6 +22,11 @@ public class ProtocolSessionCompletingNotification : MerchelloCancelableNotifica
     }
 
     /// <summary>
+    /// The incoming checkout session completion payment payload.
+    /// </summary>
+    public object PaymentData => Entity;
+
+    /// <summary>
     /// The session being completed.
     /// </summary>
     public string SessionId { get; }

@@ -9,6 +9,14 @@ vi.mock("@umbraco-cms/backoffice/current-user", () => ({
   UMB_CURRENT_USER_CONTEXT: Symbol("UMB_CURRENT_USER_CONTEXT"),
 }));
 
+vi.mock("@umbraco-cms/backoffice/localization-api", () => ({
+  umbLocalizationManager: {
+    documentLanguage: "en-gb",
+    localizations: new Map(),
+    fallback: undefined,
+  },
+}));
+
 vi.mock("@api/merchello-api.js", () => ({
   setApiConfig: vi.fn(),
 }));

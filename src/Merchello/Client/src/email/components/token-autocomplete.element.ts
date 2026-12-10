@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, property, state, query } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { TokenInfoDto } from "@email/types/email.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 export interface TokenAutocompleteValueChangedDetail {
   value: string;
@@ -175,13 +176,29 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
     );
   }
 
+  private _getEffectiveLabel(): string {
+    return this.label && this.label !== "Expression"
+      ? this.label
+      : localizeTerm(this, "merchelloEmail_expressionDefaultLabel", "Expression");
+  }
+
   private _renderDropdown(): unknown {
     if (!this._showDropdown || this._filteredTokens.length === 0 || this.disabled) {
       return nothing;
     }
 
+    const effectiveLabel = this._getEffectiveLabel();
     return html`
-      <div class="dropdown" id=${this._listboxId} role="listbox" aria-label=${`${this.label} token suggestions`}>
+      <div
+        class="dropdown"
+        id=${this._listboxId}
+        role="listbox"
+        aria-label=${localizeTerm(
+          this,
+          "merchelloEmail_tokenSuggestionsAria",
+          "%0% token suggestions",
+          effectiveLabel,
+        )}>
         ${this._filteredTokens.map(
           (token, index) => html`
             <div
@@ -228,7 +245,7 @@ export class MerchelloTokenAutocompleteElement extends UmbElementMixin(LitElemen
           .value=${this.value}
           ?disabled=${this.disabled}
           placeholder=${this.placeholder}
-          aria-label=${this.label}
+          aria-label=${this._getEffectiveLabel()}
           @input=${this._handleInput}
           @keydown=${this._handleKeyDown}
           @blur=${this._handleBlur}

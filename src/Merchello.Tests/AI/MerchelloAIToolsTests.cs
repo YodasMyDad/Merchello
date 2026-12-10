@@ -658,6 +658,7 @@ public class MerchelloAIToolsTests
             new StageProductImportArgs(CsvText: "Handle,Title,Variant SKU,Variant Price\nmug,Coffee Mug,MUG-1,12.99"),
             CancellationToken.None));
         stagedImportJson.GetProperty("sessionId").GetGuid().ShouldBe(stagedSessionId);
-        (stagedImportJson.GetProperty("reviewPath").GetString() ?? string.Empty).ShouldContain(stagedSessionId.ToString("D"));
+        (stagedImportJson.GetProperty("reviewPath").GetString() ?? string.Empty)
+            .ShouldContain($"/edit/import-export/view/workbench?sessionId={stagedSessionId:D}");
     }
 }

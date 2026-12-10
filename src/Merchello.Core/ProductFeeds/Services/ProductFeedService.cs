@@ -32,7 +32,8 @@ public class ProductFeedService(
     IOpenAiProductFeedGenerator? openAiProductFeedGenerator = null,
     IOptions<ProductFeedSettings>? productFeedSettings = null,
     IHostEnvironment? hostEnvironment = null,
-    IStoreContext? storeContext = null) : IProductFeedService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IProductFeedService
 {
     private const string FeedCacheTagPrefix = "merchello:product-feeds:";
     private const string FeedCacheKeyPrefix = "merchello:product-feeds:";
@@ -436,15 +437,23 @@ public class ProductFeedService(
 
         try
         {
-            var (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
+            var storeScopeTarget = await ResolveFeedStoreScopeTargetAsync(feed, cancellationToken);
+            ProductFeedGenerationResult productResult;
+            string productsFilePath;
+            long productFileBytes;
             ProductPromotionFeedGenerationResult? promotionResult = null;
 
-            if (supportsPromotions)
+            using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
             {
-                promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(promotionResult.Xml))
+                (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
+
+                if (supportsPromotions)
                 {
-                    await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", "xml", promotionResult.Xml, cancellationToken);
+                    promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(promotionResult.Xml))
+                    {
+                        await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", "xml", promotionResult.Xml, cancellationToken);
+                    }
                 }
             }
 
@@ -540,10 +549,17 @@ public class ProductFeedService(
 
         try
         {
-            var productResult = await GenerateInMemoryAsync(feed, cancellationToken);
-            ProductPromotionFeedGenerationResult? promotionResult = supportsPromotions
-                ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
-                : null;
+            var storeScopeTarget = await ResolveFeedStoreScopeTargetAsync(feed, cancellationToken);
+            ProductFeedGenerationResult productResult;
+            ProductPromotionFeedGenerationResult? promotionResult;
+
+            using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
+            {
+                productResult = await GenerateInMemoryAsync(feed, cancellationToken);
+                promotionResult = supportsPromotions
+                    ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
+                    : null;
+            }
 
             return new ProductFeedPreviewDto
             {
@@ -609,10 +625,17 @@ public class ProductFeedService(
 
         try
         {
-            var productResult = await GenerateInMemoryAsync(feed, cancellationToken);
-            ProductPromotionFeedGenerationResult? promotionResult = supportsPromotions
-                ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
-                : null;
+            var storeScopeTarget = await ResolveFeedStoreScopeTargetAsync(feed, cancellationToken);
+            ProductFeedGenerationResult productResult;
+            ProductPromotionFeedGenerationResult? promotionResult;
+
+            using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
+            {
+                productResult = await GenerateInMemoryAsync(feed, cancellationToken);
+                promotionResult = supportsPromotions
+                    ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
+                    : null;
+            }
 
             return ProductFeedValidator.Validate(
                 feed,
@@ -792,6 +815,27 @@ public class ProductFeedService(
         };
     }
 
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefaultStore)?> ResolveFeedStoreScopeTargetAsync(
+        ProductFeed feed,
+        CancellationToken cancellationToken)
+    {
+        if (storeContext == null)
+        {
+            return null;
+        }
+
+        Guid? targetStoreId = feed.StoreId;
+        if ((!targetStoreId.HasValue || targetStoreId.Value == Guid.Empty) &&
+            storeContext.IsAllStoresScope &&
+            multiStoreService != null)
+        {
+            var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+            targetStoreId = defaultStore?.Id;
+        }
+
+        return await storeContext.ResolveStoreScopeTargetAsync(targetStoreId, multiStoreService, cancellationToken);
+    }
+
     private async Task<ProductFeedGenerationResult> GenerateInMemoryAsync(ProductFeed feed, CancellationToken cancellationToken)
     {
         var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
@@ -848,7 +892,13 @@ public class ProductFeedService(
 
         try
         {
-            var (_, filePath, fileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
+            var storeScopeTarget = await ResolveFeedStoreScopeTargetAsync(feed, cancellationToken);
+            string filePath;
+            long fileBytes;
+            using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
+            {
+                (_, filePath, fileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
+            }
             var inlineContent = fileBytes <= MaxInlineDbFallbackBytes
                 ? await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken)
                 : null;
@@ -923,11 +973,21 @@ public class ProductFeedService(
 
         try
         {
-            var (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
-            var promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
-            var promotionsFilePath = !string.IsNullOrWhiteSpace(promotionResult.Xml)
-                ? await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", "xml", promotionResult.Xml, cancellationToken)
-                : null;
+            var storeScopeTarget = await ResolveFeedStoreScopeTargetAsync(feed, cancellationToken);
+            ProductFeedGenerationResult productResult;
+            string productsFilePath;
+            long productFileBytes;
+            ProductPromotionFeedGenerationResult promotionResult;
+            string? promotionsFilePath;
+
+            using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
+            {
+                (productResult, productsFilePath, productFileBytes) = await GenerateProductsArtifactAsync(feed, cancellationToken);
+                promotionResult = await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken);
+                promotionsFilePath = !string.IsNullOrWhiteSpace(promotionResult.Xml)
+                    ? await WriteTextArtifactAtomicallyAsync(feed.Id, "promotions", "xml", promotionResult.Xml, cancellationToken)
+                    : null;
+            }
             var inlineProductXml = productFileBytes <= MaxInlineDbFallbackBytes
                 ? await File.ReadAllTextAsync(productsFilePath, Encoding.UTF8, cancellationToken)
                 : null;

@@ -8,6 +8,7 @@ import type {
 } from "@webhooks/types/webhooks.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-webhook-test-modal")
 export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
@@ -54,14 +55,18 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
       <uui-box class="result ${this._result.success ? "success" : "failure"}">
         <div class="result-header">
           <uui-icon name=${this._result.success ? "icon-check" : "icon-wrong"}></uui-icon>
-          <span class="result-title">${this._result.success ? "Test successful" : "Test failed"}</span>
+          <span class="result-title">
+            ${this._result.success
+              ? localizeTerm(this, "merchelloWebhooks_testSuccessful", "Test successful")
+              : localizeTerm(this, "merchelloWebhooks_testFailed", "Test failed")}
+          </span>
         </div>
 
         <div class="result-details">
           ${this._result.statusCode !== null
             ? html`
                 <div class="detail-row">
-                  <span class="detail-label">Status Code:</span>
+                  <span class="detail-label">${localizeTerm(this, "merchelloWebhooks_statusCodeLabel", "Status Code")}:</span>
                   <span class="detail-value status-code-${Math.floor((this._result.statusCode ?? 0) / 100)}">
                     ${this._result.statusCode}
                   </span>
@@ -70,14 +75,19 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
             : nothing}
 
           <div class="detail-row">
-            <span class="detail-label">Duration:</span>
-            <span class="detail-value">${this._result.durationMs}ms</span>
+            <span class="detail-label">${localizeTerm(this, "merchelloWebhooks_colDuration", "Duration")}:</span>
+            <span class="detail-value">${localizeTerm(
+              this,
+              "merchelloWebhooks_msValue",
+              "%0%ms",
+              this._result.durationMs,
+            )}</span>
           </div>
 
           ${this._result.errorMessage
             ? html`
                 <div class="detail-row error-row">
-                  <span class="detail-label">Error:</span>
+                  <span class="detail-label">${localizeTerm(this, "merchelloStatus_error", "Error")}:</span>
                   <span class="detail-value error-message">${this._result.errorMessage}</span>
                 </div>
               `
@@ -86,7 +96,7 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
           ${this._result.responseBody
             ? html`
                 <div class="response-section">
-                  <span class="detail-label">Response Body:</span>
+                  <span class="detail-label">${localizeTerm(this, "merchelloWebhooks_responseBodyLabel", "Response Body")}:</span>
                   <pre class="response-body">${this._formatJson(this._result.responseBody)}</pre>
                 </div>
               `
@@ -107,9 +117,16 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
 
   override render() {
     const subscription = this.data?.subscription;
+    const sendTestLabel = localizeTerm(
+      this,
+      "merchelloWebhooks_sendTestWebhookButton",
+      "Send Test Webhook",
+    );
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
 
     return html`
-      <umb-body-layout headline="Test Webhook">
+      <umb-body-layout
+        headline=${localizeTerm(this, "merchelloWebhooks_testWebhookHeadline", "Test Webhook")}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -123,15 +140,15 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
           <uui-box>
             <div class="subscription-info">
               <div class="info-row">
-                <span class="info-label">Name:</span>
+                <span class="info-label">${localizeTerm(this, "merchelloCommon_name", "Name")}:</span>
                 <span class="info-value">${subscription?.name}</span>
               </div>
               <div class="info-row">
-                <span class="info-label">Topic:</span>
+                <span class="info-label">${localizeTerm(this, "merchelloWebhooks_colTopic", "Topic")}:</span>
                 <span class="info-value">${subscription?.topicDisplayName || subscription?.topic}</span>
               </div>
               <div class="info-row">
-                <span class="info-label">URL:</span>
+                <span class="info-label">${localizeTerm(this, "merchelloWebhooks_urlLabel", "URL")}:</span>
                 <span class="info-value url">${subscription?.targetUrl}</span>
               </div>
             </div>
@@ -140,19 +157,27 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
           <uui-box>
             <div class="test-section">
               <p class="description">
-                Send a <code>test.ping</code> webhook event to verify your endpoint, authentication, and custom headers are configured correctly.
+                ${localizeTerm(this, "merchelloWebhooks_testPingDescriptionPrefix", "Send a")}
+                <code>test.ping</code>
+                ${localizeTerm(
+                  this,
+                  "merchelloWebhooks_testPingDescriptionSuffix",
+                  "webhook event to verify your endpoint, authentication, and custom headers are configured correctly.",
+                )}
               </p>
 
               <uui-button
                 type="button"
                 look="primary"
                 color="positive"
-                label="Send Test Webhook"
+                label=${sendTestLabel}
                 .state=${this._isTesting ? "waiting" : undefined}
                 ?disabled=${this._isTesting}
                 @click=${this._handleSendTest}>
                 <uui-icon name="icon-flash"></uui-icon>
-                ${this._isTesting ? "Sending..." : "Send Test Webhook"}
+                ${this._isTesting
+                  ? localizeTerm(this, "merchelloCommon_sending", "Sending...")
+                  : sendTestLabel}
               </uui-button>
             </div>
           </uui-box>
@@ -160,8 +185,8 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
           ${this._renderResult()}
         </div>
 
-        <uui-button slot="actions" type="button" label="Close" look="secondary" @click=${this._handleClose}>
-          Close
+        <uui-button slot="actions" type="button" label=${closeLabel} look="secondary" @click=${this._handleClose}>
+          ${closeLabel}
         </uui-button>
       </umb-body-layout>
     `;
@@ -181,7 +206,7 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
     }
 
     .test-section uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .subscription-info {

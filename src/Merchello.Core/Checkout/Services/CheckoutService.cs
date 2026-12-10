@@ -195,7 +195,11 @@ public class CheckoutService(
             var addingNotification = new BasketItemAddingNotification(basket, newLineItem, product, newLineItem.Quantity);
             if (await notificationPublisher.PublishCancelableAsync(addingNotification, cancellationToken))
             {
-                basket.Errors.Add(new BasketError { Message = "Add to basket cancelled by notification handler", RelatedLineItemId = newLineItem.Id });
+                basket.Errors.Add(new BasketError
+                {
+                    Message = addingNotification.CancelReason ?? "Add to basket cancelled by notification handler",
+                    RelatedLineItemId = newLineItem.Id
+                });
                 return;
             }
         }
@@ -861,7 +865,7 @@ public class CheckoutService(
                     {
                         basket.Errors.Add(new BasketError
                         {
-                            Message = "Add to basket cancelled by notification handler",
+                            Message = addingNotification.CancelReason ?? "Add to basket cancelled by notification handler",
                             RelatedLineItemId = itemForAttempt.Id
                         });
                         if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
@@ -1257,8 +1261,6 @@ public class CheckoutService(
         Basket? basket = null;
         LineItem? updatedLineItem = null;
         var oldQuantity = 0;
-        var removalCancelled = false;
-        var updateCancelled = false;
         var publishQuantityChanged = false;
         var publishRemoved = false;
 
@@ -1267,8 +1269,6 @@ public class CheckoutService(
         {
             updatedLineItem = null;
             oldQuantity = 0;
-            removalCancelled = false;
-            updateCancelled = false;
             publishQuantityChanged = false;
             publishRemoved = false;
 
@@ -1299,48 +1299,46 @@ public class CheckoutService(
                     var removingNotification = new BasketItemRemovingNotification(basket, updatedLineItem);
                     if (await notificationPublisher.PublishCancelableAsync(removingNotification, cancellationToken))
                     {
-                        basket.Errors.Add(new()
+                        basket.Errors.Add(new BasketError
                         {
                             Message = removingNotification.CancelReason ?? "Item removal was cancelled",
                             RelatedLineItemId = lineItemId
                         });
-                        removalCancelled = true;
+                        if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                        return;
                     }
-                    else
+
+                    basket.LineItems.Remove(updatedLineItem);
+
+                    // Remove dependent add-on and linked discount line items so they are never orphaned
+                    var dependentItems = basket.LineItems
+                        .Where(li => li.IsAddonLinkedToParent(updatedLineItem)
+                            || IsDiscountLinkedToBasketItem(li, updatedLineItem))
+                        .ToList();
+
+                    foreach (var dep in dependentItems)
                     {
-                        basket.LineItems.Remove(updatedLineItem);
-
-                        // Remove dependent add-on and linked discount line items so they are never orphaned
-                        var dependentItems = basket.LineItems
-                            .Where(li => li.IsAddonLinkedToParent(updatedLineItem)
-                                || IsDiscountLinkedToBasketItem(li, updatedLineItem))
-                            .ToList();
-
-                        foreach (var dep in dependentItems)
-                        {
-                            basket.LineItems.Remove(dep);
-                        }
-
-                        await CalculateBasketAsync(
-                            new CalculateBasketParameters
-                            {
-                                Basket = basket,
-                                CountryCode = countryCode
-                            },
-                            cancellationToken);
-
-                        if (checkoutDiscountService != null)
-                        {
-                            var refreshRes = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
-                                basket,
-                                countryCode,
-                                cancellationToken);
-                            StoreLastBasketWarnings(refreshRes.Messages);
-                        }
-
-                        publishRemoved = true;
+                        basket.LineItems.Remove(dep);
                     }
 
+                    await CalculateBasketAsync(
+                        new CalculateBasketParameters
+                        {
+                            Basket = basket,
+                            CountryCode = countryCode
+                        },
+                        cancellationToken);
+
+                    if (checkoutDiscountService != null)
+                    {
+                        var refreshRes = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
+                            basket,
+                            countryCode,
+                            cancellationToken);
+                        StoreLastBasketWarnings(refreshRes.Messages);
+                    }
+
+                    publishRemoved = true;
                     basket.DateUpdated = DateTime.UtcNow;
                 }
                 else
@@ -1351,7 +1349,12 @@ public class CheckoutService(
                     var changingNotification = new BasketItemQuantityChangingNotification(basket, updatedLineItem, oldQuantity, quantity);
                     if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
                     {
-                        updateCancelled = true;
+                        basket.Errors.Add(new BasketError
+                        {
+                            Message = changingNotification.CancelReason ?? "Item quantity change was cancelled",
+                            RelatedLineItemId = lineItemId
+                        });
+                        if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
                         return;
                     }
 
@@ -1451,7 +1454,7 @@ public class CheckoutService(
             }
         }
 
-        if (updateCancelled || basket == null || updatedLineItem == null)
+        if (basket == null || updatedLineItem == null)
         {
             return;
         }
@@ -1465,7 +1468,7 @@ public class CheckoutService(
                 await abandonedCheckoutService.TrackCheckoutActivityAsync(basket.Id, cancellationToken);
             }
 
-            if (!removalCancelled && publishRemoved)
+            if (publishRemoved)
             {
                 await notificationPublisher.PublishAsync(
                     new BasketItemRemovedNotification(basket, updatedLineItem), cancellationToken);
@@ -1529,41 +1532,41 @@ public class CheckoutService(
                     var removingNotification = new BasketItemRemovingNotification(basket, itemToRemove);
                     if (await notificationPublisher.PublishCancelableAsync(removingNotification, cancellationToken))
                     {
-                        basket.Errors.Add(new()
+                        basket.Errors.Add(new BasketError
                         {
                             Message = removingNotification.CancelReason ?? "Item removal was cancelled",
                             RelatedLineItemId = lineItemId
                         });
+                        if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                        return;
                     }
-                    else
+
+                    basket.LineItems.Remove(itemToRemove);
+
+                    var dependentItems = basket.LineItems
+                        .Where(li => li.IsAddonLinkedToParent(itemToRemove)
+                            || IsDiscountLinkedToBasketItem(li, itemToRemove))
+                        .ToList();
+
+                    foreach (var dep in dependentItems)
                     {
-                        basket.LineItems.Remove(itemToRemove);
-
-                        var dependentItems = basket.LineItems
-                            .Where(li => li.IsAddonLinkedToParent(itemToRemove)
-                                || IsDiscountLinkedToBasketItem(li, itemToRemove))
-                            .ToList();
-
-                        foreach (var dep in dependentItems)
-                        {
-                            basket.LineItems.Remove(dep);
-                        }
-
-                        await CalculateBasketAsync(
-                            new CalculateBasketParameters { Basket = basket, CountryCode = countryCode },
-                            cancellationToken);
-
-                        if (checkoutDiscountService != null)
-                        {
-                            var refreshRes = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
-                                basket,
-                                countryCode,
-                                cancellationToken);
-                            StoreLastBasketWarnings(refreshRes.Messages);
-                        }
-
-                        removedItem = itemToRemove;
+                        basket.LineItems.Remove(dep);
                     }
+
+                    await CalculateBasketAsync(
+                        new CalculateBasketParameters { Basket = basket, CountryCode = countryCode },
+                        cancellationToken);
+
+                    if (checkoutDiscountService != null)
+                    {
+                        var refreshRes = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
+                            basket,
+                            countryCode,
+                            cancellationToken);
+                        StoreLastBasketWarnings(refreshRes.Messages);
+                    }
+
+                    removedItem = itemToRemove;
                 }
                 else
                 {
@@ -1885,7 +1888,37 @@ public class CheckoutService(
             return basketFactory.Create(customerId, currency, currencySymbol);
         }
 
-        var effectiveSettings = _storeSettingsService?.GetRuntimeSettings().Merchello ?? _settings;
+        var effectiveSettings = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Merchello ?? _settings;
+        var resolvedCurrency = !string.IsNullOrWhiteSpace(currency)
+            ? currency
+            : effectiveSettings.StoreCurrencyCode;
+        var resolvedSymbol = !string.IsNullOrWhiteSpace(currencySymbol)
+            ? currencySymbol
+            : (string.Equals(resolvedCurrency, effectiveSettings.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+               !string.IsNullOrWhiteSpace(effectiveSettings.CurrencySymbol)
+                ? effectiveSettings.CurrencySymbol
+                : currencyService.GetCurrency(resolvedCurrency).Symbol);
+
+        return basketFactory.Create(
+            customerId,
+            resolvedCurrency,
+            resolvedSymbol);
+    }
+
+    public async Task<Basket> CreateBasketAsync(
+        string? currency = null,
+        string? currencySymbol = null,
+        Guid? customerId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(currency) && !string.IsNullOrWhiteSpace(currencySymbol))
+        {
+            return basketFactory.Create(customerId, currency, currencySymbol);
+        }
+
+        var effectiveSettings = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello
+            : _settings;
         var resolvedCurrency = !string.IsNullOrWhiteSpace(currency)
             ? currency
             : effectiveSettings.StoreCurrencyCode;
@@ -2555,6 +2588,7 @@ public class CheckoutService(
                                 return true;
                             }
 
+                            updatedBasket.DateUpdated = DateTime.UtcNow;
                             updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
                             await db.SaveChangesAsync(cancellationToken);
                             return true;
@@ -4340,15 +4374,23 @@ public class CheckoutService(
             }, ct);
         }
 
-        if (resolved.MarketId.HasValue)
+        if (resolved.MarketId.HasValue || resolved.PriceListId.HasValue)
         {
             basket.MarketId = resolved.MarketId;
             basket.PricesIncludeTax = resolved.PricesIncludeTax;
+            var protectedData = basket.GetProtectedExtendedData();
+            protectedData[Constants.ExtendedDataKeys.PricesIncludeTaxOverride] = resolved.PricesIncludeTax ? "true" : "false";
+            basket.SetProtectedExtendedData(protectedData);
         }
         else if (!string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh))
         {
             basket.MarketId = null;
             basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+            var protectedData = basket.GetProtectedExtendedData();
+            if (protectedData.Remove(Constants.ExtendedDataKeys.PricesIncludeTaxOverride))
+            {
+                basket.SetProtectedExtendedData(protectedData);
+            }
         }
 
         if (resolved.IsFixedPresentmentOverride &&
@@ -4413,12 +4455,13 @@ public class CheckoutService(
         Basket sourceBasket,
         CancellationToken cancellationToken = default)
     {
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var effectiveCurrency = !string.IsNullOrWhiteSpace(sourceBasket.Currency)
             ? sourceBasket.Currency
-            : _settings.StoreCurrencyCode;
+            : effectiveSettings.StoreCurrencyCode;
         var effectiveSymbol = !string.IsNullOrWhiteSpace(sourceBasket.CurrencySymbol)
             ? sourceBasket.CurrencySymbol
-            : _settings.CurrencySymbol;
+            : effectiveSettings.CurrencySymbol;
         var guestBasket = basketFactory.Create(null, effectiveCurrency, effectiveSymbol);
         guestBasket.StoreId = sourceBasket.StoreId;
         guestBasket.Culture = sourceBasket.Culture;
@@ -4503,12 +4546,28 @@ public class CheckoutService(
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         basket.MarketId = null;
         basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+        var protectedData = basket.GetProtectedExtendedData();
+        var clearedOverride = protectedData.Remove(Constants.ExtendedDataKeys.PricesIncludeTaxOverride);
+        clearedOverride |= protectedData.Remove(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride);
+        if (clearedOverride)
+        {
+            basket.SetProtectedExtendedData(protectedData);
+        }
 
         await RefreshBasketLineItemPricesAsync(
             basket,
             cancellationToken,
             forceCountryResolution: !string.IsNullOrWhiteSpace(normalizedCountry));
     }
+
+    /// <inheritdoc />
+    public Task ResolveLineItemPriceAsync(
+        Basket basket,
+        LineItem lineItem,
+        Products.Models.Product? product,
+        string? countryCode,
+        CancellationToken cancellationToken = default) =>
+        ApplyResolvedUnitPriceAsync(basket, lineItem, product, countryCode, cancellationToken);
 
     private async Task<bool> RefreshBasketLineItemPricesAsync(
         Basket basket,

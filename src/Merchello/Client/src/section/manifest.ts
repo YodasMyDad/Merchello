@@ -38,6 +38,8 @@ const IMPORT_EXPORT_PERMISSIONS = [
   MERCHELLO_PERMISSIONS.catalogWrite,
   MERCHELLO_PERMISSIONS.customersExport,
   MERCHELLO_PERMISSIONS.customersWrite,
+  MERCHELLO_PERMISSIONS.ordersRead,
+  MERCHELLO_PERMISSIONS.ordersWrite,
 ];
 
 export const manifests: Array<UmbExtensionManifest> = [
@@ -47,7 +49,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     alias: "Merchello.Section",
     name: "Merchello Section",
     meta: {
-      label: "Merchello",
+      label: "#merchello_sectionName",
       pathname: "merchello",
     },
     conditions: [
@@ -90,7 +92,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Merchello Sales Sidebar",
     weight: 400,
     meta: {
-      label: "Sales",
+      label: "#merchello_sidebarSales",
       menu: MERCHELLO_MENU_SALES_ALIAS,
     },
     conditions: [
@@ -111,7 +113,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Orders Menu Item",
     weight: 500,
     meta: {
-      label: "Orders",
+      label: "#merchello_orders",
       icon: "icon-receipt-dollar",
       entityType: MERCHELLO_ORDERS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
@@ -126,7 +128,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Draft Orders Menu Item",
     weight: 450,
     meta: {
-      label: "Draft Orders",
+      label: "#merchello_draftOrders",
       icon: "icon-notepad",
       entityType: MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
@@ -141,7 +143,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Subscriptions Menu Item",
     weight: 425,
     meta: {
-      label: "Subscriptions",
+      label: "#merchello_subscriptions",
       icon: "icon-refresh",
       entityType: MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
@@ -156,7 +158,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Outstanding Menu Item",
     weight: 400,
     meta: {
-      label: "Outstanding",
+      label: "#merchello_outstanding",
       icon: "icon-timer",
       entityType: MERCHELLO_OUTSTANDING_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
@@ -171,7 +173,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Abandoned Checkouts Menu Item",
     weight: 300,
     meta: {
-      label: "Abandoned Checkouts",
+      label: "#merchello_abandonedCheckouts",
       icon: "icon-shopping-basket-alt-2",
       entityType: MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
@@ -186,7 +188,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Customers Menu Item",
     weight: 200,
     meta: {
-      label: "Customers",
+      label: "#merchello_customers",
       icon: "icon-users",
       entityType: MERCHELLO_CUSTOMERS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
@@ -201,7 +203,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Analytics Menu Item",
     weight: 100,
     meta: {
-      label: "Analytics",
+      label: "#merchello_analytics",
       icon: "icon-chart-curve",
       entityType: MERCHELLO_ANALYTICS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
@@ -224,7 +226,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Merchello Catalog & Marketing Sidebar",
     weight: 300,
     meta: {
-      label: "Catalog & Marketing",
+      label: "#merchello_sidebarCatalogMarketing",
       menu: MERCHELLO_MENU_CATALOG_ALIAS,
     },
     conditions: [
@@ -237,6 +239,8 @@ export const manifests: Array<UmbExtensionManifest> = [
           MERCHELLO_PERMISSIONS.discountsRead,
           MERCHELLO_PERMISSIONS.customersExport,
           MERCHELLO_PERMISSIONS.customersWrite,
+          MERCHELLO_PERMISSIONS.ordersRead,
+          MERCHELLO_PERMISSIONS.ordersWrite,
         ],
       },
     ],
@@ -247,7 +251,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Products Menu Item",
     weight: 800,
     meta: {
-      label: "Products",
+      label: "#merchello_products",
       icon: "icon-box",
       entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -262,7 +266,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Collections Menu Item",
     weight: 700,
     meta: {
-      label: "Collections",
+      label: "#merchello_collections",
       icon: "icon-folders",
       entityType: MERCHELLO_COLLECTIONS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -277,7 +281,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Product Types Menu Item",
     weight: 600,
     meta: {
-      label: "Product Types",
+      label: "#merchello_productTypes",
       icon: "icon-tags",
       entityType: MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -292,7 +296,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Filters Menu Item",
     weight: 500,
     meta: {
-      label: "Filters",
+      label: "#merchello_filters",
       icon: "icon-filter",
       entityType: MERCHELLO_FILTERS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -307,7 +311,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Markets & Price Lists Menu Item",
     weight: 450,
     meta: {
-      label: "Markets & Price Lists",
+      label: "#merchello_markets",
       icon: "icon-coins",
       entityType: MERCHELLO_MARKETS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -322,7 +326,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Discounts Menu Item",
     weight: 400,
     meta: {
-      label: "Discounts",
+      label: "#merchello_discounts",
       icon: "icon-ticket",
       entityType: MERCHELLO_DISCOUNTS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -337,7 +341,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Gift Cards Menu Item",
     weight: 350,
     meta: {
-      label: "Gift Cards",
+      label: "#merchello_giftCards",
       icon: "icon-gift",
       entityType: MERCHELLO_GIFT_CARDS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -352,7 +356,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Upsells Menu Item",
     weight: 300,
     meta: {
-      label: "Upsells",
+      label: "#merchello_upsells",
       icon: "icon-megaphone",
       entityType: MERCHELLO_UPSELLS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -367,7 +371,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Product Feeds Menu Item",
     weight: 200,
     meta: {
-      label: "Product Feeds",
+      label: "#merchello_productFeeds",
       icon: "icon-rss",
       entityType: MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -382,7 +386,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Import & Export Menu Item",
     weight: 100,
     meta: {
-      label: "Import & Export",
+      label: "#merchello_importExport",
       icon: "icon-page-up",
       entityType: MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
@@ -405,7 +409,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Merchello Logistics Sidebar",
     weight: 200,
     meta: {
-      label: "Logistics",
+      label: "#merchello_sidebarLogistics",
       menu: MERCHELLO_MENU_LOGISTICS_ALIAS,
     },
     conditions: [
@@ -419,7 +423,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Shipping Menu Item",
     weight: 300,
     meta: {
-      label: "Shipping",
+      label: "#merchello_shipping",
       icon: "icon-truck",
       entityType: MERCHELLO_SHIPPING_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_LOGISTICS_ALIAS],
@@ -435,7 +439,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Warehouses Menu Item",
     weight: 200,
     meta: {
-      label: "Warehouses",
+      label: "#merchello_warehouses",
       icon: "icon-store",
       entityType: MERCHELLO_WAREHOUSES_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_LOGISTICS_ALIAS],
@@ -451,7 +455,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Suppliers Menu Item",
     weight: 100,
     meta: {
-      label: "Suppliers",
+      label: "#merchello_suppliers",
       icon: "icon-shipping-box",
       entityType: MERCHELLO_SUPPLIERS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_LOGISTICS_ALIAS],
@@ -475,7 +479,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Merchello Configuration Sidebar",
     weight: 100,
     meta: {
-      label: "Configuration & Developer",
+      label: "#merchello_sidebarConfiguration",
       menu: MERCHELLO_MENU_CONFIGURATION_ALIAS,
     },
     conditions: [
@@ -495,7 +499,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Stores Menu Item",
     weight: 500,
     meta: {
-      label: "Stores",
+      label: "#merchello_stores",
       icon: "icon-globe-alt",
       entityType: MERCHELLO_STORES_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
@@ -510,7 +514,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Store Settings Menu Item",
     weight: 450,
     meta: {
-      label: "Store Settings",
+      label: "#merchello_storeSettings",
       icon: "icon-settings",
       entityType: MERCHELLO_ROOT_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
@@ -525,7 +529,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Providers Menu Item",
     weight: 400,
     meta: {
-      label: "Providers",
+      label: "#merchello_providers",
       icon: "icon-nodes",
       entityType: MERCHELLO_PROVIDERS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
@@ -546,7 +550,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Emails Menu Item",
     weight: 300,
     meta: {
-      label: "Emails",
+      label: "#merchello_emails",
       icon: "icon-mailbox",
       entityType: MERCHELLO_EMAILS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
@@ -561,7 +565,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Webhooks Menu Item",
     weight: 200,
     meta: {
-      label: "Webhooks",
+      label: "#merchello_webhooks",
       icon: "icon-link",
       entityType: MERCHELLO_WEBHOOKS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
@@ -576,7 +580,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Notification Handlers Menu Item",
     weight: 100,
     meta: {
-      label: "Notification Handlers",
+      label: "#merchello_notificationHandlers",
       icon: "icon-bell",
       entityType: MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
@@ -594,7 +598,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     weight: 200,
     element: () => import("@section/components/overview-dashboard.element.js"),
     meta: {
-      label: "Overview",
+      label: "#merchello_overview",
       pathname: "overview",
     },
     conditions: [
@@ -613,7 +617,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     weight: 100,
     element: () => import("@health-checks/components/health-checks-dashboard.element.js"),
     meta: {
-      label: "Health Checks",
+      label: "#merchello_healthChecks",
       pathname: "health-checks",
     },
     conditions: [

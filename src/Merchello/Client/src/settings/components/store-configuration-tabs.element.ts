@@ -48,6 +48,7 @@ import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { ALL_STORES_TOKEN, getActiveStoreId, setActiveStore } from "@stores/services/active-store.store.js";
 import { formatStoreModeLabel } from "@stores/types/store.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type CheckoutColorField = "headerBackgroundColor" | "primaryColor" | "accentColor" | "backgroundColor" | "textColor" | "errorColor";
 type EmailThemeColorField = "primaryColor" | "textColor" | "backgroundColor" | "secondaryTextColor" | "contentBackgroundColor";
@@ -288,10 +289,21 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (this._isDirty && this.#modalManager) {
       const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Discard Unsaved Changes?",
-          content:
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_discardUnsavedHeadline",
+            "Discard Unsaved Changes?",
+          ),
+          content: localizeTerm(
+            this,
+            "merchelloSettings_discardUnsavedContent",
             "You have unsaved configuration changes for this store. Switching stores will discard them. Continue?",
-          confirmLabel: "Switch Store",
+          ),
+          confirmLabel: localizeTerm(
+            this,
+            "merchelloSettings_switchStoreConfirm",
+            "Switch Store",
+          ),
           color: "danger",
         },
       });
@@ -348,7 +360,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     if (configurationResult.error || !configurationResult.data) {
       this._configuration = null;
-      this._errorMessage = configurationResult.error?.message ?? "Failed to load store settings.";
+      this._errorMessage =
+        configurationResult.error?.message ??
+        localizeTerm(
+          this,
+          "merchelloSettings_failedToLoadSettings",
+          "Failed to load store settings.",
+        );
       this._isLoading = false;
       this.#dispatchSaveState();
       this._setFallbackEditorConfig();
@@ -463,8 +481,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Failed to save settings",
-          message: error?.message ?? "An unknown error occurred while saving settings.",
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_failedToSaveSettingsHeadline",
+            "Failed to save settings",
+          ),
+          message:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloSettings_failedToSaveSettingsUnknown",
+              "An unknown error occurred while saving settings.",
+            ),
         },
       });
       this._isSaving = false;
@@ -480,8 +508,16 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     void this._mcpSettingsTab?.refreshData();
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Settings saved",
-        message: "Store configuration has been updated.",
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_settingsSavedHeadline",
+          "Settings saved",
+        ),
+        message: localizeTerm(
+          this,
+          "merchelloSettings_settingsSavedMessage",
+          "Store configuration has been updated.",
+        ),
       },
     });
 
@@ -633,9 +669,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       {
         alias: "items",
         value: [
-          { name: "Left", value: "Left" },
-          { name: "Center", value: "Center" },
-          { name: "Right", value: "Right" },
+          {
+            name: localizeTerm(this, "merchelloSettings_logoPositionLeft", "Left"),
+            value: "Left",
+          },
+          {
+            name: localizeTerm(this, "merchelloSettings_logoPositionCentre", "Centre"),
+            value: "Center",
+          },
+          {
+            name: localizeTerm(this, "merchelloSettings_logoPositionRight", "Right"),
+            value: "Right",
+          },
         ],
       },
     ];
@@ -646,7 +691,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       {
         alias: "items",
         value: [
-          { name: "System Default", value: "system-ui" },
+          {
+            name: localizeTerm(this, "merchelloSettings_fontSystemDefault", "System Default"),
+            value: "system-ui",
+          },
           { name: "Arial", value: "Arial, 'Helvetica Neue', Helvetica, sans-serif" },
           { name: "Georgia", value: "Georgia, 'Times New Roman', Times, serif" },
           { name: "Helvetica", value: "'Helvetica Neue', Helvetica, Arial, sans-serif" },
@@ -671,7 +719,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     ];
 
     if (currentFont && !items.some((i) => i.value === currentFont)) {
-      items.unshift({ name: `Custom (${currentFont})`, value: currentFont });
+      items.unshift({
+        name: localizeTerm(
+          this,
+          "merchelloSettings_customFontOption",
+          "Custom (%0%)",
+          currentFont,
+        ),
+        value: currentFont,
+      });
     }
 
     return [{ alias: "items", value: items }];
@@ -679,15 +735,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _getColorValueFromEvent(e: Event): string {
     return (e.target as HTMLInputElement).value?.trim() ?? "";
-  }
-
-  private _t(key: string, fallback: string): string {
-    const localize = (this as { localize?: { termOrDefault?: (termKey: string, defaultValue: string) => string } }).localize;
-    if (localize?.termOrDefault) {
-      return localize.termOrDefault(key, fallback);
-    }
-
-    return fallback;
   }
 
   private _handleCheckoutColorChange(field: CheckoutColorField, e: Event): void {
@@ -844,18 +891,27 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           </uui-color-picker>
           ${value
             ? html`<code class="color-hex-value">${value}</code>`
-            : html`<span class="color-hex-empty">Not set</span>`}
+            : html`<span class="color-hex-empty">${localizeTerm(
+                this,
+                "merchelloSettings_notSet",
+                "Not set",
+              )}</span>`}
           ${canWriteSettings && allowClear && value && onClear
             ? html`
                 <uui-button
                   look="secondary"
                   compact
-                  label=${`Clear ${label}`}
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_clearFieldLabel",
+                    "Clear %0%",
+                    label,
+                  )}
                   @click=${() => {
                     this._isDirty = true;
                     onClear();
                   }}>
-                  Clear
+                  ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                 </uui-button>
               `
             : nothing}
@@ -890,6 +946,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       store: {
@@ -932,6 +989,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       invoiceReminders: {
@@ -973,6 +1031,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const termsUrl = this._getStringOrNullFromPropertyValue(values.termsUrl);
     const privacyUrl = this._getStringOrNullFromPropertyValue(values.privacyUrl);
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       policies: {
@@ -1022,6 +1081,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const bodyFontFamily =
       this._getFirstDropdownValue(values.bodyFontFamily) || this._configuration.checkout.bodyFontFamily;
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       checkout: {
@@ -1187,6 +1247,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       ? rawAgents.split(/[\n,]+/).map((s) => s.trim()).filter((s) => s.length > 0)
       : null;
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       ucp: {
@@ -1217,11 +1278,39 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const isUpgrading = targetMode === "advanced";
     const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: isUpgrading ? "Upgrade to Multi-Warehouse / Enterprise Mode" : "Switch to Simple Mode",
+        headline: isUpgrading
+          ? localizeTerm(
+              this,
+              "merchelloSettings_upgradeToEnterpriseHeadline",
+              "Upgrade to Multi-Warehouse / Enterprise Mode",
+            )
+          : localizeTerm(
+              this,
+              "merchelloSettings_switchToSimpleModeHeadline",
+              "Switch to Simple Mode",
+            ),
         content: isUpgrading
-          ? "This enables Warehouses, Suppliers, per-warehouse inventory, and 3PL Fulfilment Providers. Your existing store location, products, and shipping rates stay completely intact."
-          : "This simplifies the backoffice to a single managed Shipping section and unified product inventory. Requires one or fewer active warehouses.",
-        confirmLabel: isUpgrading ? "Upgrade to Enterprise" : "Switch to Simple Mode",
+          ? localizeTerm(
+              this,
+              "merchelloSettings_upgradeToEnterpriseContent",
+              "This enables Warehouses, Suppliers, per-warehouse inventory, and 3PL Fulfilment Providers. Your existing store location, products, and shipping rates stay completely intact.",
+            )
+          : localizeTerm(
+              this,
+              "merchelloSettings_switchToSimpleModeContent",
+              "This simplifies the backoffice to a single managed Shipping section and unified product inventory. Requires one or fewer active warehouses.",
+            ),
+        confirmLabel: isUpgrading
+          ? localizeTerm(
+              this,
+              "merchelloSettings_upgradeToEnterpriseButton",
+              "Upgrade to Enterprise",
+            )
+          : localizeTerm(
+              this,
+              "merchelloSettings_switchToSimpleModeHeadline",
+              "Switch to Simple Mode",
+            ),
         color: isUpgrading ? "positive" : undefined,
       },
     });
@@ -1252,8 +1341,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Could not switch store mode",
-          message: error?.message ?? "Store mode could not be updated.",
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_couldNotSwitchModeHeadline",
+            "Could not switch store mode",
+          ),
+          message:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloSettings_couldNotSwitchModeMessage",
+              "Store mode could not be updated.",
+            ),
         },
       });
       return;
@@ -1274,10 +1373,28 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: isUpgrading ? "Enterprise mode enabled" : "Simple mode enabled",
+        headline: isUpgrading
+          ? localizeTerm(
+              this,
+              "merchelloSettings_enterpriseModeEnabledHeadline",
+              "Enterprise mode enabled",
+            )
+          : localizeTerm(
+              this,
+              "merchelloSettings_simpleModeEnabledHeadline",
+              "Simple mode enabled",
+            ),
         message: isUpgrading
-          ? "Warehouses, Suppliers, and Fulfilment Providers are now available in the sidebar."
-          : "Backoffice simplified to single-location Shipping and Inventory.",
+          ? localizeTerm(
+              this,
+              "merchelloSettings_enterpriseModeEnabledMessage",
+              "Warehouses, Suppliers, and Fulfilment Providers are now available in the sidebar.",
+            )
+          : localizeTerm(
+              this,
+              "merchelloSettings_simpleModeEnabledMessage",
+              "Backoffice simplified to single-location Shipping and Inventory.",
+            ),
       },
     });
   }
@@ -1291,7 +1408,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       selected: c.code.toUpperCase() === (store.storeCurrencyCode ?? "USD").toUpperCase(),
     }));
     const countryOptions = [
-      { name: "Use default fallback", value: "", selected: !store.defaultShippingCountry },
+      {
+        name: localizeTerm(this, "merchelloSettings_useDefaultFallback", "Use default fallback"),
+        value: "",
+        selected: !store.defaultShippingCountry,
+      },
       ...this._countries.map((c) => ({
         name: c.name,
         value: c.code,
@@ -1300,19 +1421,46 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     ];
 
     return html`
-      <uui-box headline="Store Mode">
+      <uui-box
+        headline=${localizeTerm(this, "merchelloSettings_storeModeHeadline", "Store Mode")}>
         <div class="store-mode-row">
           <div class="store-mode-info">
             <div class="store-mode-title">
-              <strong>${isSimple ? "Simple Store" : "Multi-Warehouse / Enterprise"}</strong>
+              <strong>
+                ${isSimple
+                  ? localizeTerm(this, "merchelloSettings_simpleStoreTitle", "Simple Store")
+                  : localizeTerm(
+                      this,
+                      "merchelloSettings_enterpriseStoreTitle",
+                      "Multi-Warehouse / Enterprise",
+                    )}
+              </strong>
               <uui-tag color=${isSimple ? "positive" : "default"} look="secondary">
-                ${isSimple ? "Single Location + Split Shipments" : "Full Enterprise"}
+                ${isSimple
+                  ? localizeTerm(
+                      this,
+                      "merchelloSettings_simpleStoreTag",
+                      "Single Location + Split Shipments",
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloSettings_enterpriseStoreTag",
+                      "Full Enterprise",
+                    )}
               </uui-tag>
             </div>
             <p class="store-mode-description">
               ${isSimple
-                ? "Using a single managed shipping location with simplified Shipping and Inventory screens. Multiple split shipments per order remain fully supported."
-                : "Full access to Warehouses, Suppliers, multi-warehouse stock routing, and 3PL Fulfilment Providers."}
+                ? localizeTerm(
+                    this,
+                    "merchelloSettings_simpleStoreDescription",
+                    "Using a single managed shipping location with simplified Shipping and Inventory screens. Multiple split shipments per order remain fully supported.",
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloSettings_enterpriseStoreDescription",
+                    "Full access to Warehouses, Suppliers, multi-warehouse stock routing, and 3PL Fulfilment Providers.",
+                  )}
             </p>
           </div>
           ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
@@ -1320,17 +1468,45 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 <div class="store-mode-actions">
                   <uui-button
                     look="secondary"
-                    label="Open Overview & Setup"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloSettings_openOverviewAndSetupLabel",
+                      "Open Overview & Setup",
+                    )}
                     href="section/merchello/dashboard/overview">
-                    Overview &amp; Setup
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_overviewAndSetup",
+                      "Overview & Setup",
+                    )}
                   </uui-button>
                   <uui-button
                     look="secondary"
-                    label=${isSimple ? "Upgrade to Multi-Warehouse / Enterprise" : "Switch to Simple Mode"}
+                    label=${isSimple
+                      ? localizeTerm(
+                          this,
+                          "merchelloSettings_upgradeToEnterpriseAria",
+                          "Upgrade to Multi-Warehouse / Enterprise",
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloSettings_switchToSimpleModeHeadline",
+                          "Switch to Simple Mode",
+                        )}
                     .state=${this._isSwitchingMode ? "waiting" : undefined}
                     ?disabled=${this._isSwitchingMode}
                     @click=${() => this._handleSwitchStoreMode(isSimple ? "advanced" : "simple")}>
-                    ${isSimple ? "Upgrade to Enterprise" : "Switch to Simple Mode"}
+                    ${isSimple
+                      ? localizeTerm(
+                          this,
+                          "merchelloSettings_upgradeToEnterpriseButton",
+                          "Upgrade to Enterprise",
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloSettings_switchToSimpleModeHeadline",
+                          "Switch to Simple Mode",
+                        )}
                   </uui-button>
                 </div>
               `
@@ -1338,31 +1514,52 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </div>
       </uui-box>
 
-      <uui-box headline="Store">
+      <uui-box headline=${localizeTerm(this, "merchelloCommon_store", "Store")}>
         <umb-property-layout
-          label="Base Currency"
+          label=${localizeTerm(this, "merchelloSettings_baseCurrencyLabel", "Base Currency")}
           description=${store.isCurrencyLocked
-            ? "Currency is locked because orders already exist in this store."
-            : "Store currency used for product prices, basket storage, and accounting reports."}>
+            ? localizeTerm(
+                this,
+                "merchelloSettings_baseCurrencyLockedDescription",
+                "Currency is locked because orders already exist in this store.",
+              )
+            : localizeTerm(
+                this,
+                "merchelloSettings_baseCurrencyDescription",
+                "Store currency used for product prices, basket storage, and accounting reports.",
+              )}>
           <div slot="editor">
             ${store.isCurrencyLocked
               ? html`
-                  <div class="locked-field-value" aria-label="Base Currency (locked)">
+                  <div
+                    class="locked-field-value"
+                    aria-label=${localizeTerm(
+                      this,
+                      "merchelloSettings_baseCurrencyLockedAria",
+                      "Base Currency (locked)",
+                    )}>
                     <uui-icon name="icon-lock"></uui-icon>
                     <span>
                       ${currencyOptions.find((o) => o.selected)?.name ??
                         (store.storeCurrencyCode ?? "USD").toUpperCase()}
                     </span>
-                    <uui-tag look="secondary">Locked</uui-tag>
+                    <uui-tag look="secondary">
+                      ${localizeTerm(this, "merchelloSettings_lockedTag", "Locked")}
+                    </uui-tag>
                   </div>
                 `
               : html`
                   <uui-select
-                    label="Base Currency"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloSettings_baseCurrencyLabel",
+                      "Base Currency",
+                    )}
                     .options=${currencyOptions}
                     @change=${(e: Event) => {
                       if (!this._configuration) return;
                       const code = (e.target as HTMLSelectElement).value;
+                      this._isDirty = true;
                       this._configuration = {
                         ...this._configuration,
                         store: {
@@ -1377,15 +1574,28 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-layout>
 
         <umb-property-layout
-          label="Default Shipping Country"
-          description="Default destination country used for initial storefront pricing and shipping estimates.">
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_defaultShippingCountryLabel",
+            "Default Shipping Country",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_defaultShippingCountryDescription",
+            "Default destination country used for initial storefront pricing and shipping estimates.",
+          )}>
           <div slot="editor">
             <uui-select
-              label="Default Shipping Country"
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_defaultShippingCountryLabel",
+                "Default Shipping Country",
+              )}
               .options=${countryOptions}
               @change=${(e: Event) => {
                 if (!this._configuration) return;
                 const code = (e.target as HTMLSelectElement).value || null;
+                this._isDirty = true;
                 this._configuration = {
                   ...this._configuration,
                   store: {
@@ -1403,68 +1613,120 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           @change=${this._handleStoreSettingsDatasetChange}>
           <umb-property
             alias="invoiceNumberPrefix"
-            label="Invoice Prefix"
-            description="Prefix used when generating invoice numbers."
+            label=${localizeTerm(this, "merchelloSettings_invoicePrefixLabel", "Invoice Prefix")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_invoicePrefixDescription",
+              "Prefix used when generating invoice numbers.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
 
           <umb-property
             alias="name"
-            label="Store Name"
-            description="Displayed in checkout and customer-facing views."
+            label=${localizeTerm(this, "merchelloSettings_storeNameLabel", "Store Name")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_storeNameDescription",
+              "Displayed in checkout and customer-facing views.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
 
           <umb-property
             alias="email"
-            label="Store Email"
-            description="Primary contact email used for store communications and support contact links."
+            label=${localizeTerm(this, "merchelloSettings_storeEmailLabel", "Store Email")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_storeEmailDescription",
+              "Primary contact email used for store communications and support contact links.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
             alias="phone"
-            label="Phone"
-            description="Store contact number shown in customer-facing checkout and email footer areas."
+            label=${localizeTerm(this, "merchelloCommon_phone", "Phone")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_storePhoneDescription",
+              "Store contact number shown in customer-facing checkout and email footer areas.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
 
           <umb-property
             alias="logoMediaKey"
-            label="Logo"
-            description="Media item used as the store logo."
+            label=${localizeTerm(this, "merchelloSettings_logoLabel", "Logo")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_logoDescription",
+              "Media item used as the store logo.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
             .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
 
           <umb-property
             alias="websiteUrl"
-            label="Website URL"
-            description="Public storefront base URL. Leave blank to automatically use the current store URL from the active request."
+            label=${localizeTerm(this, "merchelloSettings_websiteUrlLabel", "Website URL")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_websiteUrlDescription",
+              "Public storefront base URL. Leave blank to automatically use the current store URL from the active request.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
             alias="address"
-            label="Address"
-            description="Store address shown in email footers and customer statement PDFs."
+            label=${localizeTerm(this, "merchelloCommon_address", "Address")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_storeAddressDescription",
+              "Store address shown in email footers and customer statement PDFs.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
           </umb-property>
 
           <umb-property
             alias="displayPricesIncTax"
-            label="Display Prices Inc Tax"
-            description="Controls whether storefront prices are shown including tax by default."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_displayPricesIncTaxLabel",
+              "Display Prices Inc Tax",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_displayPricesIncTaxDescription",
+              "Controls whether storefront prices are shown including tax by default.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
           <umb-property
             alias="showStockLevels"
-            label="Show Stock Levels"
-            description="Shows available stock quantities on product-facing views when enabled."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_showStockLevelsLabel",
+              "Show Stock Levels",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_showStockLevelsDescription",
+              "Shows available stock quantities on product-facing views when enabled.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
           <umb-property
             alias="lowStockThreshold"
-            label="Low Stock Threshold"
-            description="Inventory count at or below this value is considered low stock."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_lowStockThresholdLabel",
+              "Low Stock Threshold",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_lowStockThresholdDescription",
+              "Inventory count at or below this value is considered low stock.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
             .config=${[{ alias: "min", value: 0 }]}>
           </umb-property>
@@ -1473,35 +1735,72 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
       ${this._renderOrderCalculationAndNumberingBox()}
 
-      <uui-box headline="Invoice Reminders">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_invoiceRemindersHeadline",
+          "Invoice Reminders",
+        )}>
         <umb-property-dataset
           .value=${this._getInvoiceRemindersDatasetValue()}
           @change=${this._handleInvoiceRemindersDatasetChange}>
           <umb-property
             alias="reminderDaysBeforeDue"
-            label="Reminder Days Before Due"
-            description="How many days before an invoice due date to send the first reminder."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_reminderDaysBeforeDueLabel",
+              "Reminder Days Before Due",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reminderDaysBeforeDueDescription",
+              "How many days before an invoice due date to send the first reminder.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
             .config=${[{ alias: "min", value: 0 }]}>
           </umb-property>
           <umb-property
             alias="overdueReminderIntervalDays"
-            label="Overdue Reminder Interval Days"
-            description="Number of days between overdue reminder emails."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_overdueReminderIntervalLabel",
+              "Overdue Reminder Interval Days",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_overdueReminderIntervalDescription",
+              "Number of days between overdue reminder emails.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
             .config=${[{ alias: "min", value: 1 }]}>
           </umb-property>
           <umb-property
             alias="maxOverdueReminders"
-            label="Max Overdue Reminders"
-            description="Maximum number of overdue reminders to send per invoice."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_maxOverdueRemindersLabel",
+              "Max Overdue Reminders",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_maxOverdueRemindersDescription",
+              "Maximum number of overdue reminders to send per invoice.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
             .config=${[{ alias: "min", value: 0 }]}>
           </umb-property>
           <umb-property
             alias="checkIntervalHours"
-            label="Check Interval Hours"
-            description="How often the reminder job checks for invoices that need reminder emails."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_checkIntervalHoursLabel",
+              "Check Interval Hours",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_checkIntervalHoursDescription",
+              "How often the reminder job checks for invoices that need reminder emails.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
             .config=${[{ alias: "min", value: 1 }]}>
           </umb-property>
@@ -1513,33 +1812,61 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _renderPoliciesTab(): unknown {
     return html`
-      <uui-box headline="Policies">
+      <uui-box headline=${localizeTerm(this, "merchelloSettings_tabPolicies", "Policies")}>
         <umb-property-dataset
           .value=${this._getPoliciesDatasetValue()}
           @change=${this._handlePoliciesDatasetChange}>
           <umb-property
             alias="termsUrl"
-            label="Terms & Conditions URL"
-            description="Public URL or path (e.g. /terms) linked in the checkout footer and UCP sessions."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_termsUrlLabel",
+              "Terms & Conditions URL",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_termsUrlDescription",
+              "Public URL or path (e.g. /terms) linked in the checkout footer and UCP sessions.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
             alias="privacyUrl"
-            label="Privacy Policy URL"
-            description="Public URL or path (e.g. /privacy) linked in the checkout footer and UCP sessions."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_privacyUrlLabel",
+              "Privacy Policy URL",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_privacyUrlDescription",
+              "Public URL or path (e.g. /privacy) linked in the checkout footer and UCP sessions.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
             alias="termsContent"
-            label="Terms Content"
-            description="Rich content rendered in the checkout Terms side-pane modal when using the {terms:...} checkbox token."
+            label=${localizeTerm(this, "merchelloSettings_termsContentLabel", "Terms Content")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_termsContentDescription",
+              "Rich content rendered in the checkout Terms side-pane modal when using the {terms:...} checkbox token.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Tiptap"
             .config=${this._descriptionEditorConfig}>
           </umb-property>
           <umb-property
             alias="privacyContent"
-            label="Privacy Content"
-            description="Rich content rendered in the checkout Privacy side-pane modal when using the {privacy:...} checkbox token."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_privacyContentLabel",
+              "Privacy Content",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_privacyContentDescription",
+              "Rich content rendered in the checkout Privacy side-pane modal when using the {privacy:...} checkbox token.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Tiptap"
             .config=${this._descriptionEditorConfig}>
           </umb-property>
@@ -1588,7 +1915,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
     const activeStore = this.#storeController.activeStore;
     const previewStoreKey = activeStore?.storeKey || configuration.storeKey || "default";
-    const previewStoreName = configuration.store.name || activeStore?.displayName || "Your Store Name";
+    const previewStoreName =
+      configuration.store.name ||
+      activeStore?.displayName ||
+      localizeTerm(this, "merchelloSettings_yourStoreNamePlaceholder", "Your Store Name");
     const previewLogoAlign =
       checkout.logoPosition === "Center"
         ? "center"
@@ -1605,11 +1935,32 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             <div class="developer-scope-callout" role="note">
               <uui-icon name="icon-brush"></uui-icon>
               <div>
-                <strong>Per-store checkout customization for ${activeStore.displayName}</strong>
+                <strong>
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_perStoreCheckoutTitle",
+                    "Per-store checkout customisation for %0%",
+                    activeStore.displayName,
+                  )}
+                </strong>
                 <p>
-                  Branding, colors, fonts, policies, scripts, and confirmation redirects saved here apply only to
-                  <strong>${activeStore.displayName}</strong>. For store-specific Razor markup or layout overrides, place files at
-                  <code>~/Views/Checkout/${previewStoreKey}/SinglePage.cshtml</code> (or <code>_Layout.cshtml</code>) or scope CSS with
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_perStoreCheckoutBodyPrefix",
+                    "Branding, colours, fonts, policies, scripts, and confirmation redirects saved here apply only to",
+                  )}
+                  <strong>${activeStore.displayName}</strong>${localizeTerm(
+                    this,
+                    "merchelloSettings_perStoreCheckoutBodyMiddle",
+                    ". For store-specific Razor markup or layout overrides, place files at",
+                  )}
+                  <code>~/Views/Checkout/${previewStoreKey}/SinglePage.cshtml</code>
+                  ${localizeTerm(this, "merchelloSettings_perStoreCheckoutBodyOr", "(or")}
+                  <code>_Layout.cshtml</code>${localizeTerm(
+                    this,
+                    "merchelloSettings_perStoreCheckoutBodyScopeCss",
+                    ") or scope CSS with",
+                  )}
                   <code>body[data-store-key="${previewStoreKey}"]</code>.
                 </p>
               </div>
@@ -1617,22 +1968,38 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           `
         : nothing}
 
-      <uui-box headline="Checkout">
+      <uui-box headline=${localizeTerm(this, "merchelloSettings_tabCheckout", "Checkout")}>
         <umb-property-dataset
           .value=${this._getCheckoutBrandingDatasetValue()}
           @change=${this._handleCheckoutBrandingDatasetChange}>
           <umb-property
             alias="headerBackgroundImageMediaKey"
-            label="Header Background Image"
-            description="Background image displayed behind the checkout header area."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_headerBgImageLabel",
+              "Header Background Image",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_headerBgImageDescription",
+              "Background image displayed behind the checkout header area.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
             .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
           ${this._renderColorProperty(
-            "Header Background Color",
+            localizeTerm(
+              this,
+              "merchelloSettings_headerBgColorLabel",
+              "Header Background Colour",
+            ),
             configuration.checkout.headerBackgroundColor ?? "",
             (e: Event) => this._handleCheckoutColorChange("headerBackgroundColor", e),
-            "Background color for the checkout header. Used when no image is set.",
+            localizeTerm(
+              this,
+              "merchelloSettings_headerBgColorDescription",
+              "Background colour for the checkout header. Used when no image is set.",
+            ),
             true,
             () => {
               if (!this._configuration) return;
@@ -1647,98 +2014,186 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           )}
           <umb-property
             alias="logoPosition"
-            label="Logo Position"
-            description="Horizontal alignment of the store logo in the checkout header."
+            label=${localizeTerm(this, "merchelloSettings_logoPositionLabel", "Logo Position")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_logoPositionDescription",
+              "Horizontal alignment of the store logo in the checkout header.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
             .config=${this._getLogoPositionConfig()}>
           </umb-property>
           <umb-property
             alias="logoMaxWidth"
-            label="Logo Max Width"
-            description="Maximum width in pixels for the store logo image."
+            label=${localizeTerm(this, "merchelloSettings_logoMaxWidthLabel", "Logo Max Width")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_logoMaxWidthDescription",
+              "Maximum width in pixels for the store logo image.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
             .config=${[{ alias: "min", value: 1 }]}>
           </umb-property>
           ${this._renderColorProperty(
-            "Primary Color",
+            localizeTerm(this, "merchelloSettings_primaryColorLabel", "Primary Colour"),
             configuration.checkout.primaryColor,
             (e: Event) => this._handleCheckoutColorChange("primaryColor", e),
-            "Main brand color used for buttons and primary interactive elements.",
+            localizeTerm(
+              this,
+              "merchelloSettings_checkoutPrimaryColorDescription",
+              "Main brand colour used for buttons and primary interactive elements.",
+            ),
           )}
           ${this._renderColorProperty(
-            "Accent Color",
+            localizeTerm(this, "merchelloSettings_accentColorLabel", "Accent Colour"),
             configuration.checkout.accentColor,
             (e: Event) => this._handleCheckoutColorChange("accentColor", e),
-            "Secondary color used for links, focus states, and highlighted elements.",
+            localizeTerm(
+              this,
+              "merchelloSettings_accentColorDescription",
+              "Secondary colour used for links, focus states, and highlighted elements.",
+            ),
           )}
           ${this._renderColorProperty(
-            "Background Color",
+            localizeTerm(this, "merchelloSettings_backgroundColorLabel", "Background Colour"),
             configuration.checkout.backgroundColor,
             (e: Event) => this._handleCheckoutColorChange("backgroundColor", e),
-            "Page background color for the checkout.",
+            localizeTerm(
+              this,
+              "merchelloSettings_checkoutBgColorDescription",
+              "Page background colour for the checkout.",
+            ),
           )}
           ${this._renderColorProperty(
-            "Text Color",
+            localizeTerm(this, "merchelloSettings_textColorLabel", "Text Colour"),
             configuration.checkout.textColor,
             (e: Event) => this._handleCheckoutColorChange("textColor", e),
-            "Default text color used throughout the checkout.",
+            localizeTerm(
+              this,
+              "merchelloSettings_checkoutTextColorDescription",
+              "Default text colour used throughout the checkout.",
+            ),
           )}
           ${this._renderColorProperty(
-            "Error Color",
+            localizeTerm(this, "merchelloSettings_errorColorLabel", "Error Colour"),
             configuration.checkout.errorColor,
             (e: Event) => this._handleCheckoutColorChange("errorColor", e),
-            "Color used for error messages and validation feedback.",
+            localizeTerm(
+              this,
+              "merchelloSettings_errorColorDescription",
+              "Colour used for error messages and validation feedback.",
+            ),
           )}
           <umb-property
             alias="headingFontFamily"
-            label="Heading Font Family"
-            description="Font used for headings, section titles, and the store name."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_headingFontFamilyLabel",
+              "Heading Font Family",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_headingFontFamilyDescription",
+              "Font used for headings, section titles, and the store name.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
             .config=${this._getFontFamilyConfig()}>
           </umb-property>
           <umb-property
             alias="bodyFontFamily"
-            label="Body Font Family"
-            description="Font used for body text, form labels, and all other checkout text."
+            label=${localizeTerm(this, "merchelloSettings_bodyFontFamilyLabel", "Body Font Family")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_bodyFontFamilyDescription",
+              "Font used for body text, form labels, and all other checkout text.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
             .config=${this._getFontFamilyConfig()}>
           </umb-property>
           <umb-property
             alias="billingPhoneRequired"
-            label="Billing Phone Required"
-            description="Require a phone number in the billing address form."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_billingPhoneRequiredLabel",
+              "Billing Phone Required",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_billingPhoneRequiredDescription",
+              "Require a phone number in the billing address form.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
           <umb-property
             alias="confirmationRedirectUrl"
-            label="Confirmation Redirect URL"
-            description="Redirect customers to this URL after order confirmation. Leave empty to use the built-in confirmation page."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_confirmationRedirectUrlLabel",
+              "Confirmation Redirect URL",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_confirmationRedirectUrlDescription",
+              "Redirect customers to this URL after order confirmation. Leave empty to use the built-in confirmation page.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
             alias="customScriptUrl"
-            label="Custom Script URL"
-            description="URL to a custom JavaScript file loaded on checkout pages. Useful for analytics or tracking scripts."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_customScriptUrlLabel",
+              "Custom Script URL",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_customScriptUrlDescription",
+              "URL to a custom JavaScript file loaded on checkout pages. Useful for analytics or tracking scripts.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
             alias="orderTermsShowCheckbox"
-            label="Order Terms Checkbox"
-            description="Show a terms and conditions checkbox before payment."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_orderTermsShowCheckboxLabel",
+              "Order Terms Checkbox",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_orderTermsShowCheckboxDescription",
+              "Show a terms and conditions checkbox before payment.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
           ${configuration.checkout.orderTerms.showCheckbox
             ? html`
                 <umb-property
                   alias="orderTermsCheckboxText"
-                  label="Order Terms Checkbox Text"
-                  description="Text next to the terms checkbox. Use {terms:Link Text} and {privacy:Link Text} to insert policy links."
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_orderTermsCheckboxTextLabel",
+                    "Order Terms Checkbox Text",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSettings_orderTermsCheckboxTextDescription",
+                    "Text next to the terms checkbox. Use {terms:Link Text} and {privacy:Link Text} to insert policy links.",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
                 </umb-property>
                 <umb-property
                   alias="orderTermsCheckboxRequired"
-                  label="Order Terms Checkbox Required"
-                  description="Require customers to accept terms before completing payment."
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_orderTermsCheckboxRequiredLabel",
+                    "Order Terms Checkbox Required",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSettings_orderTermsCheckboxRequiredDescription",
+                    "Require customers to accept terms before completing payment.",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
                 </umb-property>
               `
@@ -1746,7 +2201,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-dataset>
       </uui-box>
 
-      <uui-box headline="Live Checkout Preview">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_liveCheckoutPreviewHeadline",
+          "Live Checkout Preview",
+        )}>
         <div
           class="checkout-theme-preview"
           style=${`background:${checkout.backgroundColor};color:${checkout.textColor};font-family:${checkout.bodyFontFamily}, system-ui, sans-serif;`}>
@@ -1764,7 +2224,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               <h4
                 class="checkout-preview-heading"
                 style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${checkout.textColor};`}>
-                Contact &amp; Delivery
+                ${localizeTerm(
+                  this,
+                  "merchelloSettings_previewContactDelivery",
+                  "Contact & Delivery",
+                )}
               </h4>
               <div
                 class="checkout-preview-input"
@@ -1772,7 +2236,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 customer@example.com
               </div>
               <div class="checkout-preview-error" style=${`color:${checkout.errorColor};`}>
-                Example validation message
+                ${localizeTerm(
+                  this,
+                  "merchelloSettings_previewValidationMessage",
+                  "Example validation message",
+                )}
               </div>
               ${checkout.orderTerms.showCheckbox
                 ? html`
@@ -1790,10 +2258,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 : nothing}
               <div class="checkout-preview-actions">
                 <span class="checkout-preview-cta" style=${`background:${checkout.primaryColor};color:${previewPrimaryText};`}>
-                  Pay Now
+                  ${localizeTerm(this, "merchelloSettings_previewPayNow", "Pay Now")}
                 </span>
                 <span class="checkout-preview-link" style=${`color:${checkout.accentColor};`}>
-                  Return to store
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_previewReturnToStore",
+                    "Return to store",
+                  )}
                 </span>
               </div>
             </div>
@@ -1801,14 +2273,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               class="checkout-preview-summary"
               style=${`background:color-mix(in srgb, ${checkout.textColor} 4%, ${checkout.backgroundColor});border-color:color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
               <strong style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;`}>
-                Order Summary
+                ${localizeTerm(this, "merchelloSettings_previewOrderSummary", "Order Summary")}
               </strong>
               <div class="checkout-preview-summary-line">
-                <span>Subtotal</span>
+                <span>${localizeTerm(this, "merchelloCommon_subtotal", "Subtotal")}</span>
                 <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
               </div>
               <div class="checkout-preview-summary-line checkout-preview-summary-total">
-                <span>Total</span>
+                <span>${localizeTerm(this, "merchelloCommon_total", "Total")}</span>
                 <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
               </div>
             </div>
@@ -1816,11 +2288,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </div>
       </uui-box>
 
-      <uui-box headline="Abandoned Checkout">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_abandonedCheckoutHeadline",
+          "Abandoned Checkout",
+        )}>
         <div class="box-hint">
           <span>
-            Configure detection thresholds, consent policy, and recovery timing. Recovery email templates and delivery status are managed in
-            <a href=${getEmailsListHref()}>Merchello &gt; Emails</a>.
+            ${localizeTerm(
+              this,
+              "merchelloSettings_abandonedCheckoutHintPrefix",
+              "Configure detection thresholds, consent policy, and recovery timing. Recovery email templates and delivery status are managed in",
+            )}
+            <a href=${getEmailsListHref()}>
+              ${localizeTerm(
+                this,
+                "merchelloSettings_abandonedCheckoutEmailsLink",
+                "Merchello > Emails",
+              )}
+            </a>.
           </span>
         </div>
         <umb-property-dataset
@@ -1828,15 +2315,31 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           @change=${this._handleAbandonedCheckoutDatasetChange}>
           <umb-property
             alias="enabled"
-            label="Enable Abandoned Checkout Recovery"
-            description="When enabled, Merchello tracks abandoned checkouts and dispatches scheduled recovery emails."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_enableAbandonedRecoveryLabel",
+              "Enable Abandoned Checkout Recovery",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_enableAbandonedRecoveryDescription",
+              "When enabled, Merchello tracks abandoned checkouts and dispatches scheduled recovery emails.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
             ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}>
           </umb-property>
           <umb-property
             alias="requireMarketingConsent"
-            label="Require Marketing Consent"
-            description="Off (default): send recovery emails unless the customer unsubscribes via the one-click link. On: send only to customers who explicitly opted into marketing."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_requireMarketingConsentLabel",
+              "Require Marketing Consent",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_requireMarketingConsentDescription",
+              "Off (default): send recovery emails unless the customer unsubscribes via the one-click link. On: send only to customers who explicitly opted into marketing.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
             ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}>
           </umb-property>
@@ -1844,32 +2347,64 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             ? html`
                 <umb-property
                   alias="abandonmentThresholdHours"
-                  label="Abandonment Threshold Hours"
-                  description="Time after last activity before a checkout is considered abandoned."
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_abandonmentThresholdHoursLabel",
+                    "Abandonment Threshold Hours",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSettings_abandonmentThresholdHoursDescription",
+                    "Time after last activity before a checkout is considered abandoned.",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
                   .config=${[{ alias: "min", value: 0.5 }]}>
                 </umb-property>
                 <umb-property
                   alias="recoveryExpiryDays"
-                  label="Recovery Expiry Days"
-                  description="Days after abandonment before recovery links expire and attempts stop."
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_recoveryExpiryDaysLabel",
+                    "Recovery Expiry Days",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSettings_recoveryExpiryDaysDescription",
+                    "Days after abandonment before recovery links expire and attempts stop.",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
                   .config=${[{ alias: "min", value: 1 }]}>
                 </umb-property>
                 <umb-property
                   alias="checkIntervalMinutes"
-                  label="Check Interval Minutes"
-                  description="How often the background job checks for abandoned checkouts and scheduled emails."
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_checkIntervalMinutesLabel",
+                    "Check Interval Minutes",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSettings_checkIntervalMinutesDescription",
+                    "How often the background job checks for abandoned checkouts and scheduled emails.",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
                   .config=${[{ alias: "min", value: 5 }]}>
                 </umb-property>
                 <umb-property
                   alias="maxRecoveryEmails"
-                  label="Max Recovery Emails"
-                  description="Maximum number of recovery emails in the sequence (0 to 3)."
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_maxRecoveryEmailsLabel",
+                    "Max Recovery Emails",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSettings_maxRecoveryEmailsDescription",
+                    "Maximum number of recovery emails in the sequence (0 to 3).",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
                   .config=${[{ alias: "min", value: 0 }, { alias: "max", value: 3 }]}>
@@ -1878,8 +2413,16 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   ? html`
                       <umb-property
                         alias="firstEmailDelayHours"
-                        label="First Email Delay Hours"
-                        description="Hours after abandonment before the first recovery email is sent."
+                        label=${localizeTerm(
+                          this,
+                          "merchelloSettings_firstEmailDelayHoursLabel",
+                          "First Email Delay Hours",
+                        )}
+                        description=${localizeTerm(
+                          this,
+                          "merchelloSettings_firstEmailDelayHoursDescription",
+                          "Hours after abandonment before the first recovery email is sent.",
+                        )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                         ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
                         .config=${[{ alias: "min", value: 0 }]}>
@@ -1890,8 +2433,16 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   ? html`
                       <umb-property
                         alias="reminderEmailDelayHours"
-                        label="Reminder Email Delay Hours"
-                        description="Hours after the first email before the follow-up reminder is sent."
+                        label=${localizeTerm(
+                          this,
+                          "merchelloSettings_reminderEmailDelayHoursLabel",
+                          "Reminder Email Delay Hours",
+                        )}
+                        description=${localizeTerm(
+                          this,
+                          "merchelloSettings_reminderEmailDelayHoursDescription",
+                          "Hours after the first email before the follow-up reminder is sent.",
+                        )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                         ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
                         .config=${[{ alias: "min", value: 0 }]}>
@@ -1902,8 +2453,16 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   ? html`
                       <umb-property
                         alias="finalEmailDelayHours"
-                        label="Final Email Delay Hours"
-                        description="Hours after the reminder before the final recovery email is sent."
+                        label=${localizeTerm(
+                          this,
+                          "merchelloSettings_finalEmailDelayHoursLabel",
+                          "Final Email Delay Hours",
+                        )}
+                        description=${localizeTerm(
+                          this,
+                          "merchelloSettings_finalEmailDelayHoursDescription",
+                          "Hours after the reminder before the final recovery email is sent.",
+                        )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                         ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
                         .config=${[{ alias: "min", value: 0 }]}>
@@ -1921,14 +2480,30 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const configuration = this._configuration!;
     const theme = configuration.email.theme;
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const storeNameFallback = localizeTerm(
+      this,
+      "merchelloSettings_yourStoreNamePlaceholder",
+      "Your Store Name",
+    );
 
     return html`
       ${this._smtpStatus
         ? html`
-            <uui-box headline="Mail Transport (Umbraco SMTP)">
+            <uui-box
+              headline=${localizeTerm(
+                this,
+                "merchelloSettings_mailTransportHeadline",
+                "Mail Transport (Umbraco SMTP)",
+              )}>
               <div class="smtp-status-row">
                 <uui-tag color=${this._smtpStatus.isConfigured ? "positive" : "warning"} look="secondary">
-                  ${this._smtpStatus.isConfigured ? "Configured" : "Not Configured"}
+                  ${this._smtpStatus.isConfigured
+                    ? localizeTerm(this, "merchelloSettings_smtpConfiguredTag", "Configured")
+                    : localizeTerm(
+                        this,
+                        "merchelloSettings_smtpNotConfiguredTag",
+                        "Not Configured",
+                      )}
                 </uui-tag>
                 <span class="smtp-status-message">${this._smtpStatus.message}</span>
               </div>
@@ -1936,94 +2511,161 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           `
         : nothing}
 
-      <uui-box headline="Email">
+      <uui-box headline=${localizeTerm(this, "merchelloCommon_email", "Email")}>
         <umb-property-dataset
           .value=${this._getEmailSettingsDatasetValue()}
           @change=${this._handleEmailSettingsDatasetChange}>
           <umb-property
             alias="defaultFromAddress"
-            label="Default From Address"
-            description="Email address used as the sender for all outgoing store emails."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_defaultFromAddressLabel",
+              "Default From Address",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_defaultFromAddressDescription",
+              "Email address used as the sender for all outgoing store emails.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="defaultFromName"
-            label="Default From Name"
-            description="Display name shown alongside the from address in customer emails."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_defaultFromNameLabel",
+              "Default From Name",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_defaultFromNameDescription",
+              "Display name shown alongside the from address in customer emails.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="defaultReplyToAddress"
-            label="Default Reply-To Address"
-            description="Optional Reply-To email address applied when an individual email configuration does not override it."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_defaultReplyToAddressLabel",
+              "Default Reply-To Address",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_defaultReplyToAddressDescription",
+              "Optional Reply-To email address applied when an individual email configuration does not override it.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             ?readonly=${!canWriteSettings}>
           </umb-property>
           ${this._renderColorProperty(
-            "Primary Color",
+            localizeTerm(this, "merchelloSettings_primaryColorLabel", "Primary Colour"),
             theme.primaryColor,
             (e: Event) => this._handleEmailThemeColorChange("primaryColor", e),
-            "Brand color used for buttons, links, and key highlights in emails.",
+            localizeTerm(
+              this,
+              "merchelloSettings_emailPrimaryColorDescription",
+              "Brand colour used for buttons, links, and key highlights in emails.",
+            ),
           )}
           ${this._renderColorProperty(
-            "Text Color",
+            localizeTerm(this, "merchelloSettings_textColorLabel", "Text Colour"),
             theme.textColor,
             (e: Event) => this._handleEmailThemeColorChange("textColor", e),
-            "Default text color used throughout email templates.",
+            localizeTerm(
+              this,
+              "merchelloSettings_emailTextColorDescription",
+              "Default text colour used throughout email templates.",
+            ),
           )}
           ${this._renderColorProperty(
-            "Background Color",
+            localizeTerm(this, "merchelloSettings_backgroundColorLabel", "Background Colour"),
             theme.backgroundColor,
             (e: Event) => this._handleEmailThemeColorChange("backgroundColor", e),
-            "Outer background color surrounding the email content area.",
+            localizeTerm(
+              this,
+              "merchelloSettings_emailBgColorDescription",
+              "Outer background colour surrounding the email content area.",
+            ),
           )}
           <umb-property
             alias="themeFontFamily"
-            label="Font Family"
-            description="Font used for all text in email templates."
+            label=${localizeTerm(this, "merchelloSettings_fontFamilyLabel", "Font Family")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_emailFontFamilyDescription",
+              "Font used for all text in email templates.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
             ?readonly=${!canWriteSettings}
             .config=${this._getEmailFontFamilyConfig(theme.fontFamily)}>
           </umb-property>
           ${this._renderColorProperty(
-            "Secondary Text Color",
+            localizeTerm(
+              this,
+              "merchelloSettings_secondaryTextColorLabel",
+              "Secondary Text Colour",
+            ),
             theme.secondaryTextColor,
             (e: Event) => this._handleEmailThemeColorChange("secondaryTextColor", e),
-            "Color used for supporting text such as footers and captions.",
+            localizeTerm(
+              this,
+              "merchelloSettings_secondaryTextColorDescription",
+              "Colour used for supporting text such as footers and captions.",
+            ),
           )}
           ${this._renderColorProperty(
-            "Content Background Color",
+            localizeTerm(
+              this,
+              "merchelloSettings_contentBgColorLabel",
+              "Content Background Colour",
+            ),
             theme.contentBackgroundColor,
             (e: Event) => this._handleEmailThemeColorChange("contentBackgroundColor", e),
-            "Background color of the main content area within emails.",
+            localizeTerm(
+              this,
+              "merchelloSettings_contentBgColorDescription",
+              "Background colour of the main content area within emails.",
+            ),
           )}
         </umb-property-dataset>
       </uui-box>
 
-      <uui-box headline="Live Email Theme Preview">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_liveEmailThemePreviewHeadline",
+          "Live Email Theme Preview",
+        )}>
         <div
           class="email-theme-preview"
           style=${`background:${theme.backgroundColor};font-family:${theme.fontFamily};`}>
           <div class="preview-header" style=${`background:${theme.primaryColor};`}>
-            ${configuration.store.name || "Your Store Name"}
+            ${configuration.store.name || storeNameFallback}
           </div>
           <div
             class="preview-body"
             style=${`background:${theme.contentBackgroundColor};color:${theme.textColor};`}>
-            <h4 style="margin:0 0 8px 0;">Order Confirmed</h4>
+            <h4 style="margin:0 0 8px 0;">
+              ${localizeTerm(this, "merchelloSettings_emailPreviewHeading", "Order Confirmed")}
+            </h4>
             <p style="margin:0 0 12px 0;">
-              Thank you for your order! Your items are being prepared for dispatch.
+              ${localizeTerm(
+                this,
+                "merchelloSettings_emailPreviewBody",
+                "Thank you for your order! Your items are being prepared for dispatch.",
+              )}
             </p>
             <span
               class="preview-button"
               style=${`background:${theme.primaryColor};`}>
-              View Order
+              ${localizeTerm(this, "merchelloSettings_emailPreviewButton", "View Order")}
             </span>
           </div>
           <div class="preview-footer" style=${`color:${theme.secondaryTextColor};`}>
-            ${configuration.store.name || "Your Store Name"} · ${configuration.store.email || "support@example.com"}
+            ${configuration.store.name || storeNameFallback} · ${configuration.store.email || "support@example.com"}
           </div>
         </div>
       </uui-box>
@@ -2036,49 +2678,186 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         .value=${this._getUcpDatasetValue()}
         @change=${this._handleUcpDatasetChange}>
 
-        <uui-box .headline=${this._t("merchello_settingsUcpHeadline", "UCP")}>
+        <uui-box .headline=${localizeTerm(this, "merchello_settingsUcpHeadline", "UCP")}>
           <umb-property
             alias="publicBaseUrl"
-            label="Public Base URL"
-            description="Override the public base URL used in UCP manifest URLs and strict mode. Leave empty to use the store website URL."
+            label=${localizeTerm(this, "merchelloSettings_publicBaseUrlLabel", "Public Base URL")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpPublicBaseUrlDescription",
+              "Override the public base URL used in UCP manifest URLs and strict mode. Leave empty to use the store website URL.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
             alias="allowedAgents"
-            label="Allowed Agents"
-            description="Restrict access to specific agent profile URIs (one per line). Use * to allow all agents."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_ucpAllowedAgentsLabel",
+              "Allowed Agents",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpAllowedAgentsDescription",
+              "Restrict access to specific agent profile URIs (one per line). Use * to allow all agents.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
           </umb-property>
           <umb-property
             alias="webhookTimeoutSeconds"
-            label="Webhook Timeout (seconds)"
-            description="Timeout in seconds (1–300) for outbound UCP agent webhook calls."
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_ucpWebhookTimeoutLabel",
+              "Webhook Timeout (seconds)",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpWebhookTimeoutDescription",
+              "Timeout in seconds (1–300) for outbound UCP agent webhook calls.",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
             .config=${[{ alias: "min", value: 1 }, { alias: "max", value: 300 }]}>
           </umb-property>
         </uui-box>
 
-        <uui-box headline="Capabilities">
-          <umb-property alias="capabilityCheckout" label="Checkout" description="Allow agents to create and manage checkout sessions." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="capabilityOrder" label="Order" description="Allow agents to retrieve order details and status after checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="capabilityCart" label="Cart" description="Allow agents to create and manage shopping carts prior to checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="capabilityIdentityLinking" label="Identity Linking" description="Allow agents to link external buyer identities via OAuth 2.0." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="capabilityCatalogSearch" label="Catalog Search" description="Allow agents to search products with query filters and pagination." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="capabilityCatalogLookup" label="Catalog Lookup" description="Allow agents to look up products by ID/SKU and inspect interactive variants." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+        <uui-box
+          headline=${localizeTerm(
+            this,
+            "merchelloSettings_ucpCapabilitiesHeadline",
+            "Capabilities",
+          )}>
+          <umb-property
+            alias="capabilityCheckout"
+            label=${localizeTerm(this, "merchelloSettings_tabCheckout", "Checkout")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityCheckoutDesc",
+              "Allow agents to create and manage checkout sessions.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="capabilityOrder"
+            label=${localizeTerm(this, "merchelloSettings_ucpCapabilityOrderLabel", "Order")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityOrderDesc",
+              "Allow agents to retrieve order details and status after checkout.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="capabilityCart"
+            label=${localizeTerm(this, "merchelloSettings_ucpCapabilityCartLabel", "Cart")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityCartDesc",
+              "Allow agents to create and manage shopping carts prior to checkout.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="capabilityIdentityLinking"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityIdentityLabel",
+              "Identity Linking",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityIdentityDesc",
+              "Allow agents to link external buyer identities via OAuth 2.0.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="capabilityCatalogSearch"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityCatalogSearchLabel",
+              "Catalogue Search",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityCatalogSearchDesc",
+              "Allow agents to search products with query filters and pagination.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="capabilityCatalogLookup"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityCatalogLookupLabel",
+              "Catalogue Lookup",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpCapabilityCatalogLookupDesc",
+              "Allow agents to look up products by ID/SKU and inspect interactive variants.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
         </uui-box>
 
-        <uui-box headline="Extensions">
-          <umb-property alias="extensionDiscount" label="Discount" description="Expose discount and promotional code support to agents during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="extensionFulfillment" label="Fulfillment" description="Expose shipping and fulfillment options to agents during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="extensionBuyerConsent" label="Buyer Consent" description="Expose buyer consent purposes such as marketing opt-in during checkout." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
-          <umb-property alias="extensionAp2Mandates" label="AP2 Mandates" description="Enable AP2 cryptographic mandate verification (merchant_authorization and checkout_mandate)." property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"></umb-property>
+        <uui-box
+          headline=${localizeTerm(this, "merchelloSettings_ucpExtensionsHeadline", "Extensions")}>
+          <umb-property
+            alias="extensionDiscount"
+            label=${localizeTerm(this, "merchelloCommon_discount", "Discount")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpExtensionDiscountDesc",
+              "Expose discount and promotional code support to agents during checkout.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="extensionFulfillment"
+            label=${localizeTerm(this, "merchello_fulfilment", "Fulfilment")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpExtensionFulfilmentDesc",
+              "Expose shipping and fulfilment options to agents during checkout.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="extensionBuyerConsent"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_ucpExtensionBuyerConsentLabel",
+              "Buyer Consent",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpExtensionBuyerConsentDesc",
+              "Expose buyer consent purposes such as marketing opt-in during checkout.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="extensionAp2Mandates"
+            label=${localizeTerm(this, "merchelloSettings_ucpExtensionAp2Label", "AP2 Mandates")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_ucpExtensionAp2Desc",
+              "Enable AP2 cryptographic mandate verification (merchant_authorization and checkout_mandate).",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
         </uui-box>
 
       </umb-property-dataset>
 
       ${this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage)
         ? html`
-            <uui-box .headline=${this._t("merchello_settingsUcpFlowTesterHeadline", "UCP Flow Tester")}>
+            <uui-box
+              .headline=${localizeTerm(
+                this,
+                "merchello_settingsUcpFlowTesterHeadline",
+                "UCP Flow Tester",
+              )}>
               <merchello-ucp-flow-tester></merchello-ucp-flow-tester>
             </uui-box>
           `
@@ -2089,6 +2868,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _handleMcpConfigChange(e: CustomEvent<StoreConfigurationMcpDto>): void {
     if (!this._configuration) return;
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       mcp: e.detail,
@@ -2161,7 +2941,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const enableCrossBorderDynamicVat = store.enableCrossBorderDynamicVat ?? false;
     const vatPreview = calculateGrossVatPreview(this._vatPreviewPrice, this._vatPreviewRate, pricesIncludeTax);
     const homeCountryOptions = [
-      { name: "Use Default Shipping Country", value: "", selected: !store.homeTaxCountryCode },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_useDefaultShippingCountry",
+          "Use Default Shipping Country",
+        ),
+        value: "",
+        selected: !store.homeTaxCountryCode,
+      },
       ...this._countries.map((c) => ({
         name: c.name,
         value: c.code,
@@ -2170,20 +2958,76 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     ];
 
     const roundingOptions = [
-      { name: "Default (Standard Merchello)", value: "0", selected: roundingMode === 0 },
-      { name: "Unit (Round each unit before multiplying qty)", value: "10", selected: roundingMode === 10 },
-      { name: "Line (Round each line total individually)", value: "20", selected: roundingMode === 20 },
-      { name: "Total (Sum exact values, round order totals)", value: "30", selected: roundingMode === 30 },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_roundingDefault",
+          "Default (Standard Merchello)",
+        ),
+        value: "0",
+        selected: roundingMode === 0,
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_roundingUnit",
+          "Unit (Round each unit before multiplying qty)",
+        ),
+        value: "10",
+        selected: roundingMode === 10,
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_roundingLine",
+          "Line (Round each line total individually)",
+        ),
+        value: "20",
+        selected: roundingMode === 20,
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_roundingTotal",
+          "Total (Sum exact values, round order totals)",
+        ),
+        value: "30",
+        selected: roundingMode === 30,
+      },
     ];
 
     const taxSourceOptions = [
-      { name: "Destination (Customer shipping address)", value: "0", selected: taxSource === 0 },
-      { name: "Origin (Warehouse / store address)", value: "10", selected: taxSource === 10 },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_taxSourceDestination",
+          "Destination (Customer shipping address)",
+        ),
+        value: "0",
+        selected: taxSource === 0,
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_taxSourceOrigin",
+          "Origin (Warehouse / store address)",
+        ),
+        value: "10",
+        selected: taxSource === 10,
+      },
     ];
 
     const measurementOptions = [
-      { name: "Metric (kg / cm)", value: "0", selected: measurementSystem === 0 },
-      { name: "Imperial (lb / in)", value: "10", selected: measurementSystem === 10 },
+      {
+        name: localizeTerm(this, "merchelloSettings_measurementMetric", "Metric (kg / cm)"),
+        value: "0",
+        selected: measurementSystem === 0,
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_measurementImperial", "Imperial (lb / in)"),
+        value: "10",
+        selected: measurementSystem === 10,
+      },
     ];
 
     const updateStorePatch = (patch: Partial<StoreConfigurationDto["store"]>) => {
@@ -2198,14 +3042,64 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       this._isDirty = true;
     };
 
+    const invoiceTemplateLabel = localizeTerm(
+      this,
+      "merchelloSettings_invoiceNumberTemplateLabel",
+      "Invoice Number Template",
+    );
+    const roundingLabel = localizeTerm(
+      this,
+      "merchelloSettings_orderRoundingModeLabel",
+      "Order Rounding Mode",
+    );
+    const taxSourceLabel = localizeTerm(
+      this,
+      "merchelloSettings_taxCalculationSourceLabel",
+      "Tax Calculation Source",
+    );
+    const measurementLabel = localizeTerm(
+      this,
+      "merchelloSettings_measurementSystemLabel",
+      "Measurement System",
+    );
+    const freezePricesLabel = localizeTerm(
+      this,
+      "merchelloSettings_freezeBasketPricesLabel",
+      "Freeze Basket Prices",
+    );
+    const catalogPricesIncludeTaxLabel = localizeTerm(
+      this,
+      "merchelloSettings_catalogPricesIncludeTaxLabel",
+      "Catalogue Prices Include Tax (Gross Pricing)",
+    );
+    const shippingPricesIncludeTaxLabel = localizeTerm(
+      this,
+      "merchelloSettings_shippingPricesIncludeTaxLabel",
+      "Shipping Prices Include Tax",
+    );
+    const homeTaxCountryLabel = localizeTerm(
+      this,
+      "merchelloSettings_homeTaxCountryLabel",
+      "Home Tax Country",
+    );
+
     return html`
-      <uui-box headline="Order Calculation, Numbering &amp; Measurements">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_orderCalculationHeadline",
+          "Order Calculation, Numbering & Measurements",
+        )}>
         <umb-property-layout
-          label="Invoice Number Template"
-          description="Optional dynamic pattern supporting {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, and {RAND:4}. Leave blank to use the standard Invoice Prefix + sequence.">
+          label=${invoiceTemplateLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_invoiceNumberTemplateDescription",
+            "Optional dynamic pattern supporting {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, and {RAND:4}. Leave blank to use the standard Invoice Prefix + sequence.",
+          )}>
           <div slot="editor" class="template-preview-row">
             <uui-input
-              label="Invoice number template"
+              label=${invoiceTemplateLabel}
               .value=${store.invoiceNumberTemplate ?? ""}
               placeholder="${store.invoiceNumberPrefix || 'INV-'}{YYYY}-{SEQ:00000}"
               @input=${(e: Event) => {
@@ -2215,9 +3109,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             ></uui-input>
             <uui-button
               look="secondary"
-              label="Preview"
+              label=${localizeTerm(this, "merchelloCommon_preview", "Preview")}
               @click=${() => void this._refreshInvoiceNumberPreview(store.invoiceNumberTemplate, store.invoiceNumberPrefix)}>
-              Preview
+              ${localizeTerm(this, "merchelloCommon_preview", "Preview")}
             </uui-button>
             ${this._invoiceNumberPreview
               ? html`
@@ -2225,8 +3119,17 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     color=${this._invoiceNumberPreview.preview ? "positive" : "danger"}
                     look="secondary">
                     ${this._invoiceNumberPreview.preview
-                      ? `Example: ${this._invoiceNumberPreview.preview}`
-                      : "Invalid template"}
+                      ? localizeTerm(
+                          this,
+                          "merchelloSettings_invoiceNumberTemplateExample",
+                          "Example: %0%",
+                          this._invoiceNumberPreview.preview,
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloSettings_invalidTemplate",
+                          "Invalid template",
+                        )}
                   </uui-tag>
                 `
               : nothing}
@@ -2234,11 +3137,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-layout>
 
         <umb-property-layout
-          label="Order Rounding Mode"
-          description="Controls where tax and line totals are rounded to match ERP or local VAT accounting rules.">
+          label=${roundingLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_orderRoundingModeDescription",
+            "Controls where tax and line totals are rounded to match ERP or local VAT accounting rules.",
+          )}>
           <div slot="editor">
             <uui-select
-              label="Order rounding mode"
+              label=${roundingLabel}
               .options=${roundingOptions}
               @change=${(e: Event) =>
                 updateStorePatch({ orderRoundingMode: Number((e.target as HTMLSelectElement).value) })}
@@ -2247,11 +3154,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-layout>
 
         <umb-property-layout
-          label="Tax Calculation Source"
-          description="Choose whether centralized tax rates and shipping tax resolve from the customer's destination address or your origin warehouse address.">
+          label=${taxSourceLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_taxCalculationSourceDescription",
+            "Choose whether centralised tax rates and shipping tax resolve from the customer's destination address or your origin warehouse address.",
+          )}>
           <div slot="editor">
             <uui-select
-              label="Tax calculation source"
+              label=${taxSourceLabel}
               .options=${taxSourceOptions}
               @change=${(e: Event) =>
                 updateStorePatch({ taxCalculationSource: Number((e.target as HTMLSelectElement).value) })}
@@ -2260,11 +3171,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-layout>
 
         <umb-property-layout
-          label="Measurement System"
-          description="Display weight and dimensions in Metric (kg/cm) or Imperial (lb/in) across Backoffice product &amp; shipping editors. Values always persist canonically in metric.">
+          label=${measurementLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_measurementSystemDescription",
+            "Display weight and dimensions in Metric (kg/cm) or Imperial (lb/in) across Backoffice product & shipping editors. Values always persist canonically in metric.",
+          )}>
           <div slot="editor">
             <uui-select
-              label="Measurement system"
+              label=${measurementLabel}
               .options=${measurementOptions}
               @change=${(e: Event) =>
                 updateStorePatch({ measurementSystem: Number((e.target as HTMLSelectElement).value) })}
@@ -2273,26 +3188,43 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-layout>
 
         <umb-property-layout
-          label="Freeze Basket Prices"
-          description="Locks product unit prices when added to a basket so mid-checkout catalog edits do not change totals during the freeze window.">
+          label=${freezePricesLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_freezeBasketPricesDescription",
+            "Locks product unit prices when added to a basket so mid-checkout catalogue edits do not change totals during the freeze window.",
+          )}>
           <div slot="editor">
             <uui-toggle
-              label="Freeze basket prices"
+              label=${freezePricesLabel}
               .checked=${freezePrices}
               @change=${(e: Event) =>
-                updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}
-            ></uui-toggle>
+                updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}>
+              <uui-visually-hidden>${freezePricesLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
         ${freezePrices
           ? html`
               <umb-property-layout
-                label="Price Freeze Duration (Minutes)"
-                description="How long frozen basket prices remain valid before automatically thawing to current catalog prices (default 1440 = 24 hours).">
+                label=${localizeTerm(
+                  this,
+                  "merchelloSettings_priceFreezeDurationLabel",
+                  "Price Freeze Duration (Minutes)",
+                )}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSettings_priceFreezeDurationDescription",
+                  "How long frozen basket prices remain valid before automatically thawing to current catalogue prices (default 1440 = 24 hours).",
+                )}>
                 <div slot="editor">
                   <uui-input
-                    label="Price freeze duration in minutes"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloSettings_priceFreezeDurationInputLabel",
+                      "Price freeze duration in minutes",
+                    )}
                     type="number"
                     min="1"
                     .value=${String(freezeDuration)}
@@ -2309,52 +3241,85 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           : nothing}
 
         <umb-property-layout
-          label="Catalog Prices Include Tax (Gross Pricing)"
-          description="When enabled, catalog prices are stored inclusive of VAT/GST (e.g. UK/EU retail). Tax is extracted cleanly via penny-accurate back-out instead of added on top.">
+          label=${catalogPricesIncludeTaxLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_catalogPricesIncludeTaxDescription",
+            "When enabled, catalogue prices are stored inclusive of VAT/GST (e.g. UK/EU retail). Tax is extracted cleanly via penny-accurate back-out instead of added on top.",
+          )}>
           <div slot="editor">
             <uui-toggle
-              label="Catalog prices include tax"
+              label=${catalogPricesIncludeTaxLabel}
               .checked=${pricesIncludeTax}
               @change=${(e: Event) =>
-                updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}
-            ></uui-toggle>
+                updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}>
+              <uui-visually-hidden>${catalogPricesIncludeTaxLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
         <umb-property-layout
-          label="Shipping Prices Include Tax"
-          description="When enabled, flat-rate shipping prices are entered inclusive of VAT/GST and tax is backed out rather than added on top.">
+          label=${shippingPricesIncludeTaxLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_shippingPricesIncludeTaxDescription",
+            "When enabled, flat-rate shipping prices are entered inclusive of VAT/GST and tax is backed out rather than added on top.",
+          )}>
           <div slot="editor">
             <uui-toggle
-              label="Shipping prices include tax"
+              label=${shippingPricesIncludeTaxLabel}
               .checked=${shippingPricesIncludeTax}
               @change=${(e: Event) =>
-                updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}
-            ></uui-toggle>
+                updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}>
+              <uui-visually-hidden>${shippingPricesIncludeTaxLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
         ${pricesIncludeTax
           ? html`
               <umb-property-layout
-                label="Cross-Border Dynamic VAT"
-                description="For gross catalogs selling across VAT jurisdictions, strip home VAT to derive the net base price and re-apply the destination country's VAT rate (OSS/IOSS).">
+                label=${localizeTerm(
+                  this,
+                  "merchelloSettings_crossBorderDynamicVatLabel",
+                  "Cross-Border Dynamic VAT",
+                )}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSettings_crossBorderDynamicVatDescription",
+                  "For gross catalogues selling across VAT jurisdictions, strip home VAT to derive the net base price and re-apply the destination country's VAT rate (OSS/IOSS).",
+                )}>
                 <div slot="editor">
                   <uui-toggle
-                    label="Enable cross-border dynamic VAT"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloSettings_enableCrossBorderDynamicVatAria",
+                      "Enable cross-border dynamic VAT",
+                    )}
                     .checked=${enableCrossBorderDynamicVat}
                     @change=${(e: Event) =>
-                      updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}
-                  ></uui-toggle>
+                      updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}>
+                    <uui-visually-hidden>
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_enableCrossBorderDynamicVatAria",
+                        "Enable cross-border dynamic VAT",
+                      )}
+                    </uui-visually-hidden>
+                  </uui-toggle>
                 </div>
               </umb-property-layout>
 
               <umb-property-layout
-                label="Home Tax Country"
-                description="Country whose VAT rate is embedded in your gross catalog prices (used for B2B Tax-Exempt VAT stripping and Cross-Border Dynamic VAT).">
+                label=${homeTaxCountryLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSettings_homeTaxCountryDescription",
+                  "Country whose VAT rate is embedded in your gross catalogue prices (used for B2B Tax-Exempt VAT stripping and Cross-Border Dynamic VAT).",
+                )}>
                 <div slot="editor">
                   <uui-select
-                    label="Home tax country"
+                    label=${homeTaxCountryLabel}
                     .options=${homeCountryOptions}
                     @change=${(e: Event) =>
                       updateStorePatch({ homeTaxCountryCode: (e.target as HTMLSelectElement).value || null })}
@@ -2366,12 +3331,28 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
         <div class="vat-preview-box">
           <div class="vat-preview-header">
-            <strong>Live Tax Preview (${pricesIncludeTax ? "Gross / Tax-Inclusive" : "Net / Tax-Exclusive"})</strong>
+            <strong>
+              ${pricesIncludeTax
+                ? localizeTerm(
+                    this,
+                    "merchelloSettings_liveTaxPreviewGross",
+                    "Live Tax Preview (Gross / Tax-Inclusive)",
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloSettings_liveTaxPreviewNet",
+                    "Live Tax Preview (Net / Tax-Exclusive)",
+                  )}
+            </strong>
             <div class="vat-preview-inputs">
               <label>
-                Price
+                ${localizeTerm(this, "merchelloCommon_price", "Price")}
                 <uui-input
-                  label="Sample catalog price"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_sampleCatalogPriceAria",
+                    "Sample catalogue price",
+                  )}
                   type="number"
                   step="0.01"
                   .value=${String(this._vatPreviewPrice)}
@@ -2381,9 +3362,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   }}></uui-input>
               </label>
               <label>
-                VAT %
+                ${localizeTerm(this, "merchelloSettings_vatPercentLabel", "VAT %")}
                 <uui-input
-                  label="Sample tax rate percent"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_sampleTaxRateAria",
+                    "Sample tax rate percent",
+                  )}
                   type="number"
                   step="0.5"
                   .value=${String(this._vatPreviewRate)}
@@ -2395,10 +3380,35 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             </div>
           </div>
           <div class="vat-preview-results">
-            <span>Net: <strong>${formatCurrency(vatPreview.netPrice, store.storeCurrencyCode)}</strong></span>
-            <span>Tax (${vatPreview.taxRatePercent}%): <strong>${formatCurrency(vatPreview.taxAmount, store.storeCurrencyCode)}</strong></span>
-            <span>Customer Total: <strong>${formatCurrency(vatPreview.grossTotal, store.storeCurrencyCode)}</strong></span>
-            <span>B2B Tax-Exempt: <strong>${formatCurrency(vatPreview.b2bTaxExemptTotal, store.storeCurrencyCode)}</strong></span>
+            <span>
+              ${localizeTerm(this, "merchelloSettings_vatPreviewNet", "Net:")}
+              <strong>${formatCurrency(vatPreview.netPrice, store.storeCurrencyCode)}</strong>
+            </span>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloSettings_vatPreviewTax",
+                "Tax (%0%%):",
+                vatPreview.taxRatePercent,
+              )}
+              <strong>${formatCurrency(vatPreview.taxAmount, store.storeCurrencyCode)}</strong>
+            </span>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloSettings_vatPreviewCustomerTotal",
+                "Customer Total:",
+              )}
+              <strong>${formatCurrency(vatPreview.grossTotal, store.storeCurrencyCode)}</strong>
+            </span>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloSettings_vatPreviewB2bTaxExempt",
+                "B2B Tax-Exempt:",
+              )}
+              <strong>${formatCurrency(vatPreview.b2bTaxExemptTotal, store.storeCurrencyCode)}</strong>
+            </span>
           </div>
         </div>
       </uui-box>
@@ -2422,17 +3432,30 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _renderAllStoresPicker(): unknown {
     const stores = this.#storeController.stores;
+    const manageStoresLabel = localizeTerm(
+      this,
+      "merchelloSettings_manageStores",
+      "Manage Stores",
+    );
     return html`
-      <uui-box headline="Select a Store to Configure">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_selectStoreToConfigureHeadline",
+          "Select a Store to Configure",
+        )}>
         <div slot="header-actions">
-          <uui-button look="secondary" compact label="Manage Stores" href=${getStoresListHref()}>
-            Manage Stores
+          <uui-button look="secondary" compact label=${manageStoresLabel} href=${getStoresListHref()}>
+            ${manageStoresLabel}
           </uui-button>
         </div>
 
         <p class="all-stores-intro">
-          Store settings — including base currency, store identity, checkout branding, policies, email theme, order statuses,
-          and document templates — are configured individually per store. Choose a store below to edit its settings.
+          ${localizeTerm(
+            this,
+            "merchelloSettings_allStoresIntro",
+            "Store settings — including base currency, store identity, checkout branding, policies, email theme, order statuses, and document templates — are configured individually per store. Choose a store below to edit its settings.",
+          )}
         </p>
 
         <div class="store-picker-grid">
@@ -2443,7 +3466,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   <div class="store-picker-title">
                     <strong>${store.displayName}</strong>
                     ${store.isDefault
-                      ? html`<uui-tag color="positive" look="primary">Default</uui-tag>`
+                      ? html`<uui-tag color="positive" look="primary">${localizeTerm(
+                          this,
+                          "merchelloCommon_default",
+                          "Default",
+                        )}</uui-tag>`
                       : nothing}
                   </div>
                   <div class="store-picker-sub">
@@ -2456,9 +3483,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 </div>
                 <uui-button
                   look="primary"
-                  label="Configure ${store.displayName}"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_configureNamedStore",
+                    "Configure %0%",
+                    store.displayName,
+                  )}
                   @click=${() => void this._handleInlineStoreSwitch(store.id)}>
-                  Configure
+                  ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                 </uui-button>
               </div>
             `,
@@ -2482,10 +3514,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     if (!this._configuration) {
+      const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
       return html`
         ${this._renderErrorBanner()}
         <div class="retry-actions">
-          <uui-button label="Retry" look="secondary" @click=${this._loadConfiguration}>Retry</uui-button>
+          <uui-button label=${retryLabel} look="secondary" @click=${this._loadConfiguration}>
+            ${retryLabel}
+          </uui-button>
         </div>
       `;
     }
@@ -2497,6 +3532,37 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       value: s.id,
       selected: Boolean(activeStore && s.id.toLowerCase() === activeStore.id.toLowerCase()),
     }));
+    const manageStoresLabel = localizeTerm(
+      this,
+      "merchelloSettings_manageStores",
+      "Manage Stores",
+    );
+    const tabStoreLabel = localizeTerm(this, "merchelloCommon_store", "Store");
+    const tabPoliciesLabel = localizeTerm(this, "merchelloSettings_tabPolicies", "Policies");
+    const tabCheckoutLabel = localizeTerm(this, "merchelloSettings_tabCheckout", "Checkout");
+    const tabEmailLabel = localizeTerm(this, "merchelloCommon_email", "Email");
+    const tabUcpLabel = localizeTerm(this, "merchello_settingsUcpTab", "UCP");
+    const tabMcpLabel = localizeTerm(this, "merchelloSettings_tabMcp", "AI & MCP");
+    const tabOrderStatusesLabel = localizeTerm(
+      this,
+      "merchelloSettings_tabOrderStatuses",
+      "Order Statuses",
+    );
+    const tabDocumentTemplatesLabel = localizeTerm(
+      this,
+      "merchelloSettings_tabDocumentTemplates",
+      "Document Templates",
+    );
+    const tabSearchProvidersLabel = localizeTerm(
+      this,
+      "merchelloSettings_tabSearchProviders",
+      "Search Providers",
+    );
+    const tabConfigSyncLabel = localizeTerm(
+      this,
+      "merchelloSettings_tabConfigSync",
+      "Config Sync",
+    );
 
     return html`
       ${isMultiStore && activeStore
@@ -2507,14 +3573,24 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   <uui-icon name="icon-globe-alt"></uui-icon>
                 </div>
                 <div class="store-context-copy">
-                  <span class="store-context-kicker">Per-store configuration</span>
+                  <span class="store-context-kicker">
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_perStoreConfigKicker",
+                      "Per-store configuration",
+                    )}
+                  </span>
                   <div class="store-context-title">
                     <strong>${activeStore.displayName}</strong>
                     <code class="store-key-chip">${activeStore.storeKey}</code>
                     <uui-tag look="secondary">${activeStore.storeCurrencyCode} (${activeStore.storeCurrencySymbol})</uui-tag>
                     <uui-tag look="secondary">${formatStoreModeLabel(activeStore.storeMode)}</uui-tag>
                     ${activeStore.isDefault
-                      ? html`<uui-tag color="positive" look="primary">Default</uui-tag>`
+                      ? html`<uui-tag color="positive" look="primary">${localizeTerm(
+                          this,
+                          "merchelloCommon_default",
+                          "Default",
+                        )}</uui-tag>`
                       : nothing}
                   </div>
                 </div>
@@ -2524,15 +3600,19 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   ? html`
                       <uui-select
                         class="inline-store-select"
-                        label="Switch store to configure"
+                        label=${localizeTerm(
+                          this,
+                          "merchelloSettings_switchStoreToConfigureLabel",
+                          "Switch store to configure",
+                        )}
                         .options=${switchOptions}
                         @change=${(e: Event) =>
                           void this._handleInlineStoreSwitch((e.target as HTMLSelectElement).value)}>
                       </uui-select>
                     `
                   : nothing}
-                <uui-button look="outline" compact label="Manage Stores" href=${getStoresListHref()}>
-                  Manage Stores
+                <uui-button look="outline" compact label=${manageStoresLabel} href=${getStoresListHref()}>
+                  ${manageStoresLabel}
                 </uui-button>
               </div>
             </div>
@@ -2543,33 +3623,47 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ? html`
             <div class="unsaved-banner" role="status">
               <uui-icon name="icon-edit"></uui-icon>
-              <span>You have unsaved configuration changes.</span>
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloSettings_unsavedChangesBanner",
+                  "You have unsaved configuration changes.",
+                )}
+              </span>
             </div>
           `
         : nothing}
 
       <uui-tab-group class="tabs">
-        <uui-tab label="Store" ?active=${this._activeTab === "store"} @click=${() => (this._activeTab = "store")}>Store</uui-tab>
-        <uui-tab label="Policies" ?active=${this._activeTab === "policies"} @click=${() => (this._activeTab = "policies")}>Policies</uui-tab>
-        <uui-tab label="Checkout" ?active=${this._activeTab === "checkout"} @click=${() => (this._activeTab = "checkout")}>Checkout</uui-tab>
-        <uui-tab label="Email" ?active=${this._activeTab === "email"} @click=${() => (this._activeTab = "email")}>Email</uui-tab>
-        <uui-tab .label=${this._t("merchello_settingsUcpTab", "UCP")} ?active=${this._activeTab === "ucp"} @click=${() => (this._activeTab = "ucp")}>
-          ${this._t("merchello_settingsUcpTab", "UCP")}
+        <uui-tab label=${tabStoreLabel} ?active=${this._activeTab === "store"} @click=${() => (this._activeTab = "store")}>
+          ${tabStoreLabel}
         </uui-tab>
-        <uui-tab label="AI &amp; MCP" ?active=${this._activeTab === "mcp"} @click=${() => (this._activeTab = "mcp")}>
-          AI &amp; MCP
+        <uui-tab label=${tabPoliciesLabel} ?active=${this._activeTab === "policies"} @click=${() => (this._activeTab = "policies")}>
+          ${tabPoliciesLabel}
         </uui-tab>
-        <uui-tab label="Order Statuses" ?active=${this._activeTab === "order-statuses"} @click=${() => (this._activeTab = "order-statuses")}>
-          Order Statuses
+        <uui-tab label=${tabCheckoutLabel} ?active=${this._activeTab === "checkout"} @click=${() => (this._activeTab = "checkout")}>
+          ${tabCheckoutLabel}
         </uui-tab>
-        <uui-tab label="Document Templates" ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
-          Document Templates
+        <uui-tab label=${tabEmailLabel} ?active=${this._activeTab === "email"} @click=${() => (this._activeTab = "email")}>
+          ${tabEmailLabel}
         </uui-tab>
-        <uui-tab label="Search Providers" ?active=${this._activeTab === "search"} @click=${() => (this._activeTab = "search")}>
-          Search Providers
+        <uui-tab .label=${tabUcpLabel} ?active=${this._activeTab === "ucp"} @click=${() => (this._activeTab = "ucp")}>
+          ${tabUcpLabel}
         </uui-tab>
-        <uui-tab label="Config Sync" ?active=${this._activeTab === "config-sync"} @click=${() => (this._activeTab = "config-sync")}>
-          Config Sync
+        <uui-tab label=${tabMcpLabel} ?active=${this._activeTab === "mcp"} @click=${() => (this._activeTab = "mcp")}>
+          ${tabMcpLabel}
+        </uui-tab>
+        <uui-tab label=${tabOrderStatusesLabel} ?active=${this._activeTab === "order-statuses"} @click=${() => (this._activeTab = "order-statuses")}>
+          ${tabOrderStatusesLabel}
+        </uui-tab>
+        <uui-tab label=${tabDocumentTemplatesLabel} ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
+          ${tabDocumentTemplatesLabel}
+        </uui-tab>
+        <uui-tab label=${tabSearchProvidersLabel} ?active=${this._activeTab === "search"} @click=${() => (this._activeTab = "search")}>
+          ${tabSearchProvidersLabel}
+        </uui-tab>
+        <uui-tab label=${tabConfigSyncLabel} ?active=${this._activeTab === "config-sync"} @click=${() => (this._activeTab = "config-sync")}>
+          ${tabConfigSyncLabel}
         </uui-tab>
       </uui-tab-group>
 
@@ -2672,7 +3766,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       border: 1px solid var(--uui-color-border);
-      border-left: 4px solid var(--uui-color-interactive, #3544b1);
+      border-inline-start: 4px solid var(--uui-color-interactive, #3544b1);
       color: var(--uui-color-text);
     }
 
@@ -2997,7 +4091,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     .locked-field-value uui-tag {
-      margin-left: auto;
+      margin-inline-start: auto;
     }
 
     .box-hint {

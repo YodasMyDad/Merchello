@@ -40,6 +40,9 @@ public class EmailConfigurationApiController(
         [FromQuery] string? sortDirection = null,
         CancellationToken ct = default)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+
         var result = await configurationService.QueryAsync(new EmailConfigurationQueryParameters
         {
             Topic = topic,

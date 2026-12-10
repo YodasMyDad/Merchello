@@ -245,6 +245,7 @@ public class CustomerAddressService(
         CustomerId = a.CustomerId,
         Label = a.Label,
         AddressType = a.AddressType,
+        AddressTypeLabel = a.AddressType.ToString(),
         IsDefault = a.IsDefault,
         Name = a.Name,
         Company = a.Company,
@@ -257,6 +258,7 @@ public class CustomerAddressService(
         Country = a.Country,
         CountryCode = a.CountryCode,
         Phone = a.Phone,
-        DateCreated = a.DateCreated
+        DateCreated = a.DateCreated,
+        DateUpdated = a.DateUpdated
     };
 }

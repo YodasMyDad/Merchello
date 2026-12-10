@@ -39,44 +39,47 @@ public sealed class ManageCustomerSegmentAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var segmentService = scope.ServiceProvider.GetRequiredService<ICustomerSegmentService>();
-
-        var segment = await segmentService.GetByIdAsync(segmentId, cancellationToken);
-        if (segment is null)
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, storeIdOrKey: null, async () =>
         {
-            return FailValidation($"Customer segment {segmentId} was not found.");
-        }
+            var segmentService = scope.ServiceProvider.GetRequiredService<ICustomerSegmentService>();
 
-        if (segment.SegmentType != CustomerSegmentType.Manual)
-        {
-            return FailValidation($"Customer segment '{segment.Name}' is automated; membership can only be modified on manual segments.");
-        }
+            var segment = await segmentService.GetByIdAsync(segmentId, cancellationToken);
+            if (segment is null)
+            {
+                return FailValidation($"Customer segment {segmentId} was not found.");
+            }
 
-        var isRemove = string.Equals(settings.Mode, "Remove", StringComparison.OrdinalIgnoreCase);
-        var result = isRemove
-            ? await segmentService.RemoveMembersAsync(segmentId, [customerId], cancellationToken)
-            : await segmentService.AddMembersAsync(
-                new AddSegmentMembersParameters
-                {
-                    SegmentId = segmentId,
-                    CustomerIds = [customerId],
-                    AddedBy = GetActorUserId(context),
-                    Notes = string.IsNullOrWhiteSpace(settings.Notes) ? FormatActorName(context) : settings.Notes.Trim()
-                },
-                cancellationToken);
+            if (segment.SegmentType != CustomerSegmentType.Manual)
+            {
+                return FailValidation($"Customer segment '{segment.Name}' is automated; membership can only be modified on manual segments.");
+            }
 
-        if (!result.Success)
-        {
-            return FailFromCrudResult(context, result, $"Failed to update segment '{segment.Name}' for customer {customerId}.");
-        }
+            var isRemove = string.Equals(settings.Mode, "Remove", StringComparison.OrdinalIgnoreCase);
+            var result = isRemove
+                ? await segmentService.RemoveMembersAsync(segmentId, [customerId], cancellationToken)
+                : await segmentService.AddMembersAsync(
+                    new AddSegmentMembersParameters
+                    {
+                        SegmentId = segmentId,
+                        CustomerIds = [customerId],
+                        AddedBy = GetActorUserId(context),
+                        Notes = string.IsNullOrWhiteSpace(settings.Notes) ? FormatActorName(context) : settings.Notes.Trim()
+                    },
+                    cancellationToken);
 
-        context.LogInfo($"{(isRemove ? "Removed" : "Added")} customer {customerId} {(isRemove ? "from" : "to")} manual segment '{segment.Name}'.");
-        return Success(new ManageCustomerSegmentActionOutput
-        {
-            CustomerId = customerId,
-            SegmentId = segmentId,
-            SegmentName = segment.Name,
-            Mode = isRemove ? "Remove" : "Add"
-        });
+            if (!result.Success)
+            {
+                return FailFromCrudResult(context, result, $"Failed to update segment '{segment.Name}' for customer {customerId}.");
+            }
+
+            context.LogInfo($"{(isRemove ? "Removed" : "Added")} customer {customerId} {(isRemove ? "from" : "to")} manual segment '{segment.Name}'.");
+            return Success(new ManageCustomerSegmentActionOutput
+            {
+                CustomerId = customerId,
+                SegmentId = segmentId,
+                SegmentName = segment.Name,
+                Mode = isRemove ? "Remove" : "Add"
+            });
+        }, cancellationToken, context);
     }
 }

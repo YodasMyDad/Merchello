@@ -13,7 +13,13 @@ import {
   DataSyncRunStatus,
   type DataSyncRunDto,
 } from "@product-import-export/types/data-sync.types.js";
-import { getEntityLabel, triggerBlobDownload } from "@product-import-export/utils/data-sync-helpers.js";
+import {
+  canExportDataSyncEntity,
+  getEntityLabel,
+  triggerBlobDownload,
+} from "@product-import-export/utils/data-sync-helpers.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-data-sync-export-view")
 export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitElement) {
@@ -25,8 +31,13 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
 
   #studioContext?: MerchelloProductImportExportWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #pollTimer?: ReturnType<typeof setInterval>;
   #isConnected = false;
+
+  private _canExport(entityType: DataSyncEntityType): boolean {
+    return canExportDataSyncEntity(this.#permissions, entityType);
+  }
 
   constructor() {
     super();
@@ -69,6 +80,10 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
   }
 
   private async _startExport(): Promise<void> {
+    if (!this._canExport(this._selectedEntity)) {
+      return;
+    }
+
     this._isStarting = true;
     this._errorMessage = null;
 
@@ -81,7 +96,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
     this._isStarting = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to queue export run.";
+      this._errorMessage = error?.message ?? localizeTerm(this, "merchelloImportExport_failedToQueueExport", "Failed to queue export run.");
       return;
     }
 
@@ -112,7 +127,10 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
 
     if (error || !blob) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Download failed", message: error?.message ?? "Unable to download export CSV." },
+        data: {
+          headline: localizeTerm(this, "merchelloImportExport_downloadFailedHeadline", "Download failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloImportExport_unableToDownloadExportCsv", "Unable to download export CSV."),
+        },
       });
       return;
     }
@@ -124,26 +142,42 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
     const entityOptions: Array<{ value: DataSyncEntityType; label: string; desc: string; icon: string }> = [
       {
         value: DataSyncEntityType.Products,
-        label: "Products",
-        desc: "All products, variants, prices, SKUs, barcodes, SEO, and media URLs.",
+        label: localizeTerm(this, "merchello_products", "Products"),
+        desc: localizeTerm(
+          this,
+          "merchelloImportExport_exportProductsDesc",
+          "All products, variants, prices, SKUs, barcodes, SEO, and media URLs.",
+        ),
         icon: "icon-box",
       },
       {
         value: DataSyncEntityType.Inventory,
-        label: "Inventory",
-        desc: "Per-warehouse stock, available quantities, committed stock, and HS codes.",
+        label: localizeTerm(this, "merchelloImportExport_entityInventory", "Inventory"),
+        desc: localizeTerm(
+          this,
+          "merchelloImportExport_exportInventoryDesc",
+          "Per-warehouse stock, available quantities, committed stock, and HS codes.",
+        ),
         icon: "icon-store",
       },
       {
         value: DataSyncEntityType.Customers,
-        label: "Customers",
-        desc: "Customer profiles, tags, notes, tax-exempt status, and default addresses.",
+        label: localizeTerm(this, "merchello_customers", "Customers"),
+        desc: localizeTerm(
+          this,
+          "merchelloImportExport_exportCustomersDesc",
+          "Customer profiles, tags, notes, tax-exempt status, and default addresses.",
+        ),
         icon: "icon-users",
       },
       {
         value: DataSyncEntityType.Orders,
-        label: "Orders",
-        desc: "Invoices, line items, payments, refunds, shipping methods, and tracking numbers.",
+        label: localizeTerm(this, "merchello_orders", "Orders"),
+        desc: localizeTerm(
+          this,
+          "merchelloImportExport_exportOrdersDesc",
+          "Invoices, line items, payments, refunds, shipping methods, and tracking numbers.",
+        ),
         icon: "icon-receipt-dollar",
       },
     ];
@@ -152,9 +186,13 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
 
     return html`
       <div class="export-page">
-        <uui-box headline="Export Store Data to CSV">
+        <uui-box headline=${localizeTerm(this, "merchelloImportExport_exportHeadline", "Export Store Data to CSV")}>
           <p class="intro">
-            All exports are UTF-8 (with BOM) and automatically protected against CSV formula injection so they open safely in Excel and Google Sheets.
+            ${localizeTerm(
+              this,
+              "merchelloImportExport_exportIntro",
+              "All exports are UTF-8 (with BOM) and automatically protected against CSV formula injection so they open safely in Excel and Google Sheets.",
+            )}
           </p>
 
           <div class="entity-grid">
@@ -179,13 +217,27 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
           ${this._selectedEntity === DataSyncEntityType.Products
             ? html`
                 <div class="format-row">
-                  <uui-label for="export-format">Product CSV format</uui-label>
+                  <uui-label for="export-format">
+                    ${localizeTerm(this, "merchelloImportExport_productCsvFormatLabel", "Product CSV format")}
+                  </uui-label>
                   <uui-select
                     id="export-format"
-                    label="Product export CSV format"
+                    label=${localizeTerm(this, "merchelloImportExport_productExportCsvFormatAria", "Product export CSV format")}
                     .options=${[
-                      { name: "Shopify Compatible CSV", value: "shopify-csv", selected: this._formatAlias === "shopify-csv" },
-                      { name: "Merchello Extended CSV (includes add-ons & extended data)", value: "merchello-extended-csv", selected: this._formatAlias === "merchello-extended-csv" },
+                      {
+                        name: localizeTerm(this, "merchelloImportExport_formatShopifyCompatible", "Shopify Compatible CSV"),
+                        value: "shopify-csv",
+                        selected: this._formatAlias === "shopify-csv",
+                      },
+                      {
+                        name: localizeTerm(
+                          this,
+                          "merchelloImportExport_formatMerchelloExtended",
+                          "Merchello Extended CSV (includes add-ons & extended data)",
+                        ),
+                        value: "merchello-extended-csv",
+                        selected: this._formatAlias === "merchello-extended-csv",
+                      },
                     ]}
                     @change=${(e: Event) => {
                       this._formatAlias = (e.target as HTMLSelectElement).value;
@@ -201,42 +253,48 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
 
           <div class="actions">
             <uui-button
-              label="Start CSV export"
+              label=${localizeTerm(this, "merchelloImportExport_startCsvExportAria", "Start CSV export")}
               look="primary"
               color="positive"
-              ?disabled=${this._isStarting}
+              ?disabled=${this._isStarting || !this._canExport(this._selectedEntity)}
               @click=${this._startExport}>
               <uui-icon name="icon-page-down"></uui-icon>
-              ${this._isStarting ? "Queuing Export..." : `Export ${getEntityLabel(this._selectedEntity)} CSV`}
+              ${this._isStarting
+                ? localizeTerm(this, "merchelloImportExport_queuingExport", "Queuing export...")
+                : localizeTerm(this, "merchelloImportExport_exportEntityCsv", "Export %0% CSV", getEntityLabel(this._selectedEntity))}
             </uui-button>
             <uui-button
-              label="View all run history"
+              label=${localizeTerm(this, "merchelloImportExport_viewAllRunHistoryAria", "View all run history")}
               look="secondary"
               @click=${() => this.#studioContext?.navigateToView("history")}>
-              View Run History
+              ${localizeTerm(this, "merchelloImportExport_viewRunHistory", "View run history")}
             </uui-button>
           </div>
         </uui-box>
 
         ${run
           ? html`
-              <uui-box headline="Latest Export Run">
+              <uui-box headline=${localizeTerm(this, "merchelloImportExport_latestExportRunHeadline", "Latest Export Run")}>
                 <div class="run-status-row">
                   <div>
-                    <strong>${run.entityTypeLabel} Export</strong>
-                    <p class="run-msg">${run.stageMessage || run.statusLabel}</p>
+                    <strong>
+                      ${localizeTerm(this, "merchelloImportExport_entityExportTitle", "%0% Export", getEntityLabel(run.entityType))}
+                    </strong>
+                    <p class="run-msg">${run.stageMessage || localizeStatusLabel(this, run.statusLabel, run.statusCssClass)}</p>
                   </div>
                   <div class="run-actions">
-                    <span class="status-badge status-${run.statusCssClass}">${run.statusLabel}</span>
+                    <span class="status-badge status-${run.statusCssClass}">
+                      ${localizeStatusLabel(this, run.statusLabel, run.statusCssClass)}
+                    </span>
                     ${run.hasExportArtifact
                       ? html`
                           <uui-button
-                            label="Download exported CSV"
+                            label=${localizeTerm(this, "merchelloImportExport_downloadExportedCsvAria", "Download exported CSV")}
                             look="primary"
                             color="positive"
                             @click=${() => this._downloadExport(run)}>
                             <uui-icon name="icon-download-alt"></uui-icon>
-                            Download CSV
+                            ${localizeTerm(this, "merchelloImportExport_downloadCsv", "Download CSV")}
                           </uui-button>
                         `
                       : run.status === DataSyncRunStatus.Queued || run.status === DataSyncRunStatus.Running
@@ -277,7 +335,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
     }
 
     .entity-card {
-      text-align: left;
+      text-align: start;
       padding: var(--uui-size-space-4);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);

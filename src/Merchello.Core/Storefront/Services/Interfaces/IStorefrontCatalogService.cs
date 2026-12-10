@@ -23,6 +23,9 @@ public interface IStorefrontCatalogService
 
     Task<List<CatalogCollectionDto>> GetCollectionsAsync(CancellationToken ct = default);
 
+    Task<List<CatalogCollectionDto>> GetCollectionsAsync(string? culture, CancellationToken ct = default) =>
+        GetCollectionsAsync(ct);
+
     Task<CatalogProductPageDto?> GetCollectionProductsAsync(
         string collectionSlugOrId,
         CatalogQueryParameters parameters,
@@ -31,6 +34,9 @@ public interface IStorefrontCatalogService
     Task<List<CatalogProductTypeDto>> GetProductTypesAsync(CancellationToken ct = default);
 
     Task<List<CatalogFilterGroupDto>> GetFiltersAsync(CancellationToken ct = default);
+
+    Task<List<CatalogFilterGroupDto>> GetFiltersAsync(string? culture, CancellationToken ct = default) =>
+        GetFiltersAsync(ct);
 
     Task<CatalogSearchResultDto> SearchAsync(CatalogQueryParameters parameters, CancellationToken ct = default);
 

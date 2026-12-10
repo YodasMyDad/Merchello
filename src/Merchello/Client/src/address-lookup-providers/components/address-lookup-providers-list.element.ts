@@ -14,6 +14,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-address-lookup-providers-list")
 export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(LitElement) {
@@ -71,7 +72,10 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
       this._providers = data ?? [];
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load providers";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloProviders_failedToLoadProviders", "Failed to load providers");
     }
 
     this._isLoading = false;
@@ -86,15 +90,23 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Success",
-        message: `${provider.displayName} is now the active address lookup provider`,
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(
+          this,
+          "merchelloAddressLookup_providerNowActive",
+          "%0% is now the active address lookup provider",
+          provider.displayName,
+        ),
       },
     });
 
@@ -113,15 +125,22 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Disabled",
-        message: "Address lookup has been disabled for checkout.",
+        headline: localizeTerm(this, "merchelloCommon_disabled", "Disabled"),
+        message: localizeTerm(
+          this,
+          "merchelloAddressLookup_disabledForCheckout",
+          "Address lookup has been disabled for checkout.",
+        ),
       },
     });
 
@@ -159,8 +178,12 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
   private _formatSupportedCountries(provider?: AddressLookupProviderDto): string {
     if (!provider) return "-";
     const countries = provider.supportedCountries;
-    if (!countries || countries.length === 0) return "All countries";
-    if (countries.some((c) => c === "*")) return "All countries";
+    if (!countries || countries.length === 0) {
+      return localizeTerm(this, "merchelloAddressLookup_allCountries", "All countries");
+    }
+    if (countries.some((c) => c === "*")) {
+      return localizeTerm(this, "merchelloAddressLookup_allCountries", "All countries");
+    }
     return countries.join(", ");
   }
 
@@ -175,18 +198,28 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     const activeProvider = this._getActiveProvider();
 
     return html`
-      <uui-box headline="Address Lookup Status">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloAddressLookup_statusHeadline",
+          "Address Lookup Status",
+        )}
+      >
         ${this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage)
           ? html`
               <uui-button
                 slot="header-actions"
                 look="secondary"
-                label="Disable"
+                label=${localizeTerm(this, "merchelloCommon_disable", "Disable")}
                 ?disabled=${!activeProvider || this._isDeactivating}
                 @click=${this._deactivateProviders}
               >
                 ${this._isDeactivating ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-remove"></uui-icon>`}
-                <span>${this._isDeactivating ? "Disabling..." : "Disable"}</span>
+                <span>
+                  ${this._isDeactivating
+                    ? localizeTerm(this, "merchelloAddressLookup_disabling", "Disabling...")
+                    : localizeTerm(this, "merchelloCommon_disable", "Disable")}
+                </span>
               </uui-button>
             `
           : nothing}
@@ -197,8 +230,13 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               <uui-icon name="icon-server-alt"></uui-icon>
             </div>
             <div class="status-card-content">
-              <span class="status-card-label">Active Provider</span>
-              <span class="status-card-value">${activeProvider?.displayName ?? "None configured"}</span>
+              <span class="status-card-label">
+                ${localizeTerm(this, "merchelloProviders_activeProvider", "Active Provider")}
+              </span>
+              <span class="status-card-value">
+                ${activeProvider?.displayName ??
+                localizeTerm(this, "merchelloProviders_noneConfigured", "None configured")}
+              </span>
             </div>
           </div>
 
@@ -207,7 +245,9 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               <uui-icon name="icon-globe"></uui-icon>
             </div>
             <div class="status-card-content">
-              <span class="status-card-label">Coverage</span>
+              <span class="status-card-label">
+                ${localizeTerm(this, "merchelloAddressLookup_coverage", "Coverage")}
+              </span>
               <span class="status-card-value small">${this._formatSupportedCountries(activeProvider)}</span>
             </div>
           </div>
@@ -217,14 +257,24 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               <uui-icon name="icon-check"></uui-icon>
             </div>
             <div class="status-card-content">
-              <span class="status-card-label">Checkout Status</span>
-              <span class="status-card-value">${activeProvider ? "Enabled" : "Disabled"}</span>
+              <span class="status-card-label">
+                ${localizeTerm(this, "merchelloAddressLookup_checkoutStatus", "Checkout Status")}
+              </span>
+              <span class="status-card-value">
+                ${activeProvider
+                  ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                  : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
+              </span>
             </div>
           </div>
         </div>
 
         <p class="status-hint">
-          Only one provider can be active at a time. Disable to fall back to manual address entry only.
+          ${localizeTerm(
+            this,
+            "merchelloAddressLookup_statusHint",
+            "Only one provider can be active at a time. Disable to fall back to manual address entry only.",
+          )}
         </p>
       </uui-box>
     `;
@@ -251,15 +301,18 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
           <div class="provider-actions">
             ${provider.isActive
-              ? html`<span class="active-badge"><uui-icon name="icon-check"></uui-icon> Active</span>`
+              ? html`<span class="active-badge">
+                  <uui-icon name="icon-check"></uui-icon>
+                  ${localizeTerm(this, "merchelloCommon_active", "Active")}
+                </span>`
               : canManage
                 ? html`
                     <uui-button
                       look="secondary"
-                      label="Set Active"
+                      label=${localizeTerm(this, "merchelloProviders_setActive", "Set Active")}
                       @click=${() => this._activateProvider(provider)}
                     >
-                      Set Active
+                      ${localizeTerm(this, "merchelloProviders_setActive", "Set Active")}
                     </uui-button>
                   `
                 : nothing}
@@ -267,8 +320,17 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Disable ${provider.displayName}"
-                    title="Disable this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloAddressLookup_disableNamed",
+                      "Disable %0%",
+                      provider.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloAddressLookup_disableThisProvider",
+                      "Disable this provider",
+                    )}
                     @click=${this._deactivateProviders}
                     ?disabled=${this._isDeactivating}
                   >
@@ -280,21 +342,39 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Test ${provider.displayName}"
-                    title="Test this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_testNamed",
+                      "Test %0%",
+                      provider.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_testThisProvider",
+                      "Test this provider",
+                    )}
                     @click=${() => this._openTestModal(provider)}
                   >
                     <uui-icon name="icon-lab"></uui-icon>
-                    Test
+                    ${localizeTerm(this, "merchelloCommon_test", "Test")}
                   </uui-button>
                   <uui-button
                     look="secondary"
-                    label="Configure ${provider.displayName}"
-                    title="Configure this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureNamed",
+                      "Configure %0%",
+                      provider.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureThisProvider",
+                      "Configure this provider",
+                    )}
                     @click=${() => this._openConfigModal(provider)}
                   >
                     <uui-icon name="icon-settings"></uui-icon>
-                    Configure
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                   </uui-button>
                 `
               : nothing}
@@ -315,7 +395,13 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
           <div class="content layout-container">
             <div class="loading">
               <uui-loader></uui-loader>
-              <span>Loading address lookup providers...</span>
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloAddressLookup_loadingProviders",
+                  "Loading address lookup providers...",
+                )}
+              </span>
             </div>
           </div>
         </umb-body-layout>
@@ -330,8 +416,12 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="secondary" label="Retry" @click=${this._loadData}>
-                  Retry
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${this._loadData}
+                >
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
                 </uui-button>
               </div>
             </uui-box>
@@ -345,17 +435,34 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
         <div class="content layout-container">
           ${this._renderStatusBox()}
 
-          <uui-box headline="Available Providers">
+          <uui-box
+            headline=${localizeTerm(this, "merchelloProviders_availableProviders", "Available Providers")}
+          >
             <p class="section-description">
-              Select which address lookup provider to use in checkout. If none are active, customers
-              will enter addresses manually.
+              ${localizeTerm(
+                this,
+                "merchelloAddressLookup_availableProvidersDescription",
+                "Select which address lookup provider to use in checkout. If none are active, customers will enter addresses manually.",
+              )}
             </p>
             ${this._providers.length === 0
               ? html`
                   <div class="empty-state">
                     <uui-icon name="icon-map-location"></uui-icon>
-                    <p>No address lookup providers discovered.</p>
-                    <p class="empty-hint">Providers are discovered automatically from installed packages.</p>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloAddressLookup_noProvidersDiscovered",
+                        "No address lookup providers discovered.",
+                      )}
+                    </p>
+                    <p class="empty-hint">
+                      ${localizeTerm(
+                        this,
+                        "merchelloProviders_providersDiscoveredHint",
+                        "Providers are discovered automatically from installed packages.",
+                      )}
+                    </p>
                   </div>
                 `
               : html`
@@ -399,7 +506,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     /* Status Box */
     uui-box uui-button[slot="header-actions"] uui-icon,
     uui-box uui-button[slot="header-actions"] uui-loader-circle {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     .status-grid {
@@ -515,7 +622,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     }
 
     .provider-card.active {
-      border-left: 4px solid var(--uui-color-positive);
+      border-inline-start: 4px solid var(--uui-color-positive);
       background: var(--uui-color-surface);
     }
 

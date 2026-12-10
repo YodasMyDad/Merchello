@@ -38,36 +38,39 @@ public sealed class RegenerateDownloadLinksAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var digitalProductService = scope.ServiceProvider.GetRequiredService<IDigitalProductService>();
+        return await RunInInvoiceStoreScopeAsync(scope.ServiceProvider, context, invoiceId, async () =>
+        {
+            var digitalProductService = scope.ServiceProvider.GetRequiredService<IDigitalProductService>();
 
-        var result = await digitalProductService.RegenerateDownloadLinksAsync(
-            new RegenerateDownloadLinksParameters
+            var result = await digitalProductService.RegenerateDownloadLinksAsync(
+                new RegenerateDownloadLinksParameters
+                {
+                    InvoiceId = invoiceId,
+                    NewExpiryDays = settings.NewExpiryDays
+                },
+                cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
+            {
+                return FailFromCrudResult(context, result, $"Failed to regenerate download links for invoice {invoiceId}.");
+            }
+
+            var links = result.ResultObject;
+            var earliestExpiry = links
+                .Where(l => l.ExpiresUtc.HasValue)
+                .Select(l => l.ExpiresUtc!.Value)
+                .OrderBy(d => d)
+                .Cast<DateTime?>()
+                .FirstOrDefault();
+
+            context.LogInfo($"Regenerated {links.Count} digital download link(s) for invoice {invoiceId}.");
+            return Success(new RegenerateDownloadLinksActionOutput
             {
                 InvoiceId = invoiceId,
-                NewExpiryDays = settings.NewExpiryDays
-            },
-            cancellationToken);
-
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to regenerate download links for invoice {invoiceId}.");
-        }
-
-        var links = result.ResultObject;
-        var earliestExpiry = links
-            .Where(l => l.ExpiresUtc.HasValue)
-            .Select(l => l.ExpiresUtc!.Value)
-            .OrderBy(d => d)
-            .Cast<DateTime?>()
-            .FirstOrDefault();
-
-        context.LogInfo($"Regenerated {links.Count} digital download link(s) for invoice {invoiceId}.");
-        return Success(new RegenerateDownloadLinksActionOutput
-        {
-            InvoiceId = invoiceId,
-            LinkCount = links.Count,
-            FileNames = links.Select(l => l.FileName).Where(f => !string.IsNullOrWhiteSpace(f)).ToList(),
-            EarliestExpiryUtc = earliestExpiry
-        });
+                LinkCount = links.Count,
+                FileNames = links.Select(l => l.FileName).Where(f => !string.IsNullOrWhiteSpace(f)).ToList(),
+                EarliestExpiryUtc = earliestExpiry
+            });
+        }, cancellationToken);
     }
 }

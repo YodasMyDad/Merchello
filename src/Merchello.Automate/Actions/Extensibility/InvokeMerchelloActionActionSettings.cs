@@ -63,4 +63,13 @@ public sealed class InvokeMerchelloActionActionSettings
         SupportsBindings = true,
         SortOrder = 8)]
     public string? SupplierId { get; set; }
+
+    [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope. Leave blank to infer from the target invoice/order or use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        SupportsBindings = true,
+        Group = "Advanced",
+        SortOrder = 9)]
+    public string? StoreId { get; set; }
 }

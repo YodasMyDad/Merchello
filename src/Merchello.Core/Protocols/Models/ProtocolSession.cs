@@ -9,6 +9,11 @@ public class ProtocolSession
 {
     public Guid Id { get; set; }
 
+    /// <summary>
+    /// Store ID that owns this protocol session (null for legacy default-store rows).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
     public string Protocol { get; set; } = ProtocolAliases.Ucp;
 
     /// <summary>

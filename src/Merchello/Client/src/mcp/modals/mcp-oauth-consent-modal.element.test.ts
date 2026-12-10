@@ -40,7 +40,7 @@ function createConsentRequest(
     includeWriteProposalsRequested: false,
     scopes: [
       {
-        name: "store:read",
+        name: "setup:read",
         description: "Read store configuration.",
         isWriteScope: false,
         userCanGrant: true,
@@ -98,7 +98,7 @@ describe("mcp oauth consent modal", () => {
 
     // User lacks orders:read — must NOT appear as a selectable scope item
     expect(modal.shadowRoot?.querySelector('[data-scope="orders:read"]')).toBeNull();
-    expect(modal.shadowRoot?.querySelector('[data-scope="store:read"]')).not.toBeNull();
+    expect(modal.shadowRoot?.querySelector('[data-scope="setup:read"]')).not.toBeNull();
     expect(modal.shadowRoot?.textContent).toContain("1 requested scope was");
 
     const approveBtn = modal.shadowRoot?.querySelector<HTMLElement>('uui-button[label="Approve Access"]');
@@ -107,7 +107,7 @@ describe("mcp oauth consent modal", () => {
     await flushRender(modal);
 
     expect(approveAuthorizeRequestMock).toHaveBeenCalledWith("req-1", {
-      approvedScopes: ["store:read"],
+      approvedScopes: ["setup:read"],
     });
     expect(submitSpy).toHaveBeenCalledTimes(1);
     expect(redirectSpy).toHaveBeenCalledWith(

@@ -8,6 +8,7 @@ using Merchello.Core.Email;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -38,6 +39,8 @@ public class MjmlHelper : IMjmlHelper
     private readonly string _defaultCurrencySymbol;
     private readonly string? _websiteUrl;
 
+    internal const string RuntimeSettingsItemKey = "Merchello.Email.RuntimeSettings";
+
     public MjmlHelper(IHtmlHelper html)
     {
         _html = html;
@@ -52,32 +55,41 @@ public class MjmlHelper : IMjmlHelper
         _defaultCurrencySymbol = fallbackMerchello?.CurrencySymbol ?? "$";
         _websiteUrl = fallbackMerchello?.Store.WebsiteUrl;
 
-        // Try DB-backed settings first, then appsettings fallback.
-        var storeSettingsService = services.GetService<IMerchelloStoreSettingsService>();
-        if (storeSettingsService != null)
+        // Try async-preloaded or non-blocking cached DB-backed settings first, then appsettings fallback.
+        MerchelloStoreRuntimeSettings? runtime = null;
+        if (html.ViewContext.HttpContext.Items.TryGetValue(RuntimeSettingsItemKey, out var preloaded) &&
+            preloaded is MerchelloStoreRuntimeSettings preloadedSettings)
+        {
+            runtime = preloadedSettings;
+        }
+        else if (services.GetService<IMerchelloStoreSettingsService>() is { } storeSettingsService)
         {
             try
             {
-                var runtime = storeSettingsService.GetRuntimeSettings();
-                _theme = runtime.Email.Theme;
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
-                {
-                    _defaultCurrencyCode = runtime.Merchello.StoreCurrencyCode;
-                }
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.CurrencySymbol))
-                {
-                    _defaultCurrencySymbol = runtime.Merchello.CurrencySymbol;
-                }
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
-                {
-                    _websiteUrl = runtime.Merchello.Store.WebsiteUrl;
-                }
-                return;
+                runtime = storeSettingsService.TryGetCachedRuntimeSettings();
             }
             catch
             {
                 // Fall back below.
             }
+        }
+
+        if (runtime != null)
+        {
+            _theme = runtime.Email.Theme;
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                _defaultCurrencyCode = runtime.Merchello.StoreCurrencyCode;
+            }
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.CurrencySymbol))
+            {
+                _defaultCurrencySymbol = runtime.Merchello.CurrencySymbol;
+            }
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
+            {
+                _websiteUrl = runtime.Merchello.Store.WebsiteUrl;
+            }
+            return;
         }
 
         var settings = services.GetService<IOptions<EmailSettings>>();

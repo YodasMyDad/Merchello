@@ -46,6 +46,14 @@ public sealed class GetProductTool(
             return MerchelloAIToolResults.InvalidArgument("productRootId must be a valid non-empty GUID.");
         }
 
+        var allowedProductRootIds = await MerchelloAIStoreScopeHelper.GetAllowedProductRootIdsAsync(
+            scope.ServiceProvider,
+            cancellationToken);
+        if (allowedProductRootIds is not null && !allowedProductRootIds.Contains(args.ProductRootId))
+        {
+            return MerchelloAIToolResults.NotFound($"Product '{args.ProductRootId}' was not found.");
+        }
+
         var productService = scope.ServiceProvider.GetRequiredService<IProductService>();
         var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();
 
@@ -61,37 +69,37 @@ public sealed class GetProductTool(
         {
             currencyCode = runtime.Merchello.StoreCurrencyCode,
             id = product.Id,
-            rootName = product.RootName,
-            rootUrl = product.RootUrl,
-            productTypeName = product.ProductTypeName,
-            taxGroupName = product.TaxGroupName,
+            rootName = MerchelloAIOutputSanitizer.WrapText(product.RootName),
+            rootUrl = MerchelloAIOutputSanitizer.RedactText(product.RootUrl),
+            productTypeName = MerchelloAIOutputSanitizer.WrapText(product.ProductTypeName),
+            taxGroupName = MerchelloAIOutputSanitizer.WrapText(product.TaxGroupName),
             isDigitalProduct = product.IsDigitalProduct,
             aggregateStockStatus = product.AggregateStockStatusLabel,
-            description = product.Description,
+            description = MerchelloAIOutputSanitizer.WrapText(product.Description),
             seo = new
             {
-                pageTitle = product.PageTitle,
-                metaDescription = product.MetaDescription,
-                canonicalUrl = product.CanonicalUrl,
+                pageTitle = MerchelloAIOutputSanitizer.WrapText(product.PageTitle),
+                metaDescription = MerchelloAIOutputSanitizer.WrapText(product.MetaDescription),
+                canonicalUrl = MerchelloAIOutputSanitizer.RedactText(product.CanonicalUrl),
                 noIndex = product.NoIndex
             },
             shoppingFeed = new
             {
-                brand = product.ShoppingFeedBrand,
-                condition = product.ShoppingFeedCondition,
-                googleShoppingFeedCategory = product.GoogleShoppingFeedCategory
+                brand = MerchelloAIOutputSanitizer.WrapText(product.ShoppingFeedBrand),
+                condition = MerchelloAIOutputSanitizer.WrapText(product.ShoppingFeedCondition),
+                googleShoppingFeedCategory = MerchelloAIOutputSanitizer.WrapText(product.GoogleShoppingFeedCategory)
             },
             elementTypeAlias = product.ElementTypeAlias,
-            elementProperties = product.ElementProperties,
+            elementProperties = MerchelloAIOutputSanitizer.SanitizeObjectDictionary(product.ElementProperties),
             options = product.ProductOptions.Select(o => new
             {
-                o.Name,
+                Name = MerchelloAIOutputSanitizer.WrapText(o.Name),
                 o.Alias,
                 o.IsVariant,
                 o.IsMultiSelect,
                 values = o.Values.Select(v => new
                 {
-                    v.Name,
+                    Name = MerchelloAIOutputSanitizer.WrapText(v.Name),
                     v.PriceAdjustment,
                     v.SkuSuffix
                 }).ToList()
@@ -99,8 +107,8 @@ public sealed class GetProductTool(
             variants = product.Variants.Select(v => new
             {
                 v.Id,
-                v.Name,
-                v.Sku,
+                Name = MerchelloAIOutputSanitizer.WrapText(v.Name),
+                Sku = MerchelloAIOutputSanitizer.WrapText(v.Sku),
                 v.Gtin,
                 v.Default,
                 v.Price,

@@ -10,11 +10,12 @@ namespace Merchello.Core.Notifications;
 
 // NOTE: The Notifications folder uses a domain-based structure (Invoice/, Order/, Payment/, etc.)
 // rather than the standard feature folder pattern. This is intentional for discoverability of
-// notification types by domain area. See Developer-Guidelines.md for details.
+// notification types by domain area. See docs/internal/events-jobs-caching.md for details.
 
 /// <summary>
 /// Priority-aware notification publisher for Merchello.
-/// Resolves handlers from DI and executes them in priority order.
+/// Resolves both async (<see cref="INotificationAsyncHandler{TNotification}"/>) and sync
+/// (<see cref="INotificationHandler{TNotification}"/>) handlers from DI and executes them in priority order.
 /// </summary>
 public class MerchelloNotificationPublisher(
     IServiceScopeFactory serviceScopeFactory,
@@ -25,8 +26,10 @@ public class MerchelloNotificationPublisher(
     public async Task PublishAsync<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
         where TNotification : INotification
     {
-        // Create scope that lives for the duration of handler execution
-        using var scope = serviceScopeFactory.CreateScope();
+        ArgumentNullException.ThrowIfNull(notification);
+
+        // Create async scope that lives for the duration of handler execution
+        await using var scope = serviceScopeFactory.CreateAsyncScope();
         var handlers = GetOrderedHandlers<TNotification>(scope.ServiceProvider);
 
         // Post-commit notifications must run all handlers to completion even if the caller's
@@ -35,13 +38,20 @@ public class MerchelloNotificationPublisher(
         {
             try
             {
-                await handler.HandleAsync(notification, CancellationToken.None);
+                if (handler.AsyncHandler != null)
+                {
+                    await handler.AsyncHandler.HandleAsync(notification, CancellationToken.None);
+                }
+                else
+                {
+                    handler.SyncHandler!.Handle(notification);
+                }
             }
             catch (Exception ex)
             {
                 // Log error but continue to next handler - fail gracefully
                 logger.LogError(ex, "Error executing notification handler {HandlerType} for {NotificationType}. Continuing with remaining handlers.",
-                    handler.GetType().Name, typeof(TNotification).Name);
+                    handler.HandlerType.Name, typeof(TNotification).Name);
             }
         }
     }
@@ -49,49 +59,84 @@ public class MerchelloNotificationPublisher(
     public async Task<bool> PublishCancelableAsync<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
         where TNotification : ICancelableNotification
     {
-        // Create scope that lives for the duration of handler execution
-        using var scope = serviceScopeFactory.CreateScope();
+        ArgumentNullException.ThrowIfNull(notification);
+
+        if (notification.Cancel)
+        {
+            return true;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Create async scope that lives for the duration of handler execution
+        await using var scope = serviceScopeFactory.CreateAsyncScope();
         var handlers = GetOrderedHandlers<TNotification>(scope.ServiceProvider);
 
         foreach (var handler in handlers)
         {
-            if (cancellationToken.IsCancellationRequested)
-                break;
+            cancellationToken.ThrowIfCancellationRequested();
 
             try
             {
-                await handler.HandleAsync(notification, cancellationToken);
-
-                if (notification.Cancel)
+                if (handler.AsyncHandler != null)
                 {
-                    logger.LogInformation(
-                        "Notification {NotificationType} cancelled by handler {HandlerType}",
-                        typeof(TNotification).Name, handler.GetType().Name);
-                    return true;
+                    await handler.AsyncHandler.HandleAsync(notification, cancellationToken);
                 }
+                else
+                {
+                    handler.SyncHandler!.Handle(notification);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                // Log error but continue to next handler - fail gracefully
+                // Log error but continue to next handler unless the handler already cancelled the notification
                 logger.LogError(ex, "Error executing notification handler {HandlerType} for {NotificationType}. Continuing with remaining handlers.",
-                    handler.GetType().Name, typeof(TNotification).Name);
+                    handler.HandlerType.Name, typeof(TNotification).Name);
+            }
+
+            if (notification.Cancel)
+            {
+                logger.LogInformation(
+                    "Notification {NotificationType} cancelled by handler {HandlerType}",
+                    typeof(TNotification).Name, handler.HandlerType.Name);
+                return true;
             }
         }
 
         return notification.Cancel;
     }
 
-    private List<INotificationAsyncHandler<TNotification>> GetOrderedHandlers<TNotification>(IServiceProvider scopedProvider)
+    private List<ResolvedHandler<TNotification>> GetOrderedHandlers<TNotification>(IServiceProvider scopedProvider)
         where TNotification : INotification
     {
-        var handlers = scopedProvider.GetServices<INotificationAsyncHandler<TNotification>>().ToList();
+        var asyncHandlers = scopedProvider.GetServices<INotificationAsyncHandler<TNotification>>();
+        var syncHandlers = scopedProvider.GetServices<INotificationHandler<TNotification>>();
 
-        if (handlers.Count == 0)
-            return [];
+        var resolved = new List<ResolvedHandler<TNotification>>();
+        foreach (var handler in asyncHandlers)
+        {
+            var handlerType = handler.GetType();
+            resolved.Add(new ResolvedHandler<TNotification>(handlerType, GetHandlerPriority(handlerType), handler, null));
+        }
 
-        // Sort by priority (lower values first)
-        return handlers
-            .OrderBy(h => GetHandlerPriority(h.GetType()))
+        foreach (var handler in syncHandlers)
+        {
+            var handlerType = handler.GetType();
+            resolved.Add(new ResolvedHandler<TNotification>(handlerType, GetHandlerPriority(handlerType), null, handler));
+        }
+
+        if (resolved.Count <= 1)
+        {
+            return resolved;
+        }
+
+        // Stable sort by priority (lower values execute first; ties preserve registration order)
+        return resolved
+            .OrderBy(h => h.Priority)
             .ToList();
     }
 
@@ -103,4 +148,11 @@ public class MerchelloNotificationPublisher(
             return attribute?.Priority ?? NotificationHandlerPriorityAttribute.DefaultPriority;
         });
     }
+
+    private readonly record struct ResolvedHandler<TNotification>(
+        Type HandlerType,
+        int Priority,
+        INotificationAsyncHandler<TNotification>? AsyncHandler,
+        INotificationHandler<TNotification>? SyncHandler)
+        where TNotification : INotification;
 }

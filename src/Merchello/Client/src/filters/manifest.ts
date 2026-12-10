@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@filters/components/filters-list.element.js"),
     weight: 100,
     meta: {
-      label: "Filters",
+      label: "#merchello_filters",
       pathname: "filters",
       icon: "icon-filter",
     },

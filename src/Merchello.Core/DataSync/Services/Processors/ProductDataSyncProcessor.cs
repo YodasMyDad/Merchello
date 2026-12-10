@@ -35,7 +35,9 @@ public class ProductDataSyncProcessor(
     IDataSyncMediaService mediaService,
     DataSyncIssueFactory issueFactory,
     DataSyncRunRecordFactory recordFactory,
-    ILogger<ProductDataSyncProcessor> logger) : IDataSyncEntityProcessor
+    ILogger<ProductDataSyncProcessor> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
 {
     private const string NoTaxGroupName = "No Tax";
     private const string ShopifyHandleKey = "Shopify:Handle";
@@ -93,7 +95,11 @@ public class ProductDataSyncProcessor(
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         var warehouses = await warehouseService.GetWarehouses(ct);
-        var defaultWarehouseId = opts.DefaultWarehouseId ?? warehouses.FirstOrDefault()?.Id;
+        var allowedWarehouseIds = warehouses.Select(w => w.Id).ToHashSet();
+        var defaultWarehouseId = opts.DefaultWarehouseId.HasValue && allowedWarehouseIds.Contains(opts.DefaultWarehouseId.Value)
+            ? opts.DefaultWarehouseId.Value
+            : warehouses.FirstOrDefault()?.Id;
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
 
         var folderCache = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var mediaCache = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
@@ -123,6 +129,7 @@ public class ProductDataSyncProcessor(
                     folderCache,
                     mediaCache,
                     rootIdsByShopifyHandle,
+                    allowedProductRootIds,
                     result,
                     ct);
 
@@ -263,6 +270,12 @@ public class ProductDataSyncProcessor(
     private async IAsyncEnumerable<ProductRoot> StreamProductRootsForExportAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+        {
+            yield break;
+        }
+
         var batchSize = Math.Max(1, ExportBatchSize);
         Guid? lastId = null;
 
@@ -283,6 +296,11 @@ public class ProductDataSyncProcessor(
                         .Include(r => r.Collections)
                         .Include(r => r.TaxGroup)
                         .AsSplitQuery();
+
+                    if (allowedProductRootIds != null)
+                    {
+                        query = query.Where(r => allowedProductRootIds.Contains(r.Id));
+                    }
 
                     if (lastId.HasValue)
                     {
@@ -453,6 +471,7 @@ public class ProductDataSyncProcessor(
         Dictionary<string, int> folderCache,
         Dictionary<string, Guid?> mediaCache,
         Dictionary<string, Guid> rootIdsByShopifyHandle,
+        HashSet<Guid>? allowedProductRootIds,
         DataSyncProcessingResult result,
         CancellationToken ct)
     {
@@ -461,7 +480,26 @@ public class ProductDataSyncProcessor(
         var targetUrl = DataSyncHelpers.BuildTargetProductUrl(handle, opts);
 
         // Locate existing ProductRoot
-        var existingRoot = await FindExistingRootAsync(handle, targetUrl, rootIdsByShopifyHandle, ct);
+        var (existingRoot, isCrossStoreConflict) = await FindExistingRootAsync(
+            handle,
+            targetUrl,
+            rootIdsByShopifyHandle,
+            allowedProductRootIds,
+            ct);
+
+        if (isCrossStoreConflict)
+        {
+            result.ItemsSkipped++;
+            result.Issues.Add(issueFactory.Create(
+                context.Run.Id,
+                DataSyncIssueSeverity.Error,
+                DataSyncStage.Import,
+                "cross_store_product_conflict",
+                $"Product handle '{handle}' already belongs to another store and cannot be modified from this store.",
+                primary.RowNumber,
+                handle));
+            return (0, 0);
+        }
 
         if (existingRoot != null && opts.UpdateMode == DataSyncUpdateMode.CreateOnly)
         {
@@ -629,6 +667,7 @@ public class ProductDataSyncProcessor(
 
             productRootId = createRes.ResultObject.Id;
             rootIdsByShopifyHandle[handle] = productRootId;
+            allowedProductRootIds?.Add(productRootId);
             finalRootUrl = targetUrl;
             result.ItemsCreated++;
             result.Records.Add(recordFactory.Create(context.Run.Id, "ProductRoot", productRootId, DataSyncRecordAction.Created, handle));
@@ -1131,10 +1170,11 @@ public class ProductDataSyncProcessor(
         return map;
     }
 
-    private async Task<ProductRoot?> FindExistingRootAsync(
+    private async Task<(ProductRoot? Root, bool IsCrossStoreConflict)> FindExistingRootAsync(
         string handle,
         string targetUrl,
         Dictionary<string, Guid> rootIdsByShopifyHandle,
+        HashSet<Guid>? allowedProductRootIds,
         CancellationToken ct)
     {
         Guid? rootId;
@@ -1155,10 +1195,29 @@ public class ProductDataSyncProcessor(
 
         if (!rootId.HasValue)
         {
+            return (null, false);
+        }
+
+        if (allowedProductRootIds != null && !allowedProductRootIds.Contains(rootId.Value))
+        {
+            return (null, true);
+        }
+
+        var root = await productService.GetProductRoot(rootId.Value, includeProducts: true, includeWarehouses: true, ct);
+        return (root, false);
+    }
+
+    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
             return null;
         }
 
-        return await productService.GetProductRoot(rootId.Value, includeProducts: true, includeWarehouses: true, ct);
+        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
     }
 
     private async Task<ProductType?> ResolveProductTypeAsync(

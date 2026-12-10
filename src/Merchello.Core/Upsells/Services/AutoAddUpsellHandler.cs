@@ -178,6 +178,9 @@ public class AutoAddUpsellHandler(
                                 ?? lineItemFactory.CreateFromProduct(realProduct, 1);
                             lineItem.ExtendedData[Constants.ExtendedDataKeys.AutoAddedByUpsellRule] =
                                 suggestion.UpsellRuleId.ToString();
+
+                            // Resolve Market / Fixed Price List pricing consistently with AddToBasketAsync
+                            await checkoutService.ResolveLineItemPriceAsync(basket, lineItem, realProduct, countryCode, ct);
                         }
                         else
                         {

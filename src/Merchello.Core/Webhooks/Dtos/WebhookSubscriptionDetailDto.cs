@@ -7,6 +7,7 @@ public class WebhookSubscriptionDetailDto : WebhookSubscriptionDto
 {
     public string? AuthHeaderName { get; set; }
     public bool HasAuthHeaderValue { get; set; }
+    public bool HasCustomHeaders { get; set; }
     public string? ApiVersion { get; set; }
     public int TimeoutSeconds { get; set; }
     public string? FilterExpression { get; set; }

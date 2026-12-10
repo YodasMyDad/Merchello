@@ -6,6 +6,7 @@ import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-h
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
 import { getStoresListHref } from "@shared/utils/navigation.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const handledProviderHandoffIds = new Set<string>();
 
@@ -82,14 +83,29 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
   override render() {
     const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
     const isAllStores = (this.#storeController.activeStoreId ?? "").toLowerCase() === ALL_STORES_TOKEN;
+    const hasDefaultStoreAccess = this.#storeController.stores.some((store) => store.isDefault);
+    const isRestrictedAllStores = isMultiStore && isAllStores && !hasDefaultStoreAccess;
     const activeStore = this.#storeController.activeStore;
     const isStoreOverrideScope = isMultiStore && !isAllStores && activeStore && !activeStore.isDefault;
 
+    if (isRestrictedAllStores) {
+      return this._renderRestrictedAllStoresNotice();
+    }
+
     const headline = !isMultiStore
-      ? "Providers"
+      ? localizeTerm(this, "merchello_providers", "Providers")
       : isStoreOverrideScope
-        ? `Providers — ${activeStore.displayName} (Store Overrides)`
-        : "Providers — Global Defaults";
+        ? localizeTerm(
+            this,
+            "merchelloProviders_workspaceStoreOverridesHeadline",
+            "Providers — %0% (Store Overrides)",
+            activeStore.displayName,
+          )
+        : localizeTerm(
+            this,
+            "merchelloProviders_workspaceGlobalDefaultsHeadline",
+            "Providers — Global Defaults",
+          );
 
     return html`
       <umb-workspace-editor headline=${headline} .enforceNoFooter=${true}>
@@ -99,15 +115,68 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
                 slot="action-menu"
                 look="outline"
                 compact
-                label="Manage Store Provider Overrides"
+                label=${localizeTerm(
+                  this,
+                  "merchelloProviders_manageStoreProviderOverrides",
+                  "Manage Store Provider Overrides",
+                )}
                 href=${getStoresListHref()}
               >
                 <uui-icon name="icon-globe-alt"></uui-icon>
-                Stores
+                ${localizeTerm(this, "merchello_stores", "Stores")}
               </uui-button>
             `
           : nothing}
       </umb-workspace-editor>
+    `;
+  }
+
+  private _renderRestrictedAllStoresNotice() {
+    const stores = this.#storeController.stores;
+    return html`
+      <umb-body-layout
+        headline=${localizeTerm(this, "merchello_providers", "Providers")}
+      >
+        <uui-box
+          headline=${localizeTerm(
+            this,
+            "merchelloSettings_selectStoreToConfigureHeadline",
+            "Select a Store to Configure",
+          )}
+        >
+          <p class="restricted-notice-text">
+            ${localizeTerm(
+              this,
+              "merchelloProviders_manageStoreProviderOverrides",
+              "Manage Store Provider Overrides",
+            )}
+          </p>
+          <div class="store-picker-grid">
+            ${stores.map(
+              (store) => html`
+                <div class="store-picker-card">
+                  <div class="store-picker-meta">
+                    <strong>${store.displayName}</strong>
+                    <span class="store-picker-key"><code>${store.storeKey}</code> · ${store.storeCurrencyCode}</span>
+                  </div>
+                  <uui-button
+                    look="primary"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloSettings_configureNamedStore",
+                      "Configure %0%",
+                      store.displayName,
+                    )}
+                    @click=${() => void this.#storeController.switchStore(store.id)}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
+                  </uui-button>
+                </div>
+              `,
+            )}
+          </div>
+        </uui-box>
+      </umb-body-layout>
     `;
   }
 
@@ -117,6 +186,37 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
         display: block;
         width: 100%;
         height: 100%;
+      }
+
+      .restricted-notice-text {
+        margin: 0 0 var(--uui-size-space-4) 0;
+        color: var(--uui-color-text-alt);
+      }
+
+      .store-picker-grid {
+        display: grid;
+        gap: var(--uui-size-space-3);
+      }
+
+      .store-picker-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-4);
+        padding: var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+      }
+
+      .store-picker-meta {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-1);
+      }
+
+      .store-picker-key {
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
       }
     `,
   ];

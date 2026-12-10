@@ -4,6 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PickerVariant } from "@shared/product-picker/product-picker.types.js";
 import { formatPrice } from "@shared/product-picker/product-picker.types.js";
 import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/product-image.element.js";
 
 /**
@@ -63,7 +64,10 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
   }
 
   private _renderName() {
-    const displayName = this.variant.optionValuesDisplay ?? this.variant.name ?? "Default";
+    const displayName =
+      this.variant.optionValuesDisplay ??
+      this.variant.name ??
+      localizeTerm(this, "merchelloCommon_default", "Default");
     return html`<span class="variant-name">${displayName}</span>`;
   }
 
@@ -83,12 +87,17 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
   private _renderStockStatus() {
     if (!this.variant.stockStatusLabel) return nothing;
     const countSuffix = this.variant.availableStock > 0 ? ` (${this.variant.availableStock})` : "";
-    return html`<span class="badge ${this.variant.stockStatusCssClass}">${this.variant.stockStatusLabel}${countSuffix}</span>`;
+    const statusLabel = localizeStatusLabel(
+      this,
+      this.variant.stockStatusLabel,
+      this.variant.stockStatusCssClass,
+    );
+    return html`<span class="badge ${this.variant.stockStatusCssClass}">${statusLabel}${countSuffix}</span>`;
   }
 
   private _renderRegionStatus() {
     if (!this.variant.canShipToRegion) {
-      return html`<span class="status blocked">${this.variant.regionMessage ?? "Cannot ship"}</span>`;
+      return html`<span class="status blocked">${this.variant.regionMessage ?? localizeTerm(this, "merchelloShared_cannotShip", "Cannot ship")}</span>`;
     }
     return nothing;
   }
@@ -121,7 +130,12 @@ export class MerchelloProductPickerVariantRowElement extends UmbElementMixin(Lit
           ?disabled=${isBlocked}
           @click=${(e: Event) => e.stopPropagation()}
           @change=${this._handleCheckboxChange}
-          aria-label=${`Select ${this.variant.name || this.variant.sku || this.variant.id}`}
+          aria-label=${localizeTerm(
+            this,
+            "merchelloShared_selectNamedItem",
+            "Select %0%",
+            this.variant.name || this.variant.sku || this.variant.id,
+          )}
         ></uui-checkbox>
 
         ${this.showImage ? this._renderImage() : nothing}

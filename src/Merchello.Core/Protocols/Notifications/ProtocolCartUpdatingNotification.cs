@@ -22,6 +22,11 @@ public class ProtocolCartUpdatingNotification : MerchelloCancelableNotification<
     }
 
     /// <summary>
+    /// The incoming cart update request payload.
+    /// </summary>
+    public object Request => Entity;
+
+    /// <summary>
     /// The cart being updated.
     /// </summary>
     public string CartId { get; }

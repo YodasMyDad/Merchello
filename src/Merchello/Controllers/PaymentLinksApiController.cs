@@ -1,8 +1,11 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -18,7 +21,9 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class PaymentLinksApiController(
     IPaymentLinkService paymentLinkService,
-    IBackOfficeSecurityAccessor backOfficeSecurityAccessor) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
+    IInvoiceService? invoiceService = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Create a payment link for an invoice using the specified provider.
@@ -45,6 +50,11 @@ public class PaymentLinksApiController(
             return BadRequest("ProviderAlias is required.");
         }
 
+        if (await EnsureInvoiceInStoreScopeAsync(request.InvoiceId, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         // Get the display name/username of the current backoffice user
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var createdBy = currentUser?.Name ?? currentUser?.Username ?? User.Identity?.Name;
@@ -69,10 +79,16 @@ public class PaymentLinksApiController(
     [HttpGet("invoices/{invoiceId:guid}/payment-link")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
     [ProducesResponseType<PaymentLinkInfoDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPaymentLink(
         Guid invoiceId,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var linkInfo = await paymentLinkService.GetPaymentLinkForInvoiceAsync(invoiceId, cancellationToken);
 
         if (linkInfo is null)
@@ -102,6 +118,11 @@ public class PaymentLinksApiController(
         Guid invoiceId,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
+        }
+
         var result = await paymentLinkService.DeactivatePaymentLinkAsync(invoiceId, cancellationToken);
 
         if (CrudError(result) is { } error) return error;
@@ -145,4 +166,23 @@ public class PaymentLinksApiController(
         IsAmountStale = info.IsAmountStale,
         HasActiveLink = info.HasActiveLink
     };
+
+    private bool IsStoreScoped =>
+        storeContext != null && !storeContext.GetScopeFilter().IsUnrestrictedAllStores;
+
+    private async Task<IActionResult?> EnsureInvoiceInStoreScopeAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        if (!IsStoreScoped || invoiceService == null)
+        {
+            return null;
+        }
+
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+        if (invoice == null || !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            return NotFound("Invoice not found.");
+        }
+
+        return null;
+    }
 }

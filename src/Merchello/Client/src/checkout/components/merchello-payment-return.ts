@@ -1,5 +1,5 @@
 import { html, type TemplateResult } from "lit";
-import { customElement, state } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { checkoutApi, resolveCheckoutBaseUrl, resolveStoreHomeUrl } from "../api/checkout-api.js";
 import { safeRedirect } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
@@ -8,6 +8,12 @@ type ReturnStatus = "checking" | "success" | "pending" | "timed_out" | "error";
 
 @customElement("merchello-payment-return")
 export class MerchelloPaymentReturnElement extends LightDomElement {
+  @property({ type: String, attribute: "data-script-id" })
+  public dataScriptId = "";
+
+  @property({ attribute: false })
+  public strings: Record<string, string> = {};
+
   @state()
   private _status: ReturnStatus = "checking";
 
@@ -31,9 +37,27 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
 
   public override connectedCallback(): void {
     super.connectedCallback();
+    if (Object.keys(this.strings).length === 0 && this.dataScriptId) {
+      const scriptEl = document.getElementById(this.dataScriptId);
+      if (scriptEl?.textContent) {
+        try {
+          const parsed = JSON.parse(scriptEl.textContent) as Record<string, string>;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            this.strings = parsed;
+          }
+        } catch {
+          // Fallback cleanly to English defaults
+        }
+      }
+    }
     window.removeEventListener("pageshow", this._handlePageShow);
     window.addEventListener("pageshow", this._handlePageShow);
     void this._checkPaymentStatus();
+  }
+
+  private _t(key: string, fallback: string): string {
+    const val = this.strings?.[key];
+    return typeof val === "string" && val.trim().length > 0 ? val : fallback;
   }
 
   public override disconnectedCallback(): void {
@@ -71,7 +95,9 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
           }, 1200);
         } else {
           this._status = "error";
-          this._message = this._message || "Unable to locate your order confirmation. Please contact support.";
+          this._message =
+            this._message ||
+            this._t("checkout.unableLocateConfirmation", "Unable to locate your order confirmation. Please contact support.");
         }
       } else if (result.success) {
         this._retryCount++;
@@ -85,15 +111,21 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
           this._status = "timed_out";
           this._message =
             this._message ||
-            "Your payment is still being confirmed by the payment provider. You can check again or watch for your confirmation email.";
+            this._t(
+              "checkout.paymentStillConfirming",
+              "Your payment is still being confirmed by the payment provider. You can check again or watch for your confirmation email.",
+            );
         }
       } else {
         this._status = "error";
-        this._message = this._message || "We could not confirm your payment.";
+        this._message = this._message || this._t("checkout.couldNotConfirmPayment", "We could not confirm your payment.");
       }
     } catch {
       this._status = "error";
-      this._message = "An error occurred while checking your payment status.";
+      this._message = this._t(
+        "checkout.paymentStatusCheckError",
+        "An error occurred while checking your payment status.",
+      );
     } finally {
       this._isChecking = false;
     }
@@ -111,8 +143,12 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                   </svg>
                 </div>
-                <h1 class="font-heading text-2xl font-semibold text-gray-900">Processing Your Payment</h1>
-                <p class="text-gray-600">Please wait while we confirm your payment...</p>
+                <h1 class="font-heading text-2xl font-semibold text-gray-900">
+                  ${this._t("checkout.processingYourPayment", "Processing Your Payment")}
+                </h1>
+                <p class="text-gray-600">
+                  ${this._t("checkout.waitConfirmPayment", "Please wait while we confirm your payment...")}
+                </p>
               </div>
             `
           : this._status === "success"
@@ -123,8 +159,12 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
                     </svg>
                   </div>
-                  <h1 class="font-heading text-2xl font-semibold text-gray-900">Payment Successful</h1>
-                  <p class="text-gray-600">Redirecting to your order confirmation...</p>
+                  <h1 class="font-heading text-2xl font-semibold text-gray-900">
+                    ${this._t("checkout.paymentSuccessful", "Payment successful")}
+                  </h1>
+                  <p class="text-gray-600">
+                    ${this._t("checkout.redirectingToConfirmation", "Redirecting to your order confirmation...")}
+                  </p>
                 </div>
               `
             : this._status === "pending" || this._status === "timed_out"
@@ -136,13 +176,21 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                       </svg>
                     </div>
                     <h1 class="font-heading text-2xl font-semibold text-gray-900">
-                      ${this._status === "timed_out" ? "Payment Confirmation Delayed" : "Payment Processing"}
+                      ${this._status === "timed_out"
+                        ? this._t("checkout.paymentConfirmationDelayed", "Payment Confirmation Delayed")
+                        : this._t("checkout.paymentProcessing", "Payment Processing")}
                     </h1>
                     ${this._message ? html`<p class="text-gray-600">${this._message}</p>` : ""}
                     <p class="text-sm text-gray-500">
                       ${this._status === "timed_out"
-                        ? "No need to pay again — click below to check status or check your email for order confirmation."
-                        : "This may take a few moments. Please don't close this page."}
+                        ? this._t(
+                            "checkout.paymentDelayedHint",
+                            "No need to pay again — click below to check status or check your email for order confirmation.",
+                          )
+                        : this._t(
+                            "checkout.paymentProcessingHint",
+                            "This may take a few moments. Please don't close this page.",
+                          )}
                     </p>
                     <div class="pt-4 flex flex-wrap items-center justify-center gap-3">
                       <button
@@ -151,10 +199,12 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                         ?disabled=${this._isChecking}
                         class="checkout-button-primary px-6 py-2.5 text-sm"
                       >
-                        ${this._isChecking ? "Checking..." : "Check status"}
+                        ${this._isChecking
+                          ? this._t("checkout.checking", "Checking...")
+                          : this._t("checkout.checkStatus", "Check status")}
                       </button>
                       ${this._status === "timed_out"
-                        ? html`<a href="/" class="checkout-button-secondary px-6 py-2.5 text-sm">Return to store</a>`
+                        ? html`<a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary px-6 py-2.5 text-sm">${this._t("checkout.returnToStore", "Return to store")}</a>`
                         : ""}
                     </div>
                   </div>
@@ -166,14 +216,16 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                       </svg>
                     </div>
-                    <h1 class="font-heading text-2xl font-semibold text-gray-900">Payment Failed</h1>
+                    <h1 class="font-heading text-2xl font-semibold text-gray-900">
+                      ${this._t("checkout.paymentFailed", "Payment Failed")}
+                    </h1>
                     <p class="text-gray-600">${this._message}</p>
                     <div class="pt-4 flex flex-wrap items-center justify-center gap-3">
                       <a href="${resolveCheckoutBaseUrl()}/payment" class="checkout-button-primary px-6 py-2.5 text-sm">
-                        Try again
+                        ${this._t("checkout.tryAgain", "Try again")}
                       </a>
                       <a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary px-6 py-2.5 text-sm">
-                        Return to store
+                        ${this._t("checkout.returnToStore", "Return to store")}
                       </a>
                     </div>
                   </div>

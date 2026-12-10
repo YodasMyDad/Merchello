@@ -12,7 +12,10 @@ internal static class ProviderStoreScopeHelper
 {
     public static Guid ResolveCacheKey(IStoreContext? storeContext)
     {
-        if (storeContext == null || storeContext.IsDefaultStore || storeContext.CurrentStoreId == Guid.Empty)
+        if (storeContext == null ||
+            storeContext.IsDefaultStore ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
         {
             return Guid.Empty;
         }

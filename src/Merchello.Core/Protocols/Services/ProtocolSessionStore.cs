@@ -75,6 +75,7 @@ public class ProtocolSessionStore(
                         return session;
                     }
 
+                    existing.StoreId ??= session.StoreId;
                     existing.Protocol = session.Protocol;
                     existing.SessionType = session.SessionType;
                     existing.AgentId = session.AgentId;

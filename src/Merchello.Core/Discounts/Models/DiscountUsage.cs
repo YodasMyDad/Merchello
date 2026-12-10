@@ -41,6 +41,13 @@ public class DiscountUsage
     public Guid? CustomerId { get; set; }
 
     /// <summary>
+    /// The specific pooled bulk coupon code redeemed for this usage, if applicable.
+    /// Enables accurate redemption rollback on multi-use (<c>MaxRedemptions &gt; 1</c>) pool codes
+    /// when an unpaid invoice is superseded or cancelled.
+    /// </summary>
+    public Guid? DiscountCouponCodeId { get; set; }
+
+    /// <summary>
     /// The amount of the discount that was applied.
     /// </summary>
     public decimal Amount { get; set; }

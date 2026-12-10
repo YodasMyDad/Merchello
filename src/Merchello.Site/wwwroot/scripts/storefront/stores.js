@@ -7,9 +7,33 @@ export function registerStores(Alpine) {
         count: 0,
         total: 0,
         formattedTotal: "",
+        originId: "alpine-store-basket",
+        _fetchScheduled: false,
+
+        _scheduleFetchCount() {
+            if (this._fetchScheduled) return;
+            this._fetchScheduled = true;
+            queueMicrotask(() => {
+                this._fetchScheduled = false;
+                void this.fetchCount();
+            });
+        },
 
         async init() {
             await this.fetchCount();
+            window.addEventListener("merchello:cart-updated", (event) => {
+                if (event?.detail?.originId === this.originId || event?.detail?.source === "alpine-store") {
+                    return;
+                }
+                if (typeof event?.detail?.itemCount === "number") {
+                    this.count = event.detail.itemCount;
+                    if (event.detail.formattedDisplayTotal) {
+                        this.formattedTotal = event.detail.formattedDisplayTotal;
+                    }
+                } else {
+                    this._scheduleFetchCount();
+                }
+            });
         },
 
         async fetchCount() {
@@ -24,10 +48,22 @@ export function registerStores(Alpine) {
             }
         },
 
-        update(count, total, formattedTotal) {
+        update(count, total, formattedTotal, options = {}) {
             this.count = count ?? 0;
             this.total = total ?? 0;
             this.formattedTotal = formattedTotal || "";
+            window.dispatchEvent(new CustomEvent("merchello:cart-updated", {
+                detail: {
+                    source: "alpine-store",
+                    originId: this.originId,
+                    action: options.action || "sync",
+                    productId: options.productId || undefined,
+                    openCart: options.openCart,
+                    itemCount: this.count,
+                    total: this.total,
+                    formattedDisplayTotal: this.formattedTotal
+                }
+            }));
         }
     });
 

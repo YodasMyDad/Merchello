@@ -75,4 +75,7 @@ public class StorefrontLineItemDto
 
     /// <summary>Recurring billing interval count when IsSubscription is true (P5.1).</summary>
     public int? SubscriptionBillingIntervalCount { get; set; }
+
+    /// <summary>Optional resolved thumbnail image URL for the product line item.</summary>
+    public string? ImageUrl { get; set; }
 }

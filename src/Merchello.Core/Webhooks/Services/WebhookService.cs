@@ -42,6 +42,7 @@ public class WebhookService(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false
     };
+    public const string MaskedHeaderValuePlaceholder = "********";
     private const int MinTimeoutSeconds = 1;
     private const int MaxTimeoutSeconds = 300;
     private const int InlineDeliveryTimeoutSeconds = 5;
@@ -296,7 +297,22 @@ public class WebhookService(
                 Dictionary<string, string>? protectedHeadersToSave = null;
                 if (parameters.Headers != null)
                 {
-                    if (!TryValidateAndNormalizeHeaders(parameters.Headers, out var normalizedHeaders, out var headersError))
+                    var existingPlaintextHeaders = UnprotectHeaders(subscription.Headers);
+                    var resolvedHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (headerKey, headerValue) in parameters.Headers)
+                    {
+                        if (string.Equals(headerValue, MaskedHeaderValuePlaceholder, StringComparison.Ordinal) &&
+                            existingPlaintextHeaders.TryGetValue(headerKey, out var preservedValue))
+                        {
+                            resolvedHeaders[headerKey] = preservedValue;
+                        }
+                        else
+                        {
+                            resolvedHeaders[headerKey] = headerValue;
+                        }
+                    }
+
+                    if (!TryValidateAndNormalizeHeaders(resolvedHeaders, out var normalizedHeaders, out var headersError))
                     {
                         errorMessage = headersError;
                         return false;
@@ -613,6 +629,14 @@ public class WebhookService(
             }
             else
             {
+                // Capture the active store context BEFORE SuppressFlow(), since SuppressFlow() strips
+                // AsyncLocal (both StoreContext.AmbientScope and IHttpContextAccessor.HttpContext).
+                var hasStoreContext = storeContext != null;
+                var capturedStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
+                var capturedStoreKey = storeContext?.CurrentStoreKey;
+                var capturedIsDefaultStore = storeContext?.IsDefaultStore ?? true;
+                var capturedIsAllStoresScope = storeContext?.IsAllStoresScope ?? false;
+
                 using var semaphore = new SemaphoreSlim(MaxInlineConcurrency);
                 List<Task> tasks;
                 using (ExecutionContext.SuppressFlow())
@@ -622,6 +646,12 @@ public class WebhookService(
                         var acquired = false;
                         try
                         {
+                            using var workerStoreScope = hasStoreContext
+                                ? (capturedIsAllStoresScope
+                                    ? storeContext!.BeginAllStoresScope()
+                                    : storeContext!.BeginScope(capturedStoreId, capturedStoreKey, capturedIsDefaultStore))
+                                : null;
+
                             await semaphore.WaitAsync(inlineCts.Token);
                             acquired = true;
                             await TryDeliverInlineAsync(item.Delivery.Id, inlineCts.Token, ct);

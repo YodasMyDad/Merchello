@@ -8,8 +8,6 @@ public class McpProposalDetailDto : McpProposalListItemDto
 
     public List<string> TargetIds { get; set; } = [];
 
-    public List<string> RequiredPermissions { get; set; } = [];
-
     public string? ResultJson { get; set; }
 
     public string? ErrorCode { get; set; }

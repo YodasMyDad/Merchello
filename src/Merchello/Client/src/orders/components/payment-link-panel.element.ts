@@ -10,6 +10,7 @@ import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import type { PaymentLinkInfoDto, PaymentLinkProviderDto } from "@payment-providers/types/payment-providers.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Payment link panel for generating and managing shareable payment links.
@@ -126,7 +127,8 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       }
     } catch (err) {
       if (!this.#isConnected || requestId !== this.#loadRequestId) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load data";
+      this._errorMessage =
+        err instanceof Error ? err.message : localizeTerm(this, "merchelloCommon_failedToLoad", "Failed to load data");
     }
 
     if (this.#isConnected && requestId === this.#loadRequestId) {
@@ -156,10 +158,20 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         this._linkInfo = result.data;
         this.#notificationContext?.peek("positive", {
           data: {
-            headline: isRegenerating ? "Payment Link Regenerated" : "Payment Link Created",
+            headline: isRegenerating
+              ? localizeTerm(this, "merchelloOrders_paymentLinkRegenerated", "Payment Link Regenerated")
+              : localizeTerm(this, "merchelloOrders_paymentLinkCreated", "Payment Link Created"),
             message: isRegenerating
-              ? "A new payment link has been generated for the updated balance."
-              : "Shareable payment link is ready to copy.",
+              ? localizeTerm(
+                  this,
+                  "merchelloOrders_paymentLinkRegeneratedMessage",
+                  "A new payment link has been generated for the updated balance.",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOrders_paymentLinkCreatedMessage",
+                  "Shareable payment link is ready to copy.",
+                ),
           },
         });
         this.dispatchEvent(new CustomEvent("payment-link-created", {
@@ -170,7 +182,10 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       }
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to generate link";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloOrders_failedToGenerateLink", "Failed to generate link");
     }
 
     this._isGenerating = false;
@@ -182,9 +197,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     if (this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Deactivate Payment Link",
-          content: "Customers who open this URL will no longer be able to pay using it. You can generate a new link later.",
-          confirmLabel: "Deactivate",
+          headline: localizeTerm(this, "merchelloOrders_deactivatePaymentLink", "Deactivate Payment Link"),
+          content: localizeTerm(
+            this,
+            "merchelloOrders_deactivatePaymentLinkConfirm",
+            "Customers who open this URL will no longer be able to pay using it. You can generate a new link later.",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloCommon_deactivate", "Deactivate"),
           color: "danger",
         },
       });
@@ -209,7 +228,14 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       } else {
         this._linkInfo = null;
         this.#notificationContext?.peek("positive", {
-          data: { headline: "Payment Link Deactivated", message: "The payment link has been deactivated." },
+          data: {
+            headline: localizeTerm(this, "merchelloOrders_paymentLinkDeactivated", "Payment Link Deactivated"),
+            message: localizeTerm(
+              this,
+              "merchelloOrders_paymentLinkDeactivatedMessage",
+              "The payment link has been deactivated.",
+            ),
+          },
         });
         this.dispatchEvent(new CustomEvent("payment-link-deactivated", {
           detail: { invoiceId: this.invoiceId },
@@ -219,7 +245,10 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       }
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to deactivate link";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloOrders_failedToDeactivateLink", "Failed to deactivate link");
     }
 
     this._isDeactivating = false;
@@ -244,7 +273,10 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       if (!this.#isConnected) return;
       this._copySuccess = true;
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Copied", message: "Payment link copied to clipboard." },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_copied", "Copied"),
+          message: localizeTerm(this, "merchelloOrders_paymentLinkCopiedMessage", "Payment link copied to clipboard."),
+        },
       });
       if (this.#copySuccessTimer) {
         clearTimeout(this.#copySuccessTimer);
@@ -257,7 +289,11 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       }, 2000);
     } catch {
       if (this.#isConnected) {
-        this._errorMessage = "Failed to copy payment link to clipboard";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloOrders_failedToCopyPaymentLink",
+          "Failed to copy payment link to clipboard",
+        );
       }
     }
   }
@@ -289,7 +325,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         <div class="link-header">
           <span class="link-status active">
             <uui-icon name="icon-check"></uui-icon>
-            Active Payment Link
+            ${localizeTerm(this, "merchelloOrders_activePaymentLink", "Active Payment Link")}
           </span>
           ${this._linkInfo.providerDisplayName
             ? html`<span class="link-provider">${this._linkInfo.providerDisplayName}</span>`
@@ -301,9 +337,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
               <div class="stale-warning" role="status">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>
-                  This link was created for ${formatCurrency(this._linkInfo.amount, linkCurrency, this.currencySymbol)},
-                  but the current balance due is ${formatCurrency(this.balanceDue, this.currencyCode, this.currencySymbol)}.
-                  Regenerate the link to match the updated balance.
+                  ${localizeTerm(
+                    this,
+                    "merchelloOrders_stalePaymentLinkWarning",
+                    "This link was created for %0%, but the current balance due is %1%. Regenerate the link to match the updated balance.",
+                    formatCurrency(this._linkInfo.amount, linkCurrency, this.currencySymbol),
+                    formatCurrency(this.balanceDue, this.currencyCode, this.currencySymbol),
+                  )}
                 </span>
               </div>
             `
@@ -311,7 +351,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
 
         <div class="link-url-container">
           <uui-input
-            label="Payment URL"
+            label=${localizeTerm(this, "merchelloOrders_paymentUrlLabel", "Payment URL")}
             type="text"
             readonly
             class="link-url"
@@ -320,26 +360,28 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
           <uui-button
             look="secondary"
             compact
-            label=${this._copySuccess ? "Copied payment link" : "Copy payment link"}
+            label=${this._copySuccess
+              ? localizeTerm(this, "merchelloOrders_copiedPaymentLinkLabel", "Copied payment link")
+              : localizeTerm(this, "merchelloOrders_copyPaymentLinkLabel", "Copy payment link")}
             @click=${this._copyLink}
             ?disabled=${!this._linkInfo.paymentUrl}
           >
             ${this._copySuccess
-              ? html`<uui-icon name="icon-check"></uui-icon> Copied!`
-              : html`<uui-icon name="icon-documents"></uui-icon> Copy`}
+              ? html`<uui-icon name="icon-check"></uui-icon> ${localizeTerm(this, "merchelloOrders_copiedExclamation", "Copied!")}`
+              : html`<uui-icon name="icon-documents"></uui-icon> ${localizeTerm(this, "merchelloCommon_copy", "Copy")}`}
           </uui-button>
           ${isSafeUrl
             ? html`
                 <uui-button
                   look="secondary"
                   compact
-                  label="Open payment link in new tab"
+                  label=${localizeTerm(this, "merchelloOrders_openPaymentLinkLabel", "Open payment link in new tab")}
                   href=${this._linkInfo.paymentUrl!}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
                   <uui-icon name="icon-out"></uui-icon>
-                  Open
+                  ${localizeTerm(this, "merchelloOrders_open", "Open")}
                 </uui-button>
               `
             : nothing}
@@ -347,10 +389,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
 
         <div class="link-meta">
           ${this._linkInfo.amount != null
-            ? html`<span>Link amount: <strong>${formatCurrency(this._linkInfo.amount, linkCurrency, this.currencySymbol)}</strong></span>`
+            ? html`<span>
+                ${localizeTerm(this, "merchelloOrders_linkAmountPrefix", "Link amount:")}
+                <strong>${formatCurrency(this._linkInfo.amount, linkCurrency, this.currencySymbol)}</strong>
+              </span>`
             : nothing}
           ${this._linkInfo.createdBy
-            ? html`<span>Created by ${this._linkInfo.createdBy}</span>`
+            ? html`<span>${localizeTerm(this, "merchelloOrders_createdByUser", "Created by %0%", this._linkInfo.createdBy)}</span>`
             : nothing}
           ${this._linkInfo.createdAt
             ? html`<span>${formatDateTime(this._linkInfo.createdAt)}</span>`
@@ -364,26 +409,26 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
                   ? html`
                       <uui-button
                         look="secondary"
-                        label="Regenerate payment link"
+                        label=${localizeTerm(this, "merchelloOrders_regeneratePaymentLinkLabel", "Regenerate payment link")}
                         @click=${() => this._generateLink(regenerateProvider)}
                         ?disabled=${this._isGenerating || this._isDeactivating}
                       >
                         ${this._isGenerating
-                          ? html`<uui-loader-circle></uui-loader-circle> Regenerating...`
-                          : html`<uui-icon name="icon-refresh"></uui-icon> Regenerate Link`}
+                          ? html`<uui-loader-circle></uui-loader-circle> ${localizeTerm(this, "merchelloOrders_regenerating", "Regenerating...")}`
+                          : html`<uui-icon name="icon-refresh"></uui-icon> ${localizeTerm(this, "merchelloOrders_regenerateLink", "Regenerate Link")}`}
                       </uui-button>
                     `
                   : nothing}
                 <uui-button
                   look="secondary"
                   color="danger"
-                  label="Deactivate payment link"
+                  label=${localizeTerm(this, "merchelloOrders_deactivatePaymentLinkLabel", "Deactivate payment link")}
                   @click=${this._deactivateLink}
                   ?disabled=${this._isDeactivating || this._isGenerating}
                 >
                   ${this._isDeactivating
-                    ? html`<uui-loader-circle></uui-loader-circle> Deactivating...`
-                    : html`<uui-icon name="icon-delete"></uui-icon> Deactivate Link`}
+                    ? html`<uui-loader-circle></uui-loader-circle> ${localizeTerm(this, "merchelloOrders_deactivating", "Deactivating...")}`
+                    : html`<uui-icon name="icon-delete"></uui-icon> ${localizeTerm(this, "merchelloOrders_deactivateLink", "Deactivate Link")}`}
                 </uui-button>
               </div>
             `
@@ -397,7 +442,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       return html`
         <div class="no-providers">
           <uui-icon name="icon-info"></uui-icon>
-          <span>Payment links are unavailable for cancelled invoices.</span>
+          <span>
+            ${localizeTerm(
+              this,
+              "merchelloOrders_paymentLinkUnavailableCancelled",
+              "Payment links are unavailable for cancelled invoices.",
+            )}
+          </span>
         </div>
       `;
     }
@@ -407,7 +458,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     return html`
       <div class="paid-status">
         <uui-icon name="icon-check"></uui-icon>
-        <span>Invoice is paid in full. No payment link is needed.</span>
+        <span>
+          ${localizeTerm(
+            this,
+            "merchelloOrders_invoicePaidInFullNoLink",
+            "Invoice is paid in full. No payment link is needed.",
+          )}
+        </span>
       </div>
     `;
   }
@@ -432,7 +489,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       return html`
         <div class="no-providers">
           <uui-icon name="icon-info"></uui-icon>
-          <span>No enabled payment providers currently support payment links. Enable a compatible payment provider in Settings to use this feature.</span>
+          <span>
+            ${localizeTerm(
+              this,
+              "merchelloOrders_noPaymentLinkProviders",
+              "No enabled payment providers currently support payment links. Enable a compatible payment provider in Settings to use this feature.",
+            )}
+          </span>
         </div>
       `;
     }
@@ -441,7 +504,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       <div class="generator">
         <div class="generator-row">
           <uui-select
-            label="Payment Provider"
+            label=${localizeTerm(this, "merchelloOrders_paymentProviderLabel", "Payment Provider")}
             .options=${this._providers.map(p => ({
               name: p.displayName,
               value: p.alias,
@@ -454,13 +517,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
           <uui-button
             look="primary"
             color="positive"
-            label="Generate payment link"
+            label=${localizeTerm(this, "merchelloOrders_generatePaymentLinkLabel", "Generate payment link")}
             @click=${() => this._generateLink()}
             ?disabled=${this._isGenerating || !this._selectedProvider}
           >
             ${this._isGenerating
-              ? html`<uui-loader-circle></uui-loader-circle> Generating...`
-              : html`<uui-icon name="icon-link"></uui-icon> Generate Link`}
+              ? html`<uui-loader-circle></uui-loader-circle> ${localizeTerm(this, "merchelloOrders_generating", "Generating...")}`
+              : html`<uui-icon name="icon-link"></uui-icon> ${localizeTerm(this, "merchelloOrders_generateLink", "Generate Link")}`}
           </uui-button>
         </div>
       </div>
@@ -470,7 +533,11 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   override render() {
     if (this._isLoading) {
       return html`
-        <div class="loading" role="status" aria-label="Loading payment link">
+        <div
+          class="loading"
+          role="status"
+          aria-label=${localizeTerm(this, "merchelloOrders_loadingPaymentLink", "Loading payment link")}
+        >
           <uui-loader></uui-loader>
         </div>
       `;
@@ -486,10 +553,16 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     return html`
       <div class="payment-link-panel">
         <div class="panel-header-row">
-          <h3>Payment Link</h3>
+          <h3>${localizeTerm(this, "merchelloOrders_paymentLink", "Payment Link")}</h3>
           ${displayCurrency && displayAmount > 0 && !this._linkInfo?.isPaid && !this.isCancelled && !this._linkInfo?.isCancelled
             ? html`<span class="link-amount-badge">
-                Charges ${formatCurrency(displayAmount, displayCurrency, this.currencySymbol)} (${displayCurrency})
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_chargesBadge",
+                  "Charges %0% (%1%)",
+                  formatCurrency(displayAmount, displayCurrency, this.currencySymbol),
+                  displayCurrency,
+                )}
               </span>`
             : nothing}
         </div>
@@ -499,8 +572,13 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
               <div class="error" role="alert">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="secondary" compact label="Dismiss error" @click=${() => this._errorMessage = null}>
-                  Dismiss
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${localizeTerm(this, "merchelloOrders_dismissError", "Dismiss error")}
+                  @click=${() => this._errorMessage = null}
+                >
+                  ${localizeTerm(this, "merchelloOrders_dismiss", "Dismiss")}
                 </uui-button>
               </div>
             `
@@ -661,7 +739,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: 0.8125rem;
     }

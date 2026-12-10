@@ -6,6 +6,7 @@ description: Compare Merchello's 17 built-in payment providers, configure creden
 
 Merchello ships **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed under **Merchello → Providers → Payments**. Run multiple providers side-by-side (e.g. Stripe + PayPal + regional EU gateways + Gift Card split-tender + Zero-Value `$0` checkout + Manual Purchase Orders) and optionally attach fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
 
+<div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
@@ -13,10 +14,23 @@ Merchello ships **17 built-in payment providers** discovered automatically by `E
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
-![Built-In Payment Providers in Merchello Backoffice](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
+![Configured Payment Providers in Merchello Backoffice](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
 
-<figcaption><strong>Built-In Gateways:</strong> Install, configure, reorder, and test all 17 built-in payment providers from one unified workspace.</figcaption>
+<figcaption><strong>Global &amp; Store-Scoped Gateways:</strong> Toggle built-in providers (Manual/PO, $0 Free Orders, Gift Card), reorder methods, preview checkout, and simulate webhooks.</figcaption>
 </figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/payments</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Available Payment Gateways Catalog](../assets/screenshots/backoffice-providers-payments-all.png){ loading=lazy }
+
+<figcaption><strong>17 Built-In Providers:</strong> Install Stripe, PayPal, Braintree, WorldPay, Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Revolut, Shop Pay, Amazon Pay, and Quickpay in one click.</figcaption>
+</figure>
+</div>
 
 !!! warning "Alias stability & store-scoped webhooks"
     A provider's `Alias` is immutable—it drives webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`, or `/umbraco/merchello/webhooks/payments/{alias}/{storeKey}` for multi-store overrides), stored settings, and `Payment.PaymentProviderAlias`.
@@ -92,14 +106,14 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 ### Amazon Pay
 **Alias:** `amazonpay` · Amazon Pay Checkout API v2 (`Amazon.Pay.API.SDK 2.8.0`)
 
-- **Config:** `publicKeyId`* (`SANDBOX-*`/`LIVE-*`, validated against Test Mode), `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`), `captureMode` (opt: `AuthorizeWithCapture` default or `Authorize`).
-- **Methods:** `amazonpay` (`Redirect`, `CheckoutMode.ProcessOrder` with `ChargeAmount` and `x-amz-pay-idempotency-key`). Allowlist `https://your-site.com/checkout/return`.
-- **Lifecycle &amp; Webhooks:** Supports full/partial gateway **Refunds** (`CreateRefund`), **Auth &amp; Capture** (`CaptureCharge`), **Void** (`CancelCharge`), and AWS SNS X.509 RSA-verified **IPN Webhooks** at `/umbraco/merchello/webhooks/payments/amazonpay` (`CHARGE` `CAPTURED`/`AUTHORIZED`/`DECLINED`/`CANCELED`, `REFUND` `REFUNDED`).
+- **Config:** `publicKeyId`* (`SANDBOX-*`/`LIVE-*`, validated against Test Mode), `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`), `captureMode` (opt: `AuthorizeWithCapture` default or `Authorize`), `snsTopicArn` (opt; restricts AWS SNS IPN notifications to a specific topic ARN).
+- **Methods:** `amazonpay` (`Redirect`, `CheckoutMode.ProcessOrder` with `ChargeAmount` and per-attempt `x-amz-pay-idempotency-key`). Allowlist `https://your-site.com/checkout/return`.
+- **Lifecycle &amp; Webhooks:** Supports full/partial gateway **Refunds** (`CreateRefund`), **Auth &amp; Capture** (`CaptureCharge`), **Void** (`CancelCharge`), and AWS SNS X.509 RSA-verified **IPN Webhooks** (enforcing `sns.*.amazonaws.com` certificate host, 15-minute `Timestamp` replay window, and optional `snsTopicArn`) at `/umbraco/merchello/webhooks/payments/amazonpay` (`CHARGE` `CAPTURED`/`AUTHORIZED`/`DECLINED`/`CANCELED`, `REFUND` `REFUNDED`).
 
 ### Shop Pay
 **Alias:** `shoppay` · Shopify Commerce Components (`2026-10`; `shop-pay-payment-request.js`, `shoppay-payment-adapter.js`)
 
-- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds &amp; refund webhook order resolution), `webhookSecret` (opt; `X-Shopify-Hmac-Sha256` + `X-Shopify-Shop-Domain`), `apiVersion` (default `2026-10`).
+- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds &amp; refund webhook order resolution), `webhookSecret` (opt; verifies `X-Shopify-Hmac-Sha256` and requires matching `X-Shopify-Shop-Domain` whenever `shopDomain` is configured), `apiVersion` (default `2026-10`).
 - **Methods:** `shoppay` (`Widget`, non-express; handles async `PROCESSING` receipts via `/checkout/return` polling + `orders/paid` webhook).
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
 
@@ -144,7 +158,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 **Alias:** `opayo` · Opayo Pi API v1 (`sandbox.opayo.eu.elavon.com/api/v1/` / `live.opayo.eu.elavon.com/api/v1/`)
 
 - **Config:** `vendorName`*, `integrationKey`*, `integrationPassword`*, `captureMode` (opt: `Payment` default or `Deferred`).
-- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js`, `POST /api/v1/transactions`, and 3DSv2 challenge modal). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
+- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js` — fails closed if the Drop-in SDK cannot load to preserve PCI SAQ A — `POST /api/v1/transactions` with unique per-attempt `vendorTxCode`, and 3DSv2 challenge modal returning via `/api/merchello/checkout/opayo/3ds-return`; split-origin SPAs must set **Store Website URL** and `window.MerchelloPayment.apiBaseUrl`). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
 - **Webhooks:** Not required (Opayo Pi v1 uses synchronous transaction &amp; 3DSv2 completion).
 
 ### Kustom (Klarna Checkout)

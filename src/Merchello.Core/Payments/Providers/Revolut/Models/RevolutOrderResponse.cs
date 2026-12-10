@@ -22,6 +22,9 @@ internal sealed class RevolutOrderResponse
     [JsonPropertyName("amount")]
     public long? Amount { get; init; }
 
+    [JsonPropertyName("captured_amount")]
+    public long? CapturedAmount { get; init; }
+
     [JsonPropertyName("currency")]
     public string? Currency { get; init; }
 

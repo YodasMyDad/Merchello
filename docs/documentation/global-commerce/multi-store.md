@@ -49,6 +49,32 @@ Merchello uses a **shared-core, isolated-operations** model so teams never dupli
 
 Single-store installations stay completely uncluttered: the sidebar **Active Store** switcher stays hidden until you have **two or more active stores**. Once you create a second store, four UI affordances keep multi-store work unmistakable:
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-stores</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Multi-Store Directory and Active Store Switcher](../assets/screenshots/backoffice-stores-list.png){ loading=lazy }
+
+<figcaption><strong>Stores Directory &amp; Active Store Switcher:</strong> Create regional or B2B stores with isolated currencies, path/domain routing, store modes, and quick Manage/Settings shortcuts.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-orders (All Stores)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![All Stores Aggregate Orders View](../assets/screenshots/backoffice-store-switcher-all-stores.png){ loading=lazy }
+
+<figcaption><strong>All-Stores Aggregate Mode:</strong> Switch the sidebar scope to <strong>All Stores</strong> to triage orders across every regional brand in one queue with Store badges and multi-currency FX totals.</figcaption>
+</figure>
+</div>
+
 ```mermaid
 flowchart LR
     Switcher["Sidebar: Active Store Switcher\n(Default Store | UK Flagship | EU B2B | All Stores)"] --> Context["Sends X-Merchello-Store header\non Backoffice API &amp; SignalR calls"]

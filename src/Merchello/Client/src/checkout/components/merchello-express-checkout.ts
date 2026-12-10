@@ -180,7 +180,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       }
     } catch {
       if (requestId === this._renderRequestId) {
-        this._error = "Unable to load express checkout buttons.";
+        this._error = this.engine.t("checkout.expressLoadError", "Unable to load express checkout buttons.");
       }
     } finally {
       if (requestId === this._renderRequestId) {
@@ -331,7 +331,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
 
         <div class="relative flex items-center justify-center my-5">
           <div class="w-full border-t border-gray-200"></div>
-          <span class="bg-white px-3 text-xs font-medium uppercase tracking-wider text-gray-400">OR</span>
+          <span class="bg-white px-3 text-xs font-medium uppercase tracking-wider text-gray-400">${this.engine.t("checkout.or", "OR")}</span>
           <div class="w-full border-t border-gray-200"></div>
         </div>
       </section>

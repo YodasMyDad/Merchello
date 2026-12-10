@@ -33,35 +33,38 @@ public sealed class CreateDraftOrderPaymentLinkAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var draftOrderService = scope.ServiceProvider.GetRequiredService<IDraftOrderService>();
-
-        var draft = await draftOrderService.GetByIdAsync(draftOrderId, cancellationToken);
-        if (draft is null)
+        return await RunInDraftOrderStoreScopeAsync(scope.ServiceProvider, context, draftOrderId, async () =>
         {
-            return FailValidation($"Draft order '{draftOrderId}' was not found.");
-        }
+            var draftOrderService = scope.ServiceProvider.GetRequiredService<IDraftOrderService>();
 
-        var result = await draftOrderService.GeneratePaymentLinkAsync(new GenerateDraftPaymentLinkParameters
-        {
-            DraftOrderId = draftOrderId,
-            ExpiryMinutes = Math.Clamp(settings.ExpiresInHours, 1, 2160) * 60,
-            BaseOriginUrl = string.IsNullOrWhiteSpace(settings.BaseUrl) ? null : settings.BaseUrl.Trim(),
-            CustomLandingUrl = string.IsNullOrWhiteSpace(settings.LandingUrl) ? null : settings.LandingUrl.Trim()
+            var draft = await draftOrderService.GetByIdAsync(draftOrderId, cancellationToken);
+            if (draft is null)
+            {
+                return FailValidation($"Draft order '{draftOrderId}' was not found.");
+            }
+
+            var result = await draftOrderService.GeneratePaymentLinkAsync(new GenerateDraftPaymentLinkParameters
+            {
+                DraftOrderId = draftOrderId,
+                ExpiryMinutes = Math.Clamp(settings.ExpiresInHours, 1, 2160) * 60,
+                BaseOriginUrl = string.IsNullOrWhiteSpace(settings.BaseUrl) ? null : settings.BaseUrl.Trim(),
+                CustomLandingUrl = string.IsNullOrWhiteSpace(settings.LandingUrl) ? null : settings.LandingUrl.Trim()
+            }, cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
+            {
+                return FailFromCrudResult(context, result, $"Failed to generate payment link for draft order {draftOrderId}.");
+            }
+
+            context.LogInfo($"Generated payment link for draft order {draft.DraftNumber}.");
+
+            return Success(new CreateDraftOrderPaymentLinkActionOutput
+            {
+                DraftOrderId = draft.Id,
+                DraftNumber = draft.DraftNumber,
+                PaymentLinkUrl = result.ResultObject.PaymentLinkUrl,
+                ExpiresAtUtc = result.ResultObject.ExpiresAtUtc
+            });
         }, cancellationToken);
-
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to generate payment link for draft order {draftOrderId}.");
-        }
-
-        context.LogInfo($"Generated payment link for draft order {draft.DraftNumber}.");
-
-        return Success(new CreateDraftOrderPaymentLinkActionOutput
-        {
-            DraftOrderId = draft.Id,
-            DraftNumber = draft.DraftNumber,
-            PaymentLinkUrl = result.ResultObject.PaymentLinkUrl,
-            ExpiresAtUtc = result.ResultObject.ExpiresAtUtc
-        });
     }
 }

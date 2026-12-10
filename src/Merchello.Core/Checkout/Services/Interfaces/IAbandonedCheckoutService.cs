@@ -132,6 +132,13 @@ public interface IAbandonedCheckoutService
     Task<string> GenerateRecoveryLinkAsync(Guid id, bool forceRegenerate, CancellationToken ct = default);
 
     /// <summary>
+    /// Validates a recovery token and returns a non-mutating snapshot preview of the basket so callers
+    /// can check customer ownership before mutating live baskets or marking recovery state.
+    /// </summary>
+    Task<CrudResult<Basket>> ValidateRecoveryTokenAsync(string token, CancellationToken ct = default) =>
+        RestoreBasketFromRecoveryAsync(token, ct);
+
+    /// <summary>
     /// Restores a basket from a recovery token.
     /// </summary>
     Task<CrudResult<Basket>> RestoreBasketFromRecoveryAsync(string token, CancellationToken ct = default);

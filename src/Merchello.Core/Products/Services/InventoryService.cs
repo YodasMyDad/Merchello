@@ -32,7 +32,7 @@ public class InventoryService(
     private static int GetStockLockIndex(Guid productId, Guid warehouseId) =>
         (HashCode.Combine(productId, warehouseId) & int.MaxValue) % StockLocks.Length;
 
-    private static SemaphoreSlim GetStockLock(Guid productId, Guid warehouseId) =>
+    internal static SemaphoreSlim GetStockLock(Guid productId, Guid warehouseId) =>
         StockLocks[GetStockLockIndex(productId, warehouseId)];
 
     private static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<Guid> productIds, Guid warehouseId) =>
@@ -63,7 +63,7 @@ public class InventoryService(
         return comps ?? [];
     }
 
-    private static async Task<List<ProductBundleComponent>> ResolveExplodedBundleComponentsInDbAsync(
+    internal static async Task<List<ProductBundleComponent>> ResolveExplodedBundleComponentsInDbAsync(
         MerchelloDbContext db,
         Guid productId,
         CancellationToken ct)
@@ -815,10 +815,20 @@ public class InventoryService(
                                 return false;
                             }
 
+                            if (productWarehouse.Stock < quantity)
+                            {
+                                result.Messages.Add(new ResultMessage
+                                {
+                                    Message = $"Insufficient stock to allocate product {productId} from warehouse {warehouseId}. Stock: {productWarehouse.Stock}, Requested: {quantity}.",
+                                    ResultMessageType = ResultMessageType.Error
+                                });
+                                return false;
+                            }
+
                             // Deduct from both Stock and ReservedStock
                             var stockBefore = productWarehouse.Stock;
                             var reservedBefore = productWarehouse.ReservedStock;
-                            productWarehouse.Stock = Math.Max(0, productWarehouse.Stock - quantity);
+                            productWarehouse.Stock -= quantity;
                             productWarehouse.ReservedStock = Math.Max(0, productWarehouse.ReservedStock - quantity);
 
                             db.InventoryMovements.Add(_movementFactory.Create(

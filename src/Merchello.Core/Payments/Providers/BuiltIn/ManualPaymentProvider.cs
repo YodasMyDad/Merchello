@@ -89,11 +89,6 @@ public class ManualPaymentProvider(IInvoiceService invoiceService) : PaymentProv
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.InvoiceId == Guid.Empty)
-        {
-            return Task.FromResult(PaymentSessionResult.Failed("Invoice ID is required."));
-        }
-
         var methodAlias = request.MethodAlias;
         if (string.Equals(methodAlias, Constants.PaymentProviders.Aliases.PurchaseOrder, StringComparison.OrdinalIgnoreCase))
         {

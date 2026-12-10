@@ -2,7 +2,6 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
-using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
 
@@ -66,9 +65,11 @@ public class ManualTaxProvider(
             return TaxCalculationResult.Failed("Shipping address with country code is required for tax calculation.");
         }
 
-        var lineResults = new List<LineTaxResult>();
-        var countryCode = request.ShippingAddress.CountryCode;
-        var stateCode = request.ShippingAddress.CountyState?.RegionCode;
+        var lineResults = new List<LineTaxResult>(request.LineItems.Count);
+        var countryCode = request.ShippingAddress.CountryCode.Trim().ToUpperInvariant();
+        var rawStateCode = request.ShippingAddress.CountyState?.RegionCode;
+        var stateCode = string.IsNullOrWhiteSpace(rawStateCode) ? null : rawStateCode.Trim().ToUpperInvariant();
+        var rateCache = new Dictionary<Guid, decimal>();
 
         foreach (var item in request.LineItems)
         {
@@ -78,11 +79,15 @@ public class ManualTaxProvider(
 
             if (isTaxable && item.TaxGroupId.HasValue)
             {
-                taxRate = await taxService.GetApplicableRateAsync(
-                    item.TaxGroupId.Value,
-                    countryCode,
-                    stateCode,
-                    cancellationToken);
+                if (!rateCache.TryGetValue(item.TaxGroupId.Value, out taxRate))
+                {
+                    taxRate = await taxService.GetApplicableRateAsync(
+                        item.TaxGroupId.Value,
+                        countryCode,
+                        stateCode,
+                        cancellationToken);
+                    rateCache[item.TaxGroupId.Value] = taxRate;
+                }
 
                 var lineTotal = currencyService.Round(item.Amount * item.Quantity, request.CurrencyCode);
                 if (taxRate > 0m && lineTotal > 0m)
@@ -123,8 +128,10 @@ public class ManualTaxProvider(
                 cancellationToken);
         }
 
+        var totalTax = currencyService.Round(lineResults.Sum(r => r.TaxAmount) + shippingTax, request.CurrencyCode);
+
         return TaxCalculationResult.Successful(
-            totalTax: lineResults.Sum(r => r.TaxAmount) + shippingTax,
+            totalTax: totalTax,
             lineResults: lineResults,
             shippingTax: shippingTax);
     }
@@ -134,9 +141,17 @@ public class ManualTaxProvider(
         string? stateCode,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(countryCode))
+        {
+            return ShippingTaxConfigurationResult.NotTaxed();
+        }
+
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedState = string.IsNullOrWhiteSpace(stateCode) ? null : stateCode.Trim().ToUpperInvariant();
+
         var shippingOverride = await taxService.GetShippingTaxOverrideAsync(
-            countryCode,
-            stateCode,
+            normalizedCountry,
+            normalizedState,
             cancellationToken);
 
         if (shippingOverride != null)
@@ -148,8 +163,8 @@ public class ManualTaxProvider(
 
             var overrideRate = await taxService.GetApplicableRateAsync(
                 shippingOverride.ShippingTaxGroupId.Value,
-                countryCode,
-                stateCode,
+                normalizedCountry,
+                normalizedState,
                 cancellationToken);
 
             return ShippingTaxConfigurationResult.FixedRate(overrideRate);
@@ -166,8 +181,8 @@ public class ManualTaxProvider(
         {
             var configuredRate = await taxService.GetApplicableRateAsync(
                 shippingTaxGroupId,
-                countryCode,
-                stateCode,
+                normalizedCountry,
+                normalizedState,
                 cancellationToken);
 
             return ShippingTaxConfigurationResult.FixedRate(configuredRate);

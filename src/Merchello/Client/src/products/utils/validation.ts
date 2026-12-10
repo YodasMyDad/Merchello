@@ -4,6 +4,7 @@
  */
 
 import type { ProductRootDetailDto, ProductVariantDto } from "@products/types/product.types.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 // ============================================
 // Types
@@ -41,23 +42,25 @@ export function validateProductRoot(
 
   // Required: Product name
   if (!data.rootName?.trim()) {
-    errors.rootName = "Product name is required";
+    errors.rootName = lookupLocalizedTerm("merchelloProducts_productNameRequired") ?? "Product name is required";
   }
 
   // Required: Tax group
   if (!data.taxGroupId) {
-    errors.taxGroupId = "Tax group is required";
+    errors.taxGroupId = lookupLocalizedTerm("merchelloProducts_taxGroupRequired") ?? "Tax group is required";
   }
 
   // Required: Product type
   if (!data.productTypeId) {
-    errors.productTypeId = "Product type is required";
+    errors.productTypeId = lookupLocalizedTerm("merchelloProducts_productTypeRequired") ?? "Product type is required";
   }
 
   // Required for physical products in multi-warehouse mode: At least one warehouse
   const isDigital = options.isDigitalProduct ?? data.isDigitalProduct ?? false;
   if (!isDigital && !options.skipWarehouseValidation && (!data.warehouseIds || data.warehouseIds.length === 0)) {
-    errors.warehouseIds = "At least one warehouse is required for physical products";
+    errors.warehouseIds =
+      lookupLocalizedTerm("merchelloProducts_warehouseRequiredForPhysical") ??
+      "At least one warehouse is required for physical products";
   }
 
   return {
@@ -80,22 +83,23 @@ export function validateVariant(data: Partial<ProductVariantDto>): ValidationRes
 
   // Required: SKU
   if (!data.sku?.trim()) {
-    errors.sku = "SKU is required";
+    errors.sku = lookupLocalizedTerm("merchelloProducts_skuRequired") ?? "SKU is required";
   }
 
   // Price must be non-negative
   if ((data.price ?? 0) < 0) {
-    errors.price = "Price must be 0 or greater";
+    errors.price = lookupLocalizedTerm("merchelloProducts_priceMinZero") ?? "Price must be 0 or greater";
   }
 
   // Cost of goods must be non-negative (if provided)
   if (data.costOfGoods !== undefined && data.costOfGoods < 0) {
-    errors.costOfGoods = "Cost of goods must be 0 or greater";
+    errors.costOfGoods = lookupLocalizedTerm("merchelloProducts_costOfGoodsMinZero") ?? "Cost of goods must be 0 or greater";
   }
 
   // Previous price must be non-negative (if on sale)
   if (data.onSale && data.previousPrice !== undefined && data.previousPrice !== null && data.previousPrice < 0) {
-    errors.previousPrice = "Previous price must be 0 or greater";
+    errors.previousPrice =
+      lookupLocalizedTerm("merchelloProducts_previousPriceMinZero") ?? "Previous price must be 0 or greater";
   }
 
   return {
@@ -144,13 +148,20 @@ export function formatValidationErrorMessage(
     return null;
   }
 
-  const errorTabs: string[] = [];
+  if (productErrors && variantErrors) {
+    return (
+      lookupLocalizedTerm("merchelloProducts_fixErrorsBothTabs") ??
+      "Please fix the errors on the Details and Basic Info tabs before saving"
+    );
+  }
   if (productErrors) {
-    errorTabs.push("Details");
+    return (
+      lookupLocalizedTerm("merchelloProducts_fixErrorsDetailsTab") ??
+      "Please fix the errors on the Details tab before saving"
+    );
   }
-  if (variantErrors) {
-    errorTabs.push("Basic Info");
-  }
-
-  return `Please fix the errors on the ${errorTabs.join(" and ")} tab${errorTabs.length > 1 ? "s" : ""} before saving`;
+  return (
+    lookupLocalizedTerm("merchelloProducts_fixErrorsBasicInfoTab") ??
+    "Please fix the errors on the Basic Info tab before saving"
+  );
 }

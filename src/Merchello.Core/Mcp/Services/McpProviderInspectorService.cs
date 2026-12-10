@@ -4,6 +4,7 @@ using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Search.Providers.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -15,6 +16,9 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
 {
     private const string SensitiveNotice =
         "Sensitive fields (isSensitive=true) cannot be passed through MCP chat. Use stage_provider_handoff to configure non-sensitive fields and hand the merchant a secure Backoffice link for secret entry.";
+
+    private const string SearchProviderNotice =
+        "Sensitive fields (isSensitive=true) cannot be passed through MCP chat. Search providers are configured directly in Umbraco Backoffice under Merchello > Settings > Search (not via stage_provider_handoff).";
 
     public async Task<object> ListAvailableProvidersAsync(string category, CancellationToken ct = default)
     {
@@ -106,6 +110,22 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
                 description = p.Metadata.Description,
                 isActive = p.IsActive,
                 requiresApiCredentials = p.Metadata.RequiresApiCredentials
+            }).ToList();
+        }
+
+        if (cat is "all" or "search")
+        {
+            var mgr = serviceProvider.GetService<ISearchProviderManager>();
+            var list = (mgr != null ? await mgr.GetProvidersAsync(ct) : null) ?? [];
+            result["search"] = list.Select(p => new
+            {
+                alias = p.Key,
+                displayName = p.DisplayName,
+                description = p.Description,
+                isActive = p.IsActive,
+                supportsFacets = p.SupportsFacets,
+                supportsSuggestions = p.SupportsSuggestions,
+                supportsIncrementalIndexing = p.SupportsIncrementalIndexing
             }).ToList();
         }
 
@@ -247,6 +267,43 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             result["addressLookup"] = items;
         }
 
+        if (cat is "all" or "search")
+        {
+            var mgr = serviceProvider.GetService<ISearchProviderManager>();
+            var list = (mgr != null ? await mgr.GetProvidersAsync(ct) : null) ?? [];
+            var items = new List<object>();
+            foreach (var p in list.Where(x => x.IsActive || x.Configuration.Count > 0))
+            {
+                var sensitiveKeys = new HashSet<string>(
+                    p.ConfigurationFields.Where(f => f.IsSensitive).Select(f => f.Key),
+                    StringComparer.OrdinalIgnoreCase);
+                var masked = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (key, val) in p.Configuration)
+                {
+                    if (string.IsNullOrEmpty(val))
+                    {
+                        masked[key] = string.Empty;
+                        continue;
+                    }
+
+                    masked[key] = sensitiveKeys.Contains(key) || LooksLikeSensitiveKeyName(key) || McpOutputFilter.ContainsSecretPattern(val)
+                        ? ProviderSettingsMaskingHelper.SensitiveMask
+                        : val;
+                }
+
+                items.Add(new
+                {
+                    alias = p.Key,
+                    displayName = p.DisplayName,
+                    isActive = p.IsActive,
+                    supportsFacets = p.SupportsFacets,
+                    supportsSuggestions = p.SupportsSuggestions,
+                    configuration = masked
+                });
+            }
+            result["search"] = items;
+        }
+
         return new
         {
             category = cat,
@@ -352,8 +409,31 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
                 }
                 break;
             }
+            case "search":
+            {
+                var mgr = serviceProvider.GetService<ISearchProviderManager>();
+                var list = (mgr != null ? await mgr.GetProvidersAsync(ct) : null) ?? [];
+                var p = list.FirstOrDefault(x => x.Key.Equals(normalizedAlias, StringComparison.OrdinalIgnoreCase));
+                if (p != null)
+                {
+                    displayName = p.DisplayName;
+                    fields = p.ConfigurationFields.Select(f => new ProviderConfigurationField
+                    {
+                        Key = f.Key,
+                        Label = f.Label,
+                        Description = f.Description,
+                        FieldType = Enum.TryParse<ConfigurationFieldType>(f.FieldType, ignoreCase: true, out var parsedType)
+                            ? parsedType
+                            : ConfigurationFieldType.Text,
+                        IsRequired = f.IsRequired,
+                        IsSensitive = f.IsSensitive,
+                        DefaultValue = f.DefaultValue
+                    }).ToList();
+                }
+                break;
+            }
             default:
-                return (false, null, [], $"Unsupported provider category '{category}'. Use payment, shipping, tax, fulfilment, exchange-rate, or address-lookup.");
+                return (false, null, [], $"Unsupported provider category '{category}'. Use payment, shipping, tax, fulfilment, exchange-rate, address-lookup, or search.");
         }
 
         if (fields == null)
@@ -369,7 +449,7 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             displayName,
             webhookUrl,
             setupInstructions,
-            securityNote = SensitiveNotice,
+            securityNote = cat == "search" ? SearchProviderNotice : SensitiveNotice,
             fields = fieldList.Select(f => new
             {
                 key = f.Key,
@@ -452,6 +532,7 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
                 "fulfillment" => "fulfilment",
                 "exchangerate" or "exchange_rate" or "exchange-rates" => "exchange-rate",
                 "addresslookup" or "address_lookup" => "address-lookup",
+                "search-providers" or "search_provider" => "search",
                 var other => other
             };
 }

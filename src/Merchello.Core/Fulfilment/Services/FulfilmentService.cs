@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Handlers.Interfaces;
@@ -39,8 +40,10 @@ public class FulfilmentService(
     IInventoryService? inventoryService = null,
     IMerchelloNotificationPublisher? notificationPublisher = null,
     IOrderStatusHandler? statusHandler = null,
-    IStoreContext? storeContext = null) : IFulfilmentService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IFulfilmentService
 {
+    private const string ExplodedBundleComponentsExtendedDataKey = "Fulfilment:ExplodedBundleComponents";
     private readonly FulfilmentSettings _settings = settings.Value;
     internal static readonly TimeSpan StaleSubmissionLease = TimeSpan.FromMinutes(15);
     private const int MaxOutcomePersistAttempts = 3;
@@ -116,13 +119,30 @@ public class FulfilmentService(
             return result;
         }
 
+        // Bind IStoreContext to the order's owning store before resolving per-store fulfilment provider credentials
+        var storeScopeTarget = await StoreScopeFilterExtensions.ResolveStoreScopeTargetAsync(
+            storeContext, order.StoreId, multiStoreService, cancellationToken);
+        using var orderStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
         // Resolve provider outside any DB write scope
         var registeredProvider = await providerManager.GetConfiguredProviderAsync(providerConfig.Id, cancellationToken);
+        if (registeredProvider == null && providerConfig.StoreId == null && !string.IsNullOrWhiteSpace(providerConfig.ProviderKey))
+        {
+            // When the warehouse references a Global configuration but this store defines a Store Override
+            // for the same provider key, FulfilmentProviderManager returns the store's override configuration.
+            registeredProvider = await providerManager.GetProviderAsync(
+                providerConfig.ProviderKey,
+                requireEnabled: false,
+                cancellationToken);
+        }
+
         if (registeredProvider == null)
         {
             result.AddErrorMessage($"Fulfilment provider configuration {providerConfig.Id} not found.");
             return result;
         }
+
+        var effectiveProviderConfig = registeredProvider.Configuration ?? providerConfig;
 
         if (!registeredProvider.IsEnabled)
         {
@@ -156,7 +176,7 @@ public class FulfilmentService(
                              && (o.FulfilmentErrorMessage == null || o.FulfilmentErrorMessage == "")
                              && o.DateUpdated > claimStaleCutoff))
                     .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(o => o.FulfilmentProviderConfigurationId, providerConfig.Id)
+                        .SetProperty(o => o.FulfilmentProviderConfigurationId, effectiveProviderConfig.Id)
                         .SetProperty(o => o.Status, OrderStatus.Processing)
                         .SetProperty(o => o.FulfilmentErrorMessage, (string?)null)
                         .SetProperty(o => o.DateUpdated, claimTimestamp), cancellationToken);
@@ -184,7 +204,7 @@ public class FulfilmentService(
                     return false;
                 }
 
-                request = await BuildFulfilmentRequestInternalAsync(db, claimedOrder, providerConfig, cancellationToken);
+                request = await BuildFulfilmentRequestInternalAsync(db, claimedOrder, effectiveProviderConfig, cancellationToken);
                 return true;
             });
             claimScope.Complete();
@@ -469,6 +489,10 @@ public class FulfilmentService(
             return result;
         }
 
+        var storeScopeTarget = await StoreScopeFilterExtensions.ResolveStoreScopeTargetAsync(
+            storeContext, order.StoreId, multiStoreService, cancellationToken);
+        using var orderStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
         var registeredProvider = await providerManager.GetConfiguredProviderAsync(
             order.FulfilmentProviderConfigurationId.Value, cancellationToken);
 
@@ -521,6 +545,9 @@ public class FulfilmentService(
 
         Order? order;
         OrderStatus oldStatus = default;
+        var transitionRejected = false;
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStockReleases = [];
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             order = await scope.ExecuteWithContextAsync(async db =>
@@ -528,6 +555,9 @@ public class FulfilmentService(
                 var tracked = await db.Orders
                     .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.Invoice)
+                    .Include(o => o.LineItems)
+                    .Include(o => o.Shipments)
+                    .AsSplitQuery()
                     .FirstOrDefaultAsync(o => o.FulfilmentProviderReference == update.ProviderReference, cancellationToken);
 
                 if (tracked == null && Guid.TryParse(update.ProviderReference, out var orderId))
@@ -537,6 +567,9 @@ public class FulfilmentService(
                     tracked = await db.Orders
                         .ApplyStoreScope(storeContext, o => o.StoreId)
                         .Include(o => o.Invoice)
+                        .Include(o => o.LineItems)
+                        .Include(o => o.Shipments)
+                        .AsSplitQuery()
                         .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
                 }
 
@@ -548,6 +581,13 @@ public class FulfilmentService(
                 oldStatus = tracked.Status;
                 if (oldStatus != update.MappedStatus && statusHandler != null)
                 {
+                    var canTransition = await statusHandler.CanTransitionAsync(tracked, update.MappedStatus, cancellationToken);
+                    if (!canTransition)
+                    {
+                        transitionRejected = true;
+                        return tracked;
+                    }
+
                     await statusHandler.OnStatusChangingAsync(tracked, oldStatus, update.MappedStatus, cancellationToken);
                 }
 
@@ -577,6 +617,10 @@ public class FulfilmentService(
                         break;
                     case OrderStatus.Cancelled:
                         tracked.CancelledDate = DateTime.UtcNow;
+                        if (oldStatus != OrderStatus.Cancelled)
+                        {
+                            await CollectUnshippedStockReleasesInternalAsync(db, tracked, pendingStockReleases, cancellationToken);
+                        }
                         break;
                 }
 
@@ -590,6 +634,41 @@ public class FulfilmentService(
         {
             result.AddErrorMessage($"Order with provider reference '{update.ProviderReference}' not found.");
             return result;
+        }
+
+        if (transitionRejected)
+        {
+            logger.LogWarning(
+                "Ignored invalid fulfilment status transition for order {OrderId} from {OldStatus} to {NewStatus} (provider status '{ProviderStatus}').",
+                order.Id,
+                oldStatus,
+                update.MappedStatus,
+                update.ProviderStatus);
+            result.AddWarningMessage($"Order {order.Id} cannot transition from {oldStatus} to {update.MappedStatus}.");
+            result.ResultObject = order;
+            return result;
+        }
+
+        // Release reserved inventory outside the write scope when a 3PL cancels an order
+        if (pendingStockReleases.Count > 0 && inventoryService != null)
+        {
+            foreach (var (productId, warehouseId, quantity, lineItemId) in pendingStockReleases)
+            {
+                var releaseResult = await inventoryService.ReleaseReservationAsync(
+                    productId,
+                    warehouseId,
+                    quantity,
+                    cancellationToken);
+
+                if (!releaseResult.ResultObject)
+                {
+                    logger.LogWarning(
+                        "Failed to release reserved stock for cancelled fulfilment order {OrderId} line item {LineItemId}: {Error}",
+                        order.Id,
+                        lineItemId,
+                        releaseResult.Messages.FirstOrDefault()?.Message);
+                }
+            }
         }
 
         if (oldStatus != update.MappedStatus && statusHandler != null)
@@ -716,22 +795,186 @@ public class FulfilmentService(
                     // Assign line items to shipment
                     if (update.Items != null && update.Items.Count > 0)
                     {
-                        // Partial shipment - assign specified items
-                        foreach (var item in update.Items
-                                     .Where(i => !string.IsNullOrWhiteSpace(i.Sku) && i.QuantityShipped > 0)
-                                     .GroupBy(i => i.Sku, StringComparer.OrdinalIgnoreCase)
-                                     .Select(g => new { Sku = g.Key, Quantity = g.Sum(i => i.QuantityShipped) }))
-                        {
-                            var lineItem = foundOrder.LineItems?.FirstOrDefault(li =>
-                                string.Equals(li.Sku, item.Sku, StringComparison.OrdinalIgnoreCase));
+                        var shippableOrderLines = (foundOrder.LineItems ?? [])
+                            .Where(IsShippableLineItem)
+                            .ToList();
+                        var shippableProductIds = shippableOrderLines
+                            .Where(li => li.ProductId.HasValue)
+                            .Select(li => li.ProductId!.Value)
+                            .Distinct()
+                            .ToList();
+                        var explodedBundles = await LoadExplodedBundlesAsync(db, shippableProductIds, cancellationToken);
 
-                            if (lineItem != null && IsShippableLineItem(lineItem))
+                        var remainingBySku = update.Items
+                            .Where(i => !string.IsNullOrWhiteSpace(i.Sku) && i.QuantityShipped > 0)
+                            .GroupBy(i => i.Sku.Trim(), StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(g => g.Key, g => g.Sum(i => i.QuantityShipped), StringComparer.OrdinalIgnoreCase);
+
+                        var priorActiveShipments = (foundOrder.Shipments ?? [])
+                            .Where(s => s.Status != ShipmentStatus.Cancelled)
+                            .ToList();
+
+                        var priorWholeShippedByLineId = new Dictionary<Guid, int>();
+                        foreach (var priorLine in priorActiveShipments.SelectMany(s => s.LineItems ?? []))
+                        {
+                            priorWholeShippedByLineId[priorLine.Id] =
+                                priorWholeShippedByLineId.GetValueOrDefault(priorLine.Id) + priorLine.Quantity;
+                        }
+
+                        var componentSkusInBundles = explodedBundles.Values
+                            .SelectMany(comps => comps)
+                            .Where(c => !string.IsNullOrWhiteSpace(c.Sku))
+                            .Select(c => c.Sku.Trim())
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                        // Pass 1: Match direct order line items by SKU (and parent bundle SKUs if provider sends them directly)
+                        foreach (var skuKey in remainingBySku.Keys.ToList())
+                        {
+                            var availableQty = remainingBySku[skuKey];
+                            if (availableQty <= 0)
                             {
-                                targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, item.Quantity));
+                                continue;
+                            }
+
+                            var matchingLines = shippableOrderLines
+                                .Where(li => string.Equals(li.Sku?.Trim(), skuKey, StringComparison.OrdinalIgnoreCase))
+                                .ToList();
+
+                            if (matchingLines.Count == 0)
+                            {
+                                continue;
+                            }
+
+                            var skuSharedWithBundleComponent = componentSkusInBundles.Contains(skuKey);
+                            if (!skuSharedWithBundleComponent && matchingLines.Count == 1)
+                            {
+                                var lineItem = matchingLines[0];
+                                targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, availableQty));
                                 if (lineItem.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
                                 {
-                                    allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, item.Quantity, lineItem.Id));
+                                    allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, availableQty, lineItem.Id));
                                 }
+                                remainingBySku[skuKey] = 0;
+                                continue;
+                            }
+
+                            foreach (var lineItem in matchingLines)
+                            {
+                                if (availableQty <= 0)
+                                {
+                                    break;
+                                }
+
+                                var unshipped = Math.Max(0, lineItem.Quantity - priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id));
+                                var take = Math.Min(availableQty, unshipped);
+                                if (take <= 0)
+                                {
+                                    continue;
+                                }
+
+                                targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, take));
+                                if (lineItem.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
+                                {
+                                    allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, take, lineItem.Id));
+                                }
+
+                                priorWholeShippedByLineId[lineItem.Id] =
+                                    priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id) + take;
+                                availableQty -= take;
+                            }
+
+                            remainingBySku[skuKey] = availableQty;
+                        }
+
+                        // Pass 2: Map remaining shipped component SKUs back to ExplodeComponents bundle line items
+                        if (explodedBundles.Count > 0 && remainingBySku.Values.Any(q => q > 0))
+                        {
+                            var priorBundleCompProgress = ReadPriorExplodedBundleComponentProgress(
+                                priorActiveShipments,
+                                shippableOrderLines,
+                                explodedBundles);
+
+                            var thisShipmentBundleComponents = new Dictionary<Guid, Dictionary<Guid, int>>();
+
+                            foreach (var bundleLine in shippableOrderLines)
+                            {
+                                if (!bundleLine.ProductId.HasValue ||
+                                    !explodedBundles.TryGetValue(bundleLine.ProductId.Value, out var comps) ||
+                                    comps.Count == 0)
+                                {
+                                    continue;
+                                }
+
+                                var priorWholeBundles = priorWholeShippedByLineId.GetValueOrDefault(bundleLine.Id);
+                                if (priorWholeBundles >= bundleLine.Quantity)
+                                {
+                                    continue;
+                                }
+
+                                priorBundleCompProgress.TryGetValue(bundleLine.Id, out var priorCompCounts);
+                                priorCompCounts ??= [];
+
+                                var shippedNowByCompId = new Dictionary<Guid, int>();
+                                foreach (var comp in comps)
+                                {
+                                    if (string.IsNullOrWhiteSpace(comp.Sku))
+                                    {
+                                        continue;
+                                    }
+
+                                    var compSkuKey = comp.Sku.Trim();
+                                    if (!remainingBySku.TryGetValue(compSkuKey, out var availableCompQty) || availableCompQty <= 0)
+                                    {
+                                        continue;
+                                    }
+
+                                    var totalRequiredCompQty = bundleLine.Quantity * Math.Max(1, comp.QtyPerBundle);
+                                    var alreadyShippedCompQty = priorCompCounts.GetValueOrDefault(comp.ComponentId);
+                                    var maxNeeded = Math.Max(0, totalRequiredCompQty - alreadyShippedCompQty);
+                                    var take = Math.Min(availableCompQty, maxNeeded);
+                                    if (take <= 0)
+                                    {
+                                        continue;
+                                    }
+
+                                    remainingBySku[compSkuKey] = availableCompQty - take;
+                                    shippedNowByCompId[comp.ComponentId] = shippedNowByCompId.GetValueOrDefault(comp.ComponentId) + take;
+
+                                    if (foundOrder.WarehouseId != Guid.Empty)
+                                    {
+                                        allocations.Add((comp.ComponentId, foundOrder.WarehouseId, take, bundleLine.Id));
+                                    }
+                                }
+
+                                if (shippedNowByCompId.Count == 0)
+                                {
+                                    continue;
+                                }
+
+                                thisShipmentBundleComponents[bundleLine.Id] = shippedNowByCompId;
+
+                                var cumulativeCompletedBundles = comps.Min(comp =>
+                                {
+                                    var cumulativeCompQty =
+                                        priorCompCounts.GetValueOrDefault(comp.ComponentId) +
+                                        shippedNowByCompId.GetValueOrDefault(comp.ComponentId);
+                                    return cumulativeCompQty / Math.Max(1, comp.QtyPerBundle);
+                                });
+                                cumulativeCompletedBundles = Math.Min(bundleLine.Quantity, cumulativeCompletedBundles);
+
+                                var newlyCompletedBundles = Math.Max(0, cumulativeCompletedBundles - priorWholeBundles);
+                                if (newlyCompletedBundles > 0)
+                                {
+                                    targetShipment.LineItems.Add(
+                                        LineItemFactory.CreateShipmentTrackingLineItem(bundleLine, newlyCompletedBundles));
+                                    priorWholeShippedByLineId[bundleLine.Id] = priorWholeBundles + newlyCompletedBundles;
+                                }
+                            }
+
+                            if (thisShipmentBundleComponents.Count > 0)
+                            {
+                                targetShipment.ExtendedData[ExplodedBundleComponentsExtendedDataKey] =
+                                    JsonSerializer.Serialize(thisShipmentBundleComponents);
                             }
                         }
                     }
@@ -780,11 +1023,14 @@ public class FulfilmentService(
 
                 if (!allocationResult.ResultObject)
                 {
+                    var allocationError = allocationResult.Messages.FirstOrDefault()?.Message ?? "Stock allocation failed.";
                     logger.LogWarning(
                         "Failed to allocate stock for webhook shipment {ShipmentId} line item {LineItemId}: {Error}",
                         shipment.Id,
                         lineItemId,
-                        allocationResult.Messages.FirstOrDefault()?.Message);
+                        allocationError);
+                    result.AddWarningMessage(
+                        $"Shipment {shipment.Id} saved, but stock allocation failed for line item {lineItemId}: {allocationError}");
                 }
             }
         }
@@ -960,65 +1206,7 @@ public class FulfilmentService(
             .ToList();
 
         // Preload ExplodeComponents bundles so 3PL fulfilment payloads contain exact pickable component SKUs
-        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles = [];
-        if (shippableProductIds.Count > 0)
-        {
-            var bundleProducts = await db.Products
-                .AsNoTracking()
-                .Where(p => shippableProductIds.Contains(p.Id) &&
-                            p.IsBundle &&
-                            p.BundleFulfilmentMode == Products.Models.BundleFulfilmentMode.ExplodeComponents)
-                .Select(p => p.Id)
-                .ToListAsync(cancellationToken);
-
-            foreach (var bundleId in bundleProducts)
-            {
-                var leafQuantities = new Dictionary<Guid, int>();
-                var queue = new Queue<(Guid ProdId, int Mult, HashSet<Guid> Path)>();
-                queue.Enqueue((bundleId, 1, [bundleId]));
-                var visited = 0;
-                while (queue.Count > 0 && visited < 256)
-                {
-                    var (curr, mult, path) = queue.Dequeue();
-                    visited++;
-                    var comps = await db.ProductBundleComponents
-                        .AsNoTracking()
-                        .Include(c => c.ComponentProduct)
-                        .Where(c => c.BundleProductId == curr && !c.IsOptional && c.Quantity > 0)
-                        .OrderBy(c => c.SortOrder)
-                        .ToListAsync(cancellationToken);
-                    foreach (var comp in comps)
-                    {
-                        var nextQty = Math.Max(1, comp.Quantity) * mult;
-                        if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: Products.Models.BundleFulfilmentMode.ExplodeComponents } &&
-                            !path.Contains(comp.ComponentProductId))
-                        {
-                            var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
-                            queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
-                        }
-                        else
-                        {
-                            leafQuantities[comp.ComponentProductId] = leafQuantities.GetValueOrDefault(comp.ComponentProductId) + nextQty;
-                        }
-                    }
-                }
-
-                if (leafQuantities.Count > 0)
-                {
-                    var leafIds = leafQuantities.Keys.ToList();
-                    var leafMeta = await db.Products
-                        .AsNoTracking()
-                        .Where(p => leafIds.Contains(p.Id))
-                        .Select(p => new { p.Id, p.Sku, p.Name, p.Price })
-                        .ToDictionaryAsync(p => p.Id, cancellationToken);
-
-                    explodedBundles[bundleId] = leafQuantities
-                        .Where(kvp => leafMeta.ContainsKey(kvp.Key))
-                        .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value, leafMeta[kvp.Key].Price))
-                        .ToList();
-                }
-            }
-        }
+        var explodedBundles = await LoadExplodedBundlesAsync(db, shippableProductIds, cancellationToken);
 
         var fulfilmentLineItems = new List<FulfilmentLineItem>();
         foreach (var li in shippableLines)
@@ -1297,6 +1485,213 @@ public class FulfilmentService(
             CountryCode = address.CountryCode ?? "",
             Phone = address.Phone
         };
+    }
+
+    private static async Task<Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>>> LoadExplodedBundlesAsync(
+        MerchelloDbContext db,
+        IReadOnlyCollection<Guid> productIds,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles = [];
+        if (productIds.Count == 0)
+        {
+            return explodedBundles;
+        }
+
+        var bundleProducts = await db.Products
+            .AsNoTracking()
+            .Where(p => productIds.Contains(p.Id) &&
+                        p.IsBundle &&
+                        p.BundleFulfilmentMode == Products.Models.BundleFulfilmentMode.ExplodeComponents)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var bundleId in bundleProducts)
+        {
+            var leafQuantities = new Dictionary<Guid, int>();
+            var queue = new Queue<(Guid ProdId, int Mult, HashSet<Guid> Path)>();
+            queue.Enqueue((bundleId, 1, [bundleId]));
+            var visited = 0;
+            while (queue.Count > 0 && visited < 256)
+            {
+                var (curr, mult, path) = queue.Dequeue();
+                visited++;
+                var comps = await db.ProductBundleComponents
+                    .AsNoTracking()
+                    .Include(c => c.ComponentProduct)
+                    .Where(c => c.BundleProductId == curr && !c.IsOptional && c.Quantity > 0)
+                    .OrderBy(c => c.SortOrder)
+                    .ToListAsync(cancellationToken);
+                foreach (var comp in comps)
+                {
+                    var nextQty = Math.Max(1, comp.Quantity) * mult;
+                    if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: Products.Models.BundleFulfilmentMode.ExplodeComponents } &&
+                        !path.Contains(comp.ComponentProductId))
+                    {
+                        var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
+                        queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
+                    }
+                    else
+                    {
+                        leafQuantities[comp.ComponentProductId] = leafQuantities.GetValueOrDefault(comp.ComponentProductId) + nextQty;
+                    }
+                }
+            }
+
+            if (leafQuantities.Count > 0)
+            {
+                var leafIds = leafQuantities.Keys.ToList();
+                var leafMeta = await db.Products
+                    .AsNoTracking()
+                    .Where(p => leafIds.Contains(p.Id))
+                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price })
+                    .ToDictionaryAsync(p => p.Id, cancellationToken);
+
+                explodedBundles[bundleId] = leafQuantities
+                    .Where(kvp => leafMeta.ContainsKey(kvp.Key))
+                    .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value, leafMeta[kvp.Key].Price))
+                    .ToList();
+            }
+        }
+
+        return explodedBundles;
+    }
+
+    private static Dictionary<Guid, Dictionary<Guid, int>> ReadPriorExplodedBundleComponentProgress(
+        List<Shipment> priorActiveShipments,
+        List<LineItem> shippableOrderLines,
+        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles)
+    {
+        var progress = new Dictionary<Guid, Dictionary<Guid, int>>();
+        var orderLineById = shippableOrderLines.ToDictionary(li => li.Id);
+
+        foreach (var shipment in priorActiveShipments)
+        {
+            if (shipment.ExtendedData.TryGetValue(ExplodedBundleComponentsExtendedDataKey, out var raw) &&
+                raw?.UnwrapJsonElement()?.ToString() is { Length: > 0 } json)
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<Dictionary<Guid, Dictionary<Guid, int>>>(json);
+                    if (parsed != null)
+                    {
+                        foreach (var (lineId, compMap) in parsed)
+                        {
+                            if (!progress.TryGetValue(lineId, out var agg))
+                            {
+                                agg = [];
+                                progress[lineId] = agg;
+                            }
+
+                            foreach (var (compId, qty) in compMap)
+                            {
+                                if (qty > 0)
+                                {
+                                    agg[compId] = agg.GetValueOrDefault(compId) + qty;
+                                }
+                            }
+                        }
+
+                        continue;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Fall through to whole-bundle tracking line items
+                }
+            }
+
+            foreach (var shippedLine in shipment.LineItems ?? [])
+            {
+                if (shippedLine.Quantity <= 0 ||
+                    !orderLineById.TryGetValue(shippedLine.Id, out var orderLine) ||
+                    !orderLine.ProductId.HasValue ||
+                    !explodedBundles.TryGetValue(orderLine.ProductId.Value, out var comps))
+                {
+                    continue;
+                }
+
+                if (!progress.TryGetValue(orderLine.Id, out var agg))
+                {
+                    agg = [];
+                    progress[orderLine.Id] = agg;
+                }
+
+                foreach (var comp in comps)
+                {
+                    agg[comp.ComponentId] = agg.GetValueOrDefault(comp.ComponentId) + (shippedLine.Quantity * Math.Max(1, comp.QtyPerBundle));
+                }
+            }
+        }
+
+        return progress;
+    }
+
+    private static async Task CollectUnshippedStockReleasesInternalAsync(
+        MerchelloDbContext db,
+        Order order,
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> releases,
+        CancellationToken cancellationToken)
+    {
+        if (order.WarehouseId == Guid.Empty || order.LineItems == null || order.LineItems.Count == 0)
+        {
+            return;
+        }
+
+        var shippableLines = order.LineItems.Where(IsShippableLineItem).ToList();
+        if (shippableLines.Count == 0)
+        {
+            return;
+        }
+
+        var activeShipments = (order.Shipments ?? [])
+            .Where(s => s.Status != ShipmentStatus.Cancelled)
+            .ToList();
+
+        var shippedByLineId = new Dictionary<Guid, int>();
+        foreach (var shippedLine in activeShipments.SelectMany(s => s.LineItems ?? []))
+        {
+            shippedByLineId[shippedLine.Id] = shippedByLineId.GetValueOrDefault(shippedLine.Id) + shippedLine.Quantity;
+        }
+
+        var productIds = shippableLines
+            .Where(li => li.ProductId.HasValue)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+        var explodedBundles = await LoadExplodedBundlesAsync(db, productIds, cancellationToken);
+        var bundleCompProgress = explodedBundles.Count > 0
+            ? ReadPriorExplodedBundleComponentProgress(activeShipments, shippableLines, explodedBundles)
+            : [];
+
+        foreach (var li in shippableLines)
+        {
+            if (!li.ProductId.HasValue || li.Quantity <= 0)
+            {
+                continue;
+            }
+
+            if (explodedBundles.TryGetValue(li.ProductId.Value, out var comps) &&
+                bundleCompProgress.TryGetValue(li.Id, out var shippedComps) &&
+                shippedComps.Count > 0)
+            {
+                foreach (var comp in comps)
+                {
+                    var remainingCompQty = Math.Max(0, (li.Quantity * Math.Max(1, comp.QtyPerBundle)) - shippedComps.GetValueOrDefault(comp.ComponentId));
+                    if (remainingCompQty > 0)
+                    {
+                        releases.Add((comp.ComponentId, order.WarehouseId, remainingCompQty, li.Id));
+                    }
+                }
+                continue;
+            }
+
+            var unshipped = Math.Max(0, li.Quantity - shippedByLineId.GetValueOrDefault(li.Id));
+            if (unshipped > 0)
+            {
+                releases.Add((li.ProductId.Value, order.WarehouseId, unshipped, li.Id));
+            }
+        }
     }
 
     private async Task UpdateOrderShipmentStatusInternalAsync(

@@ -8,7 +8,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@payment-providers/components/payment-providers-list.element.js"),
     weight: 100,
     meta: {
-      label: "Payments",
+      label: "#merchello_payments",
       pathname: "payments",
       icon: "icon-credit-card",
     },

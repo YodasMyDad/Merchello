@@ -18,7 +18,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@subscriptions/components/subscriptions-list.element.js"),
     weight: 100,
     meta: {
-      label: "Subscriptions",
+      label: "#merchello_subscriptions",
       pathname: "list",
       icon: "icon-refresh",
     },

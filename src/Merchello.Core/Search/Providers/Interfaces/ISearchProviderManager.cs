@@ -1,5 +1,5 @@
 using Merchello.Core.Search.Dtos;
-using Merchello.Core.Search.Providers.Interfaces;
+using Merchello.Core.Search.Providers.Models;
 
 namespace Merchello.Core.Search.Providers.Interfaces;
 
@@ -11,6 +11,9 @@ public interface ISearchProviderManager
     Task<IReadOnlyList<SearchProviderInfoDto>> GetProvidersAsync(CancellationToken ct = default);
 
     Task<ISearchProvider> GetActiveProviderAsync(CancellationToken ct = default);
+
+    async Task<SearchProviderLease> AcquireActiveProviderLeaseAsync(CancellationToken ct = default)
+        => new(await GetActiveProviderAsync(ct));
 
     Task<bool> SetActiveProviderAsync(string providerKey, CancellationToken ct = default);
 

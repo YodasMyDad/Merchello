@@ -24,6 +24,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type FilterTab = "all" | "active" | "inactive";
 
@@ -273,7 +274,10 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       // Revert on error
       this._subscriptions = originalSubscriptions;
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_failed", "Failed"),
+          message: error.message,
+        },
       });
       return;
     }
@@ -291,8 +295,16 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     if (!this.#modalManager) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Action unavailable",
-          message: "Delete confirmation is not available right now. Refresh and try again.",
+          headline: localizeTerm(
+            this,
+            "merchelloWebhooks_actionUnavailableHeadline",
+            "Action unavailable",
+          ),
+          message: localizeTerm(
+            this,
+            "merchelloWebhooks_deleteConfirmUnavailable",
+            "Delete confirmation is not available right now. Refresh and try again.",
+          ),
         },
       });
       return;
@@ -300,9 +312,18 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete webhook",
-        content: `Delete "${subscription.name}"? This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(
+          this,
+          "merchelloWebhooks_deleteWebhookHeadline",
+          "Delete webhook",
+        ),
+        content: localizeTerm(
+          this,
+          "merchelloWebhooks_deleteWebhookContent",
+          'Delete "%0%"? This action cannot be undone.',
+          subscription.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -320,13 +341,24 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Deleted", message: `Webhook "${subscription.name}" has been deleted.` },
+      data: {
+        headline: localizeTerm(this, "merchelloEmail_deletedHeadline", "Deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloWebhooks_webhookDeletedMessage",
+          'Webhook "%0%" has been deleted.',
+          subscription.name,
+        ),
+      },
     });
     this._loadSubscriptions();
     await this._refreshStats();
@@ -351,19 +383,36 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       <div class="stats-cards">
         <div class="stat-card">
           <div class="stat-value">${this._stats.totalSubscriptions}</div>
-          <div class="stat-label">Total Subscriptions</div>
+          <div class="stat-label">
+            ${localizeTerm(
+              this,
+              "merchelloWebhooks_statTotalSubscriptions",
+              "Total Subscriptions",
+            )}
+          </div>
         </div>
         <div class="stat-card">
           <div class="stat-value">${this._stats.activeSubscriptions}</div>
-          <div class="stat-label">Active</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloCommon_active", "Active")}</div>
         </div>
         <div class="stat-card">
           <div class="stat-value">${formatNumber(this._stats.successRate, 1)}%</div>
-          <div class="stat-label">Success Rate</div>
+          <div class="stat-label">
+            ${localizeTerm(this, "merchelloWebhooks_statSuccessRate", "Success Rate")}
+          </div>
         </div>
         <div class="stat-card">
-          <div class="stat-value">${formatNumber(this._stats.averageResponseTimeMs, 0)}ms</div>
-          <div class="stat-label">Avg Response</div>
+          <div class="stat-value">
+            ${localizeTerm(
+              this,
+              "merchelloWebhooks_msValue",
+              "%0%ms",
+              formatNumber(this._stats.averageResponseTimeMs, 0),
+            )}
+          </div>
+          <div class="stat-label">
+            ${localizeTerm(this, "merchelloWebhooks_statAvgResponse", "Avg Response")}
+          </div>
         </div>
       </div>
     `;
@@ -374,11 +423,20 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderErrorState(): unknown {
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
     return html`
-      <uui-box class="error-box" headline="Could not load webhooks">
+      <uui-box
+        class="error-box"
+        headline=${localizeTerm(
+          this,
+          "merchelloWebhooks_couldNotLoadWebhooksHeadline",
+          "Could not load webhooks",
+        )}>
         <div class="error-content">
           <p>${this._errorMessage}</p>
-          <uui-button look="secondary" label="Retry" @click=${this._loadSubscriptions}>Retry</uui-button>
+          <uui-button look="secondary" label=${retryLabel} @click=${this._loadSubscriptions}>
+            ${retryLabel}
+          </uui-button>
         </div>
       </uui-box>
     `;
@@ -389,8 +447,16 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No webhooks found"
-          message="Try adjusting your search or filter.">
+          headline=${localizeTerm(
+            this,
+            "merchelloWebhooks_noWebhooksFoundHeadline",
+            "No webhooks found",
+          )}
+          message=${localizeTerm(
+            this,
+            "merchelloWebhooks_noWebhooksFoundMessage",
+            "Try adjusting your search or filter.",
+          )}>
         </merchello-empty-state>
       `;
     }
@@ -398,23 +464,45 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-link"
-        headline="No webhooks configured"
-        message="Create your first webhook subscription to start receiving event notifications.">
+        headline=${localizeTerm(
+          this,
+          "merchelloWebhooks_noWebhooksConfiguredHeadline",
+          "No webhooks configured",
+        )}
+        message=${localizeTerm(
+          this,
+          "merchelloWebhooks_noWebhooksConfiguredMessage",
+          "Create your first webhook subscription to start receiving event notifications.",
+        )}>
       </merchello-empty-state>
     `;
   }
 
   private _renderSearchAndFilters(): unknown {
+    const integrationGuideLabel = localizeTerm(
+      this,
+      "merchelloWebhooks_integrationGuide",
+      "Integration Guide",
+    );
+    const addWebhookLabel = localizeTerm(this, "merchelloWebhooks_addWebhook", "Add Webhook");
+    const allLabel = localizeTerm(this, "merchelloCommon_all", "All");
+    const activeLabel = localizeTerm(this, "merchelloCommon_active", "Active");
+    const inactiveLabel = localizeTerm(this, "merchelloCommon_inactive", "Inactive");
+
     return html`
       <div class="filters">
         <div class="filters-top">
           <div class="search-box">
             <uui-input
               type="search"
-              placeholder="Search webhooks..."
+              placeholder=${localizeTerm(
+                this,
+                "merchelloWebhooks_searchPlaceholder",
+                "Search webhooks...",
+              )}
               .value=${this._searchTerm}
               @input=${this._handleSearchInput}
-              label="Search webhooks">
+              label=${localizeTerm(this, "merchelloWebhooks_searchLabel", "Search webhooks")}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
               ${this._searchTerm
                 ? html`
@@ -422,7 +510,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear search"
+                      label=${localizeTerm(this, "merchelloEmail_clearSearch", "Clear search")}
                       @click=${this._handleSearchClear}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
@@ -433,19 +521,19 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
           <div class="header-actions">
             <uui-button
               look="secondary"
-              label="Integration Guide"
+              label=${integrationGuideLabel}
               @click=${this._handleOpenIntegrationGuide}>
               <uui-icon name="icon-book-alt"></uui-icon>
-              Integration Guide
+              ${integrationGuideLabel}
             </uui-button>
             ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
               ? html`
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Add Webhook"
+                    label=${addWebhookLabel}
                     @click=${this._handleCreateSubscription}>
-                    Add Webhook
+                    ${addWebhookLabel}
                   </uui-button>
                 `
               : nothing}
@@ -454,22 +542,22 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
         <uui-tab-group class="tabs">
           <uui-tab
-            label="All"
+            label=${allLabel}
             ?active=${this._activeTab === "all"}
             @click=${() => this._handleTabChange("all")}>
-            All
+            ${allLabel}
           </uui-tab>
           <uui-tab
-            label="Active"
+            label=${activeLabel}
             ?active=${this._activeTab === "active"}
             @click=${() => this._handleTabChange("active")}>
-            Active
+            ${activeLabel}
           </uui-tab>
           <uui-tab
-            label="Inactive"
+            label=${inactiveLabel}
             ?active=${this._activeTab === "inactive"}
             @click=${() => this._handleTabChange("inactive")}>
-            Inactive
+            ${inactiveLabel}
           </uui-tab>
         </uui-tab-group>
       </div>
@@ -477,6 +565,10 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderSubscriptionRow(subscription: WebhookSubscriptionDto, canWriteSettings: boolean): unknown {
+    const activeStateLabel = subscription.isActive
+      ? localizeTerm(this, "merchelloCommon_active", "Active")
+      : localizeTerm(this, "merchelloCommon_inactive", "Inactive");
+
     return html`
       <uui-table-row
         class="clickable"
@@ -503,12 +595,20 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
               }
               this._handleToggleActive(e, subscription);
             }}
-            label=${`Toggle ${subscription.name} (${subscription.isActive ? "Active" : "Inactive"})`}>
-            <uui-visually-hidden>${subscription.isActive ? "Active" : "Inactive"}</uui-visually-hidden>
+            label=${localizeTerm(
+              this,
+              "merchelloWebhooks_toggleSubscriptionAria",
+              "Toggle %0% (%1%)",
+              subscription.name,
+              activeStateLabel,
+            )}>
+            <uui-visually-hidden>${activeStateLabel}</uui-visually-hidden>
           </uui-toggle>
         </uui-table-cell>
         <uui-table-cell>
-          ${subscription.lastTriggeredUtc ? formatRelativeDate(subscription.lastTriggeredUtc) : "Never"}
+          ${subscription.lastTriggeredUtc
+            ? formatRelativeDate(subscription.lastTriggeredUtc)
+            : localizeTerm(this, "merchelloCommon_never", "Never")}
         </uui-table-cell>
         <uui-table-cell class="center">
           <div class="stats-inline">
@@ -524,16 +624,30 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
                   <uui-button
                     look="secondary"
                     compact
-                    label=${`Send test webhook to ${subscription.name}`}
-                    title="Send test webhook"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_sendTestWebhookToAria",
+                      "Send test webhook to %0%",
+                      subscription.name,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_sendTestWebhookTitle",
+                      "Send test webhook",
+                    )}
                     @click=${(e: Event) => this._handleTestSubscription(e, subscription)}>
                     <uui-icon name="icon-flash"></uui-icon>
                   </uui-button>
                   <uui-button
                     look="secondary"
                     compact
-                    label=${`Edit ${subscription.name}`}
-                    title="Edit"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_editNamedAria",
+                      "Edit %0%",
+                      subscription.name,
+                    )}
+                    title=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                     @click=${(e: Event) => this._handleEditSubscription(e, subscription)}>
                     <uui-icon name="icon-edit"></uui-icon>
                   </uui-button>
@@ -541,8 +655,13 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
                     look="secondary"
                     compact
                     color="danger"
-                    label=${`Delete ${subscription.name}`}
-                    title="Delete"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_deleteNamedAria",
+                      "Delete %0%",
+                      subscription.name,
+                    )}
+                    title=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                     @click=${(e: Event) => this._handleDeleteSubscription(e, subscription)}>
                     <uui-icon name="icon-trash"></uui-icon>
                   </uui-button>
@@ -561,13 +680,17 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       <div class="table-container">
         <uui-table class="webhooks-table">
           <uui-table-head>
-            <uui-table-head-cell>Name / URL</uui-table-head-cell>
-            <uui-table-head-cell>Topic</uui-table-head-cell>
-            <uui-table-head-cell class="center">Status</uui-table-head-cell>
-            <uui-table-head-cell>Last Triggered</uui-table-head-cell>
-            <uui-table-head-cell class="center">Success / Fail</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloWebhooks_colNameUrl", "Name / URL")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloWebhooks_colTopic", "Topic")}</uui-table-head-cell>
+            <uui-table-head-cell class="center">${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloWebhooks_colLastTriggered", "Last Triggered")}</uui-table-head-cell>
+            <uui-table-head-cell class="center">${localizeTerm(this, "merchelloWebhooks_colSuccessFail", "Success / Fail")}</uui-table-head-cell>
             ${canWriteSettings
-              ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+              ? html`<uui-table-head-cell class="actions-header">${localizeTerm(
+                  this,
+                  "merchelloCommon_actions",
+                  "Actions",
+                )}</uui-table-head-cell>`
               : nothing}
           </uui-table-head>
           ${this._subscriptions.map((subscription) => this._renderSubscriptionRow(subscription, canWriteSettings))}
@@ -727,7 +850,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

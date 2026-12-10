@@ -33,6 +33,27 @@ dotnet_diagnostic.MERCH009.severity = suggestion
 dotnet_diagnostic.MERCH010.severity = error
 dotnet_diagnostic.MERCH011.severity = warning
 dotnet_diagnostic.MERCH012.severity = warning
+dotnet_diagnostic.MERCH013.severity = warning
+dotnet_diagnostic.MERCH014.severity = error
+dotnet_diagnostic.MERCH015.severity = error
+dotnet_diagnostic.MERCH016.severity = error
+dotnet_diagnostic.MERCH017.severity = error
+dotnet_diagnostic.MERCH018.severity = error
+dotnet_diagnostic.MERCH019.severity = warning
+dotnet_diagnostic.MERCH020.severity = warning
+dotnet_diagnostic.MERCH021.severity = warning
+dotnet_diagnostic.MERCH022.severity = error
+dotnet_diagnostic.MERCH023.severity = error
+dotnet_diagnostic.MERCH024.severity = error
+dotnet_diagnostic.MERCH025.severity = error
+dotnet_diagnostic.MERCH026.severity = error
+dotnet_diagnostic.MERCH027.severity = error
+dotnet_diagnostic.MERCH028.severity = error
+dotnet_diagnostic.MERCH029.severity = error
+dotnet_diagnostic.MERCH030.severity = error
+dotnet_diagnostic.MERCH031.severity = warning
+dotnet_diagnostic.MERCH032.severity = error
+dotnet_diagnostic.MERCH033.severity = warning
 dotnet_diagnostic.IDE0005.severity = suggestion
 
 ##########################################

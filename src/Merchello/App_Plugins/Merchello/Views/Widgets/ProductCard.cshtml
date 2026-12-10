@@ -1,0 +1,139 @@
+@model MerchelloProductCardViewModel
+@{
+    var localizedStrings = Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) is ICheckoutLocalizationService locService
+        ? await locService.GetLocalizedStringsAsync(CultureInfo.CurrentUICulture.Name, Context.RequestAborted)
+        : new Dictionary<string, string>();
+    string T(string key, string fallback) =>
+        localizedStrings.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : fallback;
+
+    var initials = string.Concat(
+        Model.Name
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Take(2)
+            .Select(w => char.ToUpperInvariant(w[0])));
+    if (string.IsNullOrEmpty(initials))
+    {
+        initials = "M";
+    }
+
+    var classes = string.IsNullOrWhiteSpace(Model.CssClass)
+        ? "merchello-product-card"
+        : $"merchello-product-card {Model.CssClass}";
+}
+<article class="@classes">
+    <div class="merchello-product-card__media">
+        @if (!string.IsNullOrEmpty(Model.ImageUrl))
+        {
+            <a href="@Model.ProductUrl" tabindex="-1" aria-hidden="true">
+                <img src="@Model.ImageUrl"
+                     class="merchello-product-card__img"
+                     alt="@Model.Name"
+                     loading="lazy"
+                     decoding="async" />
+            </a>
+        }
+        else
+        {
+            <a href="@Model.ProductUrl" class="merchello-product-card__placeholder" tabindex="-1" aria-hidden="true">
+                <span class="merchello-product-card__monogram">@initials</span>
+            </a>
+        }
+
+        @if (Model.OnSale || Model.IsDigitalProduct || Model.IsSubscriptionProduct || Model.IsBundle)
+        {
+            <div class="merchello-product-card__badges">
+                @if (Model.OnSale && Model.DiscountPercentage.HasValue)
+                {
+                    <span class="merchello-product-card__badge merchello-product-card__badge--sale">-@Model.DiscountPercentage%</span>
+                }
+                else if (Model.OnSale)
+                {
+                    <span class="merchello-product-card__badge merchello-product-card__badge--sale">@T("widget.badgeSale", "Sale")</span>
+                }
+                @if (Model.IsDigitalProduct)
+                {
+                    <span class="merchello-product-card__badge">@T("widget.badgeDigital", "Digital")</span>
+                }
+                @if (Model.IsSubscriptionProduct)
+                {
+                    <span class="merchello-product-card__badge">@T("widget.badgeSubscription", "Subscription")</span>
+                }
+                @if (Model.IsBundle)
+                {
+                    <span class="merchello-product-card__badge">@T("widget.badgeBundle", "Bundle")</span>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="merchello-product-card__body">
+        @if (!string.IsNullOrEmpty(Model.ProductTypeName))
+        {
+            <p class="merchello-product-card__eyebrow">@Model.ProductTypeName</p>
+        }
+
+        @if (Model.HeadingTag == "h2")
+        {
+            <h2 class="merchello-product-card__title">
+                <a href="@Model.ProductUrl" class="merchello-product-card__link">@Model.Name</a>
+            </h2>
+        }
+        else if (Model.HeadingTag == "h4")
+        {
+            <h4 class="merchello-product-card__title">
+                <a href="@Model.ProductUrl" class="merchello-product-card__link">@Model.Name</a>
+            </h4>
+        }
+        else
+        {
+            <h3 class="merchello-product-card__title">
+                <a href="@Model.ProductUrl" class="merchello-product-card__link">@Model.Name</a>
+            </h3>
+        }
+
+        @if (Model.DisplayPrice != null && !string.IsNullOrEmpty(Model.FormattedPrice))
+        {
+            var dp = Model.DisplayPrice;
+            var isOnSale = dp.CompareAtAmount.HasValue && dp.CompareAtAmount.Value > dp.Amount;
+            <div class="merchello-product-card__pricing">
+                <div class="merchello-price">
+                    @if (isOnSale && !string.IsNullOrEmpty(Model.FormattedCompareAtPrice))
+                    {
+                        <span class="merchello-price__current merchello-price__current--sale">
+                            <span class="merchello-sr-only">@T("widget.salePriceSr", "Sale price: ")</span>@Model.FormattedPrice
+                        </span>
+                        <span class="merchello-price__compare">
+                            <span class="merchello-sr-only">@T("widget.wasPriceSr", "Was: ")</span>@Model.FormattedCompareAtPrice
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="merchello-price__current">@Model.FormattedPrice</span>
+                    }
+                    @if (Model.ShowTaxNote && dp.IncludesTax)
+                    {
+                        <span class="merchello-price__tax-note">@string.Format(CultureInfo.CurrentCulture, T("widget.incTaxRate", "inc. {0}% tax"), dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture))</span>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (Model.ShowAddToCart)
+        {
+            <div class="merchello-product-card__actions">
+                @if (!Model.HasMultipleVariants && Model.CanPurchase)
+                {
+                    <merchello-add-to-cart product-id="@Model.ProductId"
+                                           open-cart="@(Model.OpenCartOnAdd ? "true" : "false")"
+                                           store-key="@Model.StoreKey"></merchello-add-to-cart>
+                }
+                else
+                {
+                    <a href="@Model.ProductUrl" class="merchello-product-card__link">
+                        @(Model.HasMultipleVariants ? T("widget.selectOptions", "Select Options") : T("widget.viewProduct", "View Product"))
+                    </a>
+                }
+            </div>
+        }
+    </div>
+</article>
