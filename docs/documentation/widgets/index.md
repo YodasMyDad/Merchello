@@ -8,7 +8,33 @@ description: Drop-in Web Components and customizable Razor ViewComponents to add
 Merchello ships **two complementary widget layers** so you can add enterprise ecommerce to an existing Umbraco site — or a headless SPA — in minutes without rebuilding storefront plumbing:
 
 1. **Drop-In Web Components (`<merchello-*>`)** — zero-CDN, self-hosted Lit elements served at stable unhashed URLs under `/App_Plugins/Merchello/js/storefront/`. Copy and paste plain HTML into Umbraco Razor views, Next.js, Vue, Astro, or static pages.
-2. **Customizable Razor Widgets (`Merchello*` ViewComponents & TagHelpers)** — server-side rendered (SSR) Razor components shipped inside `Umbraco.Community.Merchello`. Drop any `.cshtml` override into `~/Views/Shared/Merchello/Widgets/` to own 100% of the HTML and CSS while Merchello handles multi-store routing, gross/net tax, multi-currency conversion, and Umbraco Media resolution.
+2. **Customizable Razor Widgets (`Merchello*` ViewComponents &amp; TagHelpers)** — server-side rendered (SSR) Razor components shipped inside `Umbraco.Community.Merchello`. Drop any `.cshtml` override into `~/Views/Shared/Merchello/Widgets/` to own 100% of the HTML and CSS while Merchello handles multi-store routing, gross/net tax, multi-currency conversion, and Umbraco Media resolution.
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">https://your-store.com/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Drop-In Mini-Cart Slide-Over Drawer](../assets/screenshots/storefront-mini-cart-drawer.png){ loading=lazy }
+
+<figcaption><strong><code>&lt;merchello-mini-cart&gt;</code>:</strong> Zero-CDN slide-over cart drawer with thumbnails, quantity controls, discount codes, and checkout handoff.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">https://your-store.com/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Drop-In Live Product Search Autocomplete](../assets/screenshots/storefront-product-search.png){ loading=lazy }
+
+<figcaption><strong><code>&lt;merchello-product-search&gt;</code>:</strong> Live debounced autocomplete with suggestion chips, thumbnails, live display prices, and stock badges.</figcaption>
+</figure>
+</div>
 
 ```mermaid
 flowchart LR

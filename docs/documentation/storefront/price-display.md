@@ -4,7 +4,7 @@ description: Render net, gross (tax-inclusive), and multi-currency product price
 
 # Price Display and Tax-Inclusive Pricing
 
-Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello → Settings**). `StorefrontDisplayContext` pairs that catalog mode with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
+Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings**). `StorefrontDisplayContext` pairs that catalog mode with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
 
 ## Display Pipeline
 
@@ -39,21 +39,27 @@ flowchart LR
 | `CatalogPricesIncludeTax = false`, `DisplayPricesIncTax = true` | Net catalog prices multiplied by `1 + (taxRate / 100)` for display (UK/EU/AU/NZ B2C) |
 | `CatalogPricesIncludeTax = true` (`MerchelloStore.PricesIncludeTax`) | Catalog prices already include tax (**never** multiply by `1 + rate` again!). `DisplayPricesIncTax` is forced `true` on `StorefrontDisplayContext`; VAT is backed out via `net = Round(gross / (1 + rate))`, `tax = gross - net` (discounts apply before VAT back-out) |
 | `ShippingPricesIncludeTax = true` | Shipping rates are stored gross; `CalculateProportionalShippingTax` backs out embedded VAT |
-| `Customer.TaxExempt = true` (B2B VAT stripping) | Under gross pricing, checkout strips embedded home VAT (`gross / (1 + homeRate)`, `tax = 0`) so exempt buyers never pay gross VAT |
+| `Customer.TaxExempt = true` (B2B VAT stripping) | Under gross pricing, checkout strips embedded home VAT (`gross / (1 + homeRate)`, `tax = 0`) so exempt buyers never pay gross VAT. On storefront checkout, `TaxExempt` is granted **only** to authenticated member-linked customers (`MemberKey != null && basket.CustomerId == customer.Id`); Backoffice/Draft Orders remain unaffected. |
 
-*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello → Settings** ([Store Settings](../store-configuration/store-settings.md)).*
+*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings** ([Store Settings](../store-configuration/store-settings.md)).*
 
 ## Rendering Prices in Razor
 
-Prefer the built-in [`DisplayPriceExtensions`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Extensions/DisplayPriceExtensions.cs) (`GetDisplayPriceAsync` and `GetDisplayPriceAdjustment`)—they handle **both** net and gross (`CatalogPricesIncludeTax`) catalog modes automatically without double-taxing:
+For most templates, use Merchello's built-in SSR `<merchello-price />` Razor widget—it handles **net**, **gross**, **Markets &amp; Fixed Price Lists**, and **multi-currency conversion** automatically with zero boilerplate ([Customizable Razor Widgets](../widgets/razor-widgets.md)):
+
+```razor
+<merchello-price product="product" show-compare-at="true" show-tax-note="true" />
+```
+
+When writing custom C# or Razor formatting logic, use [`DisplayPriceExtensions`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Extensions/DisplayPriceExtensions.cs) (`GetDisplayPriceAsync` and `GetDisplayPriceAdjustment`), which return `ProductDisplayPrice(Amount, CompareAtAmount, IncludesTax, TaxRate, TaxAmount, CurrencyCode, CurrencySymbol, DecimalPlaces)` without double-taxing:
 
 ```csharp
 var displayContext = await StorefrontContext.GetDisplayContextAsync();
 
 // Works for both CatalogPricesIncludeTax = false (net) and true (gross)
 var display = await product.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService);
-var formattedPrice = CurrencyService.FormatAmount(display.Price, display.CurrencyCode);
-// Also available: display.CompareAtPrice, display.IncludesTax, display.TaxRate, display.TaxAmount
+var formattedPrice = CurrencyService.FormatAmount(display.Amount, display.CurrencyCode);
+// Also available: display.CompareAtAmount, display.IncludesTax, display.TaxRate, display.TaxAmount
 
 // Add-on option price adjustment:
 var addonDelta = DisplayPriceExtensions.GetDisplayPriceAdjustment(
@@ -68,7 +74,7 @@ var addonDelta = DisplayPriceExtensions.GetDisplayPriceAdjustment(
 }
 ```
 
-`ICurrencyService.Round()` applies currency precision (`0` JPY, `3` BHD, `2` default) using `MerchelloSettings.DefaultRounding`. Extract pricing markup into a shared `ViewComponent` (e.g. `<vc:product-price product="product" />`)—`GetDisplayContextAsync()` is cached per HTTP request so repeated calls add zero DB queries.
+`ICurrencyService.Round()` applies currency precision (`0` JPY, `3` BHD, `2` default) using `MerchelloSettings.DefaultRounding`. `GetDisplayContextAsync()` is cached per HTTP request so repeated `<merchello-price />` calls add zero extra DB queries.
 
 ## Multi-Currency & Variant Pre-Calculation
 
@@ -83,24 +89,24 @@ Invoice rate (USD → GBP): 0.80  →  20.00 GBP / 0.80 = $25.00 USD
 !!! warning "Never charge from display amounts"
     Display conversion is presentation-only. Invoice creation locks presentment-to-store `PricingExchangeRate` and divides (`storeAmount / PricingExchangeRate`), or charges the exact `PresentmentUnitPriceOverride` when a fixed `PriceListEntry` matches ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).
 
-For interactive variant pickers, pre-calculate display prices server-side (calling `GetDisplayPriceAsync` per variant) so browser JS swaps formatted strings instead of duplicating tax/FX math:
+For interactive variant pickers, pre-calculate display prices server-side sequentially (calling `GetDisplayPriceAsync` in a `foreach` loop—never `Task.WhenAll` over DB-touching services, which can corrupt `EFCoreScope` `AsyncLocal` state) so browser JS swaps formatted strings instead of duplicating tax/FX math:
 
 ```csharp
-var variantTasks = viewModel.AllVariants.Select(async v =>
+var variantData = new List<object>(viewModel.AllVariants.Count);
+foreach (var v in viewModel.AllVariants)
 {
     var p = await v.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService);
-    return new
+    variantData.Add(new
     {
         v.Id,
-        DisplayPrice = p.Price,
-        FormattedDisplayPrice = CurrencyService.FormatAmount(p.Price, p.CurrencyCode),
-        DisplayPreviousPrice = p.CompareAtPrice,
-        FormattedDisplayPreviousPrice = p.CompareAtPrice.HasValue
-            ? CurrencyService.FormatAmount(p.CompareAtPrice.Value, p.CurrencyCode)
+        DisplayPrice = p.Amount,
+        FormattedDisplayPrice = CurrencyService.FormatAmount(p.Amount, p.CurrencyCode),
+        DisplayPreviousPrice = p.CompareAtAmount,
+        FormattedDisplayPreviousPrice = p.CompareAtAmount.HasValue
+            ? CurrencyService.FormatAmount(p.CompareAtAmount.Value, p.CurrencyCode)
             : null
-    };
-});
-var variantData = await Task.WhenAll(variantTasks);
+    });
+}
 ```
 
 ## Currency Formatting & Stock Display

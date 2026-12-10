@@ -7,7 +7,7 @@ description: Understand Merchello's fulfilment architecture, Advanced Mode requi
 Merchello keeps **shipping** (customer-facing checkout rates) strictly separate from **fulfilment** (post-payment 3PL submission, tracking updates, and inventory sync), letting you quote rates from any carrier while fulfilling via self-fulfilment, dropship suppliers, or 3PLs per supplier or warehouse.
 
 !!! note "Requires Advanced Mode"
-    **Merchello > Providers > Fulfilment**, **Warehouses**, and **Suppliers** appear only in **Advanced Mode** (hidden in Simple Mode). Switch under **Merchello > Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)).
+    **Merchello > Providers > Fulfilment**, **Warehouses**, and **Suppliers** appear only in **Advanced Mode** (hidden in Simple Mode). Switch under **Merchello > Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)).
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -30,7 +30,7 @@ Merchello keeps **shipping** (customer-facing checkout rates) strictly separate 
 | **[Supplier Direct](supplier-direct.md)** (`supplier-direct`) | `Sftp` | Auto on submission (`Preparing`) | Dropship / non-API suppliers via **Email**, **FTP**, or **SFTP** CSV upload |
 | **[Custom Provider](../extending/creating-fulfilment-providers.md)** | `Rest` / `GraphQL` / `Sftp` | Configurable (`CreatesShipmentOnSubmission`) | In-house WMS/ERP or other 3PL; extend `FulfilmentProviderBase` (`ExtensionManager` auto-discovers) |
 
-**Setup sequence:** 1. Enable **Advanced Mode** (**Merchello > Settings**). 2. Configure & **Test** provider under **Merchello > Providers > Fulfilment** (credentials + shipping speed mappings). 3. Assign as supplier default (**Merchello > Suppliers > [Supplier]**) or warehouse override (**Merchello > Warehouses > [Warehouse]**; priority: **warehouse override > supplier default**). 4. For 3PLs, register `https://your-site.com/umbraco/merchello/webhooks/fulfilment/{providerKey}`.
+**Setup sequence:** 1. Enable **Advanced Mode** (**Merchello > Store Settings**). 2. Configure & **Test** provider under **Merchello > Providers > Fulfilment** (credentials + shipping speed mappings). 3. Assign as supplier default (**Merchello > Suppliers > [Supplier]**) or warehouse override (**Merchello > Warehouses > [Warehouse]**; priority: **warehouse override > supplier default**). 4. For 3PLs, register `https://your-site.com/umbraco/merchello/webhooks/fulfilment/{providerKey}`.
 
 ## Provider Architecture & Contract
 

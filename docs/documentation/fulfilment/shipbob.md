@@ -7,7 +7,7 @@ description: Connect Merchello to ShipBob for automated 3PL order submission, we
 The built-in **ShipBob** provider (`key: "shipbob"`, [`ShipBobFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobFulfilmentProvider.cs)) connects Merchello to [ShipBob's](https://www.shipbob.com) REST API for order submission, cancellation, real-time webhook tracking, status polling, product sync, and inventory sync.
 
 !!! note "Requires Advanced Mode"
-    Fulfilment providers are configured under **Merchello > Providers > Fulfilment**, which is only visible in **Advanced Mode**. Switch modes in **Merchello > Settings** if you do not see the **Fulfilment** tab (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+    Fulfilment providers are configured under **Merchello > Providers > Fulfilment**, which is only visible in **Advanced Mode**. Switch modes in **Merchello > Store Settings** if you do not see the **Fulfilment** tab (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 
 ## Capabilities
 

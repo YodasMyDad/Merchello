@@ -4,7 +4,10 @@ description: Create draft, phone, and B2B backoffice orders, set payment due dat
 
 # Manual / Backoffice Orders
 
-Create phone, B2B, or sales-assisted orders directly from the backoffice via `IInvoiceService.CreateManualOrderAsync()` (`POST /umbraco/api/v1/orders/manual`).
+Create phone, B2B, or sales-assisted invoices directly from the backoffice via `IInvoiceService.CreateManualOrderAsync()` (`POST /umbraco/api/v1/orders/manual`).
+
+!!! tip "Need a pre-invoice quote, Quote PDF, or hosted payment link first?"
+    Use **[Draft Orders &amp; B2B Quotes](draft-orders-and-quotes.md)** (**Sales &rarr; Draft Orders**) when a customer still needs to review or pay a quote before it enters your financial ledger. Use **Manual Orders** (**Sales &rarr; Orders &rarr; Create order**) when you want to create a live unpaid `Invoice` immediately.
 
 | Aspect | Checkout Order | Manual Order |
 |--------|----------------|--------------|

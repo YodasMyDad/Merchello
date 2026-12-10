@@ -20,31 +20,37 @@ Product pages are Razor `.cshtml` templates under `~/Views/Products/` matched by
 
 ## Anatomy of a Product Page
 
-### 1. View Header & Customer-Aware Prices
+### 1. View Header &amp; Customer-Aware Prices
 
-Declare both `@model` and `@inherits UmbracoViewPage<MerchelloProductViewModel>` so Umbraco layouts, `Model.Content`, and helpers work. Never display raw `Model.Price` (store-currency net); convert via `IStorefrontContextService.GetDisplayContextAsync()`, `ITaxService`, and `ICurrencyService` ([Price Display](../storefront/price-display.md)):
+Declare both `@model` and `@inherits UmbracoViewPage<MerchelloProductViewModel>` so Umbraco layouts, `Model.Content`, and helpers work. Never display raw `Model.Price` or hand-multiply by `1 + taxRate` (which double-taxes Gross Pricing catalogs and skips Market fixed Price Lists). Use `<merchello-price />` or `GetDisplayPriceAsync(...)` ([Price Display](../storefront/price-display.md)):
 
-```html
-@model MerchelloProductViewModel
-@inherits UmbracoViewPage<MerchelloProductViewModel>
+```razor
+@model Merchello.Models.MerchelloProductViewModel
+@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<Merchello.Models.MerchelloProductViewModel>
+@using Merchello.Core.Products.Extensions
 @inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
 @inject Merchello.Core.Accounting.Services.Interfaces.ITaxService TaxService
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @{
     Layout = "~/Views/Website.cshtml";
     var displayContext = await StorefrontContext.GetDisplayContextAsync();
-    var taxRate = displayContext.DisplayPricesIncTax && Model.ProductRoot.TaxGroupId != Guid.Empty
-        ? await TaxService.GetApplicableRateAsync(Model.ProductRoot.TaxGroupId, displayContext.TaxCountryCode, displayContext.TaxRegionCode)
-        : 0m;
-    var taxMultiplier = displayContext.DisplayPricesIncTax ? 1m + (taxRate / 100m) : 1m;
-    decimal ToDisplayPrice(decimal net) => CurrencyService.Round(net * taxMultiplier * displayContext.ExchangeRate, displayContext.CurrencyCode);
-    string FormatPrice(decimal amt) => $"{displayContext.CurrencySymbol}{amt.ToString($"N{displayContext.DecimalPlaces}")}";
-    var displayPrice = ToDisplayPrice(Model.Price);
+    var displayPrice = await Model.SelectedVariant.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService);
 }
 
 <h1>@Model.ProductRoot.RootName</h1>
-<span class="price">@FormatPrice(displayPrice)</span>
-@if (Model.OnSale && Model.PreviousPrice.HasValue) { <del>@FormatPrice(ToDisplayPrice(Model.PreviousPrice.Value))</del> }
+
+<!-- Shortest option: built-in Market, Gross/Net VAT, and FX-aware Razor widget -->
+<merchello-price product="Model.SelectedVariant"
+                 display-context="displayContext"
+                 show-compare-at="true"
+                 show-tax-note="true" />
+
+<!-- Or render manually from ProductDisplayPrice -->
+<span class="price">@CurrencyService.FormatAmount(displayPrice.Amount, displayPrice.CurrencyCode)</span>
+@if (Model.OnSale && displayPrice.CompareAtAmount.HasValue)
+{
+    <del>@CurrencyService.FormatAmount(displayPrice.CompareAtAmount.Value, displayPrice.CurrencyCode)</del>
+}
 ```
 
 ### 2. Images & TipTap Rich Text
@@ -88,21 +94,33 @@ Use `StorefrontContext.GetProductAvailabilityAsync()` instead of `Model.TotalSto
 }
 ```
 
-### 4. Interactive Variant Config & Add to Basket
+### 4. Interactive Variant Config &amp; Add to Basket
 
-Pre-calculate `displayPrice` and `formattedDisplayPrice` server-side for every variant so client JS never duplicates tax/FX math:
+Pre-calculate `displayPrice` and `formattedDisplayPrice` sequentially on the server using `GetDisplayPriceAsync` so client JS never duplicates Gross/Net VAT or FX math. For quick integration, drop in `@await Component.InvokeAsync("MerchelloAddToCart", new { productId = Model.SelectedVariant.Id, showQuantity = true, openCart = true })`—or when writing custom `fetch()` code, forward `X-Merchello-Store` and dispatch `merchello:cart-updated` so `<merchello-mini-cart>` stays synchronized:
 
-```html
+```razor
 @{
+    var variants = new List<object>(Model.AllVariants.Count);
+    foreach (var v in Model.AllVariants)
+    {
+        var dp = await v.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService);
+        variants.Add(new
+        {
+            id = v.Id.ToString(),
+            name = v.Name,
+            displayPrice = dp.Amount,
+            formattedDisplayPrice = CurrencyService.FormatAmount(dp.Amount, dp.CurrencyCode),
+            sku = v.Sku,
+            variantOptionsKey = v.VariantOptionsKey,
+            url = Model.GetVariantUrl(v)
+        });
+    }
+
     var configJson = System.Text.Json.JsonSerializer.Serialize(new
     {
         productRootId = Model.ProductRoot.Id.ToString(),
         selectedVariantId = Model.SelectedVariant.Id.ToString(),
-        variants = Model.AllVariants.Select(v =>
-        {
-            var dp = ToDisplayPrice(v.Price);
-            return new { id = v.Id.ToString(), name = v.Name, displayPrice = dp, formattedDisplayPrice = FormatPrice(dp), sku = v.Sku, variantOptionsKey = v.VariantOptionsKey, url = Model.GetVariantUrl(v) };
-        }),
+        variants,
         variantOptions = Model.VariantOptions.OrderBy(o => o.SortOrder).Select(o => new
         {
             name = o.Name, alias = o.Alias ?? o.Id.ToString(), uiType = o.OptionUiAlias ?? "dropdown",
@@ -115,13 +133,21 @@ Pre-calculate `displayPrice` and `formattedDisplayPrice` server-side for every v
 <p id="basket-status" role="status"></p>
 <script>
 document.getElementById('add-to-basket').addEventListener('click', async (e) => {
+    const storeKey = document.querySelector('meta[name="merchello-store"]')?.content;
+    const headers = { 'Content-Type': 'application/json' };
+    if (storeKey) headers['X-Merchello-Store'] = storeKey;
+
     const res = await fetch('/api/merchello/storefront/basket/add', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers,
         body: JSON.stringify({ productId: e.currentTarget.dataset.variantId, quantity: 1, addons: [] })
     });
     const r = await res.json();
     document.getElementById('basket-status').textContent = r.success
         ? `Added! Basket now has ${r.itemCount} item(s) (${r.formattedTotal}).` : r.message;
+    if (r.success) {
+        window.dispatchEvent(new CustomEvent('merchello:cart-updated', { detail: r }));
+        window.dispatchEvent(new CustomEvent('merchello:open-cart'));
+    }
 });
 </script>
 ```

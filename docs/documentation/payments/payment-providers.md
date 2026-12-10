@@ -6,6 +6,7 @@ description: Compare Merchello's 17 built-in payment providers, configure creden
 
 Merchello ships **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed under **Merchello → Providers → Payments**. Run multiple providers side-by-side (e.g. Stripe + PayPal + regional EU gateways + Gift Card split-tender + Zero-Value `$0` checkout + Manual Purchase Orders) and optionally attach fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
 
+<div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
@@ -13,10 +14,23 @@ Merchello ships **17 built-in payment providers** discovered automatically by `E
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
-![Built-In Payment Providers in Merchello Backoffice](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
+![Configured Payment Providers in Merchello Backoffice](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
 
-<figcaption><strong>Built-In Gateways:</strong> Install, configure, reorder, and test all 17 built-in payment providers from one unified workspace.</figcaption>
+<figcaption><strong>Global &amp; Store-Scoped Gateways:</strong> Toggle built-in providers (Manual/PO, $0 Free Orders, Gift Card), reorder methods, preview checkout, and simulate webhooks.</figcaption>
 </figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/providers/payments</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Available Payment Gateways Catalog](../assets/screenshots/backoffice-providers-payments-all.png){ loading=lazy }
+
+<figcaption><strong>17 Built-In Providers:</strong> Install Stripe, PayPal, Braintree, WorldPay, Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Revolut, Shop Pay, Amazon Pay, and Quickpay in one click.</figcaption>
+</figure>
+</div>
 
 !!! warning "Alias stability & store-scoped webhooks"
     A provider's `Alias` is immutable—it drives webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`, or `/umbraco/merchello/webhooks/payments/{alias}/{storeKey}` for multi-store overrides), stored settings, and `Payment.PaymentProviderAlias`.

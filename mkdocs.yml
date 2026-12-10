@@ -108,111 +108,116 @@ nav:
     - Evaluate & Switch:
       - Why Merchello?: getting-started/why-merchello.md
       - Switching from Umbraco Commerce: getting-started/migrating-from-umbraco-commerce.md
-    - Getting Started:
+    - Get Started Fast:
       - Installing Merchello: getting-started/installation.md
-      - How Merchello Works: getting-started/project-structure.md
       - Starter Site Walkthrough: getting-started/starter-site-walkthrough.md
-      - Build Your Store: getting-started/build-your-store.md
-      - Seed Data: getting-started/seed-data.md
-      - Configuration Reference: getting-started/configuration-reference.md
+      - How Merchello Works: getting-started/project-structure.md
+      - Seed Data (Dev Demo): getting-started/seed-data.md
+    - Ways to Build Your Site:
+      - Choose Your Storefront Approach: getting-started/ways-to-build.md
+      - Add a Store to an Existing Site: getting-started/build-your-store.md
       - Headless & SPA Guide: getting-started/headless-spa-guide.md
+    - Configuration & Launch:
+      - Configuration Reference: getting-started/configuration-reference.md
       - Go-Live Checklist: getting-started/go-live-checklist.md
       - Upgrading (v1.x to v2 / v3): getting-started/upgrading.md
 
-  - Storefront & Merchandising:
-    - Widgets:
+  - Storefront & Checkout:
+    - Drop-In Widgets:
       - Widgets Overview: widgets/index.md
       - Web Components Reference: widgets/web-components.md
       - Customizable Razor Widgets: widgets/razor-widgets.md
       - Styling & Copy-Paste Recipes: widgets/recipes-and-styling.md
-    - Drop-In Storefront & Checkout:
-      - Account Portal & Checkout API: storefront/drop-in-widgets.md
+      - Customer Account Portal: storefront/drop-in-widgets.md
+    - Storefront Foundations:
       - Storefront Context: storefront/storefront-context.md
       - Price Display: storefront/price-display.md
       - Product Availability: storefront/product-availability.md
+      - Product Page Routing: products/product-routing.md
+      - Building Product Views: products/product-views.md
       - Basket Service (C#): shopping/basket-service.md
+    - Built-In Checkout:
       - Checkout Flow, Session & Auth: checkout/checkout-flow.md
       - Addresses, Shipping & Discounts: checkout/checkout-steps.md
       - Customizing Checkout Views: checkout/checkout-razor.md
       - Express Checkout: checkout/express-checkout.md
+
+  - Catalog & Global:
     - Catalog & Products:
-      - Products Overview: products/products-overview.md
-      - Variants, Options, and Add-ons: products/variants-and-options.md
+      - Products Overview & Publishing: products/products-overview.md
+      - Variants, Options & Custom Inputs: products/variants-and-options.md
       - Product Bundles & Kits: products/bundles.md
       - Multi-Gateway Subscriptions: products/subscriptions.md
       - Gift Cards & Store Credit: products/gift-cards.md
       - Digital Products: products/digital-products.md
-      - Headless Catalog & Product Search: products/product-search.md
-      - Product Page Routing: products/product-routing.md
-      - Building Product Views: products/product-views.md
+      - Headless Catalog & Pluggable Search: products/product-search.md
       - Element Type Properties: products/element-type-properties.md
       - Product Types & Collections: products/collections-and-categories.md
       - Product Filters: products/product-filters.md
-      - Inventory and Stock: products/inventory-and-stock.md
-      - Product Import / Export (DataSync): products/product-import-export.md
-    - Global & Multi-Store:
+      - Inventory & Stock: products/inventory-and-stock.md
+      - DataSync (Import, Export & Shopify): products/product-import-export.md
+    - Multi-Store, Markets & i18n:
       - Multi-Store Overview & Setup: global-commerce/multi-store.md
       - Multi-Store Storefront, Routing & Checkout: global-commerce/multi-store-storefront.md
       - Markets & Fixed Price Lists: global-commerce/markets-and-price-lists.md
-      - Multi-Language & Localization: global-commerce/multi-language.md
+      - Multi-Language & RTL Localization: global-commerce/multi-language.md
       - Multi-Currency Overview: multi-currency/multi-currency-overview.md
       - Exchange Rate Providers: multi-currency/exchange-rate-providers.md
-      - Tax Overview (Gross & Net): tax/tax-overview.md
+    - Tax & Pricing:
+      - Tax Overview (Gross, Net & B2B VAT): tax/tax-overview.md
       - Shipping Tax: tax/shipping-tax.md
       - Tax Providers: tax/tax-providers.md
-    - Store Setup & Governance:
-      - Store Settings & Modes: store-configuration/store-settings.md
-      - Permissions & Roles (RBAC): store-configuration/permissions-and-rbac.md
-      - Countries and Regions: store-configuration/countries-and-regions.md
-      - Warehouses & Suppliers: store-configuration/warehouses.md
 
   - Operations & Growth:
-    - Orders & Fulfilment:
+    - Orders & B2B Quotes:
       - Orders Overview: orders/orders-overview.md
       - Draft Orders & B2B Quotes: orders/draft-orders-and-quotes.md
+      - Manual Orders: orders/manual-orders.md
       - Custom Statuses, PDFs & Exports: orders/custom-statuses-and-documents.md
       - Invoice Editing: orders/invoice-editing.md
-      - Manual Orders: orders/manual-orders.md
       - Customer Statements: orders/statements.md
+    - Payments:
+      - Payment System & Method Fees: payments/payment-system-overview.md
+      - 17 Built-In Providers: payments/payment-providers.md
+      - Saved Payment Methods: payments/saved-payment-methods.md
+      - Payment Links: payments/payment-links.md
+      - Refunds & Refund Caps: payments/refunds.md
+    - Shipping, Warehouses & Fulfilment:
       - Shipping Overview & Grouping: shipping/shipping-overview.md
-      - Flat Rate Shipping: shipping/flat-rate-shipping.md
+      - Flat-Rate Shipping & Tiers: shipping/flat-rate-shipping.md
       - Dynamic Shipping Providers: shipping/dynamic-shipping-providers.md
+      - Warehouses & Suppliers: store-configuration/warehouses.md
       - Shipments: shipping/shipments.md
       - Fulfilment Overview: fulfilment/fulfilment-overview.md
       - ShipBob 3PL: fulfilment/shipbob.md
       - Supplier Direct: fulfilment/supplier-direct.md
-    - Payments:
-      - Payment System Overview: payments/payment-system-overview.md
-      - 17 Built-in Providers: payments/payment-providers.md
-      - Saved Payment Methods: payments/saved-payment-methods.md
-      - Payment Links: payments/payment-links.md
-      - Refunds: payments/refunds.md
-    - Customers & Promotions:
+    - Customers, Promotions & Channels:
       - Customers & Segments: customers/customer-management.md
       - GDPR, Privacy & Merging: customers/gdpr-and-privacy.md
-      - Discount Engine: discounts/discounts-overview.md
-      - Upsells Overview: upsells/upsells-overview.md
+      - Composable Discount Engine: discounts/discounts-overview.md
+      - Upsells & Order Bumps: upsells/upsells-overview.md
       - Abandoned Cart Recovery: checkout/abandoned-cart.md
-    - Email, Webhooks & Channels:
       - Email System: email/email-overview.md
       - Outbound Webhooks: webhooks/webhooks-overview.md
-      - Reporting and Analytics: reporting/reporting-overview.md
+      - Reporting & Analytics: reporting/reporting-overview.md
       - Product Feeds & Auto Discount: product-feeds/product-feeds-overview.md
+    - Store Setup & Governance:
+      - Store Settings & Modes: store-configuration/store-settings.md
+      - Permissions & Roles (RBAC): store-configuration/permissions-and-rbac.md
+      - Countries & Regions: store-configuration/countries-and-regions.md
 
-  - AI & Agents:
-    - AI Overview: ai/index.md
-    - Umbraco.AI Package: ai/umbraco-ai.md
-    - Built-In MCP Server:
-      - MCP Server & Guardrails: ai/mcp-server.md
+  - AI & Automation:
+    - AI & Agents:
+      - AI Overview: ai/index.md
+      - Umbraco.AI Package: ai/umbraco-ai.md
+      - Built-In MCP Server & Guardrails: ai/mcp-server.md
       - Developer Setup with AI: ai/developer-setup-with-ai.md
-    - Agentic Commerce:
       - Universal Commerce Protocol (UCP): ucp/ucp-overview.md
-
-  - Automation:
-    - Overview, Setup & Security: automation/index.md
-    - Triggers Reference: automation/triggers.md
-    - Actions Reference: automation/actions.md
-    - Recipes, Extending & Loop Prevention: automation/extending-and-loops.md
+    - Umbraco Automate:
+      - Overview, Setup & Security: automation/index.md
+      - Triggers Reference: automation/triggers.md
+      - Actions Reference: automation/actions.md
+      - Recipes, Extending & Loop Prevention: automation/extending-and-loops.md
 
   - Extending & DevOps:
     - Agency DevOps & Testing:
@@ -221,24 +226,26 @@ nav:
       - Backoffice UI Extension Manifests: extending/ui-extension-manifests.md
     - Core Extensibility:
       - Extension Manager: extending/extension-manager.md
-      - Discount Rules, Price Adjusters & Adapters: extending/discount-rules-and-adapters.md
+      - Discount Rules, Adjusters & Adapters: extending/discount-rules-and-adapters.md
       - Notification System & Handlers: notifications/notification-system.md
       - Actions System: advanced/actions-system.md
       - Backoffice UI Development: backoffice/backoffice-overview.md
-    - Custom Providers:
+    - Custom Providers & Adapters:
       - Custom Payment Providers: extending/creating-payment-providers.md
       - Custom Shipping Providers: extending/creating-shipping-providers.md
       - Custom Tax Providers: extending/creating-tax-providers.md
       - Custom Fulfilment Providers: extending/creating-fulfilment-providers.md
       - Custom Exchange Rate Providers: extending/creating-exchange-rate-providers.md
       - Custom Address Lookup Providers: extending/creating-address-lookup-providers.md
+      - Custom Search Providers: extending/creating-search-providers.md
+      - Custom DataSync Source Adapters: extending/creating-import-source-adapters.md
       - Custom Order Grouping: extending/custom-order-grouping.md
       - Product Feed Resolvers: extending/creating-product-feed-resolvers.md
       - Commerce Protocol Adapters: extending/commerce-protocol-adapters.md
 
   - API & Architecture:
     - API Reference:
-      - Storefront, Catalog & Downloads API: api/storefront-api.md
+      - Storefront, Catalog & Account API: api/storefront-api.md
       - Checkout API Reference: api/checkout-api.md
       - Admin API: api/admin-api.md
       - Webhook API: api/webhook-api.md
@@ -248,6 +255,7 @@ nav:
       - Background Jobs: background-jobs/background-jobs.md
       - Caching: caching/caching.md
     - Architecture & Internals:
+      - Solution & Repository Layout: advanced/solution-layout.md
       - Factories: advanced/factories.md
       - CrudResult Pattern: advanced/crud-result-pattern.md
       - Entity Relationships: advanced/entity-relationships.md

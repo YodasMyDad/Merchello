@@ -9,6 +9,32 @@ Modern storefronts—whether server-rendered Razor or headless React/Next.js/Vue
 
 Merchello provides both a **cached Public Headless Catalog API** (`/api/merchello/storefront/catalog/*`) and a **pluggable `ISearchProvider` architecture** shipping with built-in **Database** and **Lucene (BM25)** search providers—while letting agencies swap in Algolia, Meilisearch, or Elasticsearch cleanly through `ExtensionManager`.
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=search</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Search Providers Management in Store Settings](../assets/screenshots/backoffice-search-providers.png){ loading=lazy }
+
+<figcaption><strong>Pluggable Search Backends:</strong> Switch between zero-index Database Search, built-in Lucene BM25, or custom external providers with one-click index rebuilds.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">https://your-store.com/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Live Product Search Autocomplete Widget](../assets/screenshots/storefront-product-search.png){ loading=lazy }
+
+<figcaption><strong>Instant Storefront Search:</strong> Drop in <code>&lt;merchello-product-search&gt;</code> to get debounced autocomplete chips, thumbnails, live prices, and stock badges powered by your active search provider.</figcaption>
+</figure>
+</div>
+
 ## Catalog &amp; Search Architecture
 
 ```mermaid
@@ -40,51 +66,18 @@ Every endpoint respects `X-Merchello-Store`, `Accept-Language`, active **Market 
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello &gt; Settings &gt; Search Providers**.
+1. Navigate to **Merchello &gt; Store Settings &gt; Search Providers**.
 2. Activate either **`lucene`** (fast in-process BM25 relevance scoring) or **`database`** (zero-index SQL search), or select your custom external search provider.
 3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products are created, saved, or deleted).
-4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create a scoped API key with `catalog:read` under **Merchello &gt; Settings &gt; AI &amp; MCP**, and send it in the `X-Merchello-Api-Key` header.
+4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create a scoped API key with `catalog:read` under **Merchello &gt; Store Settings &gt; AI &amp; MCP**, and send it in the `X-Merchello-Api-Key` header.
 
-## Developer Customization (C#)
+## Developer Customization (Custom `ISearchProvider`)
 
-Implement `ISearchProvider` in your project—`ExtensionManager` discovers it automatically:
-
-```csharp
-using Merchello.Core.Search.Models;
-using Merchello.Core.Search.Providers.Interfaces;
-
-public sealed class MeilisearchProductProvider : ISearchProvider
-{
-    public SearchProviderMetadata Metadata => new(
-        Key: "meilisearch",
-        DisplayName: "Meilisearch",
-        Description: "Typo-tolerant external search powered by Meilisearch.",
-        SupportsFacets: true,
-        SupportsSuggestions: true,
-        SupportsIncrementalIndexing: true);
-
-    public Task<SearchResult> SearchAsync(SearchQuery query, CancellationToken ct = default)
-        => Task.FromResult(new SearchResult());
-
-    public Task<IReadOnlyList<string>> SuggestAsync(
-        string prefix,
-        int maxResults = 8,
-        Guid? storeId = null,
-        string? culture = null,
-        CancellationToken ct = default)
-        => Task.FromResult<IReadOnlyList<string>>([]);
-
-    public Task IndexProductAsync(Guid productRootId, CancellationToken ct = default) => Task.CompletedTask;
-    public Task RemoveProductAsync(Guid productRootId, CancellationToken ct = default) => Task.CompletedTask;
-    public Task RebuildIndexAsync(CancellationToken ct = default) => Task.CompletedTask;
-    public Task<SearchIndexStats> GetStatsAsync(CancellationToken ct = default)
-        => Task.FromResult(new SearchIndexStats { ProviderKey = Metadata.Key, IsHealthy = true });
-}
-```
+Inherit `SearchProviderBase` (`ISearchProvider`) to integrate Algolia, Meilisearch, Elasticsearch, Typesense, or Azure AI Search—including encrypted Backoffice config fields (`GetConfigurationFields`), store-currency indexing, and incremental updates. See the full guide: **[Creating Custom Search Providers](../extending/creating-search-providers.md)**.
 
 ## Related Guides
 
+- [Creating Custom Search Providers](../extending/creating-search-providers.md)
 - [Headless &amp; SPA Guide](../getting-started/headless-spa-guide.md)
-- [Drop-In Storefront Widgets](../storefront/drop-in-widgets.md)
-- [Multi-Language &amp; Localization](../global-commerce/multi-language.md)
-- [Extension Manager](../extending/extension-manager.md)
+- [Widgets Overview](../widgets/index.md) &middot; [Web Components Reference](../widgets/web-components.md)
+- [Multi-Language &amp; Localization](../global-commerce/multi-language.md) &middot; [Extension Manager](../extending/extension-manager.md)

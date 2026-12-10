@@ -118,6 +118,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
     | `Confirmation.cshtml` | `/checkout/confirmation/{invoiceId}` | `CheckoutViewModel` |
     | `PostPurchase.cshtml` | `/checkout/post-purchase/{invoiceId}` | `CheckoutViewModel` |
     | `Return.cshtml` / `Cancel.cshtml` | `/checkout/return`, `/checkout/cancel` | `CheckoutViewModel` |
+    | `RecoveryStatus.cshtml` / `RecoveryUnsubscribe.cshtml` | `/checkout/recover/{token}` (error/expired status) &amp; `/checkout/recovery/unsubscribe` | Recovery status / unsubscribe view model |
     | `ResetPassword.cshtml` | `/checkout/reset-password` (`CheckoutPasswordResetController`) | `PasswordResetViewModel` |
     | `_Layout.cshtml`, `_OrderSummary.cshtml` | Shared checkout layout and confirmation order summary partial | `CheckoutViewModel` |
     | `Terms.cshtml`, `Privacy.cshtml` | Reference templates (`terms`/`privacy` use DB-backed policies; custom `{key}` modals check `~/Views/Checkout/{Key}.cshtml` first) | None |

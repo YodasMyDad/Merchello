@@ -4,11 +4,11 @@ description: Configure flat-rate shipping options with destination rates, weight
 
 # Flat Rate Shipping
 
-Flat-rate shipping calculates checkout costs from database-configured destination rates, weight-tier surcharges, and postcode rules with zero external API calls.
+Flat-rate shipping calculates checkout costs from database-configured destination rates, **weight tiers**, **order-total price tiers**, **item-quantity tiers**, and **postcode rules** with zero external API calls.
 
 [`FlatRateShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/BuiltIn/FlatRateShippingProvider.cs) (`providerKey: "flat-rate"`) evaluates warehouse `ShippingOption` records via [`ShippingCostResolver`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) and [`PostcodeMatcher`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/PostcodeMatcher.cs):
 
-`Total cost = base destination cost + weight-tier surcharge + postcode surcharge` (unless blocked by `excludedRegions` or a `Block` postcode rule). Only `flat-rate` options carry fixed DB costs (for a fixed-price carrier option like `"FedEx Ground $8.99"`, use `providerKey: "flat-rate"`).
+`Total cost = base cost (price tier / quantity tier / destination rate) + weight-tier surcharge + postcode surcharge` (unless blocked by `excludedRegions` or a `Block` postcode rule). Only `flat-rate` options carry fixed DB costs (for a fixed-price carrier option like `"FedEx Ground $8.99"`, use `providerKey: "flat-rate"`).
 
 ## Creating a Shipping Option
 
@@ -29,11 +29,12 @@ Manage options under **Merchello > Shipping** (Simple Mode) or **Merchello > War
 | Goal | Configuration |
 | --- | --- |
 | **Free Standard Shipping** | `flat-rate` option with `fixedCost: 0` (optionally add `excludedRegions`). |
-| **Free Shipping Over $X** | Normal paid option + automatic **Free Shipping** discount with a minimum subtotal threshold ([Discounts Overview](../discounts/discounts-overview.md)). |
+| **Free Shipping Over $X** | Add a **Price Tier** (`minOrderTotal: 75`, `rateMode: "FixedPerOrder"`, `rate: 0`) directly on the shipping option—or pair a normal option with an automatic **Free Shipping** discount ([Discounts Overview](../discounts/discounts-overview.md)). |
+| **Per-Item / Bulk Freight** | Add **Quantity Tiers** (`minQuantity: 1, maxQuantity: 5, rateMode: "FixedPerItem", rate: 3.50`; `minQuantity: 6, rateMode: "FixedPerOrder", rate: 15.00`). |
 | **Click & Collect / Pickup** | `flat-rate` option with `fixedCost: 0`, optional postcode rules and `allowsDeliveryDateSelection`. |
 | **Block Remote Postcodes / PO Boxes** | Postcode rule with `action: "Block"` (`OutcodeRange`, `NumericRange`, or `Prefix`), or `action: "Surcharge"` for remote fees. |
 
-## Destination Costs, Weight Tiers & Postcode Rules
+## Destination Costs, Weight, Price &amp; Quantity Tiers, and Postcode Rules
 
 ### Destination Costs (`POST /shipping-options/{optionId}/costs`)
 
@@ -42,6 +43,44 @@ Manage options under **Merchello > Shipping** (Simple Mode) or **Merchello > War
 ### Weight Tiers (`POST /shipping-options/{optionId}/weight-tiers`)
 
 Adds a surcharge based on the shipping group's combined package weight (`kg`): `minWeightKg` is **inclusive** (`weight >= minWeightKg`) and `maxWeightKg` is **exclusive** (`weight < maxWeightKg`, unbounded when `null`). Location priority matches destination costs (**State > Country > `*`**). Define non-overlapping ranges per location (e.g., `US` `5–10 kg` `+$2`, `10–20 kg` `+$5`, `20+ kg` `+$10` → a 12 kg US group pays `$5.99 + $5.00 = $10.99`). Payload: `{ "countryCode": "US", "regionCode": null, "minWeightKg": 5.0, "maxWeightKg": 10.0, "surcharge": 2.00 }`.
+
+### Price Tiers (`POST /shipping-options/{optionId}/price-tiers`)
+
+Sets shipping cost based on order subtotal brackets (`ShippingPriceTier`, persisted in `ShippingPriceTiersJson`). Supports **State &gt; Country &gt; `*`** location matching and two `ShippingPriceTierRateMode` modes:
+
+- `FixedPerOrder` (`0`): flat charge for orders within `[minOrderTotal, maxOrderTotal)` (set `rate: 0` for free shipping over a threshold).
+- `PercentageOfSubtotal` (`10`): charges a percentage of the group subtotal (e.g., `rate: 8` = 8% freight fee).
+- `includeTaxInThreshold` (`bool`): controls whether tax is included when evaluating the bracket threshold.
+
+```json
+{
+  "countryCode": "GB",
+  "regionCode": null,
+  "minOrderTotal": 75.00,
+  "maxOrderTotal": null,
+  "rateMode": "FixedPerOrder",
+  "rate": 0.00,
+  "includeTaxInThreshold": true
+}
+```
+
+### Quantity Tiers (`POST /shipping-options/{optionId}/quantity-tiers`)
+
+Sets shipping cost based on total shippable item count (`ShippingQuantityTier`, persisted in `ShippingQuantityTiersJson`). Supports **State &gt; Country &gt; `*`** location matching and two `ShippingQuantityTierRateMode` modes:
+
+- `FixedPerOrder` (`0`): single flat cost for the matching item-count bracket.
+- `FixedPerItem` (`10`): multiplies `rate * itemCount` (ideal for per-box or per-bottle shipping).
+
+```json
+{
+  "countryCode": "*",
+  "regionCode": null,
+  "minQuantity": 1,
+  "maxQuantity": 5,
+  "rateMode": "FixedPerItem",
+  "rate": 3.50
+}
+```
 
 ### Postcode Rules (`POST /shipping-options/{optionId}/postcode-rules`)
 
@@ -71,6 +110,8 @@ Source: [`ShippingOptionsApiController.cs`](https://github.com/YodasMyDad/Merche
 | **Options** | `GET /shipping-options`, `GET /shipping-options/{id}`, `POST /shipping-options`, `PUT /shipping-options/{id}`, `DELETE /shipping-options/{id}` |
 | **Destination costs** | `POST /shipping-options/{optionId}/costs`, `PUT /shipping-costs/{costId}`, `DELETE /shipping-costs/{costId}` |
 | **Weight tiers** | `POST /shipping-options/{optionId}/weight-tiers`, `PUT /shipping-weight-tiers/{tierId}`, `DELETE /shipping-weight-tiers/{tierId}` |
+| **Price tiers** | `POST /shipping-options/{optionId}/price-tiers`, `PUT /shipping-price-tiers/{tierId}`, `DELETE /shipping-price-tiers/{tierId}` |
+| **Quantity tiers** | `POST /shipping-options/{optionId}/quantity-tiers`, `PUT /shipping-quantity-tiers/{tierId}`, `DELETE /shipping-quantity-tiers/{tierId}` |
 | **Postcode rules** | `POST /shipping-options/{optionId}/postcode-rules`, `PUT /shipping-postcode-rules/{ruleId}`, `DELETE /shipping-postcode-rules/{ruleId}` |
 
 ## Next Steps

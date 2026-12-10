@@ -26,11 +26,13 @@ Configure the appropriate URL in your [payment provider's](../payments/payment-p
 - **Signature validation:** Verified via the provider's `ValidateWebhookAsync()` using the configured webhook secret (`400 Bad Request` on invalid signature).
 - **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (`EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()`; duplicates return `200 OK`.
 - **Retry-safe error responses:** Unexpected transient exceptions or failed payment recording clear any in-flight marker and return **`500 Internal Server Error`** so the gateway retries automatically.
-- **Event handling (`WebhookEventType`):**
-  - `PaymentCompleted`: records payment (honoring `Authorized` vs `Captured`, transitioning authorizations to captured, backfilling async settlement/risk data) and publishes deferred invoice/order notifications.
-  - `PaymentFailed` / `PaymentCancelled`: reconciles via `RecordPaymentFailureAsync`.
-  - `RefundCompleted`: reconciles external gateway refunds via `RecordWebhookRefundAsync`.
-  - `DisputeOpened` / `DisputeResolved`: reconciles chargebacks via `RecordPaymentDisputeAsync` (`DisputeOpened` places unshipped orders `OnHold`).
+- **Event handling (`WebhookEventType`, 15 values):**
+  - `PaymentCompleted` (`0`): records payment (honoring `Authorized` vs `Captured`, transitioning authorizations to captured, backfilling async settlement/risk data) and publishes deferred invoice/order notifications.
+  - `PaymentFailed` (`1`) / `PaymentCancelled` (`2`): reconciles via `RecordPaymentFailureAsync`.
+  - `RefundCompleted` (`3`): reconciles external gateway refunds via `RecordWebhookRefundAsync`.
+  - `DisputeOpened` (`4`) / `DisputeResolved` (`5`): reconciles chargebacks via `RecordPaymentDisputeAsync` (`DisputeOpened` places unshipped orders `OnHold`).
+  - `Unknown` (`6`): logged and acknowledged cleanly without mutating state.
+  - **Subscription lifecycle (`100`–`107`):** `SubscriptionCreated` (`100`), `SubscriptionRenewed` (`101`), `SubscriptionPaymentFailed` (`102`), `SubscriptionCancelled` (`103`), `SubscriptionPaused` (`104`), `SubscriptionResumed` (`105`), `SubscriptionEnded` (`106`), and `SubscriptionTrialEnding` (`107`) — reconciled idempotently through `ISubscriptionService` (`ProcessRenewalWebhookAsync`, `ProcessPaymentFailedWebhookAsync`, `ProcessStatusWebhookAsync`).
 
 ### Fulfilment Webhooks
 

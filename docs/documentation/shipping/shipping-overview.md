@@ -55,7 +55,7 @@ Merchello supports **flat-rate** destination-based shipping and **dynamic real-t
 
 ### Simple Mode vs Advanced Mode
 
-Configured under **Merchello > Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
+Configured under **Merchello > Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
 
 - **Simple Mode** (single-warehouse default): manage service regions, flat-rate options, and warehouse carrier settings under **Merchello > Shipping**. Checkout displays a single `"Shipping"` group label.
 - **Advanced Mode** (multi-warehouse, supplier, or 3PL): manage regions, flat-rate options, and per-warehouse `WarehouseProviderConfig` under **Merchello > Warehouses > [Warehouse]**.

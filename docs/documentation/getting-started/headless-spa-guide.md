@@ -54,7 +54,49 @@ Merchello tracks guest baskets (`MerchBasketId`), checkout sessions (`.AspNetCor
     3. **Cross-site Umbraco member auth cookie** via `ConfigureApplicationCookie` in `Program.cs` (required for sign-in, account portal, saved cards, post-purchase upsells, and digital downloads).
     4. **HTTPS on both origins:** browsers drop `SameSite=None; Secure` cookies on `http://` pages (use Option A's dev proxy locally if your SPA runs on `http://localhost:3000`).
 
-## 2. Configure `appsettings.json`, Store Settings & `Program.cs`
+## 2. Choose Pure API vs. Hybrid Web Components
+
+You can build your entire UI from JSON APIs, **or** drop Merchello's self-hosted, zero-CDN `<merchello-*>` web components straight into Next.js, Nuxt, Astro, React, Vue, or static HTML to skip building cart drawers, live search, gift card checkers, and account portals from scratch:
+
+```html
+<!-- Served from your Umbraco backend (or proxied via your BFF) -->
+<link rel="stylesheet" href="/App_Plugins/Merchello/css/widgets.css" />
+<script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
+
+<merchello-product-search store-key="uk" credentials="include"></merchello-product-search>
+<merchello-mini-cart store-key="uk" checkout-url="/checkout" credentials="include"></merchello-mini-cart>
+<merchello-account-portal store-key="uk" login-url="/login" checkout-url="/checkout" credentials="include"></merchello-account-portal>
+```
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">https://shop.example.com/</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Headless Mini-Cart Web Component](../assets/screenshots/storefront-mini-cart-drawer.png){ loading=lazy }
+
+<figcaption><strong>Hybrid Headless Mini-Cart:</strong> Works identically inside Next.js, Nuxt, Astro, or static HTML via <code>credentials="include"</code>.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">https://shop.example.com/checkout (RTL)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![RTL Arabic Localized Checkout](../assets/screenshots/checkout-rtl-arabic.png){ loading=lazy }
+
+<figcaption><strong>28-Language Localization &amp; RTL:</strong> Fetch localized strings + <code>direction</code> from <code>GET /api/merchello/storefront/localization</code> or pass <code>culture="ar"</code> on any widget.</figcaption>
+</figure>
+</div>
+
+See [Web Components Reference](../widgets/web-components.md) for all 9 elements and attributes.
+
+## 3. Configure `appsettings.json`, Store Settings & `Program.cs`
 
 Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g. `https://shop.example.com`) under **Merchello → Store Settings → Store**:
 
@@ -96,7 +138,7 @@ builder.CreateUmbracoBuilder()
 // Call app.UseCors("HeadlessSpa"); before app.UseUmbraco()...
 ```
 
-## 3. Catalog Data, Delivery API & Typed Client
+## 4. Catalog Data, Delivery API & Typed Client
 
 ### Built-In Headless Catalog & Search API (`/api/merchello/storefront/catalog/*`)
 
@@ -130,7 +172,7 @@ npx @openapitools/openapi-generator-cli generate \
   -g typescript-fetch -o src/api/merchello
 ```
 
-## 4. End-to-End SPA Flow
+## 5. End-to-End SPA Flow
 
 Wrap `fetch` once so `credentials: 'include'` (and `X-Merchello-Store` on multi-store sites) is always sent:
 
@@ -155,8 +197,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
 ### Storefront, Basket & Checkout Lifecycle
 
-1. **Bootstrap:** `GET /api/merchello/storefront/context` hydrates country, display currency, `displayPricesIncTax`, member login state, and basket badge totals.
-2. **Cart:** `POST /api/merchello/storefront/basket/add` (pass variant `Product.Id`, not `ProductRoot.Id`) and `GET /api/merchello/storefront/basket?includeAvailability=true`.
+1. **Bootstrap:** `GET /api/merchello/storefront/context` hydrates country, display currency, `displayPricesIncTax`, member login state, and basket badge totals. For multi-language SPAs, call `GET /api/merchello/storefront/localization?culture=de-DE` to retrieve Merchello's 28-language UI strings and `direction` (`ltr`/`rtl`).
+2. **Cart &amp; Custom Uploads:** `POST /api/merchello/storefront/basket/add` (pass variant `Product.Id`, not `ProductRoot.Id`; attach `customProperties` for text/date/file personalization after uploading via `POST /api/merchello/storefront/custom-uploads`) and `GET /api/merchello/storefront/basket?includeAvailability=true`.
 3. **Checkout state:** `GET /api/merchello/checkout/state` → `POST /initialize` (recalculates on country/region/postal change) → `POST /addresses` (pass `password` to register inline; required for digital products) → `POST /shipping` (`selections: { [groupId]: selectionKey }`, skipped when `requiresShipping === false`) → optional `POST /discount/apply` or `/gift-cards/apply`.
 4. **Payment (branch on `integrationType`):**
    - **Redirect (`0`):** `POST /api/merchello/checkout/pay` with your SPA's `returnUrl`/`cancelUrl` → redirect to `session.redirectUrl` → on `/checkout/return`, forward query string to `GET /api/merchello/checkout/return{search}` (poll ~3s if awaiting webhook).
@@ -175,7 +217,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
 For full request/response DTOs and status codes, see [Storefront API Reference](../api/storefront-api.md) and [Checkout API Reference](../api/checkout-api.md).
 
-## 5. Headless Go-Live Checklist
+## 6. Headless Go-Live Checklist
 
 - [ ] `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` set in `appsettings.json`
 - [ ] **Store Settings → Store → Website URL** matches your SPA's production HTTPS origin
@@ -187,6 +229,6 @@ For full request/response DTOs and status codes, see [Storefront API Reference](
 
 ## Related Guides
 
-- [Headless Catalog API & Product Search](../products/product-search.md) | [Drop-In Widgets](../storefront/drop-in-widgets.md) | [Multi-Store Storefront & Routing](../global-commerce/multi-store-storefront.md)
+- [Headless Catalog API &amp; Product Search](../products/product-search.md) | [Storefront Widgets Overview](../widgets/index.md) | [Customer Account Portal](../storefront/drop-in-widgets.md) | [Multi-Store Storefront &amp; Routing](../global-commerce/multi-store-storefront.md)
 - [Storefront API Reference](../api/storefront-api.md) | [Checkout API Reference](../api/checkout-api.md)
 - [OpenAPI / Swagger Documentation](../api/openapi-swagger.md) | [Configuration Reference](./configuration-reference.md)

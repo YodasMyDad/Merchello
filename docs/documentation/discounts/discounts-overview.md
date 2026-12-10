@@ -32,8 +32,44 @@ Merchello supports code-based and automatic discounts across four categories —
 - **`AmountOffOrder`:** Fixed or percentage off running order subtotal.
 - **`BuyXGetY`:** Evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) via `DiscountBuyXGetYConfig`: `BuyXTriggerType` (`MinimumQuantity`/`MinimumPurchaseAmount`), buy/get `DiscountTargetType` rules, `DiscountValueType`, `BuyXGetYSelectionMethod` (`Cheapest`/`MostExpensive`), and `PerOrderUsageLimit`.
 - **`FreeShipping`:** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). On multi-group baskets, **every** `DiscountContext.SelectedShippingOptionIds` entry must be allowed (no partial match).
-- **Priority & stacking:** Combinable discounts sort by `Priority` (lower runs first, default `1000`) against a running subtotal. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
-- **Composable Rule Trees, Pools & Adjusters:** Nest `ALL`/`ANY`/`FUNNEL` conditions across 5 built-in `IDiscountRuleProvider`s (`country`, `order-property`, `line-item-property`, `payment-method`, `shipping-method`) or custom plugins ([Discount Rules & External Adapters](../extending/discount-rules-and-adapters.md)). Supports bulk single-use coupon pools (`DiscountCouponCode` + CSV export), multi-bracket volume/spend tiers (`DiscountTierConfig`), and `IPriceAdjuster` / `IAmountAdjuster` hooks.
+- **Priority &amp; stacking:** Combinable discounts sort by `Priority` (lower runs first, default `1000`) against a running subtotal. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
+- **Store-scoped promo codes:** In multi-store setups, discounts are scoped per store so two stores can run identical promo codes (e.g. `WELCOME10`) with completely independent rules and values.
+
+## Composable Rules, Coupon Pools, Tiers &amp; Fee Waivers
+
+Beyond basic product/order/BXGY/free-shipping promotions, Merchello includes enterprise promotion primitives directly on `Discount`:
+
+### 1. Composable Rule Trees (`DiscountRuleNode` / `DiscountRuleGroupOperator`)
+
+Compose nested **`All` (`0`)**, **`Any` (`1`)**, and **`Funnel` (`2`)** rule groups with optional `Negate` inversion across **5 built-in `IDiscountRuleProvider`s** (`GET /umbraco/api/v1/discounts/rule-providers`): `country`, `line-item-property`, `order-property`, `payment-method`, and `shipping-method`—plus any custom C# rule provider ([Discount Rules, Adjusters &amp; Adapters](../extending/discount-rules-and-adapters.md)):
+
+```json
+{
+  "nodeType": "Group",
+  "operator": "All",
+  "children": [
+    { "nodeType": "Rule", "ruleAlias": "country", "settings": { "countries": "GB,IE" } },
+    { "nodeType": "Rule", "ruleAlias": "payment-method", "settings": { "methodAlias": "card" } }
+  ]
+}
+```
+
+### 2. Multi-Bracket Spend / Quantity Tiers (`DiscountTier`)
+
+Configure stepped rewards on `Discount.Tiers` (`TieredConfigJson`) using `MinThreshold`, optional `MaxThreshold`, `ValueType` (`Percentage` or `FixedAmount`), and `Value` (for example, spend `$100` &rarr; 10% off, spend `$250` &rarr; 20% off, spend `$500+` &rarr; 30% off).
+
+### 3. Bulk Single-Use Coupon Pools (`DiscountCouponCode`)
+
+Enable `IsBulkCodePool = true` to generate thousands of unique, single-use promotional codes under one campaign (`DiscountsApiController`):
+
+- `POST /umbraco/api/v1/discounts/{id}/bulk-codes` (`GenerateBulkCouponCodesDto` — prefix, count, length, optional `batchName`)
+- `GET /umbraco/api/v1/discounts/{id}/bulk-codes?page=&pageSize=&batchName=&redeemedOnly=`
+- `DELETE /umbraco/api/v1/discounts/{id}/bulk-codes/{codeId}`
+
+### 4. Payment Method Fee Waivers &amp; Google Feed Promotions
+
+- **Payment Fee Waivers (`DiscountRewardType.PaymentFee = 10`):** Set `RewardType = DiscountRewardType.PaymentFee` (instead of `Standard = 0`) to waive or reduce a gateway surcharge (`LineItemType.PaymentFee = 50`) for VIP segments or orders above a threshold ([Payment System &amp; Method Fees](../payments/payment-system-overview.md)).
+- **Google Merchant Center Promotions:** Set `ShowInFeed = true` and `FeedPromotionName` to automatically publish eligible discounts into your Google Promotions XML feed ([Product Feeds Overview](../product-feeds/product-feeds-overview.md)).
 
 ## Checkout API & Lifecycle
 
