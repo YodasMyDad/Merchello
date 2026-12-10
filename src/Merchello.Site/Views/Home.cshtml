@@ -132,14 +132,12 @@
             @foreach (var product in Model.BestSellers)
             {
                 <div class="col">
-                    @await Component.InvokeAsync("ProductBox", new
-                    {
-                        product = product,
-                        displayContext = Model.DisplayContext,
-                        preloadedImageGuid = Model.ProductImages.GetValueOrDefault(product.Id),
-                        hasPreloadedImage = true,
-                        headingTag = "h3"
-                    })
+                    <merchello-product-card product="product"
+                                            display-context="Model.DisplayContext"
+                                            preloaded-image-guid="@Model.ProductImages.GetValueOrDefault(product.Id)"
+                                            has-preloaded-image="true"
+                                            fallback-image-url="@StarterProductImageCatalog.GetProductImagePath(product.ProductRoot?.RootName ?? product.Name, product.ProductRoot?.ProductType?.Name)"
+                                            heading-tag="h3" />
                 </div>
             }
         </div>

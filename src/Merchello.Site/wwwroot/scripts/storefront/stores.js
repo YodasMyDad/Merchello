@@ -10,6 +10,19 @@ export function registerStores(Alpine) {
 
         async init() {
             await this.fetchCount();
+            window.addEventListener("merchello:cart-updated", (event) => {
+                if (event?.detail?.source === "alpine-store") {
+                    return;
+                }
+                if (typeof event?.detail?.itemCount === "number") {
+                    this.count = event.detail.itemCount;
+                    if (event.detail.formattedDisplayTotal) {
+                        this.formattedTotal = event.detail.formattedDisplayTotal;
+                    }
+                } else {
+                    void this.fetchCount();
+                }
+            });
         },
 
         async fetchCount() {
@@ -28,6 +41,14 @@ export function registerStores(Alpine) {
             this.count = count ?? 0;
             this.total = total ?? 0;
             this.formattedTotal = formattedTotal || "";
+            window.dispatchEvent(new CustomEvent("merchello:cart-updated", {
+                detail: {
+                    source: "alpine-store",
+                    itemCount: this.count,
+                    total: this.total,
+                    formattedDisplayTotal: this.formattedTotal
+                }
+            }));
         }
     });
 

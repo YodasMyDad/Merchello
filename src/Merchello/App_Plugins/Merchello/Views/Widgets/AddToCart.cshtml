@@ -1,0 +1,16 @@
+@model MerchelloAddToCartViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/add-to-cart.js"></script>
+}
+<merchello-add-to-cart class="@Model.CssClass"
+                       product-id="@Model.ProductId"
+                       quantity="@Model.Quantity"
+                       show-quantity="@(Model.ShowQuantity ? "true" : "false")"
+                       label="@Model.Label"
+                       added-label="@Model.AddedLabel"
+                       sold-out-label="@Model.SoldOutLabel"
+                       disabled="@(Model.Disabled ? "true" : "false")"
+                       open-cart="@(Model.OpenCart ? "true" : "false")"
+                       api-base="@Model.ApiBase"
+                       store-key="@Model.StoreKey"></merchello-add-to-cart>

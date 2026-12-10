@@ -1,0 +1,370 @@
+import { LitElement, html, css, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import {
+  MERCHELLO_EVENTS,
+  booleanAttrConverter,
+  buildRequestInit,
+  dispatchMerchelloEvent,
+  getMonogram,
+  resolveProductUrl,
+  resolveSafeImageUrl,
+  resolveStoreKey,
+} from "./widget-utils.js";
+
+export interface GridProductItem {
+  id: string;
+  defaultVariantId?: string | null;
+  name: string;
+  rootUrl?: string | null;
+  sku?: string | null;
+  imageUrl?: string | null;
+  minPrice: number;
+  maxPrice: number;
+  formattedMinPrice?: string | null;
+  formattedMaxPrice?: string | null;
+  pricesIncludeTax?: boolean;
+  inStock: boolean;
+  isDigitalProduct?: boolean;
+  isSubscriptionProduct?: boolean;
+  isBundle?: boolean;
+  productTypeName?: string | null;
+  variantCount?: number;
+}
+
+@customElement("merchello-product-grid")
+export class MerchelloProductGridElement extends LitElement {
+  @property({ type: String, attribute: "api-base" })
+  public apiBase = "/api/merchello/storefront/catalog";
+
+  @property({ type: String, attribute: "storefront-api-base" })
+  public storefrontApiBase = "/api/merchello/storefront";
+
+  @property({ type: String, attribute: "collection-slug" })
+  public collectionSlug = "";
+
+  @property({ type: String, attribute: "collection-id" })
+  public collectionId = "";
+
+  @property({ type: String, attribute: "product-type" })
+  public productType = "";
+
+  @property({ type: String })
+  public query = "";
+
+  @property({ type: String, attribute: "sort-by" })
+  public sortBy = "name-asc";
+
+  @property({ type: Number, attribute: "page-size" })
+  public pageSize = 8;
+
+  @property({ type: Number })
+  public columns = 4;
+
+  @property({ type: Boolean, attribute: "in-stock-only", converter: booleanAttrConverter })
+  public inStockOnly = false;
+
+  @property({ type: Boolean, attribute: "show-add-to-cart", converter: booleanAttrConverter })
+  public showAddToCart = true;
+
+  @property({ type: Boolean, attribute: "open-cart-on-add", converter: booleanAttrConverter })
+  public openCartOnAdd = true;
+
+  @property({ type: String, attribute: "empty-message" })
+  public emptyMessage = "No products available right now.";
+
+  @property({ type: String, attribute: "store-key" })
+  public storeKey = "";
+
+  @property({ type: String, attribute: "store-prefix" })
+  public storePrefix = "";
+
+  @property({ type: String })
+  public credentials: RequestCredentials = "same-origin";
+
+  @state() private _loading = true;
+  @state() private _errorMessage = "";
+  @state() private _items: GridProductItem[] = [];
+  @state() private _addingProductId: string | null = null;
+  @state() private _addedProductId: string | null = null;
+
+  private _initialized = false;
+
+  private readonly _onLocaleChanged = (): void => {
+    void this.refresh();
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
+    window.addEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
+    void this.refresh();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
+    window.removeEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
+  }
+
+  override updated(changed: Map<string, unknown>): void {
+    if (!this._initialized) {
+      this._initialized = true;
+      return;
+    }
+    const reloadProps = ["collectionSlug", "collectionId", "productType", "query", "sortBy", "pageSize", "inStockOnly", "storeKey"];
+    if (reloadProps.some((p) => changed.has(p)) && this.isConnected) {
+      void this.refresh();
+    }
+  }
+
+  public async refresh(): Promise<void> {
+    this._loading = true;
+    this._errorMessage = "";
+
+    const base = this.apiBase.replace(/\/+$/, "");
+    const params = new URLSearchParams();
+    params.set("page", "1");
+    params.set("pageSize", String(Math.min(48, Math.max(1, this.pageSize || 8))));
+    if (this.sortBy?.trim()) params.set("sortBy", this.sortBy.trim());
+    if (this.query?.trim()) params.set("q", this.query.trim());
+    if (this.inStockOnly) params.set("inStockOnly", "true");
+
+    let url: string;
+    if (this.collectionSlug?.trim()) {
+      url = `${base}/collections/${encodeURIComponent(this.collectionSlug.trim())}/products?${params.toString()}`;
+    } else {
+      if (this.collectionId?.trim()) params.set("collectionId", this.collectionId.trim());
+      if (this.productType?.trim()) params.set("productTypeAlias", this.productType.trim());
+      url = `${base}/products?${params.toString()}`;
+    }
+
+    try {
+      const res = await fetch(url, buildRequestInit(resolveStoreKey(this.storeKey), this.credentials));
+      if (!res.ok) {
+        this._errorMessage = res.status === 404 ? "Collection not found." : "Unable to load products.";
+        this._items = [];
+        return;
+      }
+      const data = (await res.json()) as { items?: GridProductItem[] };
+      this._items = data.items ?? [];
+    } catch {
+      this._errorMessage = "Network error loading products.";
+      this._items = [];
+    } finally {
+      this._loading = false;
+    }
+  }
+
+  private async _quickAdd(item: GridProductItem): Promise<void> {
+    const variantId = item.defaultVariantId;
+    if (!variantId || this._addingProductId) return;
+
+    this._addingProductId = variantId;
+    try {
+      const res = await fetch(
+        `${this.storefrontApiBase.replace(/\/+$/, "")}/basket/add`,
+        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productId: variantId, quantity: 1 }),
+        }),
+      );
+      if (res.ok) {
+        this._addedProductId = variantId;
+        setTimeout(() => {
+          if (this._addedProductId === variantId) {
+            this._addedProductId = null;
+          }
+        }, 1600);
+        dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+          source: "product-grid",
+          productId: variantId,
+          openCart: this.openCartOnAdd,
+        });
+        if (this.openCartOnAdd) {
+          dispatchMerchelloEvent(MERCHELLO_EVENTS.OPEN_CART, { source: "product-grid" });
+        }
+      }
+    } finally {
+      this._addingProductId = null;
+    }
+  }
+
+  private _renderPrice(item: GridProductItem): string {
+    if (item.formattedMinPrice && item.minPrice !== item.maxPrice) {
+      return `From ${item.formattedMinPrice}`;
+    }
+    return item.formattedMinPrice || "";
+  }
+
+  override render() {
+    if (this._loading) {
+      return html`<p class="status">Loading products...</p>`;
+    }
+
+    if (this._errorMessage) {
+      return html`<p class="status error" role="alert">${this._errorMessage}</p>`;
+    }
+
+    if (this._items.length === 0) {
+      return html`<p class="status" part="empty">${this.emptyMessage}</p>`;
+    }
+
+    const colCount = Math.min(6, Math.max(1, Math.floor(this.columns || 4)));
+
+    return html`
+      <div class="grid" part="grid" style="--merchello-grid-columns: ${colCount}">
+        ${this._items.map((item) => {
+          const href = resolveProductUrl(item.rootUrl, this.storePrefix);
+          const img = resolveSafeImageUrl(item.imageUrl);
+          const hasMultipleVariants = (item.variantCount ?? 1) > 1;
+          const canQuickAdd = this.showAddToCart && item.inStock && Boolean(item.defaultVariantId) && !hasMultipleVariants;
+          const isAdding = this._addingProductId === item.defaultVariantId;
+          const isAdded = this._addedProductId === item.defaultVariantId;
+
+          return html`
+            <article class="card" part="card">
+              <div class="media" part="media">
+                ${img
+                  ? html`<img src=${img} alt=${item.name} loading="lazy" decoding="async" />`
+                  : html`<div class="placeholder" aria-hidden="true"><span>${getMonogram(item.name)}</span></div>`}
+                <div class="badges">
+                  ${item.isDigitalProduct ? html`<span class="badge">Digital</span>` : nothing}
+                  ${item.isSubscriptionProduct ? html`<span class="badge">Subscription</span>` : nothing}
+                  ${item.isBundle ? html`<span class="badge">Bundle</span>` : nothing}
+                  ${!item.inStock ? html`<span class="badge badge-muted">Out of Stock</span>` : nothing}
+                </div>
+              </div>
+
+              <div class="body" part="body">
+                ${item.productTypeName ? html`<p class="eyebrow">${item.productTypeName}</p>` : nothing}
+                <h3 class="title" part="title">
+                  ${href ? html`<a href=${href}>${item.name}</a>` : item.name}
+                </h3>
+                <div class="price" part="price">
+                  <span>${this._renderPrice(item)}</span>
+                  ${item.pricesIncludeTax ? html`<span class="tax-note">inc. tax</span>` : nothing}
+                </div>
+
+                ${this.showAddToCart
+                  ? canQuickAdd
+                    ? html`
+                        <button
+                          type="button"
+                          class="action-btn ${isAdded ? "is-added" : ""}"
+                          part="button"
+                          ?disabled=${isAdding}
+                          @click=${() => void this._quickAdd(item)}
+                        >
+                          ${isAdding ? "Adding..." : isAdded ? "Added!" : "Add to Cart"}
+                        </button>
+                      `
+                    : href
+                      ? html`<a class="action-btn action-outline" part="button" href=${href}>${hasMultipleVariants ? "Select Options" : "View Product"}</a>`
+                      : nothing
+                  : nothing}
+              </div>
+            </article>
+          `;
+        })}
+      </div>
+    `;
+  }
+
+  static override readonly styles = css`
+    :host {
+      display: block;
+      font-family: var(--merchello-font, system-ui, -apple-system, sans-serif);
+      color: var(--merchello-ink, #111827);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(var(--merchello-grid-columns, 4), minmax(0, 1fr));
+      gap: var(--merchello-grid-gap, 20px);
+    }
+    @media (max-width: 1024px) {
+      .grid { grid-template-columns: repeat(min(var(--merchello-grid-columns, 4), 3), minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: repeat(min(var(--merchello-grid-columns, 4), 2), minmax(0, 1fr)); gap: 12px; }
+    }
+    .card {
+      display: flex;
+      flex-direction: column;
+      background: var(--merchello-bg, #ffffff);
+      border: 1px solid var(--merchello-border, #e5e7eb);
+      border-radius: var(--merchello-radius, 12px);
+      overflow: hidden;
+    }
+    .media {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      background: var(--merchello-surface-subtle, #f3f4f6);
+      overflow: hidden;
+    }
+    .media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .placeholder {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: var(--merchello-muted, #6b7280);
+    }
+    .badges { position: absolute; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: var(--merchello-accent, #111827);
+      color: var(--merchello-accent-contrast, #ffffff);
+    }
+    .badge-muted { background: #6b7280; }
+    .body {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      gap: 6px;
+    }
+    .eyebrow { margin: 0; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--merchello-muted, #6b7280); }
+    .title { margin: 0; font-size: 0.96rem; line-height: 1.35; }
+    .title a { color: inherit; text-decoration: none; }
+    .title a:hover { text-decoration: underline; }
+    .price { display: flex; align-items: baseline; gap: 6px; font-weight: 700; font-size: 0.95rem; margin-bottom: auto; }
+    .tax-note { font-weight: 400; font-size: 0.75rem; color: var(--merchello-muted, #6b7280); }
+    .action-btn {
+      margin-top: 10px;
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      text-align: center;
+      padding: 9px 12px;
+      border-radius: var(--merchello-radius, 8px);
+      border: 1px solid var(--merchello-accent, #111827);
+      background: var(--merchello-accent, #111827);
+      color: var(--merchello-accent-contrast, #ffffff);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .action-btn.is-added { background: var(--merchello-success, #0f6d43); border-color: var(--merchello-success, #0f6d43); }
+    .action-btn.action-outline { background: transparent; color: var(--merchello-ink, #111827); }
+    .action-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status { text-align: center; padding: 24px 0; color: var(--merchello-muted, #6b7280); }
+    .status.error { color: var(--merchello-danger, #b91c1c); }
+  `;
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "merchello-product-grid": MerchelloProductGridElement;
+  }
+}

@@ -67,6 +67,22 @@
     --bs-link-color: var(--site-ink);
     --bs-link-hover-color: var(--site-accent);
     --bs-focus-ring-color: rgba(17, 19, 21, 0.25);
+
+    /* Merchello Storefront Widgets Theme Alignment */
+    --merchello-font: var(--site-font);
+    --merchello-bg: var(--site-surface);
+    --merchello-surface-subtle: var(--site-surface-subtle);
+    --merchello-ink: var(--site-ink);
+    --merchello-muted: var(--site-ink-muted);
+    --merchello-border: var(--site-border);
+    --merchello-border-subtle: var(--site-surface-subtle);
+    --merchello-accent: var(--site-primary);
+    --merchello-accent-contrast: #ffffff;
+    --merchello-sale: var(--site-accent);
+    --merchello-success: var(--site-success);
+    --merchello-danger: var(--site-danger);
+    --merchello-radius: var(--site-radius-sm);
+    --merchello-radius-pill: var(--site-radius-pill);
 }
 
 html {
@@ -332,6 +348,39 @@ select.form-select::picker-icon {
     align-items: center;
     gap: 0.5rem;
     flex-shrink: 0;
+}
+
+.site-header-search {
+    width: 210px;
+}
+
+.site-header-search::part(form) {
+    background-color: var(--site-surface-subtle);
+    border-color: var(--site-border);
+    min-height: 40px;
+}
+
+.site-header-search::part(input) {
+    font-size: 0.85rem;
+}
+
+merchello-mini-cart::part(trigger) {
+    min-height: 42px;
+    padding: 0.45rem 0.95rem;
+    border-color: var(--site-border);
+    background-color: var(--site-surface);
+    color: var(--site-ink);
+    font-size: 0.86rem;
+    font-weight: 600;
+}
+
+merchello-mini-cart::part(trigger):hover {
+    background-color: var(--site-surface-subtle);
+    border-color: var(--site-border-strong);
+}
+
+merchello-country-switcher::part(trigger) {
+    min-height: 32px;
 }
 
 .site-icon-btn {
