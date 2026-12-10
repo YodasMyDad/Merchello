@@ -833,6 +833,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
                     warehouse.id,
                     (event.target as HTMLInputElement).checked,
                   )}>
+                <uui-visually-hidden>${warehouse.name}</uui-visually-hidden>
               </uui-toggle>
               <span>${warehouse.name}</span>
             </label>
@@ -981,19 +982,23 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return this._renderWarehouseNumberCell(variant, "stock");
       case "reorderPoint":
         return this._renderWarehouseNumberCell(variant, "reorderPoint");
-      case "onSale":
+      case "onSale": {
+        const onSaleLabel = localizeTerm(this, "merchelloProducts_onSale", "On Sale");
         return html`
           <uui-toggle
-            label=${localizeTerm(this, "merchelloProducts_onSale", "On Sale")}
+            label=${onSaleLabel}
             .checked=${variant.onSale}
             @change=${(event: Event) =>
               this._updateVariantField(variant.id, "onSale", (event.target as HTMLInputElement).checked)}>
+            <uui-visually-hidden>${onSaleLabel}</uui-visually-hidden>
           </uui-toggle>
         `;
-      case "availableForPurchase":
+      }
+      case "availableForPurchase": {
+        const visibleOnWebsiteLabel = localizeTerm(this, "merchelloProducts_visibleOnWebsite", "Visible on Website");
         return html`
           <uui-toggle
-            label=${localizeTerm(this, "merchelloProducts_visibleOnWebsite", "Visible on Website")}
+            label=${visibleOnWebsiteLabel}
             .checked=${variant.availableForPurchase}
             @change=${(event: Event) =>
               this._updateVariantField(
@@ -1001,12 +1006,15 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
                 "availableForPurchase",
                 (event.target as HTMLInputElement).checked,
               )}>
+            <uui-visually-hidden>${visibleOnWebsiteLabel}</uui-visually-hidden>
           </uui-toggle>
         `;
-      case "canPurchase":
+      }
+      case "canPurchase": {
+        const allowPurchaseLabel = localizeTerm(this, "merchelloProducts_allowPurchase", "Allow Purchase");
         return html`
           <uui-toggle
-            label=${localizeTerm(this, "merchelloProducts_allowPurchase", "Allow Purchase")}
+            label=${allowPurchaseLabel}
             .checked=${variant.canPurchase}
             @change=${(event: Event) =>
               this._updateVariantField(
@@ -1014,8 +1022,10 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
                 "canPurchase",
                 (event.target as HTMLInputElement).checked,
               )}>
+            <uui-visually-hidden>${allowPurchaseLabel}</uui-visually-hidden>
           </uui-toggle>
         `;
+      }
       case "trackStock":
         return this._renderTrackStockCell(variant);
       default:

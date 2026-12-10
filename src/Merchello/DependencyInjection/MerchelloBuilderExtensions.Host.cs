@@ -19,6 +19,7 @@ using Swashbuckle.AspNetCore.SwaggerGen;
 using Umbraco.Cms.Api.Common.OpenApi;
 using Umbraco.Cms.Api.Management.Mapping.Permissions;
 using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Cms.Infrastructure.Manifest;
 using Umbraco.Cms.Infrastructure.Persistence.Mappers;
 using Umbraco.Cms.Web.Common.ApplicationBuilder;
 
@@ -36,6 +37,9 @@ internal static partial class MerchelloBuilderExtensions
         // Native Umbraco User Group granular permission mappers (Refund Caps)
         builder.Services.AddSingleton<IPermissionMapper, MerchelloRefundCapPermissionMapper>();
         builder.Services.AddSingleton<IPermissionPresentationMapper, MerchelloRefundCapPermissionMapper>();
+
+        // Dynamic Backoffice manifest so Umbraco's cacheBuster tracks the installed Merchello version across upgrades
+        builder.Services.AddSingleton<IPackageManifestReader, MerchelloPackageManifestReader>();
 
         builder.Services.AddRateLimiter(options =>
         {

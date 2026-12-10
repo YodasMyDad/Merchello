@@ -477,7 +477,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, customer)}>
         <uui-table-cell class="select-cell" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
-            label=${localizeTerm(this, "merchelloCustomers_selectNamedItem", "Select %0%", customerName)}
+            aria-label=${localizeTerm(this, "merchelloCustomers_selectNamedItem", "Select %0%", customerName)}
             .checked=${isSelected}
             @change=${(e: Event) =>
               this._toggleCustomerSelection(customer.id, (e.target as HTMLInputElement).checked)}
@@ -565,14 +565,17 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   private _renderCustomersTable(): unknown {
     const allSelected =
       this._customers.length > 0 && this._customers.every((c) => this._selectedCustomers.has(c.id));
+    const partiallySelected =
+      this._customers.some((c) => this._selectedCustomers.has(c.id)) && !allSelected;
     return html`
       <div class="table-container">
         <uui-table class="customers-table">
           <uui-table-head>
-            <uui-table-head-cell class="select-cell">
+            <uui-table-head-cell class="select-cell" @click=${(e: Event) => e.stopPropagation()}>
               <uui-checkbox
-                label=${localizeTerm(this, "merchelloCustomers_selectAllCustomers", "Select all customers")}
+                aria-label=${localizeTerm(this, "merchelloCustomers_selectAllCustomers", "Select all customers")}
                 .checked=${allSelected}
+                .indeterminate=${partiallySelected}
                 @change=${(e: Event) => this._toggleAllCustomers((e.target as HTMLInputElement).checked)}
               ></uui-checkbox>
             </uui-table-head-cell>
@@ -653,6 +656,10 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
       .customers-table {
         width: 100%;
+      }
+
+      .select-cell {
+        width: 44px;
       }
 
       uui-table-row.clickable {

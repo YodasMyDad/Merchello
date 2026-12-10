@@ -46,7 +46,7 @@ const MERCHELLO_SELECT_FIX_STYLES = `
   #native {
     appearance: none;
     -webkit-appearance: none;
-    padding-right: calc(var(--uui-select-padding-x, var(--uui-size-2)) + 22px);
+    padding-inline-end: calc(var(--uui-select-padding-x, var(--uui-size-2)) + 22px);
   }
 
   #native::picker-icon {
@@ -57,7 +57,7 @@ const MERCHELLO_SELECT_FIX_STYLES = `
   :host(:not([readonly]))::after {
     content: "";
     position: absolute;
-    right: 10px;
+    inset-inline-end: 10px;
     top: 50%;
     width: 12px;
     height: 12px;

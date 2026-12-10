@@ -102,12 +102,12 @@ public class CheckoutPaymentsOrchestrationService(
 
         if (!await IsSafeRedirectUrlAsync(request.ReturnUrl, cancellationToken))
         {
-            return CheckoutApiResult.BadRequest("ReturnUrl must be a valid relative path or same-origin HTTP(S) URL.");
+            return CheckoutApiResult.BadRequest("ReturnUrl must be a valid relative path, same-origin HTTP(S) URL, or configured Store Website URL.");
         }
 
         if (!await IsSafeRedirectUrlAsync(request.CancelUrl, cancellationToken))
         {
-            return CheckoutApiResult.BadRequest("CancelUrl must be a valid relative path or same-origin HTTP(S) URL.");
+            return CheckoutApiResult.BadRequest("CancelUrl must be a valid relative path, same-origin HTTP(S) URL, or configured Store Website URL.");
         }
 
         // Fetch invoice and validate ownership
@@ -791,7 +791,7 @@ public class CheckoutPaymentsOrchestrationService(
             return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
             {
                 Success = false,
-                ErrorMessage = "ReturnUrl must be a valid relative path or same-origin HTTP(S) URL."
+                ErrorMessage = "ReturnUrl must be a valid relative path, same-origin HTTP(S) URL, or configured Store Website URL."
             });
         }
 
@@ -800,7 +800,7 @@ public class CheckoutPaymentsOrchestrationService(
             return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
             {
                 Success = false,
-                ErrorMessage = "CancelUrl must be a valid relative path or same-origin HTTP(S) URL."
+                ErrorMessage = "CancelUrl must be a valid relative path, same-origin HTTP(S) URL, or configured Store Website URL."
             });
         }
 

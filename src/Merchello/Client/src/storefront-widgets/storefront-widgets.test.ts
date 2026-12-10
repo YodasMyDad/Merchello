@@ -121,6 +121,58 @@ describe("Drop-in storefront web components", () => {
     expect(text).toContain("Your Cart (2)");
     expect(text).toContain("Merino Beanie");
     expect(text).toContain("$50.00");
+
+    const overlay = el.shadowRoot?.querySelector<HTMLElement>(".overlay");
+    expect(overlay).not.toBeNull();
+    expect(overlay?.getAttribute("popover")).toBe("manual");
+  });
+
+  it("merchello-mini-cart promotes drawer overlay into browser top layer when Popover API is available", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ items: [], itemCount: 0, isEmpty: true }), { status: 200 })),
+      ),
+    );
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    document.body.appendChild(el);
+    el.open();
+    await el.updateComplete;
+
+    const overlay = el.shadowRoot?.querySelector<HTMLElement>(".overlay");
+    expect(overlay).not.toBeNull();
+
+    const showPopover = vi.fn();
+    const hidePopover = vi.fn();
+    let isPopoverOpen = false;
+    Object.defineProperty(overlay!, "showPopover", {
+      configurable: true,
+      value: () => {
+        isPopoverOpen = true;
+        showPopover();
+      },
+    });
+    Object.defineProperty(overlay!, "hidePopover", {
+      configurable: true,
+      value: () => {
+        isPopoverOpen = false;
+        hidePopover();
+      },
+    });
+    const origMatches = overlay!.matches.bind(overlay!);
+    Object.defineProperty(overlay!, "matches", {
+      configurable: true,
+      value: (selector: string) => (selector === ":popover-open" ? isPopoverOpen : origMatches(selector)),
+    });
+
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(showPopover).toHaveBeenCalledTimes(1);
+
+    el.close();
+    await el.updateComplete;
+    expect(hidePopover).toHaveBeenCalledTimes(1);
   });
 
   it("merchello-account-portal renders Subscriptions tab and displays customer subscriptions", async () => {

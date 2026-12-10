@@ -40,6 +40,10 @@ internal static partial class MerchelloBuilderExtensions
             });
         }, shareUmbracoConnection: true);
 
+        // Wrap Umbraco's pooled IDbContextFactory so first-boot Install -> Run transitions cannot
+        // poison DbContextPool<MerchelloDbContext> with an unconfigured provider-less context.
+        WrapMerchelloDbContextFactory(builder.Services);
+
         // Core settings (structural/deployment config + initial bootstrap defaults before DB store save)
         builder.Services.Configure<MerchelloSettings>(builder.Config.GetSection("Merchello"));
         builder.Services.PostConfigure<MerchelloSettings>(options =>
@@ -105,6 +109,49 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.Configure<McpOptions>(builder.Config.GetSection("Merchello:Mcp"));
 
         return builder;
+    }
+
+    private static void WrapMerchelloDbContextFactory(IServiceCollection services)
+    {
+        var existingDescriptor = services.LastOrDefault(
+            descriptor => descriptor.ServiceType == typeof(IDbContextFactory<MerchelloDbContext>));
+        if (existingDescriptor is null)
+        {
+            return;
+        }
+
+        services.Remove(existingDescriptor);
+        services.AddSingleton<IDbContextFactory<MerchelloDbContext>>(serviceProvider =>
+        {
+            var innerFactory = ResolveInnerDbContextFactory(existingDescriptor, serviceProvider);
+            var initialOptions = serviceProvider.GetRequiredService<DbContextOptions<MerchelloDbContext>>();
+            return new ResilientMerchelloDbContextFactory(innerFactory, initialOptions, serviceProvider);
+        });
+    }
+
+    private static IDbContextFactory<MerchelloDbContext> ResolveInnerDbContextFactory(
+        ServiceDescriptor descriptor,
+        IServiceProvider serviceProvider)
+    {
+        if (descriptor.ImplementationInstance is IDbContextFactory<MerchelloDbContext> instance)
+        {
+            return instance;
+        }
+
+        if (descriptor.ImplementationFactory is not null)
+        {
+            return (IDbContextFactory<MerchelloDbContext>)descriptor.ImplementationFactory(serviceProvider);
+        }
+
+        if (descriptor.ImplementationType is not null)
+        {
+            return (IDbContextFactory<MerchelloDbContext>)ActivatorUtilities.CreateInstance(
+                serviceProvider,
+                descriptor.ImplementationType);
+        }
+
+        throw new InvalidOperationException(
+            $"Unable to resolve inner {nameof(IDbContextFactory<MerchelloDbContext>)} registration.");
     }
 
     /// <summary>

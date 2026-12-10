@@ -135,6 +135,28 @@ export class MerchelloMiniCartElement extends LitElement {
     });
   }
 
+  private _syncOverlayPopover(open: boolean): void {
+    const overlay = this.shadowRoot?.querySelector<HTMLElement>(".overlay");
+    if (!overlay) return;
+    if (open && typeof overlay.showPopover === "function") {
+      try {
+        if (!overlay.matches(":popover-open")) {
+          overlay.showPopover();
+        }
+      } catch {
+        // Ignore in environments where the top-layer Popover API is unavailable (e.g. jsdom)
+      }
+    } else if (!open && typeof overlay.hidePopover === "function") {
+      try {
+        if (overlay.matches(":popover-open")) {
+          overlay.hidePopover();
+        }
+      } catch {
+        // Ignore when already closed or unsupported
+      }
+    }
+  }
+
   private _openDrawer(): void {
     if (!this._open) {
       this._previousFocus =
@@ -143,6 +165,7 @@ export class MerchelloMiniCartElement extends LitElement {
       this._open = true;
       void this.updateComplete.then(() => {
         if (!this._open) return;
+        this._syncOverlayPopover(true);
         const closeBtn = this.shadowRoot?.querySelector<HTMLElement>(".close-btn");
         const drawer = this.shadowRoot?.querySelector<HTMLElement>(".drawer");
         (closeBtn ?? drawer)?.focus();
@@ -309,10 +332,14 @@ export class MerchelloMiniCartElement extends LitElement {
     if (changedProperties.has("culture")) {
       void this._ensureLocalizationLoaded();
     }
+    if (this._open) {
+      this._syncOverlayPopover(true);
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._syncOverlayPopover(false);
     window.removeEventListener(MERCHELLO_EVENTS.CART_UPDATED, this._onExternalCartUpdated);
     window.removeEventListener(MERCHELLO_EVENTS.OPEN_CART, this._onOpenCart);
     window.removeEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
@@ -331,6 +358,7 @@ export class MerchelloMiniCartElement extends LitElement {
 
   public close(): void {
     if (!this._open) return;
+    this._syncOverlayPopover(false);
     this._open = false;
     const trigger = this.shadowRoot?.querySelector<HTMLElement>(".trigger");
     const restoreTarget = this._previousFocus && this._previousFocus.isConnected ? this._previousFocus : trigger;
@@ -639,8 +667,9 @@ export class MerchelloMiniCartElement extends LitElement {
 
       ${this._open
         ? html`
-            <div class="backdrop" part="backdrop" @click=${() => this.close()}></div>
-            <aside class="drawer" part="drawer" dir=${this._dir} role="dialog" aria-modal="true" aria-label=${this._t("cart.drawerAriaLabel", "Shopping cart")} tabindex="-1">
+            <div class="overlay" popover="manual" part="overlay">
+              <div class="backdrop" part="backdrop" @click=${() => this.close()}></div>
+              <aside class="drawer" part="drawer" dir=${this._dir} role="dialog" aria-modal="true" aria-label=${this._t("cart.drawerAriaLabel", "Shopping cart")} tabindex="-1">
               <header class="drawer-header" part="header">
                 <h3>${this._t("cart.title", "Your Cart")} (${this._basket.itemCount})</h3>
                 <button type="button" class="close-btn" part="close-button" aria-label=${this._t("cart.closeAriaLabel", "Close cart")} @click=${() => this.close()}>×</button>
@@ -749,7 +778,8 @@ export class MerchelloMiniCartElement extends LitElement {
                     </footer>
                   `
                 : nothing}
-            </aside>
+              </aside>
+            </div>
           `
         : nothing}
     `;
@@ -781,6 +811,21 @@ export class MerchelloMiniCartElement extends LitElement {
       border-color: var(--merchello-accent, #111827);
     }
     .trigger-icon { flex-shrink: 0; }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      overflow: visible;
+      z-index: 9998;
+    }
     .backdrop {
       position: fixed;
       inset: 0;

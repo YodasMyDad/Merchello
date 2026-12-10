@@ -1050,6 +1050,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
             label=${shipDifferentLabel}
             .checked=${this._useShippingAddress}
             @change=${this._toggleShippingAddress}>
+            <uui-visually-hidden>${shipDifferentLabel}</uui-visually-hidden>
           </uui-toggle>
         </umb-property-layout>
 

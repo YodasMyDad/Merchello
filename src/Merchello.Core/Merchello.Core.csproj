@@ -24,6 +24,8 @@
   <ItemGroup>
     <!-- Umbraco EF Core integration -->
     <PackageReference Include="Umbraco.Cms.Persistence.EFCore" />
+    <!-- Security pin so downstream NuGet consumers receive patched cryptography transitive instead of 10.0.2 (NU1903) -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
 
     <!-- Core libraries -->
     <PackageReference Include="HtmlSanitizer" />

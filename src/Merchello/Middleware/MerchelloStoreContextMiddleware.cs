@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Security.Authorization;
+using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Web;
 using Umbraco.Extensions;
 
@@ -22,7 +23,8 @@ namespace Merchello.Middleware;
 /// </summary>
 public class MerchelloStoreContextMiddleware(
     RequestDelegate next,
-    ILogger<MerchelloStoreContextMiddleware> logger)
+    ILogger<MerchelloStoreContextMiddleware> logger,
+    IRuntimeState? runtimeState = null)
 {
     public async Task InvokeAsync(
         HttpContext context,
@@ -33,6 +35,12 @@ public class MerchelloStoreContextMiddleware(
         IUmbracoContextAccessor? umbracoContextAccessor = null,
         IAuthorizationHelper? authorizationHelper = null)
     {
+        if (runtimeState is not null && runtimeState.Level != Umbraco.Cms.Core.RuntimeLevel.Run)
+        {
+            await next(context);
+            return;
+        }
+
         var path = context.Request.Path.Value ?? string.Empty;
         if (ShouldSkipPath(path))
         {

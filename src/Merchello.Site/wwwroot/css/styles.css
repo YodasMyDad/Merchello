@@ -230,11 +230,22 @@ select.form-select::picker-icon {
 }
 
 .site-header {
+    background-color: transparent;
+    border-bottom: 1px solid var(--site-border);
+    z-index: 1020;
+}
+
+/* Keep backdrop-filter on a pseudo-element so .site-header does not become a
+   containing block for position: fixed descendants such as drawer overlays. */
+.site-header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
     background-color: rgba(255, 255, 255, 0.94);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--site-border);
-    z-index: 1020;
+    z-index: -1;
+    pointer-events: none;
 }
 
 .site-header-bar {
@@ -340,6 +351,33 @@ select.form-select::picker-icon {
     .site-nav-link {
         padding: 0.4rem 0.55rem;
         font-size: 0.84rem;
+    }
+}
+
+@media (min-width: 1200px) and (max-width: 1399.98px) {
+    .site-header-bar {
+        gap: 0.75rem;
+    }
+
+    .site-brand {
+        font-size: 0.98rem;
+    }
+
+    .site-brand-text {
+        max-width: 170px;
+    }
+
+    .site-nav {
+        gap: 0.08rem;
+    }
+
+    .site-nav-link {
+        padding: 0.4rem 0.52rem;
+        font-size: 0.84rem;
+    }
+
+    .site-header-search {
+        width: 165px;
     }
 }
 

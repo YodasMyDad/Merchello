@@ -622,6 +622,9 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
                         trackStock: (e.target as HTMLInputElement).checked,
                       };
                     }}>
+                    <uui-visually-hidden>
+                      ${localizeTerm(this, "merchelloProducts_trackInventory", "Track Inventory")}
+                    </uui-visually-hidden>
                   </uui-toggle>
                 </div>
               </umb-property-layout>

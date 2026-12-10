@@ -3199,8 +3199,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               label=${freezePricesLabel}
               .checked=${freezePrices}
               @change=${(e: Event) =>
-                updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}
-            ></uui-toggle>
+                updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}>
+              <uui-visually-hidden>${freezePricesLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
@@ -3251,8 +3252,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               label=${catalogPricesIncludeTaxLabel}
               .checked=${pricesIncludeTax}
               @change=${(e: Event) =>
-                updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}
-            ></uui-toggle>
+                updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}>
+              <uui-visually-hidden>${catalogPricesIncludeTaxLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
@@ -3268,8 +3270,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               label=${shippingPricesIncludeTaxLabel}
               .checked=${shippingPricesIncludeTax}
               @change=${(e: Event) =>
-                updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}
-            ></uui-toggle>
+                updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}>
+              <uui-visually-hidden>${shippingPricesIncludeTaxLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
@@ -3295,8 +3298,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     )}
                     .checked=${enableCrossBorderDynamicVat}
                     @change=${(e: Event) =>
-                      updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}
-                  ></uui-toggle>
+                      updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}>
+                    <uui-visually-hidden>
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_enableCrossBorderDynamicVatAria",
+                        "Enable cross-border dynamic VAT",
+                      )}
+                    </uui-visually-hidden>
+                  </uui-toggle>
                 </div>
               </umb-property-layout>
 

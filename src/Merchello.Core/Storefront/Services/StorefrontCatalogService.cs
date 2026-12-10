@@ -1211,35 +1211,55 @@ public class StorefrontCatalogService(
         }, ct);
 
         // Resolve Market / Fixed Price List / FX presentment prices & tax for returned hits so store-currency
-        // or ex-tax prices are never mislabeled with a foreign target currency symbol or "inc. tax".
+        // or ex-tax prices are never mislabeled with a foreign target currency symbol or "inc. tax",
+        // and always populate accurate VariantCount on every search hit.
         Dictionary<Guid, List<(Guid Id, Guid TaxGroupId, decimal Price, decimal? PreviousPrice)>> variantsByRoot = [];
+        Dictionary<Guid, int> variantCountsByRoot = [];
         var needsVariantPriceResolution =
             searchResult.Hits.Count > 0 &&
             (priceResolutionService != null ||
              (taxService != null && (pricingCtx.DisplayPricesIncTax || pricingCtx.StorePricesIncludeTax)));
 
-        if (needsVariantPriceResolution)
+        if (searchResult.Hits.Count > 0)
         {
             var rootIds = searchResult.Hits.Select(h => h.ProductRootId).Distinct().ToList();
             using var scope = efCoreScopeProvider.CreateScope();
-            var variants = await scope.ExecuteWithContextAsync(async db =>
-                await db.Products
-                    .AsNoTracking()
-                    .Where(p => rootIds.Contains(p.ProductRootId))
-                    .Select(p => new
-                    {
-                        p.Id,
-                        p.ProductRootId,
-                        TaxGroupId = p.ProductRoot.TaxGroupId,
-                        p.Price,
-                        p.PreviousPrice
-                    })
-                    .ToListAsync(ct));
-            scope.Complete();
+            if (needsVariantPriceResolution)
+            {
+                var variants = await scope.ExecuteWithContextAsync(async db =>
+                    await db.Products
+                        .AsNoTracking()
+                        .Where(p => rootIds.Contains(p.ProductRootId))
+                        .Select(p => new
+                        {
+                            p.Id,
+                            p.ProductRootId,
+                            TaxGroupId = p.ProductRoot.TaxGroupId,
+                            p.Price,
+                            p.PreviousPrice
+                        })
+                        .ToListAsync(ct));
+                scope.Complete();
 
-            variantsByRoot = variants
-                .GroupBy(v => v.ProductRootId)
-                .ToDictionary(g => g.Key, g => g.Select(v => (v.Id, v.TaxGroupId, v.Price, v.PreviousPrice)).ToList());
+                variantsByRoot = variants
+                    .GroupBy(v => v.ProductRootId)
+                    .ToDictionary(g => g.Key, g => g.Select(v => (v.Id, v.TaxGroupId, v.Price, v.PreviousPrice)).ToList());
+                variantCountsByRoot = variantsByRoot.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Count);
+            }
+            else
+            {
+                var variantRootIds = await scope.ExecuteWithContextAsync(async db =>
+                    await db.Products
+                        .AsNoTracking()
+                        .Where(p => rootIds.Contains(p.ProductRootId))
+                        .Select(p => p.ProductRootId)
+                        .ToListAsync(ct));
+                scope.Complete();
+
+                variantCountsByRoot = variantRootIds
+                    .GroupBy(id => id)
+                    .ToDictionary(g => g.Key, g => g.Count());
+            }
         }
 
         var items = new List<CatalogProductSummaryDto>(searchResult.Hits.Count);
@@ -1297,6 +1317,7 @@ public class StorefrontCatalogService(
                 CurrencySymbol = hitCurrency.Symbol,
                 PricesIncludeTax = pricesIncludeTax,
                 InStock = h.InStock,
+                VariantCount = variantCountsByRoot.GetValueOrDefault(h.ProductRootId, h.DefaultProductId.HasValue ? 1 : 0),
                 ProductTypeName = h.ProductTypeName,
                 CollectionNames = h.CollectionNames
             });

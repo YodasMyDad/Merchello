@@ -384,7 +384,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                     </uui-table-cell>
                                     <uui-table-cell>
                                       <uui-checkbox
-                                        label=${localizeTerm(this, "merchelloCommon_optional", "Optional")}
+                                        aria-label=${localizeTerm(this, "merchelloCommon_optional", "Optional")}
                                         .checked=${comp.isOptional}
                                         ?disabled=${!this.canWrite}
                                         @change=${(e: Event) =>

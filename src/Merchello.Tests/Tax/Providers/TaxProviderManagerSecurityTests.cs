@@ -65,4 +65,49 @@ public class TaxProviderManagerSecurityTests : IClassFixture<RealTaxProviderMana
         deterministic.Configuration!.GetValue("licenseKey").ShouldBe(secret);
     }
 
+    [Fact]
+    public async Task GetActiveProviderAsync_WhenActiveManualProviderFailsDecryption_DoesNotAutoActivateThirdPartyProvider()
+    {
+        // Seed an enabled 'manual' tax provider row with an encrypted payload whose DataProtection key is unavailable.
+        await using (var setupDb = _fixture.Services.CreateDbContext())
+        {
+            setupDb.ProviderConfigurations.Add(new Merchello.Core.Tax.Models.TaxProviderSetting
+            {
+                Id = Guid.NewGuid(),
+                ProviderKey = "manual",
+                DisplayName = "Manual Tax",
+                IsEnabled = true,
+                SettingsJson = "enc::stale-unreadable-key-payload",
+                CreateDate = DateTime.UtcNow,
+                UpdateDate = DateTime.UtcNow
+            });
+            await setupDb.SaveChangesAsync();
+        }
+
+        var failingProtector = new Mock<IProviderSettingsProtector>();
+        failingProtector
+            .Setup(x => x.IsProtected(It.IsAny<string>()))
+            .Returns((string payload) => payload.StartsWith("enc::", StringComparison.Ordinal));
+        failingProtector
+            .Setup(x => x.Unprotect(It.IsAny<string>()))
+            .Throws(new System.Security.Cryptography.CryptographicException("The key was not found in the key ring."));
+
+        using var manager = _fixture.CreateTaxProviderManager(failingProtector.Object);
+
+        var active = await manager.GetActiveProviderAsync();
+
+        active.ShouldBeNull();
+
+        await using var verifyDb = _fixture.Services.CreateDbContext();
+        var persisted = verifyDb.ProviderConfigurations
+            .OfType<Merchello.Core.Tax.Models.TaxProviderSetting>()
+            .ToList();
+
+        var manualSetting = persisted.FirstOrDefault(s => s.ProviderKey == "manual");
+        manualSetting.ShouldNotBeNull();
+        manualSetting.IsEnabled.ShouldBeTrue();
+
+        persisted.Any(s => !string.Equals(s.ProviderKey, "manual", StringComparison.OrdinalIgnoreCase) && s.IsEnabled)
+            .ShouldBeFalse();
+    }
 }

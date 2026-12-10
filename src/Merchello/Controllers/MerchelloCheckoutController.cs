@@ -311,6 +311,7 @@ public class MerchelloCheckoutController(
                     confirmation,
                     displayContext,
                     merchelloSettings.StoreCurrencyCode);
+                await checkoutDtoMapper.PopulateLineItemImagesAsync(confirmation.LineItems, ct);
             }
 
             // Pre-serialize line items for analytics (avoid JSON in view)

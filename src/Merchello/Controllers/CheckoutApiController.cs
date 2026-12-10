@@ -242,6 +242,7 @@ public class CheckoutApiController(
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         checkoutDtoMapper.EnrichOrderConfirmationDisplay(confirmation, displayContext, effectiveStoreCurrencyCode);
+        await checkoutDtoMapper.PopulateLineItemImagesAsync(confirmation.LineItems, ct);
 
         if (!confirmation.IsCancelled && !confirmation.IsRefunded && upsellEngine != null)
         {
@@ -750,7 +751,7 @@ public class CheckoutApiController(
 
         logger.LogInformation("Discount code {Code} applied to basket {BasketId}", request.Code, basket.Id);
 
-        var basketDto = updatedBasket != null ? checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext) : null;
+        var basketDto = updatedBasket != null ? await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct) : null;
         var warnings = result.Messages
             .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
             .Select(m => m.Message!)
@@ -856,7 +857,7 @@ public class CheckoutApiController(
             var errorResult = result.ResultObject;
             var errorDisplayContext = await storefrontContext.GetDisplayContextAsync(ct);
             var errorBasketDto = errorResult?.Basket != null
-                ? checkoutDtoMapper.MapBasketToDto(errorResult.Basket, errorDisplayContext)
+                ? await checkoutDtoMapper.MapBasketToDtoAsync(errorResult.Basket, errorDisplayContext, ct)
                 : null;
             var partialGroups = errorResult?.GroupingResult?.Groups.Count > 0 && errorResult.Basket != null
                 ? checkoutDtoMapper.MapOrderGroupsToDto(
@@ -906,7 +907,7 @@ public class CheckoutApiController(
         return Ok(new InitializeCheckoutResponseDto
         {
             Success = true,
-            Basket = checkoutDtoMapper.MapBasketToDto(initResult.Basket, displayContext),
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(initResult.Basket, displayContext, ct),
             ShippingGroups = shippingGroups,
             CombinedShippingTotal = displayCombinedShippingTotal,
             FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
@@ -979,7 +980,7 @@ public class CheckoutApiController(
         return Ok(new SelectShippingResponseDto
         {
             Success = true,
-            Basket = checkoutDtoMapper.MapBasketToDto(basket, displayContext),
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(basket, displayContext, ct),
             ShippingGroups = shippingGroups
         });
     }
@@ -1091,7 +1092,7 @@ public class CheckoutApiController(
         {
             Success = true,
             Message = "Shipping selections saved successfully.",
-            Basket = checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext),
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct),
             ShippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                 updatedGroupingResult,
                 updatedSession.SelectedShippingOptions,
@@ -1165,7 +1166,7 @@ public class CheckoutApiController(
 
         logger.LogInformation("Discount {DiscountId} removed from basket {BasketId}", discountId, basket.Id);
 
-        var basketDto = updatedBasket != null ? checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext) : null;
+        var basketDto = updatedBasket != null ? await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct) : null;
 
         return Ok(new ApplyDiscountResponseDto
         {
