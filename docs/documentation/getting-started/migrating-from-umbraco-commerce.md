@@ -32,13 +32,39 @@ flowchart LR
 | **Product Bundles** | `Product.IsBundle` (`PrePacked` or `ExplodeComponents`) | Real warehouse component floor-stock (`min(floor(available / qty))`) + atomic component reservation &amp; Packing Slip explosion. |
 | **Order Properties &amp; Secure Properties** | `ExtendedData` + server-only `ProtectedExtendedData` | `ProtectedExtendedData` is stripped from all public storefront DTOs and rendered read-only in Backoffice. |
 | **Print &amp; Export Templates** | **Document Templates** (`IOrderDocumentRenderer`, `IOrderExportRenderer`) | Built-in PDF Invoices, Packing Slips, Pick Lists, and CSV/XML order exports. |
-| **Umbraco Commerce Checkout** | Built-in Zero-CDN `/checkout` + `<merchello-mini-cart>` + `<merchello-account-portal>` | Self-hosted Lit web components with Razor slot injection and localization—no extra checkout add-on needed. |
-| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` &amp; `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice `Settings > Config Sync` dry-run diff UI. |
+| **Umbraco Commerce Checkout** | Built-in Zero-CDN `/checkout` + **21 Storefront Widgets** (9 Web Components + 12 overridable Razor Widgets) | Self-hosted Lit components + SSR Razor widgets with Razor slot injection and 28-language/RTL localization—no extra checkout add-on needed. |
+| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` &amp; `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice **Store Settings &gt; Config Sync** dry-run diff UI. |
 | **`Umbraco.Commerce.Testing`** | `Umbraco.Community.Merchello.Testing` | Fluent builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`, `CustomerBuilder`) + SQLite `InMemoryMerchelloTestHost`. |
 | **EU Gateways (Buckaroo, Nets, Opayo, Kustom, Klarna, Mollie, Quickpay)** | All **17** shipped built-in | Zero separate paid gateway NuGet packages to track or license. |
 | **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal Umbraco Backoffice extension manifest types registered via `umbraco-package.json` or `umbExtensionsRegistry`. |
 
 ## Merchant Setup Checklist
+
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-stores</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Multi-Store Directory](../assets/screenshots/backoffice-stores-list.png){ loading=lazy }
+
+<figcaption><strong>Unlimited Multi-Store Without Per-Domain Licenses:</strong> Run UK, EU, US, and B2B stores from one Umbraco install.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=config-sync</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Environment Config Sync](../assets/screenshots/backoffice-config-sync.png){ loading=lazy }
+
+<figcaption><strong>Agency DevOps Included:</strong> Deterministic zero-secret JSON, <code>uSync</code>, and Umbraco Deploy config sync out of the box.</figcaption>
+</figure>
+</div>
 
 1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello`) and complete the first-run **Setup Wizard** in **Merchello &gt; Overview** (or **Store Settings**).
 2. **Create Additional Stores (if multi-store):** Open **Merchello &gt; Stores** to add regional stores, bind domains/path prefixes/Umbraco roots, and click **Settings** or **Customize Checkout** to configure per-store currencies, gross/net tax flags, and checkout themes.

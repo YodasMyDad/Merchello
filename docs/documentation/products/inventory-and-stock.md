@@ -19,7 +19,7 @@ Each `ProductWarehouse` row stores:
 | `Stock` | Total physical units on hand |
 | `ReservedStock` | Units held by unshipped orders |
 | `TrackStock` | Defaults to `false`. When `false`, available stock is `int.MaxValue` and all stock mutations succeed as no-ops |
-| `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello > Settings > Store**, default `5`) |
+| `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello > Store Settings > Store**, default `5`) |
 | `RowVersion` | Concurrency token for optimistic locking |
 
 **Available stock** is `Math.Max(0, Stock - ReservedStock)`. Never check `Stock` alone.

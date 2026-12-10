@@ -4,7 +4,7 @@ description: Multi-currency storefront display, checkout exchange-rate locking, 
 
 # Multi-Currency Support
 
-Merchello sells in multiple presentment currencies while keeping a single **store currency** (`StoreCurrencyCode`, default `"USD"`, configured in Backoffice **Merchello > Settings** via `IMerchelloStoreSettingsService` and locked once your first invoice is created) as the financial source of truth.
+Merchello sells in multiple presentment currencies while keeping a single **store currency** (`StoreCurrencyCode`, default `"USD"`, configured in Backoffice **Merchello > Store Settings** via `IMerchelloStoreSettingsService` and locked once your first invoice is created) as the financial source of truth.
 
 > **Critical invariants:**
 >

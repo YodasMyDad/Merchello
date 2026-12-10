@@ -7,7 +7,7 @@ description: How Merchello protects downloads, UCP, MCP OAuth, checkout sign-in,
 Merchello layers two rate-limiting mechanisms to protect storefront, checkout, webhook, MCP, and protocol endpoints:
 
 1. **ASP.NET Core Rate Limiter policies (`"downloads"`, `"ucp"`, `"mcp-oauth"`):** fixed-window HTTP middleware policies registered in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs) (`UmbracoPipelineFilter.PostRouting`, `RejectionStatusCode = 429`).
-2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory per-key limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) across 26+ service and controller call sites.
+2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory per-key limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) across 27+ service and controller call sites.
 
 ## ASP.NET Core Rate Limiter Policies
 
@@ -43,7 +43,8 @@ public interface IRateLimiter
 | Address lookup suggestions / resolve | `CheckoutApiController` | `address-lookup:{suggestions,resolve}:{ip}` | 30 / 1 min & 20 / 1 min (`429`) |
 | Checkout sign-in (IP / IP+email) | `CheckoutApiController` | `checkout-sign-in-ip:{ip}`, `checkout-sign-in:{ip}:{email}` | 30 / 5 min & 10 / 5 min (`429`) |
 | Password reset request / validate / submit | `CheckoutApiController` | `forgot-password:{ip}`, `checkout-reset-{validate,password}:{ip}` | 5 / 15 min *(returns `200`)*; 10 / 1 min (`429`) |
-| Cart recovery, gift cards, draft links, custom uploads | `CheckoutApiController`, `CheckoutGiftCardsApiController`, `DraftOrderCheckoutController`, `StorefrontApiController` | Per-IP / per-session keys | Fixed-window `429` throttling |
+| Cart recovery, gift cards, draft links, custom uploads | `CheckoutApiController`, `CheckoutGiftCardsApiController`, `DraftOrderCheckoutController`, `StorefrontApiController` | Per-IP / per-session keys (plus `GiftCardPinFailureTracker` locking out after 5 failed PIN attempts per card / 15 min) | Fixed-window `429` throttling |
+| Headless Catalog &amp; Search API | `StorefrontCatalogApiController` | Per-IP catalog search / suggest keys | 120 / 1 min (`429`) |
 | Client checkout logging | `CheckoutLogApiController` | `checkout-log:{ip}` | 20 / 1 min *(silently returns `204`)* |
 | Upsell analytics batching | `StorefrontUpsellController` | `upsell-events:{ip}` | 60 / 1 min (`429`) |
 | Built-in MCP server | `McpOAuthController`, `McpEndpointController` | DCR IP, per-credential RPM, daily quota | 20 DCR/hr, configurable RPM (`60`) & daily quota (`2000`) |

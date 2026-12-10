@@ -11,21 +11,47 @@ Merchello layers **Custom Order Sub-Statuses** cleanly alongside core `OrderStat
 flowchart LR
     Order["Order in Backoffice\nCore Status: Processing"] --> Sub["Assign Custom Sub-Status\n(e.g., 'awaiting-engraving')"]
     Sub --> Notify["OrderCustomStatusChangedNotification\nOptional Email Topic + Webhook Topic\n+ Umbraco Automate Trigger"]
-    Order --> Docs["Document Templates\nSettings &gt; Document Templates"]
+    Order --> Docs["Document Templates<br/>Store Settings &gt; Document Templates"]
     Docs --> Print["IOrderDocumentRenderer\nPDF Invoice, Packing Slip (with Bundle Components), Pick List"]
     Docs --> Export["IOrderExportRenderer\nCSV &amp; XML Batch Order Exports"]
 ```
 
 ## Custom Order Sub-Statuses (`CustomOrderStatus`)
 
-1. Open **Merchello → Settings → Order Statuses** and click **Add Custom Status**.
-2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (`Pending`, `Processing`, `ReadyToShip`, `Shipped`, `Completed`, etc.).
+1. Open **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings &rarr; Order Statuses** and click **+ Add Custom Status**.
+2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`).
 3. Optionally bind a **Trigger Email Topic** or **Trigger Webhook Topic** (`order.custom_status_changed` / `OrderCustomStatusChangedNotification`).
 4. Assign sub-statuses inline on Order Detail or automate them via the `Set Order Custom Status` action in **Umbraco Automate** ([Automation Triggers](../automation/triggers.md)).
 
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=order-statuses</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Custom Order Sub-Statuses in Store Settings](../assets/screenshots/backoffice-custom-order-statuses.png){ loading=lazy }
+
+<figcaption><strong>Custom Order Sub-Statuses:</strong> Layer operational stages (like <em>Awaiting Quality Check</em>) onto core statuses without breaking fulfilment state machines.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=document-templates</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Print and Export Document Templates](../assets/screenshots/backoffice-document-templates.png){ loading=lazy }
+
+<figcaption><strong>Print &amp; Export Templates:</strong> Manage built-in PDF invoices, packing slips, CSV/XML exports, or register custom Razor templates under <code>~/Views/Merchello/Print/</code>.</figcaption>
+</figure>
+</div>
+
 ## Print &amp; Export Templates (`DocumentTemplate`)
 
-1. Open **Merchello → Settings → Document Templates** to customize built-in templates or create **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML`) templates bound to `Invoice` or `Order`.
+1. Open **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings &rarr; Document Templates** to customize built-in templates or create **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML`) templates bound to `Invoice` or `Order`.
 2. Download single documents from the **Order Detail** action menu, or batch-print/export selected orders from the Orders list.
 3. **Automatic bundle explosion:** Packing Slip and Pick List templates automatically expand `ExplodeComponents` Product Bundles into underlying component SKUs and pick quantities ([Product Bundles](../products/bundles.md)).
 
@@ -36,7 +62,7 @@ var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 
-Use `IOrderExportRenderer` for batch CSV/XML exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Settings → Store**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
+Use `IOrderExportRenderer` for batch CSV/XML exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Configuration &amp; Developer &rarr; Store Settings &rarr; Store**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
 
 ## PDF Generation (`IPdfService`)
 

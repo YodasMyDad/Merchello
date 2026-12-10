@@ -18,7 +18,19 @@ Permissions are **additive (union)** across all Umbraco User Groups a user belon
 
 ## Built-in Permission Verbs (18)
 
-Configure permissions under **Users > User Groups > [Group] > Merchello permissions**. All verbs follow Umbraco's `{Product}.{Domain}.{Action}` naming convention and are defined in [`MerchelloPermissions.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Authorization/MerchelloPermissions.cs):
+Configure permissions under **Users &rarr; User Groups &rarr; [Group] &rarr; Merchello permissions** (alongside the native **Refund Cap** granular permission right below it). All verbs follow Umbraco's `{Product}.{Domain}.{Action}` naming convention and are defined in [`MerchelloPermissions.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Authorization/MerchelloPermissions.cs):
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/users/workspace/user-group/edit/admin</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Umbraco User Group Granular Merchello Permissions and Refund Cap](../assets/screenshots/backoffice-rbac-permissions.png){ loading=lazy }
+
+<figcaption><strong>Native Umbraco User Group Integration:</strong> Toggle any of the 18 granular <code>Merchello.*</code> capability verbs and configure a store-currency <strong>Refund Cap</strong> directly inside Umbraco's User Group editor.</figcaption>
+</figure>
 
 | Category | Permission Verb | Label | Capabilities |
 | --- | --- | --- | --- |
@@ -95,7 +107,13 @@ Returns `CurrentUserPermissionsDto` (`isAdministrator`, `enforcementMode`, `perm
 ### Custom Merchello Actions & Backoffice UI Conditions
 
 - **Server-side actions (`IMerchelloAction`):** Set `RequiredPermission` on [`ActionMetadata`](../advanced/actions-system.md) (for example, `MerchelloPermissions.Orders.Write`). `ActionsApiController` automatically filters `GET /umbraco/api/v1/actions` and blocks `POST /umbraco/api/v1/actions/execute` when the caller lacks the required verb.
-- **Custom Umbraco manifests:** Gate backoffice workspace views, actions, or dashboards using the built-in `Merchello.Condition.Permission` Umbraco extension condition (`permissions` / `match: "any" | "all"`).
+- **Custom Umbraco manifests:** Gate backoffice workspace views, actions, or dashboards using the built-in `Merchello.Condition.Permission` Umbraco extension condition (`MerchelloPermissionConditionConfig` supports `match?: string`, `matchAny?: string[]`, or `matchAll?: string[]`):
+
+```ts
+conditions: [
+  { alias: "Merchello.Condition.Permission", matchAny: ["Merchello.Orders.Write", "Merchello.Orders.Fulfil"] }
+]
+```
 - **Umbraco.AI Copilot tools:** `Umbraco.Community.Merchello.AI` enforces granular read and guarded staging verbs per tool via `IMerchelloAIToolAuthorizer` (see [Umbraco.AI Integration](../ai/umbraco-ai.md)).
 - **Umbraco Automate workflows:** `Umbraco.Community.Merchello.Automate` enforces `Merchello.Section`, granular `Merchello.*` verbs, `AllowFinancialMutations`, and native store-currency `MerchelloRefundCap` limits against every Workspace Service Account (see [Umbraco Automate Overview](../automation/index.md)).
 

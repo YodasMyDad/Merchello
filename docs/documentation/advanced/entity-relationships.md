@@ -35,7 +35,7 @@ DataSyncSession ──1:M──> DataSyncRun ──1:M──> DataSyncRunRecord 
 
 ## Core Entities by Domain (86 `DbSet<T>` Tables)
 
-### Catalog, Bundles, Feeds, Search & Sync (14)
+### Catalog, Bundles, Feeds, Search &amp; Sync (16)
 
 | Entity | Purpose |
 | --- | --- |
@@ -85,7 +85,7 @@ Tracked stock lifecycle (`TrackStock = true`): **Reserve** (`ReservedStock += qt
 | Entity | Purpose |
 | --- | --- |
 | `Invoice` | Financial record linking `Customer`, `Orders`, `Payments`; owned billing/shipping addresses, presentment & `*InStoreCurrency` totals, locked `PricingExchangeRate`, `Invoice.Source`. |
-| `Order`, `LineItem`, `Shipment` | Fulfilment unit per warehouse (`N:1 Warehouse`), polymorphic `LineItem` (`Product`, `Custom`, `Shipping`, `Discount`, `Addon`, `GiftCard`), and partial/full shipments (JSON `LineItems`). |
+| `Order`, `LineItem`, `Shipment` | Fulfilment unit per warehouse (`N:1 Warehouse`), polymorphic `LineItem` (`Product = 0`, `Custom = 1`, `Shipping = 2`, `Discount = 3`, `Addon = 4`, `GiftCard = 5`, `PaymentFee = 50`), and partial/full shipments (JSON `LineItems`). |
 | `CustomOrderStatus`, `DocumentTemplate` | Merchant order sub-statuses mapped to core states and printable/exportable PDF/CSV/XML document templates. |
 | `Payment`, `SavedPaymentMethod` | Payment/refund ledger (`IdempotencyKey`, `WebhookEventId`; status via sync `IPaymentService.CalculatePaymentStatus()`) and vaulted tokens. |
 | `DraftOrder`, `DraftOrderLineItem` | B2B draft orders/quotes with timed inventory holds and tokenized `/checkout/draft/{token}` payment links. |

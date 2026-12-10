@@ -86,7 +86,16 @@ On shared-host path-prefix stores (`/uk`, `/eu`), an AJAX call to `POST /api/mer
 
 ### 1. Emit Store Context Metadata in Your Master Layout
 
-Inject `IStoreContext` into your master layout (see `StorefrontCurrencyViewComponent` and `StorefrontSiteHelper` in [Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) for the complete reference implementation):
+Drop Merchello's built-in **`<merchello-storefront-head />`** TagHelper inside `<head>` of your master layout (see `Views/Website.cshtml` and `StorefrontSiteHelper` in [Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site)):
+
+```razor
+<merchello-storefront-head home-url="@homeUrl"
+                           basket-url="@basketUrl"
+                           checkout-url="@checkoutUrl"
+                           path-prefix="@pathPrefix" />
+```
+
+`<merchello-storefront-head />` automatically outputs `<meta name="merchello-store">`, `window.merchelloStore`, `window.merchelloCurrency`, `widgets.css`, and `widgets.js`. If you are not using Merchello's Razor TagHelpers, emit `<meta name="merchello-store">` and `window.merchelloStore` directly via `IStoreContext`:
 
 ```razor
 @using System.Text.Json
@@ -114,7 +123,7 @@ Inject `IStoreContext` into your master layout (see `StorefrontCurrencyViewCompo
 </script>
 ```
 
-Merchello's built-in checkout SPA, Starter Site `merchello-api.js`, and Drop-In Web Components all automatically detect `<meta name="merchello-store">` and `window.merchelloStore`.
+Merchello's built-in checkout SPA, Starter Site `merchello-api.js`, and all **9 Drop-In Web Components** automatically detect `<meta name="merchello-store">` and `window.merchelloStore`.
 
 ### 2. Build Store-Aware Product, Basket &amp; Checkout Links
 
@@ -193,17 +202,18 @@ Because shoppers may open your US store (`/`) and UK store (`/uk`) in two tabs o
 | Shipping State / Region | `Merchello.ShippingRegion` | `Merchello.ShippingRegion_uk` |
 | Signed Confirmation Token (`HttpOnly`) | `Merchello.ConfirmationToken` | `Merchello.ConfirmationToken_uk` |
 
-### 5. Drop-In Web Components (`<merchello-mini-cart>` &amp; `<merchello-account-portal>`)
+### 5. Drop-In Web Components (All 9 `<merchello-*>` Widgets)
 
-Both self-hosted widgets auto-detect `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=`, and automatically attach `X-Merchello-Store` to their API calls. You can also pass an explicit `store-key` attribute:
+All **9 self-hosted web components** (`widgets.js`) auto-detect `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=`, and automatically attach `X-Merchello-Store` to every API request. On headless SPAs, pass an explicit `store-key` (and `store-prefix` for path-prefixed product URLs):
 
 ```html
-<script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
-<merchello-mini-cart store-key="uk" checkout-url="/uk/checkout"></merchello-mini-cart>
-
-<script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js"></script>
-<merchello-account-portal store-key="uk" checkout-url="/uk/checkout" login-url="/uk/login"></merchello-account-portal>
+<script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
+<merchello-product-search store-key="uk" store-prefix="/uk" credentials="include"></merchello-product-search>
+<merchello-mini-cart store-key="uk" checkout-url="/uk/checkout" credentials="include"></merchello-mini-cart>
+<merchello-account-portal store-key="uk" checkout-url="/uk/checkout" login-url="/uk/login" credentials="include"></merchello-account-portal>
 ```
+
+See [Widgets Overview](../widgets/index.md) and [Web Components Reference](../widgets/web-components.md).
 
 ---
 

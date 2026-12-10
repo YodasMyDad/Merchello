@@ -10,7 +10,7 @@ Merchello uses three Vite/esbuild frontend pipelines in `src/Merchello/Client` t
 | --- | --- | --- | --- | --- |
 | **Backoffice UI** | `npm run build:backoffice` | TypeScript, Lit, Vite | `/App_Plugins/Merchello/merchello.js` (+ hashed lazy chunks) | Umbraco admin panel |
 | **Checkout runtime** | `npm run build:checkout` | Light-DOM Lit, TS, DOMPurify, Tailwind CSS (zero CDN) | `/App_Plugins/Merchello/js/checkout/*`, `/App_Plugins/Merchello/css/checkout.css` (unhashed) | Storefront checkout & 11 IIFE payment adapters |
-| **Storefront widgets** | `npm run build:widgets` | Standalone TS/Web Components | `/App_Plugins/Merchello/js/storefront/{account-portal,mini-cart}.js` (unhashed) | Drop-in Account Portal & Mini-Cart widgets |
+| **Storefront widgets** | `npm run build:widgets` | Lit Web Components + CSS tokens | `/App_Plugins/Merchello/js/storefront/*.js` (**10** unhashed bundles: `widgets.js` + 9 individual widgets) &amp; `/App_Plugins/Merchello/css/widgets.css` | All 9 drop-in `<merchello-*>` storefront widgets |
 
 !!! warning
     Never reference hashed backoffice chunk filenames from storefront/checkout views, and never edit files under `src/Merchello/wwwroot/App_Plugins/Merchello/` directly; `build:backoffice` clears `outDir` on every run.
@@ -29,14 +29,14 @@ src/Merchello/
         api/ engine/ components/ types/ utils/
         adapters/                    # stripe-{payment,card-elements,express}, braintree-{payment,express,local-payment},
                                      # paypal-unified, worldpay-{payment,express}, shoppay-payment, opayo-payment
-      storefront-widgets/            # Drop-in account-portal & mini-cart web components
+      storefront-widgets/            # 9 drop-in <merchello-*> Lit web components + widgets.css
     public/                          # Copied verbatim into wwwroot/App_Plugins/Merchello/
       umbraco-package.json
       img/{merchello,merchello-tag}.png
       js/checkout/{analytics,confirmation,post-purchase}.js
     scripts/
       build-checkout-adapters.mjs    # Compiles all 11 TS adapters as standalone IIFE scripts
-      build-storefront-widgets.mjs   # Compiles account-portal.js & mini-cart.js (unhashed)
+      build-storefront-widgets.mjs   # Compiles widgets.js + 9 individual *.js bundles & widgets.css (unhashed)
     vite.config.ts                   # Backoffice build
     vite.checkout.config.ts          # Self-contained checkout-app.js build
   wwwroot/App_Plugins/Merchello/     # Generated build output (DO NOT edit)
@@ -52,14 +52,15 @@ Running `npm run build` inside `src/Merchello/Client` runs in order:
    - `vite build --config vite.checkout.config.ts` → self-contained `wwwroot/App_Plugins/Merchello/js/checkout/checkout-app.js` (bundles Lit + DOMPurify, zero `@umbraco/*` or CDN deps).
    - `node scripts/build-checkout-adapters.mjs` → 11 standalone IIFE bundles under `wwwroot/App_Plugins/Merchello/js/checkout/adapters/*.js`.
    - `npx tailwindcss ...` → `wwwroot/App_Plugins/Merchello/css/checkout.css`.
-4. `npm run build:widgets` (`node scripts/build-storefront-widgets.mjs`): emits unhashed `wwwroot/App_Plugins/Merchello/js/storefront/account-portal.js` and `mini-cart.js` (see [Drop-In Widgets](../storefront/drop-in-widgets.md)).
+4. `npm run build:widgets` (`node scripts/build-storefront-widgets.mjs`): emits unhashed `wwwroot/App_Plugins/Merchello/js/storefront/widgets.js` (all-in-one), the 9 individual widget modules (`account-portal`, `add-to-cart`, `country-switcher`, `gift-card-balance`, `mini-cart`, `product-availability`, `product-grid`, `product-search`, `upsells`), and `wwwroot/App_Plugins/Merchello/css/widgets.css` (see [Storefront Widgets Overview](../widgets/index.md)).
 
 **Stable unhashed runtime URLs:**
 - `/App_Plugins/Merchello/js/checkout/checkout-app.js`
 - `/App_Plugins/Merchello/js/checkout/adapters/{provider}-adapter.js`
 - `/App_Plugins/Merchello/js/checkout/{analytics,confirmation,post-purchase}.js`
 - `/App_Plugins/Merchello/css/checkout.css`
-- `/App_Plugins/Merchello/js/storefront/{account-portal,mini-cart}.js`
+- `/App_Plugins/Merchello/js/storefront/widgets.js` (and 9 individual `/App_Plugins/Merchello/js/storefront/{widget}.js` modules)
+- `/App_Plugins/Merchello/css/widgets.css`
 - `/App_Plugins/Merchello/img/merchello.png`
 
 ## Checkout Entry Point & Payment Adapters
@@ -88,5 +89,5 @@ On load, `checkout-app.js` initializes `window.MerchelloCheckout`, registers Lig
 
 ## Related Guides
 
-- [Customizing Checkout Views](../checkout/checkout-razor.md) | [Drop-In Widgets](../storefront/drop-in-widgets.md)
+- [Customizing Checkout Views](../checkout/checkout-razor.md) | [Storefront Widgets Overview](../widgets/index.md) | [Customer Account Portal](../storefront/drop-in-widgets.md)
 - [Creating Custom Payment Providers](../extending/creating-payment-providers.md) | [Backoffice Overview](../backoffice/backoffice-overview.md)

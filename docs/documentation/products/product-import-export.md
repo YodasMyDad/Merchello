@@ -1,94 +1,115 @@
 ---
-description: Bulk import and export Merchello products using Shopify-compatible or Merchello Extended CSV profiles with background validation, image downloading, AI staging, and run tracking.
+title: DataSync — Import, Export & Shopify Migration
+description: Migrate products, warehouse inventory, customers, and historical orders from Shopify (CSV or Admin GraphQL API) or custom CSVs with pre-flight validation, inline repair, reusable mapping presets, SignalR progress, and 1-click rollback.
 ---
 
-# Product Import and Export
+# DataSync: Import, Export &amp; Shopify Migration
 
-Merchello runs asynchronous bulk CSV import and export using a Shopify-compatible schema via `ProductSyncWorkerJob`, with old artifacts and logs pruned by `ProductSyncCleanupJob`.
-
-## Backoffice Workflow, API & Profiles
-
-Open **Product Import/Export** in the backoffice (`/umbraco/api/v1/product-sync/*`: `POST /imports/validate`, `POST /imports/start`, `POST /exports/start`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/issues`, `GET /runs/{id}/download`):
-
-- **Import:** Upload CSV, validate to preview issues, then start. Only one import can be queued or running at a time (concurrent requests return `409 Conflict`).
-- **Export:** Select a profile, start export, and download the CSV once status reaches `Completed`.
-
-| Profile | Best For | Add-on Option Behavior on Update |
-| --- | --- | --- |
-| **Shopify Strict** (`ShopifyStrict`) | Migrating from Shopify / standard Shopify CSVs | Preserves existing Merchello add-on options on matched products |
-| **Merchello Extended** (`MerchelloExtended`) | Full Merchello CSV round-trips (+4 `Merchello:*` JSON columns) | Replaces add-on options from `Merchello:AddonOptionsJson` |
-
-## CSV Structure & Product Matching
-
-Each row is a **variant**. Multi-variant products share a `Handle`: row 1 supplies root fields (`Title`, `Body (HTML)`, `Image Src`), and subsequent rows supply variant fields (simple products use 1 row with no option columns):
-
-| Handle | Title | Option1 Name | Option1 Value | Variant SKU | Variant Price |
-| --- | --- | --- | --- | --- | --- |
-| `classic-tee` | Classic T-Shirt | Size | Small | `TEE-SM` | `19.99` |
-| `classic-tee` | | Size | Large | `TEE-LG` | `19.99` |
-
-For each distinct `Handle`, Merchello matches an existing `ProductRoot` by: **1. Handle** (case-insensitive `ProductRoot.RootUrl`), then **2. SKU fallback** (`Variant SKU` → `Product.Sku`; fails with `ambiguous_sku_match` if SKUs span multiple roots). Matched roots update; unmatched handles create a new `ProductRoot`.
-
-!!! warning "Updates replace the variant matrix"
-    Updating an existing product replaces its variant options and matrix to match the CSV — always include every variant you want to keep.
-
-## Column Reference
-
-### Mapped Standard Columns
-
-| Column | Import Behavior |
-| --- | --- |
-| `Handle` *(required)* | Matches `ProductRoot.RootUrl` (case-insensitive) / sets URL slug for new products |
-| `Title` | Sets `ProductRoot.RootName` (fallback: existing name or `Handle`; warns if empty on row 1) |
-| `Body (HTML)` | Stored as TipTap JSON on `ProductRoot.Description` |
-| `Vendor` | Sets `ProductRoot.ShoppingFeedBrand` and `ExtendedData["Shopify:Vendor"]` |
-| `Type` | Matches/creates `ProductType` by name (fallback: existing type or `"Default"`) |
-| `Tags` / `Product Category` | Stored in `ProductRoot.ExtendedData` (`Shopify:Tags`, `Shopify:ProductCategory`) |
-| `Published` | `TRUE`/`FALSE`/`1`/`0` (default `true`); sets `AvailableForPurchase` and `CanPurchase` |
-| `Option1–3 Name` & `Value` | Up to 3 variant options (`IsVariant = true`); `OptionTypeAlias` inferred unless mapped |
-| `Variant SKU` / `Variant Barcode` | `Product.Sku` / `Product.Gtin` |
-| `Variant Price` / `Cost per item` | `Product.Price` / `Product.CostOfGoods` |
-| `Variant Compare At Price` | When `> Variant Price`, sets `OnSale = true` and `PreviousPrice` |
-| `Variant Tax Code` | Matches `TaxGroup` by name; unknown/missing falls back to auto-created 0% `"No Tax"` (warns on unknown) |
-| `Image Src` / `Variant Image` | Downloads public HTTP/HTTPS images into Umbraco Media Library for root/variant |
-
-### Merchello Extended Columns (`MerchelloExtended` Only)
-
-- `Merchello:AddonOptionsJson`: JSON array of add-on (`IsVariant = false`) options saved on the root.
-- `Merchello:OptionTypeMapJson`: JSON map of option names → `OptionTypeAlias` (falls back to inference if invalid).
-- `Merchello:RootExtendedDataJson`: JSON object merged into `ProductRoot.ExtendedData`.
-- `Merchello:VariantExtendedDataJson`: ignored on import (`variant_extended_data_ignored` warning); exported empty.
-
-### Accepted Shopify Compatibility Columns (Not Mapped)
-
-Standard Shopify columns validate cleanly without persisting to Merchello entities: `Collection` (`collection_ignored` warning; raw string stored only in `ExtendedData["Shopify:Collection"]`), `Variant Inventory Qty` (`inventory_qty_ignored`; blank on export), `Status` (`status_ignored`; `Published` governs availability; export writes `active`/`draft`), `Metafield:*` (use `Merchello:RootExtendedDataJson` instead), plus `Image Position`, `Image Alt Text`, `Variant Grams`, `Variant Weight Unit`, `Variant Requires Shipping`, `Variant Taxable`, `Gift Card`, `SEO Title`, `SEO Description`, `Google Shopping / *`, and market columns.
-
-## Image Handling, Settings & Limitations
-
-- **Images:** Downloaded from public HTTP/HTTPS URLs only (SSRF-validated on initial URL and redirects), verified by content type + magic bytes (JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF), deduplicated per handle, and saved under `{MediaImportRootFolderName}/{handle}` (default `Products/{handle}`). `ContinueOnImageFailure` defaults `false` (fails handle on image error; `true` warns and continues without image).
-- **`Merchello:ProductSync` (`ProductSyncSettings`):** `MaxCsvBytes` (`15728640` / 15 MB), `MaxImageBytes` (`20971520` / 20 MB), `ImageDownloadTimeoutSeconds` (`30`), `MaxImageRedirects` (`5`), `MaxValidationIssuesReturned` (`1000`), `WorkerIntervalSeconds` (`10`), `StaleRunTimeoutMinutes` (`60`), `RunRetentionDays` (`90`), `ArtifactRetentionDays` (`30`), `MediaImportRootFolderName` (`"Products"`).
-- **Shopify migration & limits:** Export from Shopify (**Products → Export**), validate and import with `ShopifyStrict`. Current limits: `ProductCollection` memberships, `ProductFilter` assignments, warehouses/stock (`Variant Inventory Qty`), `Merchello:VariantExtendedDataJson`, and `Metafield:*` are not imported; products with >3 variant options truncate to the first 3 on export (`variant_options_truncated` warning).
-
-## AI-Assisted Catalog Staging via Built-In MCP
-
-With [Built-In MCP Server](../ai/mcp-server.md) and **Allow AI Write Proposals** enabled, AI assistants can normalize supplier spreadsheets, Shopify exports, or product drafts into a validated Backoffice **DataSync Import Workbench** session without auto-committing:
-
-- `stage_product_import` converts structured JSON or raw CSV (up to 500 rows / 5 MB) into a `DataSyncSession`, validates it, and returns a Backoffice deep link (`/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId={id}`).
-- `patch_datasync_session` and `apply_datasync_autofix` iteratively repair blocking issues before human review.
-- Committing (`POST /umbraco/api/v1/data-sync/sessions/{id}/commit`) is **Backoffice-only** — inspect the grid and dry-run diff, click **Commit & Import Products**, and retain 1-click **Revert Run** safety.
+<p class="merch-lead">
+  Merchello's <strong>Universal DataSync</strong> engine (<strong>Merchello &rarr; Catalog &amp; Marketing &rarr; Import &amp; Export</strong>) moves <strong>Products</strong>, <strong>Warehouse Inventory</strong>, <strong>Customers</strong>, and <strong>Historical Orders</strong> from Shopify or any CSV source—complete with automatic column detection, inline cell repair, auto-fixes, reusable mapping presets, dry-run diff previews, live SignalR progress, and 1-click run rollback.
+</p>
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId=...</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-product-import-export</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
-![AI-Staged Catalog Import in DataSync Workbench](../assets/screenshots/backoffice-mcp-datasync-workbench.png){ loading=lazy }
+![Merchello Store Migration Studio and DataSync Workbench](../assets/screenshots/backoffice-mcp-datasync-workbench.png){ loading=lazy }
 
-<figcaption><strong>AI-Staged Import Workbench:</strong> Deep-linking a session staged by <code>stage_product_import</code> opens directly to Pre-Flight Issue Triage and the inline spreadsheet grid, ready for Dry-Run Diff and human Commit.</figcaption>
+<figcaption><strong>Store Migration Studio:</strong> Guided 4-step migration workflow (Products &amp; Media &rarr; Warehouse Inventory &rarr; Customers &amp; Addresses &rarr; Historical Orders) alongside the Import Workbench, Export, and Run History views.</figcaption>
 </figure>
+
+## Guided 4-Step Store Migration Order
+
+When migrating a full store (for example from Shopify), import entities in dependency order so relationships link 100% cleanly:
+
+```mermaid
+flowchart LR
+    S1["1. Products &amp; Media<br/>(Products, Variants, Options, Images)"] --> S2["2. Warehouse Inventory<br/>(Per-Warehouse Stock, HS Codes)"]
+    S2 --> S3["3. Customers &amp; Addresses<br/>(Profiles, Tags, Saved Addresses)"]
+    S3 --> S4["4. Historical Orders<br/>(Invoices, Orders, Line Items)"]
+```
+
+## Built-In Source Adapters (4)
+
+`ExtensionManager` discovers all `IImportSourceAdapter` implementations automatically. Four adapters ship built in, each supporting all four `DataSyncEntityType` values (`Products = 0`, `Inventory = 1`, `Customers = 2`, `Orders = 3`):
+
+| Adapter Alias | Display Name | API Pull | Export | Best For |
+| --- | --- | :---: | :---: | --- |
+| `shopify-admin-api` | **Shopify Admin GraphQL API** (`2025-10`) | Yes | No | Pulling live catalog, inventory, customers, and orders directly from a Shopify store (`ShopifyAdminApiSourceAdapter`, SSRF-validated public HTTPS) |
+| `shopify-csv` | **Shopify CSV (2025/2026 Native)** | No | Yes | Standard Shopify CSV exports/imports |
+| `merchello-extended-csv` | **Merchello Extended CSV** | No | Yes | Round-tripping Merchello add-ons (`Merchello:AddonOptionsJson`), option UI mappings (`Merchello:OptionTypeMapJson`), and `Merchello:RootExtendedDataJson` |
+| `generic-csv` | **Generic / Custom CSV** | No | No | Arbitrary ERP, PIM, or supplier spreadsheets with custom column mapping and reusable presets |
+
+Need to ingest WooCommerce, Magento, BigCommerce, or a custom ERP feed? See **[Creating Custom DataSync Source Adapters](../extending/creating-import-source-adapters.md)**.
+
+## Backoffice Workflow (Import Workbench)
+
+1. Open **Merchello &rarr; Catalog &amp; Marketing &rarr; Import &amp; Export** and choose **Store Migration**, **Import Workbench**, **Export**, or **Run History**.
+2. **Start a session:** Upload a CSV file (up to 60 MB), download a clean template CSV for any entity, or enter your Shopify store domain and Admin API token to pull live records directly via GraphQL.
+3. **Map &amp; validate:** DataSync auto-detects source format and entity type, proposes column mappings, and lets you save reusable **`DataSyncMappingPreset`** profiles (`Save Mapping Preset`) for recurring supplier feeds.
+4. **Inspect &amp; repair inline:** Browse the paginated dry-run grid (`All`, `Errors`, `Warnings`), edit individual cells directly in the browser, or apply 1-click **Auto-Fixes** before committing a single row to the database.
+5. **Commit with real-time progress:** Committing queues an asynchronous `DataSyncRun` (`Queued` &rarr; `Running` &rarr; `Completed` / `CompletedWithErrors` / `Failed` / `Cancelled` / `Reverted`) with live progress streamed over SignalR (`MerchelloDataSyncHub`).
+6. **Download artifacts or revert:** Under **Run History**, inspect per-row `DataSyncIssue` logs, download error/export artifacts, or click **Revert Run** (`POST /data-sync/runs/{runId}/revert`) to roll back a committed import cleanly.
+
+!!! tip "AI-Assisted Catalog Imports via MCP &amp; Umbraco.AI"
+    Both the [Built-In MCP Server](../ai/mcp-server.md) and [`Umbraco.Community.Merchello.AI`](../ai/umbraco-ai.md) (`merchello_stage_product_import`) stage products into an uncommitted `DataSyncSession` so a human reviews diffs and clicks **Commit** (or **Revert**) inside **Import &amp; Export**—AI never writes products directly to the database.
+
+## DataSync REST API (`/umbraco/api/v1/data-sync`)
+
+Controller: [`DataSyncApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/DataSyncApiController.cs) (protected by `SectionAccessMerchello` and granular catalog/order/customer write permissions).
+
+| Group | Endpoints |
+| --- | --- |
+| **Overview &amp; Adapters** | `GET /data-sync/overview`, `GET /data-sync/adapters`, `GET /data-sync/templates/{entityType}` |
+| **Sessions &amp; Pulls** | `POST /data-sync/sessions/upload` (multipart CSV, 60 MB max), `POST /data-sync/sessions/shopify-api` (`ShopifyGraphQlPullRequestDto`), `GET /data-sync/sessions/{sessionId}`, `PUT /data-sync/sessions/{sessionId}` |
+| **Inline Grid &amp; Fixes** | `GET /data-sync/sessions/{sessionId}/grid?filter=&search=&page=&pageSize=`, `PATCH /data-sync/sessions/{sessionId}/cells`, `POST /data-sync/sessions/{sessionId}/auto-fix/{autoFixCode}` |
+| **Commit &amp; Export** | `POST /data-sync/sessions/{sessionId}/commit`, `POST /data-sync/exports/start` (`StartDataSyncExportDto`) |
+| **Runs, Artifacts &amp; Revert** | `GET /data-sync/runs`, `GET /data-sync/runs/{runId}`, `GET /data-sync/runs/{runId}/issues`, `POST /data-sync/runs/{runId}/cancel`, `POST /data-sync/runs/{runId}/revert`, `GET /data-sync/runs/{runId}/artifacts/{artifactKind}` |
+| **Mapping Presets** | `GET /data-sync/presets?entityType=`, `POST /data-sync/presets`, `DELETE /data-sync/presets/{presetId}` |
+
+### Real-Time Progress via SignalR (`MerchelloDataSyncHub`)
+
+Connect to `/umbraco/merchello/dataSyncHub` (authenticated Backoffice session, scoped to the active store), call `SubscribeRun(runId)` (and `UnsubscribeRun(runId)` on dispose), and listen for `"DataSyncProgress"` (`DataSyncProgressUpdate`) messages.
+
+## Programmatic Usage (`IDataSyncService`)
+
+```csharp
+var overview = await dataSyncService.GetOverviewAsync(cancellationToken);
+
+// Pull products directly from Shopify Admin GraphQL API into a staged session
+var sessionResult = await dataSyncService.CreateSessionFromShopifyApiAsync(
+    new ShopifyGraphQlPullRequestDto
+    {
+        StoreDomain = "my-brand.myshopify.com",
+        AccessToken = shopifyAdminToken,
+        EntityType = DataSyncEntityType.Products,
+        IncludeArchived = false,
+        MaxItems = 500
+    },
+    requestedByUserId: currentUserId,
+    requestedByUserName: currentUserName,
+    ct: cancellationToken);
+
+if (sessionResult.Success && sessionResult.ResultObject is { } session)
+{
+    var runResult = await dataSyncService.CommitSessionAsync(
+        session.Id, currentUserId, currentUserName, cancellationToken);
+}
+```
+
+## Security &amp; Configuration (`Merchello:DataSync`)
+
+- **SSRF Protection:** Both `ShopifyAdminApiSourceAdapter` and product media image re-hosting validate external URLs with `UrlSecurityValidator.TryValidatePublicHttpUrl` (no loopback, private RFC 1918 ranges, `.local`/`.internal`, or `3xx` redirects).
+- **Retention &amp; Workers:** `DataSyncWorkerJob` processes queued runs with `HostedServiceRuntimeGate`, and `DataSyncCleanupJob` purges expired temporary session files automatically.
+
+??? info "Legacy `ProductSync` Compatibility (`/umbraco/api/v1/product-sync/*`)"
+    Merchello's v1.x product-only `ProductSyncApiController` (`/umbraco/api/v1/product-sync/*`) and `IProductSyncService` remain available for backwards compatibility with existing automation scripts, but all new integrations, UI workflows, multi-entity migrations, Shopify API pulls, and rollback support use **Universal DataSync** (`/umbraco/api/v1/data-sync/*` and `IDataSyncService`).
 
 ## Related Guides
 
-- [Built-In MCP Server](../ai/mcp-server.md) · [Products Overview](./products-overview.md) · [Inventory and Stock](./inventory-and-stock.md) · [Backoffice UI Development](../backoffice/backoffice-overview.md)
+- [Creating Custom DataSync Source Adapters](../extending/creating-import-source-adapters.md)
+- [Products Overview &amp; Publishing](products-overview.md) &middot; [Inventory &amp; Stock](inventory-and-stock.md)
+- [Built-In MCP Server](../ai/mcp-server.md) &middot; [Background Jobs](../background-jobs/background-jobs.md)

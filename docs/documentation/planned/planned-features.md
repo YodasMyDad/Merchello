@@ -17,7 +17,7 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 | **Multi-Gateway Subscriptions (Stripe, PayPal, Braintree)** | **Shipped** | [Subscriptions](../products/subscriptions.md) |
 | **Product Bundles (Dynamic Component Floor-Stock)** | **Shipped** | [Product Bundles](../products/bundles.md) |
 | **Gift Cards &amp; Split-Tender Store Credit** | **Shipped** | [Gift Cards](../products/gift-cards.md) |
-| **Customer Account Portal &amp; Mini-Cart Widgets** | **Shipped** | [Drop-In Widgets](../storefront/drop-in-widgets.md) |
+| **21 Drop-In Storefront Widgets &amp; Customer Account Portal** | **Shipped** | [Widgets Overview](../widgets/index.md) &middot; [Account Portal](../storefront/drop-in-widgets.md) |
 | **Draft Orders &amp; B2B Quotes** | **Shipped** | [Draft Orders &amp; Quotes](../orders/draft-orders-and-quotes.md) |
 | **Custom Order Statuses &amp; PDF/CSV/XML Templates** | **Shipped** | [Custom Statuses &amp; Documents](../orders/custom-statuses-and-documents.md) |
 | **Composable Discounts (`ALL`/`ANY`/`FUNNEL`, Pools, Tiers)** | **Shipped** | [Discount Engine](../discounts/discounts-overview.md) |
@@ -38,7 +38,7 @@ Line-item self-service and staff RMA workflow (`Return`, `ReturnLineItem`, `Retu
 `AuditTrailEntry` is already actively populated for MCP proposals and GDPR/Customer Merge actions; `4.x` expands this to a domain-wide notification-driven audit stream with a searchable Backoffice timeline viewer.
 
 ### Global Config-Driven Rate Limiting v2
-Extends the existing `IRateLimiter` (26+ call sites) and `"downloads"` / `"ucp"` / `"mcp-oauth"` policies into centralized HTTP middleware with configurable per-route buckets, RFC 6585 headers, telemetry, and Redis backend.
+Extends the existing `IRateLimiter` (27+ call sites) and `"downloads"` / `"ucp"` / `"mcp-oauth"` policies into centralized HTTP middleware with configurable per-route buckets, RFC 6585 headers, telemetry, and Redis backend.
 
 ### Beyond-Parity Enterprise Differentiators
 15 post-parity capabilities in [`v19-enterprise-roadmap.md`](https://github.com/YodasMyDad/Merchello/blob/main/docs/future/v19-enterprise-roadmap.md): deep financial reports, catalog/order bulk ops, backorders, smart collections, cycle counts, supplier purchase orders, BOPIS/local delivery, carrier label printing, store credit wallet, fraud rule engine, M2M Admin API keys, back-in-stock waitlists, server-side CAPI, enterprise B2B hierarchies/VIES, and landed-cost DDP duties.

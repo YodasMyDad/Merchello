@@ -86,6 +86,41 @@ Non-variant options (`IsVariant = false`) also support freeform shopper inputs c
 - **Distinct Line Items (`CustomPropertiesHash`):** Adding the same SKU with different custom inputs keeps separate basket line items rather than merging quantities.
 - **Secure File Storage (`ICustomLineItemFileService`):** Enforces allowlisted extensions (`.png`, `.jpg`, `.jpeg`, `.webp`, `.pdf`, `.txt`), byte caps (5 MB default / 25 MB hard cap), magic-byte MIME validation, and opaque tokens stored outside `wwwroot` in `App_Data/Merchello/CustomUploads`. `CustomUploadCleanupJob` purges unreferenced uploads automatically.
 
+### Uploading a File &amp; Attaching `customProperties` from the Storefront
+
+Upload the customer's file first to `POST /api/merchello/storefront/custom-uploads` (rate-limited at 10/min and 50/hr per IP, max 25 MiB), then pass the returned `opaqueToken` inside `customProperties` when calling `POST /api/merchello/storefront/basket/add`:
+
+```javascript
+// 1. Upload customer artwork file for a FileUpload option
+const formData = new FormData();
+formData.append("file", fileInput.files[0]);
+
+const uploadRes = await fetch(
+    `/api/merchello/storefront/custom-uploads?productId=${variantId}&optionId=${fileOptionId}`,
+    { method: "POST", body: formData }
+);
+const upload = await uploadRes.json(); // { success, opaqueToken, originalFileName, verifiedContentType, sizeBytes }
+
+// 2. Add variant to basket with engraving text + uploaded file token
+const storeKey = document.querySelector('meta[name="merchello-store"]')?.content;
+const headers = { "Content-Type": "application/json", ...(storeKey ? { "X-Merchello-Store": storeKey } : {}) };
+
+await fetch("/api/merchello/storefront/basket/add", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+        productId: variantId,
+        quantity: 1,
+        addons: [],
+        customProperties: {
+            "Engraving Text": "Happy Birthday!",
+            "Logo Artwork": upload.opaqueToken
+        }
+    })
+});
+window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
+```
+
 **Design tips:** Use variant options for attributes needing separate SKU, price, or inventory (2–3 options × 5–10 values typical); use add-ons for cross-variant extras (gift wrap, engraving, warranty); prefer `colour` swatches or `image` thumbnails over dropdowns for visual attributes.
 
 ## Next Steps

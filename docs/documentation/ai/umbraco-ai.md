@@ -15,7 +15,7 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
    - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/manifest.ts` using local TS interface mirrors (`uai-entity-adapter.types.ts`) — safely ignored when Umbraco.AI is absent: `Merchello.AI.EntityAdapter.{Product,Order,Customer,Discount,Email,Upsell}`.
    - Every routable Merchello workspace exposes a reactive RxJS `unique` observable (`id` / `"new"` / `undefined`) synced with `UmbEntityContext.setUnique(...)` so `UaiWorkspaceRegistryContext` tracks the active record.
    - `MerchelloProductsWorkspaceContext` implements Umbraco 17.8+'s content workspace surface (`IS_CONTENT_WORKSPACE_CONTEXT = true`, `UMB_CONTENT_WORKSPACE_CONTEXT`, `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT`, `contentTypeAliases`, `getContentTypeProperties`, `propertyStructureById`) with `<umb-property-dataset>` + `<umb-property>` so the **TipTap AI toolbar** and property-level Prompts attach to descriptions and custom [Element Type properties](../products/element-type-properties.md) automatically.
-   - Provides `en` localization keys (`uaiToolScope_*`) for Merchello's tool scopes.
+   - Provides localization keys (`uaiToolScope_*`) for Merchello's tool scopes across all **28 Umbraco v17 languages**.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
    - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping).
    - Auto-registers **7 `AIToolScopeBase` scopes**, **25 permission-gated `AIToolBase` tools** (22 read-only + 3 guarded Backoffice staging tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).

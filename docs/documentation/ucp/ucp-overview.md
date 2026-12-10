@@ -7,7 +7,7 @@ description: Expose your Merchello store via the Universal Commerce Protocol (UC
 Merchello implements UCP **`v2026-08-25`** via [`UCPProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/UCPProtocolAdapter.cs) so AI agents and external platforms can discover store capabilities, search/inspect catalogs, manage carts and checkout sessions, complete payments (including AP2 cryptographic mandates), and track orders over JSON/HTTP. UCP orders are tagged `Invoice.Source.Type = "ucp"`.
 
 !!! warning "Security"
-    UCP exposes transactional endpoints (`/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`, `/api/v1/catalog`). Enable only needed capabilities under **Merchello > Settings > UCP**, keep `RequireHttps: true` in production, and replace default `["*"]` in **Allowed Agents** with explicit agent profile URIs.
+    UCP exposes transactional endpoints (`/api/v1/checkout-sessions`, `/api/v1/orders`, `/api/v1/carts`, `/api/v1/catalog`). Enable only needed capabilities under **Merchello > Store Settings > UCP**, keep `RequireHttps: true` in production, and replace default `["*"]` in **Allowed Agents** with explicit agent profile URIs.
 
 ## Discovery & Capability Negotiation
 
@@ -55,7 +55,7 @@ Session `status` values ([`ProtocolSessionStatuses.cs`](https://github.com/Yodas
 
 ## Configuration
 
-- **Backoffice (`Merchello > Settings > UCP`):** `PublicBaseUrl` (defaults to Store `WebsiteUrl`), `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`, clamped `1–300`), Capabilities & Extensions toggles. Legal URLs (`TermsUrl`, `PrivacyUrl`) are owned in **Merchello > Settings > Policies** and synced automatically.
+- **Backoffice (`Merchello > Store Settings > UCP`):** `PublicBaseUrl` (defaults to Store `WebsiteUrl`), `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`, clamped `1–300`), Capabilities & Extensions toggles. Legal URLs (`TermsUrl`, `PrivacyUrl`) are owned in **Merchello > Store Settings > Policies** and synced automatically.
 - **`appsettings.json` (`Merchello:Protocols` → [`ProtocolSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) / [`UcpSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs)):** `ManifestCacheDurationMinutes` (`60`), `RequireHttps` (`true`), `MinimumTlsVersion` (`"1.3"`, accepts `"1.0"`–`"1.3"` / `"tls1.0"`–`"tls1.3"`), `Ucp:Version` (`"2026-08-25"`), `Ucp:SigningKeyRotationDays` (`90`). Supplying `Ucp:AllowedAgents` during pre-DB bootstrap replaces `["*"]` rather than appending. See [Configuration Reference](../getting-started/configuration-reference.md).
 
 ## Architecture, Testing & Order Webhooks

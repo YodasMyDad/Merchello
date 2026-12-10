@@ -35,6 +35,7 @@ Or load **only the widgets you use**:
 |-----------|---------|-------|
 | `store-key` | Auto-resolved | Reads `store-key` → `window.merchelloStore.storeKey` → `<meta name="merchello-store">` → `?storeId=` and sends `X-Merchello-Store` on every request |
 | `credentials` | `"same-origin"` | Set `credentials="include"` for cross-origin headless SPAs (Next.js, Nuxt, Astro) |
+| `culture` | Auto-resolved | Optional locale override (e.g. `de-DE`, `ar`, `he`); resolves UI strings &amp; automatic `dir="rtl"` via `GET /api/merchello/storefront/localization` across all 28 Umbraco v17 languages |
 | `api-base` | Per-widget default | Override to point at a remote Merchello backend (for example `https://shop.example.com/api/merchello/storefront`) |
 
 !!! note "Boolean attributes"
@@ -164,6 +165,9 @@ Embeddable client-rendered product shelf backed by `/api/merchello/storefront/ca
 
 | Attribute | Default | Description |
 |-----------|---------|-------------|
+| `api-base` | `"/api/merchello/storefront/catalog"` | Headless catalog API root |
+| `storefront-api-base` | `"/api/merchello/storefront"` | Storefront basket API root used when quick-adding single-variant items |
+| `store-prefix` | Auto (`window.merchelloStore.pathPrefix`) | Prefix prepended to product card URLs on path-prefixed multi-store sites |
 | `collection-slug` | `""` | Filter to a collection by slug (or GUID) |
 | `collection-id` | `""` | Filter by collection GUID |
 | `product-type` | `""` | Filter by product type alias |
@@ -174,6 +178,7 @@ Embeddable client-rendered product shelf backed by `/api/merchello/storefront/ca
 | `in-stock-only` | `false` | Hide out-of-stock products |
 | `show-add-to-cart` | `true` | Render **Add to Cart** for single-variant products or **Select Options** for multi-variant products |
 | `open-cart-on-add` | `true` | Open mini-cart after quick-adding |
+| `empty-message` | `"No products found."` | Message displayed when the query returns zero items |
 
 **CSS Parts:** `grid`, `card`, `media`, `body`, `title`, `price`, `button`, `empty`.
 

@@ -9,7 +9,7 @@ Promoting store settings, tax groups, regional markets, custom order statuses, d
 
 Merchello provides **three tightly integrated DevOps layers** built on a single deterministic, zero-PII, zero-secret engine (`IStoreConfigSyncService`):
 
-1. **Built-In Backoffice JSON Config Sync** (`Settings &gt; Config Sync` + REST API)
+1. **Built-In Backoffice JSON Config Sync** (`Configuration &amp; Developer &gt; Store Settings &gt; Config Sync` + REST API)
 2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`)
 3. **`Umbraco.Community.Merchello.Deploy`** (Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifacts)
 
@@ -18,7 +18,7 @@ Merchello provides **three tightly integrated DevOps layers** built on a single 
 ```mermaid
 flowchart LR
     Dev["Dev Environment\nStore Settings, Markets, Tax Groups,\nStatuses, Document &amp; Email Templates"] --> Engine["IStoreConfigSyncService\nZero-PII &amp; Zero-Secret Snapshot\n(Provider SettingsJson NEVER exported)"]
-    Engine --> JSON["Settings &gt; Config Sync\nExport / Dry-Run Diff Table / Apply"]
+    Engine --> JSON["Store Settings &gt; Config Sync<br/>Export / Dry-Run Diff Table / Apply"]
     Engine --> USync["Umbraco.Community.Merchello.uSync\nuSync/v17/Merchello/{storeKey}.json + .config"]
     Engine --> Deploy["Umbraco.Community.Merchello.Deploy\numb://merchello-store-config/{guid}\nSHA-256 Artifact Hash"]
     JSON --> Prod["Staging / Production\nIdempotent GUID/Alias Upsert\n+ Cache Invalidation"]
@@ -39,7 +39,19 @@ flowchart LR
 
 ## Merchant Setup (Backoffice First)
 
-1. Open **Merchello &gt; Settings &gt; Config Sync**.
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=config-sync</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Environment Config Sync in Store Settings](../assets/screenshots/backoffice-config-sync.png){ loading=lazy }
+
+<figcaption><strong>Zero-Secret Config Sync:</strong> Export deterministic JSON snapshots, paste or load a file on Staging/Production, inspect the dry-run diff table, and apply idempotently.</figcaption>
+</figure>
+
+1. Open **Merchello &gt; Store Settings &gt; Config Sync**.
 2. Click **Export Snapshot to Editor** or **Download `.json`** to capture the active store's deterministic snapshot.
 3. On the target environment, paste the JSON or click **Load `.json` File**, then click **Preview Dry-Run Diff**.
 4. Review every `Create`, `Update`, and `Unchanged` row in the diff table before clicking **Apply Import** (gated on `Merchello.Settings.Write`).

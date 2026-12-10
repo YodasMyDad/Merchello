@@ -44,14 +44,28 @@ flowchart LR
 !!! warning "Key invariant"
     `TaxGroupId`, `ProductTypeId`, option definitions, default packages, and `AllowExternalCarrierShipping` live on **`ProductRoot`** and flow down to every variant and order line item. SKU, net `Price`, stock (`ProductWarehouses`), and shipping restrictions live on **`Product`**.
 
-### The Four Product Shapes
+### Product Shapes
 
 | Shape | Model | Example |
 | --- | --- | --- |
 | **Simple** | 1 `ProductRoot` + 1 default `Product` (no variant options) | Ceramic mug, book |
 | **Variant** | 1 `ProductRoot` + N `Product` variants from `IsVariant = true` options | Apparel (colour × size) |
-| **With add-ons** | Simple/variant + `IsVariant = false` options (`PriceAdjustment`, `CostAdjustment`, `SkuSuffix`) | Gift wrap (+£4.99), engraving (+£10) |
+| **With add-ons &amp; custom inputs** | Simple/variant + `IsVariant = false` options (`PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, text/date/file uploads) | Gift wrap (+£4.99), engraving, artwork upload |
 | **Digital** | `IsDigitalProduct = true`, 1 default `Product`, no warehouses/shipping, add-ons only, member account required | Ebooks, software licenses, audio |
+| **Bundle / Kit** | `IsBundle = true` with `ProductBundleComponent` rows (`PrePacked` or `ExplodeComponents` floor stock) | Gift sets, starter packs ([Bundles](bundles.md)) |
+| **Subscription** | Recurring billing cadence (`Daily`/`Weekly`/`Monthly`/`Yearly`, optional trial) across Stripe, PayPal, Braintree | Coffee club, SaaS seat ([Subscriptions](subscriptions.md)) |
+
+## Publishing Lifecycle &amp; Scheduling (`ProductStatus`)
+
+Every `ProductRoot` tracks its publishing state (`ProductRoot.Status`) and optional schedule window (`PublishAtUtc`, `UnpublishAtUtc`):
+
+| `ProductStatus` | Value | Visibility |
+| --- | :---: | --- |
+| **`Draft`** | `0` | Hidden from storefront catalog, virtual routes, and search; auto-promotes to `Active` when `PublishAtUtc <= nowUtc` |
+| **`Active`** *(default)* | `10` | Live on storefront while `IsCurrentlyPublished()` is `true` (`PublishAtUtc <= now` and `UnpublishAtUtc > now`) |
+| **`Archived`** | `20` | Removed from storefront and search index (also auto-set when `UnpublishAtUtc <= nowUtc`) |
+
+`ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` &rarr; `Active` and `Active` &rarr; `Archived`, invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
 
 ## Product URLs & Storefront Querying
 
@@ -106,7 +120,7 @@ var createResult = await productService.CreateProductRoot(new CreateProductRootD
 
 | Concern | `ProductRoot` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductRoot.cs)) | `Product` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/Product.cs)) |
 | --- | --- | --- |
-| **Identity** | `Id`, `RootName`, `RootUrl` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku` |
+| **Identity &amp; Lifecycle** | `Id`, `RootName`, `RootUrl`, `Status`, `PublishAtUtc`, `UnpublishAtUtc` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku` |
 | **Pricing** | - | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
 | **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses`, `TotalStock` |
 | **Tax & Classification** | `TaxGroupId`, `ProductTypeId`, `Collections` | Inherited from root; `Filters` per variant |
