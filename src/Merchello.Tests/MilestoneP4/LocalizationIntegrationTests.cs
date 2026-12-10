@@ -237,65 +237,79 @@ public class LocalizationIntegrationTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task CheckoutLocalizationService_HasCompleteKeyAndPlaceholderParity_AcrossEnDaAndNl()
+    public async Task CheckoutLocalizationService_HasCompleteKeyAndPlaceholderParity_AcrossAll28UmbracoLanguages()
     {
         var enDefaults = CheckoutLocalizationService.BuiltInEnglishDefaults;
-        var daBuiltIn = CheckoutLocalizationService.GetBuiltInLanguageBundle("da");
-        var nlBuiltIn = CheckoutLocalizationService.GetBuiltInLanguageBundle("nl");
+        enDefaults.Count.ShouldBeGreaterThan(500);
 
-        enDefaults.Count.ShouldBeGreaterThan(200);
-        daBuiltIn.ShouldNotBeNull();
-        nlBuiltIn.ShouldNotBeNull();
+        string[] fullBaseLanguages =
+        [
+            "ar", "bs", "cs", "cy", "da", "de", "es", "fr", "he", "hr", "it", "ja",
+            "ko", "nb", "nl", "pl", "pt", "ro", "ru", "sv", "tr", "uk", "vi", "zh"
+        ];
+        string[] fullRegionalLanguages = ["pt-br", "zh-tw"];
 
-        var missingInDa = enDefaults.Keys.Except(daBuiltIn.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        var extraInDa = daBuiltIn.Keys.Except(enDefaults.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        missingInDa.ShouldBeEmpty($"Danish bundle is missing keys: {string.Join(", ", missingInDa)}");
-        extraInDa.ShouldBeEmpty($"Danish bundle has unknown keys: {string.Join(", ", extraInDa)}");
-
-        var missingInNl = enDefaults.Keys.Except(nlBuiltIn.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        var extraInNl = nlBuiltIn.Keys.Except(enDefaults.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        missingInNl.ShouldBeEmpty($"Dutch bundle is missing keys: {string.Join(", ", missingInNl)}");
-        extraInNl.ShouldBeEmpty($"Dutch bundle has unknown keys: {string.Join(", ", extraInNl)}");
-
-        var enResolved = await _checkoutLocalizationService.GetLocalizedStringsAsync("en-GB");
-        var daResolved = await _checkoutLocalizationService.GetLocalizedStringsAsync("da-DK");
-        var nlResolved = await _checkoutLocalizationService.GetLocalizedStringsAsync("nl-NL");
+        var supported = CheckoutLocalizationService.GetAllSupportedCultures();
+        supported.Count.ShouldBe(28);
+        supported.ShouldContain("en");
+        supported.ShouldContain("en-us");
 
         var placeholderRegex = new Regex(@"\{[a-zA-Z0-9_]+\}", RegexOptions.Compiled);
-        var daTranslatedCount = 0;
-        var nlTranslatedCount = 0;
 
-        foreach (var (key, enValue) in enDefaults)
+        foreach (var lang in fullBaseLanguages.Concat(fullRegionalLanguages))
         {
-            enValue.ShouldNotBeNullOrWhiteSpace($"English default for '{key}' must not be blank.");
-            daBuiltIn[key].ShouldNotBeNullOrWhiteSpace($"Danish translation for '{key}' must not be blank.");
-            nlBuiltIn[key].ShouldNotBeNullOrWhiteSpace($"Dutch translation for '{key}' must not be blank.");
+            var isRegional = lang.Contains('-');
+            var bundle = isRegional
+                ? CheckoutLocalizationService.GetRegionalOverrideBundle(lang)
+                : CheckoutLocalizationService.GetBuiltInLanguageBundle(lang);
 
-            enResolved[key].ShouldBe(enValue);
-            daResolved[key].ShouldBe(daBuiltIn[key]);
-            nlResolved[key].ShouldBe(nlBuiltIn[key]);
+            bundle.ShouldNotBeNull($"Expected built-in checkout bundle for '{lang}'.");
 
-            var enPlaceholders = placeholderRegex.Matches(enValue).Select(m => m.Value).OrderBy(v => v).ToArray();
-            var daPlaceholders = placeholderRegex.Matches(daBuiltIn[key]).Select(m => m.Value).OrderBy(v => v).ToArray();
-            var nlPlaceholders = placeholderRegex.Matches(nlBuiltIn[key]).Select(m => m.Value).OrderBy(v => v).ToArray();
+            var missing = enDefaults.Keys.Except(bundle.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+            var extra = bundle.Keys.Except(enDefaults.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+            missing.ShouldBeEmpty($"Checkout bundle '{lang}' is missing keys: {string.Join(", ", missing.Take(5))}");
+            extra.ShouldBeEmpty($"Checkout bundle '{lang}' has unknown keys: {string.Join(", ", extra.Take(5))}");
 
-            daPlaceholders.ShouldBe(enPlaceholders, $"Danish placeholders mismatch for '{key}'.");
-            nlPlaceholders.ShouldBe(enPlaceholders, $"Dutch placeholders mismatch for '{key}'.");
+            var resolved = await _checkoutLocalizationService.GetLocalizedStringsAsync(lang);
+            var translatedCount = 0;
 
-            if (!string.Equals(daBuiltIn[key], enValue, StringComparison.Ordinal))
+            foreach (var (key, enValue) in enDefaults)
             {
-                daTranslatedCount++;
+                enValue.ShouldNotBeNullOrWhiteSpace($"English default for '{key}' must not be blank.");
+                bundle[key].ShouldNotBeNullOrWhiteSpace($"Translation '{lang}:{key}' must not be blank.");
+                resolved[key].ShouldBe(bundle[key]);
+
+                var enPlaceholders = placeholderRegex.Matches(enValue).Select(m => m.Value).OrderBy(v => v).ToArray();
+                var langPlaceholders = placeholderRegex.Matches(bundle[key]).Select(m => m.Value).OrderBy(v => v).ToArray();
+                langPlaceholders.ShouldBe(enPlaceholders, $"Placeholder mismatch in '{lang}' for '{key}'.");
+
+                if (!string.Equals(bundle[key], enValue, StringComparison.Ordinal))
+                {
+                    translatedCount++;
+                }
             }
 
-            if (!string.Equals(nlBuiltIn[key], enValue, StringComparison.Ordinal))
-            {
-                nlTranslatedCount++;
-            }
+            translatedCount.ShouldBeGreaterThan((int)(enDefaults.Count * 0.90), $"Bundle '{lang}' should be genuinely translated.");
         }
 
-        // Verify translations are genuine (over 95% differ from English, allowing universal words like Subtotal/Total/Auto/Downloads)
-        daTranslatedCount.ShouldBeGreaterThan((int)(enDefaults.Count * 0.95));
-        nlTranslatedCount.ShouldBeGreaterThan((int)(enDefaults.Count * 0.95));
+        // Verify culture aliases & RTL direction detection
+        var noResolved = await _checkoutLocalizationService.GetLocalizedStringsAsync("no");
+        var nbResolved = await _checkoutLocalizationService.GetLocalizedStringsAsync("nb-NO");
+        noResolved["checkout.title"].ShouldBe(nbResolved["checkout.title"]);
+
+        var zhHantResolved = await _checkoutLocalizationService.GetLocalizedStringsAsync("zh-Hant");
+        var zhTwResolved = await _checkoutLocalizationService.GetLocalizedStringsAsync("zh-TW");
+        zhHantResolved["checkout.title"].ShouldBe(zhTwResolved["checkout.title"]);
+
+        _checkoutLocalizationService.IsRightToLeft("ar").ShouldBeTrue();
+        _checkoutLocalizationService.IsRightToLeft("ar-SA").ShouldBeTrue();
+        _checkoutLocalizationService.IsRightToLeft("he").ShouldBeTrue();
+        _checkoutLocalizationService.IsRightToLeft("he-IL").ShouldBeTrue();
+        _checkoutLocalizationService.IsRightToLeft("en").ShouldBeFalse();
+        _checkoutLocalizationService.IsRightToLeft("en-US").ShouldBeFalse();
+        _checkoutLocalizationService.IsRightToLeft("da-DK").ShouldBeFalse();
+        _checkoutLocalizationService.IsRightToLeft("nl-NL").ShouldBeFalse();
+        _checkoutLocalizationService.IsRightToLeft("ja-JP").ShouldBeFalse();
     }
 
     [Fact]

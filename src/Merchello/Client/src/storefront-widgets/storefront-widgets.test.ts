@@ -871,4 +871,53 @@ describe("Drop-in storefront web components", () => {
 
     expect(portal.shadowRoot?.textContent).toContain("Sign in to view your account");
   });
+
+  it("storefront widgets apply dir=\"rtl\" for Arabic and Hebrew cultures", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              culture: url.includes("he") ? "he-IL" : "ar-SA",
+              direction: "rtl",
+              isRtl: true,
+              strings: {
+                "cart.title": "سلة التسوق",
+                "cart.empty": "سلتك فارغة.",
+                "account.signInTitle": "התחבר כדי לצפות בחשבון שלך",
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [], itemCount: 0, isEmpty: true }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ error: "Sign in required." }), { status: 401 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const miniCart = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    miniCart.culture = "ar-SA";
+    document.body.appendChild(miniCart);
+    miniCart.open();
+    await miniCart.refresh();
+    await miniCart.updateComplete;
+
+    expect(miniCart.shadowRoot?.querySelector("aside.drawer")?.getAttribute("dir")).toBe("rtl");
+    expect(miniCart.shadowRoot?.textContent).toContain("سلة التسوق");
+
+    const portal = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    portal.culture = "he-IL";
+    document.body.appendChild(portal);
+    await portal.refresh();
+    await portal.updateComplete;
+
+    expect(portal.shadowRoot?.querySelector(".portal")?.getAttribute("dir")).toBe("rtl");
+    expect(portal.shadowRoot?.textContent).toContain("התחבר כדי לצפות בחשבון שלך");
+  });
 });

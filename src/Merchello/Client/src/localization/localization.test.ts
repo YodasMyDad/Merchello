@@ -2,11 +2,37 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { manifests as localizationManifests } from "@localization/manifest.js";
+import arDict from "@localization/ar.js";
+import bsDict from "@localization/bs.js";
+import csDict from "@localization/cs.js";
+import cyDict from "@localization/cy.js";
+import daDict from "@localization/da.js";
+import deDict from "@localization/de.js";
 import enDict from "@localization/en.js";
 import enUsDict from "@localization/en-us.js";
-import daDict from "@localization/da.js";
+import esDict from "@localization/es.js";
+import frDict from "@localization/fr.js";
+import heDict from "@localization/he.js";
+import hrDict from "@localization/hr.js";
+import itDict from "@localization/it.js";
+import jaDict from "@localization/ja.js";
+import koDict from "@localization/ko.js";
+import nbDict from "@localization/nb.js";
 import nlDict from "@localization/nl.js";
+import plDict from "@localization/pl.js";
+import ptDict from "@localization/pt.js";
+import ptBrDict from "@localization/pt-br.js";
+import roDict from "@localization/ro.js";
+import ruDict from "@localization/ru.js";
+import svDict from "@localization/sv.js";
+import trDict from "@localization/tr.js";
+import ukDict from "@localization/uk.js";
+import viDict from "@localization/vi.js";
+import zhDict from "@localization/zh.js";
+import zhTwDict from "@localization/zh-tw.js";
 import {
+  getActiveBackofficeDirection,
+  isRtlLanguage,
   localizeStatusLabel,
   localizeString,
   localizeTerm,
@@ -19,6 +45,66 @@ import {
   formatRelativeDate,
   formatShortDate,
 } from "@shared/utils/formatting.js";
+
+const EXPECTED_UMBRACO_CULTURES = [
+  "ar",
+  "bs",
+  "cs",
+  "cy",
+  "da",
+  "de",
+  "en",
+  "en-US",
+  "es",
+  "fr",
+  "he",
+  "hr",
+  "it",
+  "ja",
+  "ko",
+  "nb",
+  "nl",
+  "pl",
+  "pt",
+  "pt-BR",
+  "ro",
+  "ru",
+  "sv",
+  "tr",
+  "uk",
+  "vi",
+  "zh",
+  "zh-TW",
+] as const;
+
+const FULL_LANGUAGE_PACKS: ReadonlyArray<readonly [string, Record<string, Record<string, unknown>>]> = [
+  ["ar", arDict as Record<string, Record<string, unknown>>],
+  ["bs", bsDict as Record<string, Record<string, unknown>>],
+  ["cs", csDict as Record<string, Record<string, unknown>>],
+  ["cy", cyDict as Record<string, Record<string, unknown>>],
+  ["da", daDict as Record<string, Record<string, unknown>>],
+  ["de", deDict as Record<string, Record<string, unknown>>],
+  ["es", esDict as Record<string, Record<string, unknown>>],
+  ["fr", frDict as Record<string, Record<string, unknown>>],
+  ["he", heDict as Record<string, Record<string, unknown>>],
+  ["hr", hrDict as Record<string, Record<string, unknown>>],
+  ["it", itDict as Record<string, Record<string, unknown>>],
+  ["ja", jaDict as Record<string, Record<string, unknown>>],
+  ["ko", koDict as Record<string, Record<string, unknown>>],
+  ["nb", nbDict as Record<string, Record<string, unknown>>],
+  ["nl", nlDict as Record<string, Record<string, unknown>>],
+  ["pl", plDict as Record<string, Record<string, unknown>>],
+  ["pt", ptDict as Record<string, Record<string, unknown>>],
+  ["pt-BR", ptBrDict as Record<string, Record<string, unknown>>],
+  ["ro", roDict as Record<string, Record<string, unknown>>],
+  ["ru", ruDict as Record<string, Record<string, unknown>>],
+  ["sv", svDict as Record<string, Record<string, unknown>>],
+  ["tr", trDict as Record<string, Record<string, unknown>>],
+  ["uk", ukDict as Record<string, Record<string, unknown>>],
+  ["vi", viDict as Record<string, Record<string, unknown>>],
+  ["zh", zhDict as Record<string, Record<string, unknown>>],
+  ["zh-TW", zhTwDict as Record<string, Record<string, unknown>>],
+];
 
 function flattenDictionary(
   dict: Record<string, Record<string, unknown>>,
@@ -57,6 +143,7 @@ function createTestManager(
   enUsFlat: Map<string, unknown>,
   daFlat: Map<string, unknown>,
   nlFlat: Map<string, unknown>,
+  arFlat: Map<string, unknown>,
 ): LocalizationManagerLike {
   const enSet = Object.fromEntries(enFlat.entries());
   const localizations = new Map<string, Record<string, unknown>>([
@@ -64,10 +151,12 @@ function createTestManager(
     ["en-us", Object.fromEntries(enUsFlat.entries())],
     ["da", Object.fromEntries(daFlat.entries())],
     ["nl", Object.fromEntries(nlFlat.entries())],
+    ["ar", Object.fromEntries(arFlat.entries())],
   ]);
 
   return {
     documentLanguage: "en-gb",
+    documentDirection: "ltr",
     localizations,
     fallback: enSet,
   };
@@ -78,41 +167,55 @@ const SRC_ROOT = path.resolve(__dirname, "..");
 describe("Backoffice localization parity and runtime resolution", () => {
   const enFlat = flattenDictionary(enDict as Record<string, Record<string, unknown>>);
   const enUsFlat = flattenDictionary(enUsDict as Record<string, Record<string, unknown>>);
-  const daFlat = flattenDictionary(daDict as Record<string, Record<string, unknown>>);
-  const nlFlat = flattenDictionary(nlDict as Record<string, Record<string, unknown>>);
+  const flattenedPacks = FULL_LANGUAGE_PACKS.map(([code, dict]) => [code, flattenDictionary(dict)] as const);
+  const daFlat = flattenedPacks.find(([c]) => c === "da")![1];
+  const nlFlat = flattenedPacks.find(([c]) => c === "nl")![1];
+  const arFlat = flattenedPacks.find(([c]) => c === "ar")![1];
 
   afterEach(() => {
     setLocalizationManager(undefined);
     vi.useRealTimers();
   });
 
-  it("registers Umbraco-aligned culture manifests for en (UK), en-US, da, and nl", () => {
+  it("registers all 28 Umbraco v17 Backoffice culture manifests", () => {
     const cultures = localizationManifests
       .filter((m) => m.type === "localization")
-      .map((m) => (m as { meta?: { culture?: string } }).meta?.culture);
+      .map((m) => (m as { meta?: { culture?: string } }).meta?.culture)
+      .sort();
 
-    expect(cultures).toEqual(expect.arrayContaining(["en", "en-US", "da", "nl"]));
+    expect(cultures).toEqual([...EXPECTED_UMBRACO_CULTURES].sort());
   });
 
-  it("maintains 100% key parity and non-empty values between en, da, and nl", () => {
+  it("maintains 100% key parity, non-empty values, and placeholder parity across all 27 full languages", () => {
     const enKeys = [...enFlat.keys()].sort();
-    const daKeys = [...daFlat.keys()].sort();
-    const nlKeys = [...nlFlat.keys()].sort();
+    expect(enKeys.length).toBeGreaterThan(7000);
 
-    expect(enKeys.length).toBeGreaterThan(100);
-    expect(daKeys).toEqual(enKeys);
-    expect(nlKeys).toEqual(enKeys);
+    for (const [key, value] of enFlat.entries()) {
+      if (typeof value === "string") {
+        expect(value.trim().length, `en:${key} must be non-empty`).toBeGreaterThan(0);
+      }
+    }
 
-    for (const [lang, map] of [
-      ["en", enFlat],
-      ["da", daFlat],
-      ["nl", nlFlat],
-    ] as const) {
-      for (const [key, value] of map.entries()) {
-        if (typeof value === "string") {
-          expect(value.trim().length, `${lang}:${key} must be non-empty`).toBeGreaterThan(0);
+    const enPlaceholders = new Map<string, string[]>();
+    for (const [key, val] of enFlat.entries()) {
+      enPlaceholders.set(key, extractPlaceholders(val));
+    }
+
+    for (const [lang, flat] of flattenedPacks) {
+      const langKeys = [...flat.keys()].sort();
+      expect(langKeys, `${lang} keys must exactly match en`).toEqual(enKeys);
+
+      let translatedCount = 0;
+      for (const [key, value] of flat.entries()) {
+        expect(typeof value === "string" && value.trim().length > 0, `${lang}:${key} must be non-empty`).toBe(true);
+        expect(extractPlaceholders(value), `${lang}:${key} placeholders mismatch`).toEqual(enPlaceholders.get(key));
+        if (value !== enFlat.get(key)) {
+          translatedCount++;
         }
       }
+
+      // Every full language must genuinely translate the vast majority of keys
+      expect(translatedCount, `${lang} must be genuinely translated`).toBeGreaterThan(Math.floor(enKeys.length * 0.9));
     }
   });
 
@@ -135,19 +238,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
     expect(enUsFlat.get("merchelloStatus_cancelled")).toBe("Canceled");
   });
 
-  it("preserves identical %N% / {N} placeholders across en, da, and nl", () => {
-    for (const [key, enVal] of enFlat.entries()) {
-      const expected = extractPlaceholders(enVal);
-      expect(extractPlaceholders(daFlat.get(key)), `da:${key} placeholders mismatch`).toEqual(
-        expected,
-      );
-      expect(extractPlaceholders(nlFlat.get(key)), `nl:${key} placeholders mismatch`).toEqual(
-        expected,
-      );
-    }
-  });
-
-  it("ensures every #key and {#key} referenced in manifest files resolves in en, da, and nl", () => {
+  it("ensures every #key and {#key} referenced in manifest files resolves in en", () => {
     const manifestFiles = collectFiles(
       SRC_ROOT,
       (p) => /manifest.*\.ts$/i.test(path.basename(p)) && !p.endsWith(".test.ts"),
@@ -161,7 +252,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
       let match: RegExpExecArray | null;
       while ((match = tokenRegex.exec(content)) !== null) {
         const key = match[1];
-        if (!enFlat.has(key) || !daFlat.has(key) || !nlFlat.has(key)) {
+        if (!enFlat.has(key)) {
           missing.push(`${path.relative(SRC_ROOT, file)}: #${key}`);
         }
       }
@@ -170,7 +261,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
     expect(missing).toEqual([]);
   });
 
-  it("ensures every localizeTerm() key in source files resolves in en, da, and nl", () => {
+  it("ensures every localizeTerm() key in source files resolves in en", () => {
     const sourceFiles = collectFiles(
       SRC_ROOT,
       (p) => p.endsWith(".ts") && !p.endsWith(".test.ts"),
@@ -184,7 +275,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
       let match: RegExpExecArray | null;
       while ((match = callRegex.exec(content)) !== null) {
         const key = match[1];
-        if (!enFlat.has(key) || !daFlat.has(key) || !nlFlat.has(key)) {
+        if (!enFlat.has(key)) {
           missing.push(`${path.relative(SRC_ROOT, file)}: ${key}`);
         }
       }
@@ -193,8 +284,8 @@ describe("Backoffice localization parity and runtime resolution", () => {
     expect(missing).toEqual([]);
   });
 
-  it("resolves UK English, US English delta, Danish, and Dutch dynamically via localization manager", () => {
-    const manager = createTestManager(enFlat, enUsFlat, daFlat, nlFlat);
+  it("resolves UK English, US English delta, Danish, Dutch, and Arabic dynamically via localization manager", () => {
+    const manager = createTestManager(enFlat, enUsFlat, daFlat, nlFlat, arFlat);
     setLocalizationManager(manager);
 
     manager.documentLanguage = "en-gb";
@@ -216,10 +307,32 @@ describe("Backoffice localization parity and runtime resolution", () => {
     expect(localizeTerm(undefined, "merchello_orders", "Fallback")).toBe("Bestellingen");
     expect(localizeStatusLabel(undefined, "Paid")).toBe("Betaald");
     expect(localizeStatusLabel(undefined, "Custom Engraving")).toBe("Custom Engraving");
+
+    manager.documentLanguage = "ar";
+    manager.documentDirection = "rtl";
+    expect(localizeTerm(undefined, "merchello_orders", "Fallback")).toBe(arFlat.get("merchello_orders"));
+    expect(getActiveBackofficeDirection()).toBe("rtl");
+  });
+
+  it("detects RTL languages and reads Backoffice document direction cleanly", () => {
+    expect(isRtlLanguage("ar")).toBe(true);
+    expect(isRtlLanguage("ar-SA")).toBe(true);
+    expect(isRtlLanguage("he")).toBe(true);
+    expect(isRtlLanguage("he-IL")).toBe(true);
+    expect(isRtlLanguage("en")).toBe(false);
+    expect(isRtlLanguage("da-DK")).toBe(false);
+    expect(isRtlLanguage("nl-NL")).toBe(false);
+    expect(isRtlLanguage("ja-JP")).toBe(false);
+
+    const manager = createTestManager(enFlat, enUsFlat, daFlat, nlFlat, arFlat);
+    setLocalizationManager(manager);
+    expect(getActiveBackofficeDirection()).toBe("ltr");
+    manager.documentDirection = "rtl";
+    expect(getActiveBackofficeDirection()).toBe("rtl");
   });
 
   it("formats dates and item counts using the active Umbraco Backoffice culture", () => {
-    const manager = createTestManager(enFlat, enUsFlat, daFlat, nlFlat);
+    const manager = createTestManager(enFlat, enUsFlat, daFlat, nlFlat, arFlat);
     setLocalizationManager(manager);
 
     vi.useFakeTimers();

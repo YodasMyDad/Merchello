@@ -10,7 +10,7 @@ import providers from "@localization/dictionaries/nl/providers.json";
 import settings from "@localization/dictionaries/nl/settings.json";
 
 /**
- * Dutch (`nl` / `nl-NL`) Backoffice localization dictionary for Merchello.
+ * Dutch — (`nl`) Backoffice localization dictionary for Merchello.
  */
 export default composeLocalizationDictionary(
   core,

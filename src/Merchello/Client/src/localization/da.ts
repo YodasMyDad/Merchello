@@ -10,7 +10,7 @@ import providers from "@localization/dictionaries/da/providers.json";
 import settings from "@localization/dictionaries/da/settings.json";
 
 /**
- * Danish (`da` / `da-DK`) Backoffice localization dictionary for Merchello.
+ * Danish — (`da`) Backoffice localization dictionary for Merchello.
  */
 export default composeLocalizationDictionary(
   core,

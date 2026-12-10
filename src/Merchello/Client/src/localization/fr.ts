@@ -1,65 +1,25 @@
-import type { UmbLocalizationDictionary } from "@umbraco-cms/backoffice/localization-api";
+import { composeLocalizationDictionary } from "@localization/dictionaries/types.js";
+import core from "@localization/dictionaries/fr/core.json";
+import shell from "@localization/dictionaries/fr/shell.json";
+import sales from "@localization/dictionaries/fr/sales.json";
+import customers from "@localization/dictionaries/fr/customers.json";
+import catalog from "@localization/dictionaries/fr/catalog.json";
+import marketing from "@localization/dictionaries/fr/marketing.json";
+import logistics from "@localization/dictionaries/fr/logistics.json";
+import providers from "@localization/dictionaries/fr/providers.json";
+import settings from "@localization/dictionaries/fr/settings.json";
 
-export default {
-  merchello: {
-    sectionName: "Merchello",
-    sidebarSales: "Ventes",
-    sidebarCatalogMarketing: "Catalogue & Marketing",
-    sidebarLogistics: "Logistique",
-    sidebarConfiguration: "Configuration & Développeur",
-    overview: "Aperçu",
-    healthChecks: "Bilans de santé",
-    orders: "Commandes",
-    draftOrders: "Commandes brouillons",
-    subscriptions: "Abonnements",
-    outstanding: "En attente",
-    abandonedCheckouts: "Paniers abandonnés",
-    customers: "Clients",
-    segments: "Segments",
-    analytics: "Analyses",
-    products: "Produits",
-    collections: "Collections",
-    productTypes: "Types de produits",
-    filters: "Filtres",
-    markets: "Marchés & Listes de prix",
-    discounts: "Remises",
-    giftCards: "Cartes cadeaux",
-    upsells: "Ventes incitatives",
-    productFeeds: "Flux produits",
-    importExport: "Import & Export",
-    storeMigration: "Migration de boutique",
-    importWorkbench: "Atelier d'importation",
-    exportTab: "Exporter",
-    runHistory: "Historique",
-    shipping: "Livraison",
-    warehouses: "Entrepôts",
-    suppliers: "Fournisseurs",
-    stores: "Boutiques",
-    storeSettings: "Paramètres de boutique",
-    providers: "Fournisseurs de services",
-    payments: "Paiements",
-    tax: "Taxes",
-    fulfilment: "Exécution",
-    exchangeRates: "Taux de change",
-    addressLookup: "Recherche d'adresse",
-    emails: "E-mails",
-    webhooks: "Webhooks",
-    notifications: "Notifications",
-    notificationHandlers: "Gestionnaires de notifications",
-    settingsUcpTab: "UCP",
-    settingsUcpHeadline: "Universal Commerce Protocol (UCP)",
-    settingsUcpFlowTesterHeadline: "Testeur de flux UCP",
-  },
-  user: {
-    permissionsEntityGroup_merchello: "Autorisations Merchello",
-  },
-  actionCategories: {
-    merchelloCatalog: "Catalogue",
-    merchelloOrders: "Commandes & Expédition",
-    merchelloRefunds: "Remboursements",
-    merchelloDiscounts: "Remises & Merchandising",
-    merchelloCustomers: "Clients & Confidentialité",
-    merchelloReports: "Rapports & Analyses",
-    merchelloSettings: "Paramètres & Fournisseurs",
-  },
-} as UmbLocalizationDictionary;
+/**
+ * French — (`fr`) Backoffice localization dictionary for Merchello.
+ */
+export default composeLocalizationDictionary(
+  core,
+  shell,
+  sales,
+  customers,
+  catalog,
+  marketing,
+  logistics,
+  providers,
+  settings,
+);
