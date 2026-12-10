@@ -878,7 +878,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
       }
 
       .control-buttons uui-icon {
-        margin-right: var(--uui-size-space-1);
+        margin-inline-end: var(--uui-size-space-1);
       }
 
       .results-summary {
@@ -965,7 +965,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
         justify-content: space-between;
         gap: var(--uui-size-space-3);
         cursor: pointer;
-        text-align: left;
+        text-align: start;
       }
 
       .domain-toggle:focus-visible {
@@ -1068,7 +1068,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
       }
 
       .handler-item.duplicate-priority {
-        border-left: 3px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 3px solid var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .execution-order {

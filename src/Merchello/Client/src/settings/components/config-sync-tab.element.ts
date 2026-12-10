@@ -542,7 +542,7 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     }
     .warnings-banner ul {
       margin: var(--uui-size-space-2) 0 0;
-      padding-left: 18px;
+      padding-inline-start: 18px;
     }
     .muted {
       color: var(--uui-color-text-alt);

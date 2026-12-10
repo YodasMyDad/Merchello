@@ -807,7 +807,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     }
 
     .search-box uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
       color: var(--uui-color-text-alt);
     }
 
@@ -841,7 +841,7 @@ export class MerchelloUpsellsListElement extends UmbElementMixin(LitElement) {
     }
 
     .numeric-col {
-      text-align: right;
+      text-align: end;
     }
 
     .name-cell {

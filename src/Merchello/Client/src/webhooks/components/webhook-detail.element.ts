@@ -951,7 +951,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .header-actions uui-button uui-icon {
-        margin-right: var(--uui-size-space-1);
+        margin-inline-end: var(--uui-size-space-1);
       }
 
       .status-badge {
@@ -1145,7 +1145,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

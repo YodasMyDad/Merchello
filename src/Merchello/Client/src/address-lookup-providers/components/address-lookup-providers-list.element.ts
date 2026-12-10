@@ -506,7 +506,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     /* Status Box */
     uui-box uui-button[slot="header-actions"] uui-icon,
     uui-box uui-button[slot="header-actions"] uui-loader-circle {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     .status-grid {
@@ -622,7 +622,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
     }
 
     .provider-card.active {
-      border-left: 4px solid var(--uui-color-positive);
+      border-inline-start: 4px solid var(--uui-color-positive);
       background: var(--uui-color-surface);
     }
 

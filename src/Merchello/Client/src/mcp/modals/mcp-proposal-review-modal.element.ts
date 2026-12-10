@@ -515,7 +515,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
       .bullet-list {
         margin: var(--uui-size-space-1) 0 0;
-        padding-left: var(--uui-size-space-5);
+        padding-inline-start: var(--uui-size-space-5);
       }
 
       .muted-note {

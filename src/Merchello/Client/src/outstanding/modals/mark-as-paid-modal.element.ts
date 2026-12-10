@@ -470,7 +470,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     }
 
     .currency-pill {
-      margin-left: var(--uui-size-space-1);
+      margin-inline-start: var(--uui-size-space-1);
       padding: 1px 6px;
       border: 1px solid var(--uui-color-border);
       border-radius: 999px;

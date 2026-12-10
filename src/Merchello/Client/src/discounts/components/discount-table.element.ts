@@ -364,7 +364,7 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
         display: inline-flex;
         align-items: center;
         gap: var(--uui-size-space-1);
-        margin-left: var(--uui-size-space-2);
+        margin-inline-start: var(--uui-size-space-2);
         vertical-align: middle;
       }
 

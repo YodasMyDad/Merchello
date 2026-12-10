@@ -2277,7 +2277,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
     /* Back button styling */
     .back-button {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     /* Hide router slot - we use it only for URL tracking */
@@ -2308,7 +2308,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     .header-actions {
       display: flex;
       gap: var(--uui-size-space-3);
-      padding-right: var(--uui-size-layout-1);
+      padding-inline-end: var(--uui-size-layout-1);
     }
 
     .loading {

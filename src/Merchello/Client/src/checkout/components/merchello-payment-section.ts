@@ -197,7 +197,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
 
                                     ${s.savePaymentMethod
                                       ? html`
-                                          <label class="flex items-center gap-2.5 pl-6 cursor-pointer select-none">
+                                          <label class="flex items-center gap-2.5 ps-6 cursor-pointer select-none">
                                             <input
                                               type="checkbox"
                                               .checked=${s.setAsDefaultMethod}
@@ -254,7 +254,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                 <p class="font-semibold text-gray-900 mb-1">
                   ${this.engine.t("checkout.recurringSubscriptionSummary", "Recurring Subscription Summary")}
                 </p>
-                <ul class="list-disc pl-5 text-xs text-gray-700 space-y-1 mb-3">
+                <ul class="list-disc ps-5 text-xs text-gray-700 space-y-1 mb-3">
                   ${this.engine.subscriptionLineItems.map(
                     (li) => html`
                       <li>
@@ -673,7 +673,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                 : seg.text,
             )}
             ${s.orderTerms.checkboxRequired
-              ? html`<span class="text-red-500 ml-0.5" aria-hidden="true">*</span>`
+              ? html`<span class="text-red-500 ms-0.5" aria-hidden="true">*</span>`
               : nothing}
           </span>
         </label>

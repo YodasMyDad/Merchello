@@ -3855,7 +3855,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .back-button {
-        margin-right: var(--uui-size-space-2);
+        margin-inline-end: var(--uui-size-space-2);
       }
 
       /* Loading state */
@@ -3883,12 +3883,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
       /* Element Type tabs (rendered after Merchello tabs) */
       uui-tab.merchello-tab--last {
-        border-right: none !important;
+        border-inline-end: none !important;
       }
 
       uui-tab.element-type-tab--first {
         position: relative;
-        margin-left: 0;
+        margin-inline-start: 0;
         z-index: 1;
       }
 
@@ -3910,7 +3910,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       }
 
       uui-tab.element-type-tab--first::part(button) {
-        padding-left: var(--uui-size-space-2);
+        padding-inline-start: var(--uui-size-space-2);
       }
 
       uui-tab.element-type-tab--first::part(button)::before {
@@ -3920,7 +3920,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         text-transform: uppercase;
         letter-spacing: 0.5px;
         font-weight: 600;
-        margin-right: var(--uui-size-space-2);
+        margin-inline-end: var(--uui-size-space-2);
       }
 
       /* Hide router slot as we render content inline */
@@ -3975,7 +3975,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         padding: var(--uui-size-space-3);
         margin-top: var(--uui-size-space-3);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       }
@@ -4011,17 +4011,17 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       /* Info and error banners */
       .error-box {
         background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
-        border-left: 4px solid var(--uui-color-danger);
+        border-inline-start: 4px solid var(--uui-color-danger);
       }
 
       .info-banner {
         background: var(--uui-color-surface);
-        border-left: 3px solid var(--uui-color-selected);
+        border-inline-start: 3px solid var(--uui-color-selected);
       }
 
       .info-banner.warning {
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .info-banner.warning uui-icon {
@@ -4072,14 +4072,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .section-header uui-button uui-icon {
-        margin-right: var(--uui-size-space-1);
+        margin-inline-end: var(--uui-size-space-1);
       }
 
       .option-count {
         font-size: 0.875rem;
         font-weight: normal;
         color: var(--uui-color-text-alt);
-        margin-left: var(--uui-size-space-2);
+        margin-inline-start: var(--uui-size-space-2);
       }
 
       .section-description {

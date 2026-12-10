@@ -737,7 +737,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       .clickable { cursor: pointer; }
       .detail-meta { display: flex; flex-direction: column; gap: 6px; }
       .link-box { display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--uui-color-surface-alt); border-radius: var(--uui-border-radius); word-break: break-all; }
-      .items { padding-left: 18px; margin: 8px 0; }
+      .items { padding-inline-start: 18px; margin: 8px 0; }
       .row { display: flex; gap: 8px; align-items: center; }
       .empty { color: var(--uui-color-text-alt); }
     `,

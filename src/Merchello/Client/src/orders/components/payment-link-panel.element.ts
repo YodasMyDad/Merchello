@@ -739,7 +739,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: 0.8125rem;
     }

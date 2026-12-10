@@ -354,7 +354,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       text-transform: uppercase;
       color: var(--uui-color-text-alt, #6b7280);
       margin-bottom: 5px;
-      padding-left: 2px;
+      padding-inline-start: 2px;
     }
 
     .switcher-trigger,
@@ -369,7 +369,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       border: 1px solid var(--uui-color-border, #d8d7d9);
       background: var(--uui-color-surface, #fff);
       color: var(--uui-color-text, #1b264f);
-      text-align: left;
+      text-align: start;
       font: inherit;
     }
 
@@ -480,7 +480,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       background: transparent;
       color: var(--uui-color-text, #1b264f);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
       font: inherit;
     }
 

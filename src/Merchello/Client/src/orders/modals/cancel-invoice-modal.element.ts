@@ -198,7 +198,7 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-4);
       margin-bottom: var(--uui-size-space-5);
@@ -217,7 +217,7 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
 
     .warning-box ul {
       margin: var(--uui-size-space-2) 0;
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
     }
 
     .warning-box li {

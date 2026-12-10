@@ -427,7 +427,7 @@ export class MerchelloMcpOAuthConsentModalElement extends UmbModalBaseElement<
       }
 
       .scope-desc {
-        margin-left: var(--uui-size-space-5);
+        margin-inline-start: var(--uui-size-space-5);
         font-size: var(--uui-type-small-size);
         color: var(--uui-color-text-alt);
       }

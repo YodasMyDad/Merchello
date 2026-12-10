@@ -657,7 +657,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
     }
@@ -669,7 +669,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
     .result-errors ul {
       margin: 0;
-      padding-left: var(--uui-size-space-4);
+      padding-inline-start: var(--uui-size-space-4);
     }
 
     .service-levels {

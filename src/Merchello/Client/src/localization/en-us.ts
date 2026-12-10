@@ -1,26 +1,26 @@
 import { composeLocalizationDictionary } from "@localization/dictionaries/types.js";
-import { coreEnUs } from "@localization/dictionaries/en-us/core.js";
-import { shellEnUs } from "@localization/dictionaries/en-us/shell.js";
-import { salesEnUs } from "@localization/dictionaries/en-us/sales.js";
-import { customersEnUs } from "@localization/dictionaries/en-us/customers.js";
-import { catalogEnUs } from "@localization/dictionaries/en-us/catalog.js";
-import { marketingEnUs } from "@localization/dictionaries/en-us/marketing.js";
-import { logisticsEnUs } from "@localization/dictionaries/en-us/logistics.js";
-import { providersEnUs } from "@localization/dictionaries/en-us/providers.js";
-import { settingsEnUs } from "@localization/dictionaries/en-us/settings.js";
+import core from "@localization/dictionaries/en-us/core.json";
+import shell from "@localization/dictionaries/en-us/shell.json";
+import sales from "@localization/dictionaries/en-us/sales.json";
+import customers from "@localization/dictionaries/en-us/customers.json";
+import catalog from "@localization/dictionaries/en-us/catalog.json";
+import marketing from "@localization/dictionaries/en-us/marketing.json";
+import logistics from "@localization/dictionaries/en-us/logistics.json";
+import providers from "@localization/dictionaries/en-us/providers.json";
+import settings from "@localization/dictionaries/en-us/settings.json";
 
 /**
- * English (United States) — regional delta overrides for Merchello.
- * Inherits all non-overridden entries from `en` automatically via Umbraco's localization fallback chain.
+ * English (United States) — regional delta overrides over UK English (`en`).
+ * Matches Umbraco v17's `en-us.ts` pattern.
  */
 export default composeLocalizationDictionary(
-  coreEnUs,
-  shellEnUs,
-  salesEnUs,
-  customersEnUs,
-  catalogEnUs,
-  marketingEnUs,
-  logisticsEnUs,
-  providersEnUs,
-  settingsEnUs,
+  core,
+  shell,
+  sales,
+  customers,
+  catalog,
+  marketing,
+  logistics,
+  providers,
+  settings,
 );

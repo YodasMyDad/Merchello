@@ -701,7 +701,7 @@ export class MerchelloUpsellStyleModalElement extends UmbModalBaseElement<
       flex-direction: column;
       gap: var(--uui-size-space-4);
       overflow: auto;
-      padding-right: var(--uui-size-space-2);
+      padding-inline-end: var(--uui-size-space-2);
     }
 
     .preview-column {

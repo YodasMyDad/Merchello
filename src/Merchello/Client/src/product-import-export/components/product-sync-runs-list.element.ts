@@ -542,7 +542,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     }
 
     .toolbar uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .warning-tag {
@@ -594,7 +594,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     }
 
     .actions-header {
-      text-align: right;
+      text-align: end;
     }
 
     .actions {

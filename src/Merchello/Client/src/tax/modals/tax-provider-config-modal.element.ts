@@ -1330,7 +1330,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     }
 
     .checkbox-field .field-description {
-      margin-left: var(--uui-size-space-5);
+      margin-inline-start: var(--uui-size-space-5);
     }
 
     .password-field-wrapper {
@@ -1434,7 +1434,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     }
 
     .actions-header {
-      text-align: right;
+      text-align: end;
     }
 
     .actions-cell {

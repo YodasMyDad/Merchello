@@ -2198,7 +2198,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     .header-cell.price,
     .header-cell.quantity,
     .header-cell.total {
-      text-align: right;
+      text-align: end;
     }
 
     .items-list {
@@ -2286,7 +2286,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .line-item-price {
-      text-align: right;
+      text-align: end;
       position: relative;
     }
 
@@ -2372,16 +2372,16 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     }
 
     .line-item-quantity {
-      text-align: right;
+      text-align: end;
     }
 
     .line-item-quantity uui-input {
       width: 60px;
-      text-align: right;
+      text-align: end;
     }
 
     .line-item-total {
-      text-align: right;
+      text-align: end;
       font-weight: 500;
     }
 
@@ -2457,12 +2457,12 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     /* Child/Add-on Line Items */
     .line-item.child-item {
       background: var(--uui-color-surface-alt);
-      padding-left: calc(var(--uui-size-space-4) + 24px);
-      border-left: 2px solid var(--uui-color-positive);
+      padding-inline-start: calc(var(--uui-size-space-4) + 24px);
+      border-inline-start: 2px solid var(--uui-color-positive);
     }
 
     .line-item.addon-item .line-item-product {
-      padding-left: 0;
+      padding-inline-start: 0;
     }
 
     .addon-indicator {
@@ -2506,7 +2506,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     /* Return to Stock Row - separate row below line item */
     .return-to-stock-row {
       padding: var(--uui-size-space-2) var(--uui-size-space-4);
-      padding-left: calc(var(--uui-size-space-4) + 40px + var(--uui-size-space-3)); /* Align with product details */
+      padding-inline-start: calc(var(--uui-size-space-4) + 40px + var(--uui-size-space-3)); /* Align with product details */
       background: var(--uui-color-surface-alt);
       border-bottom: 1px solid var(--uui-color-border);
     }
@@ -2675,7 +2675,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     .summary-input .prefix {
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
-      border-right: none;
+      border-inline-end: none;
       padding: 0 var(--uui-size-space-2);
       height: 32px;
       display: flex;
@@ -2711,7 +2711,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     .shipping-cost-input .prefix {
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
-      border-right: none;
+      border-inline-end: none;
       padding: 0 var(--uui-size-space-2);
       height: 32px;
       display: flex;
@@ -2768,7 +2768,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
     }
@@ -2781,7 +2781,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     .preview-warnings ul {
       margin: 0;
-      padding-left: var(--uui-size-space-4);
+      padding-inline-start: var(--uui-size-space-4);
       display: grid;
       gap: var(--uui-size-space-1);
       font-size: 0.875rem;
@@ -2857,8 +2857,8 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     .order-discount-row.pending {
       background: color-mix(in srgb, var(--uui-color-positive) 6%, transparent);
       margin: 0 calc(-1 * var(--uui-size-space-4));
-      padding-left: var(--uui-size-space-4);
-      padding-right: var(--uui-size-space-4);
+      padding-inline-start: var(--uui-size-space-4);
+      padding-inline-end: var(--uui-size-space-4);
     }
 
     .pending-badge {

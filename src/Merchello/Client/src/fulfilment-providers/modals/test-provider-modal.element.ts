@@ -987,7 +987,7 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .result-card.pending uui-icon {
@@ -999,7 +999,7 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
     }
 
@@ -1039,12 +1039,12 @@ export class MerchelloTestFulfilmentProviderModalElement extends UmbModalBaseEle
     .detail-value {
       font-weight: 500;
       word-break: break-word;
-      text-align: right;
+      text-align: end;
     }
 
     .action-list {
       margin: 0;
-      padding-left: 1.25rem;
+      padding-inline-start: 1.25rem;
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-2);

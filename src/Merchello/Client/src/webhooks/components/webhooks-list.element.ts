@@ -850,7 +850,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

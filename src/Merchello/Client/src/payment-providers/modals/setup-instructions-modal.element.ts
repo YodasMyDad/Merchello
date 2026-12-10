@@ -128,7 +128,7 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
     .markdown-content ul,
     .markdown-content ol {
       margin: var(--uui-size-space-3) 0;
-      padding-left: var(--uui-size-space-6);
+      padding-inline-start: var(--uui-size-space-6);
     }
 
     .markdown-content li {
@@ -177,7 +177,7 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
     .markdown-content td {
       border: 1px solid var(--uui-color-border);
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      text-align: left;
+      text-align: start;
     }
 
     .markdown-content th {
@@ -186,9 +186,9 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
     }
 
     .markdown-content blockquote {
-      border-left: 3px solid var(--uui-color-border-emphasis);
+      border-inline-start: 3px solid var(--uui-color-border-emphasis);
       margin: var(--uui-size-space-4) 0;
-      padding-left: var(--uui-size-space-4);
+      padding-inline-start: var(--uui-size-space-4);
       color: var(--uui-color-text-alt);
     }
 

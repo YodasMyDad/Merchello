@@ -644,12 +644,12 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
     }
 
     .input-with-affix .prefix {
-      border-right: none;
+      border-inline-end: none;
       border-radius: var(--uui-border-radius) 0 0 var(--uui-border-radius);
     }
 
     .input-with-affix .suffix {
-      border-left: none;
+      border-inline-start: none;
       border-radius: 0 var(--uui-border-radius) var(--uui-border-radius) 0;
     }
 

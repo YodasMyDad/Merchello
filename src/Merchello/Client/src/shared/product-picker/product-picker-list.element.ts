@@ -229,7 +229,7 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
       background: none;
       border: none;
       cursor: pointer;
-      text-align: left;
+      text-align: start;
       transition: background-color 0.15s ease;
     }
 
@@ -334,21 +334,21 @@ export class MerchelloProductPickerListElement extends UmbElementMixin(LitElemen
     }
 
     .variants-container {
-      padding-left: calc(0.75rem + var(--uui-size-space-3) + 40px + var(--uui-size-space-3));
+      padding-inline-start: calc(0.75rem + var(--uui-size-space-3) + 40px + var(--uui-size-space-3));
       padding-bottom: var(--uui-size-space-2);
     }
 
     .variants-container.no-images {
-      padding-left: calc(0.75rem + var(--uui-size-space-3));
+      padding-inline-start: calc(0.75rem + var(--uui-size-space-3));
     }
 
     .variants-loading {
       padding: var(--uui-size-space-3);
-      padding-left: calc(0.75rem + var(--uui-size-space-3) + 40px + var(--uui-size-space-3));
+      padding-inline-start: calc(0.75rem + var(--uui-size-space-3) + 40px + var(--uui-size-space-3));
     }
 
     .product-root.no-images .variants-loading {
-      padding-left: calc(0.75rem + var(--uui-size-space-3));
+      padding-inline-start: calc(0.75rem + var(--uui-size-space-3));
     }
 
     .empty {

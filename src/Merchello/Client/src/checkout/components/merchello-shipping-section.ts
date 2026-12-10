@@ -310,7 +310,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
             ? html`<p class="text-xs text-amber-700 mt-0.5">${this.engine.t("checkout.estimatedCarrierRate", "Estimated carrier rate (confirmed at payment)")}</p>`
             : nothing}
         </div>
-        <div class="flex-shrink-0 text-right">
+        <div class="flex-shrink-0 text-end">
           ${option.cost === 0
             ? html`<span class="inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-800">${this.engine.t("checkout.free", "FREE")}</span>`
             : html`<span class="text-sm font-semibold text-gray-900">${option.formattedCost}</span>`}

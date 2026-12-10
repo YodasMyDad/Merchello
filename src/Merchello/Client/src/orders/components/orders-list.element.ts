@@ -1009,7 +1009,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
       box-sizing: border-box;
       padding: var(--uui-size-space-4);
       border-radius: inherit;
-      text-align: left;
+      text-align: start;
       text-decoration: none;
       cursor: pointer;
       transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -1061,7 +1061,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     .search-box uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
       color: var(--uui-color-text-alt);
     }
 

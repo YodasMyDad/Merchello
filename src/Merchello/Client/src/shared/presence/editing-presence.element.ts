@@ -178,7 +178,7 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
       display: flex;
       align-items: center;
       flex-direction: row-reverse;
-      padding-left: 8px;
+      padding-inline-start: 8px;
     }
 
     .avatar {
@@ -190,7 +190,7 @@ export class MerchelloEditingPresenceElement extends UmbElementMixin(LitElement)
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-left: -8px;
+      margin-inline-start: -8px;
       cursor: default;
       flex-shrink: 0;
       position: relative;

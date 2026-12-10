@@ -3748,7 +3748,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       border: 1px solid var(--uui-color-border);
-      border-left: 4px solid var(--uui-color-interactive, #3544b1);
+      border-inline-start: 4px solid var(--uui-color-interactive, #3544b1);
       color: var(--uui-color-text);
     }
 
@@ -4073,7 +4073,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     .locked-field-value uui-tag {
-      margin-left: auto;
+      margin-inline-start: auto;
     }
 
     .box-hint {

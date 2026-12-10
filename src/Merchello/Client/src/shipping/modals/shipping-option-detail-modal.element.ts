@@ -1913,7 +1913,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     .toggle-description {
       font-size: 0.8125rem;
       color: var(--uui-color-text-alt);
-      padding-left: 44px; /* Align with toggle label */
+      padding-inline-start: 44px; /* Align with toggle label */
     }
 
     /* Day picker */
@@ -1996,7 +1996,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     .data-table th,
     .data-table td {
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
-      text-align: left;
+      text-align: start;
       border-bottom: 1px solid var(--uui-color-border);
     }
 
@@ -2024,7 +2024,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     .actions-col {
       width: 100px;
-      text-align: right;
+      text-align: end;
     }
 
     .actions-col > * {
@@ -2055,7 +2055,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       padding: var(--uui-size-space-4);
       background: linear-gradient(135deg, var(--uui-color-surface-alt) 0%, var(--uui-color-surface) 100%);
       border: 1px solid var(--uui-color-border);
-      border-left: 4px solid var(--uui-color-interactive);
+      border-inline-start: 4px solid var(--uui-color-interactive);
       border-radius: var(--uui-border-radius);
     }
 

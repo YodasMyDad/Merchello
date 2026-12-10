@@ -642,7 +642,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
 
     .checklist {
       margin: 0;
-      padding-left: 1.25rem;
+      padding-inline-start: 1.25rem;
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-3);
@@ -655,7 +655,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
       padding: var(--uui-size-space-3);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
       font-size: var(--uui-type-small-size);
       line-height: 1.5;
     }

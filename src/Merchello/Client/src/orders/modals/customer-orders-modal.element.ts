@@ -542,12 +542,12 @@ export class MerchelloCustomerOrdersModalElement extends UmbModalBaseElement<
     }
 
     .account-summary__action uui-icon {
-      margin-left: var(--uui-size-space-2);
+      margin-inline-start: var(--uui-size-space-2);
     }
 
     .account-summary__action uui-icon:first-child {
-      margin-left: 0;
-      margin-right: var(--uui-size-space-2);
+      margin-inline-start: 0;
+      margin-inline-end: var(--uui-size-space-2);
     }
   `,
   ];

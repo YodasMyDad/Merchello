@@ -1227,7 +1227,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     }
 
     .search-input-wrapper uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
     }
 
     .customer-dropdown {
@@ -1252,7 +1252,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       border: none;
       border-bottom: 1px solid var(--uui-color-border);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .customer-option:last-child {
@@ -1315,7 +1315,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       border: none;
       border-bottom: 1px solid var(--uui-color-border);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .address-suggestion:last-child {
@@ -1358,7 +1358,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
-      border-left: 3px solid var(--uui-color-interactive);
+      border-inline-start: 3px solid var(--uui-color-interactive);
     }
 
     .info-banner uui-icon {

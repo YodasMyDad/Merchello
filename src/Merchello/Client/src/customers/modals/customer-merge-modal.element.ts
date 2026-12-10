@@ -744,7 +744,7 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         margin-top: var(--uui-size-space-3);
       }
 

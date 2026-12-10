@@ -1100,7 +1100,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       --uui-icon-color: var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-3);
@@ -1184,7 +1184,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
       border: none;
       font: inherit;
       color: inherit;
-      text-align: left;
+      text-align: start;
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
       background: var(--uui-color-surface-alt);
       cursor: pointer;
@@ -1415,7 +1415,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
       background: transparent;
       font: inherit;
       color: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       font-weight: 500;
       padding: var(--uui-size-space-2);
@@ -1488,7 +1488,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
     }
 
     .existing-shipment-header .date {
-      margin-left: auto;
+      margin-inline-start: auto;
       font-size: 0.75rem;
       color: var(--uui-color-text-alt);
     }

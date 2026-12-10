@@ -1596,7 +1596,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
         color: var(--uui-color-text-alt);
       }
       .badge {
-        margin-left: var(--uui-size-space-2);
+        margin-inline-start: var(--uui-size-space-2);
       }
       .row-actions {
         display: flex;

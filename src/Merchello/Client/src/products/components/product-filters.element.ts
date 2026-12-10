@@ -187,12 +187,12 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
     /* Info banners */
     .info-banner {
       background: var(--uui-color-surface);
-      border-left: 3px solid var(--uui-color-selected);
+      border-inline-start: 3px solid var(--uui-color-selected);
     }
 
     .info-banner.warning {
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .info-banner.warning uui-icon {
@@ -263,7 +263,7 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
       height: 16px;
       border-radius: var(--uui-border-radius);
       border: 1px solid var(--uui-color-border);
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
       vertical-align: middle;
     }
   `;

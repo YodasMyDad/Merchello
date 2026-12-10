@@ -160,12 +160,12 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
     }
 
     .value-cell {
-      text-align: right;
+      text-align: end;
       font-variant-numeric: tabular-nums;
     }
 
     .change-cell {
-      text-align: right;
+      text-align: end;
       width: 80px;
     }
 

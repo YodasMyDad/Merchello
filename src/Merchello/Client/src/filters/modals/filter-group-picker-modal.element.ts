@@ -276,7 +276,7 @@ export class MerchelloFilterGroupPickerModalElement extends UmbModalBaseElement<
     }
 
     .toolbar uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
     }
 
     .results-container {

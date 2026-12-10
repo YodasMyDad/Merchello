@@ -564,7 +564,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .back-button {
-        margin-right: var(--uui-size-space-2);
+        margin-inline-end: var(--uui-size-space-2);
       }
 
       #header {

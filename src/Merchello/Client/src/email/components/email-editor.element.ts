@@ -1792,7 +1792,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       }
 
       .back-button {
-        margin-right: var(--uui-size-space-2);
+        margin-inline-end: var(--uui-size-space-2);
       }
 
       #header {
@@ -1874,7 +1874,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
       }
 
@@ -1930,7 +1930,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
       .test-email-row uui-button uui-icon,
       umb-footer-layout uui-button uui-icon {
-        margin-right: var(--uui-size-space-1);
+        margin-inline-end: var(--uui-size-space-1);
       }
 
       .test-email-row uui-input {
@@ -2030,7 +2030,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {
@@ -2110,7 +2110,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         color: var(--uui-color-text-alt);
         font-size: var(--uui-type-small-size);
         flex-basis: 100%;
-        margin-left: 26px;
+        margin-inline-start: 26px;
       }
 
       .no-attachments {

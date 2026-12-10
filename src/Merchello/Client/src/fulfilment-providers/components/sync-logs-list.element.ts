@@ -381,7 +381,7 @@ export class MerchelloSyncLogsListElement extends UmbElementMixin(LitElement) {
     }
 
     .refresh-btn uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     uui-table {

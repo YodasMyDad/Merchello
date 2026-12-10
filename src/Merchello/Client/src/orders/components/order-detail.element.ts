@@ -2691,7 +2691,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     /* Header styling */
     .back-button {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     #header {
@@ -2970,7 +2970,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       --uui-icon-color: var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: var(--uui-type-small-size);
@@ -3043,7 +3043,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .fulfillment-submitted-at {
-      margin-left: auto;
+      margin-inline-start: auto;
       font-size: 0.75rem;
       color: var(--uui-color-text-alt);
     }
@@ -3132,7 +3132,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-weight: 500;
       background: var(--uui-color-surface-alt);
       color: var(--uui-color-text);
-      margin-left: var(--uui-size-space-2);
+      margin-inline-start: var(--uui-size-space-2);
     }
 
     .fulfillment-provider-badge uui-icon {
@@ -3227,7 +3227,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .fulfillment-line-item.is-addon .fulfillment-item-main {
-      padding-left: var(--uui-size-space-2);
+      padding-inline-start: var(--uui-size-space-2);
     }
 
     .fulfillment-line-item:last-child {
@@ -3297,7 +3297,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-size: 0.875rem;
       font-weight: 500;
       color: var(--uui-color-text);
-      text-align: right;
+      text-align: end;
       white-space: nowrap;
     }
 
@@ -3390,12 +3390,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .summary-row > span:nth-child(2) {
-      text-align: right;
+      text-align: end;
       color: var(--uui-color-text-alt);
     }
 
     .summary-row > span:last-child {
-      text-align: right;
+      text-align: end;
       min-width: 80px;
     }
 
@@ -3411,7 +3411,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     .summary-row.discount-detail {
       color: var(--uui-color-positive);
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
       font-size: 0.8125rem;
     }
 
@@ -3548,13 +3548,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       justify-content: space-between;
       align-items: center;
       margin-bottom: var(--uui-size-space-4);
-      padding-left: 52px; /* Align with input (40px avatar + 12px gap) */
+      padding-inline-start: 52px; /* Align with input (40px avatar + 12px gap) */
       gap: var(--uui-size-space-2);
     }
 
     .timeline-visibility-note.is-customer-visible {
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      margin-left: 52px;
+      margin-inline-start: 52px;
       border-radius: var(--uui-border-radius);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
       background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 8%, var(--uui-color-surface));
@@ -3634,7 +3634,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     .timeline-events {
       position: relative;
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
     }
 
     .timeline-events::before {
@@ -3771,7 +3771,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-family: inherit;
       color: var(--uui-color-interactive);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .customer-name-link:hover {
@@ -3790,7 +3790,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-family: inherit;
       text-decoration: none;
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .customer-orders-link:hover {
@@ -3902,7 +3902,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     .markdown-content ul,
     .markdown-content ol {
       margin: var(--uui-size-space-2) 0;
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
     }
 
     .markdown-content li {
@@ -3939,9 +3939,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .markdown-content blockquote {
-      border-left: 3px solid var(--uui-color-border-emphasis);
+      border-inline-start: 3px solid var(--uui-color-border-emphasis);
       margin: var(--uui-size-space-2) 0;
-      padding-left: var(--uui-size-space-3);
+      padding-inline-start: var(--uui-size-space-3);
       color: var(--uui-color-text-alt);
     }
 
@@ -3949,7 +3949,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       .timeline-visibility-note {
         align-items: flex-start;
         flex-direction: column;
-        padding-left: 0;
+        padding-inline-start: 0;
       }
     }
 

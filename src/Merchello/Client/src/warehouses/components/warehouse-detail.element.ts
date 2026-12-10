@@ -2292,7 +2292,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       /* Header styling */
       .back-button {
-        margin-right: var(--uui-size-space-2);
+        margin-inline-end: var(--uui-size-space-2);
       }
 
       #header {
@@ -2410,7 +2410,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
       }
 
@@ -2421,7 +2421,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       .validation-summary ul {
         margin: var(--uui-size-space-2) 0 0;
-        padding-left: var(--uui-size-space-4);
+        padding-inline-start: var(--uui-size-space-4);
       }
 
       .validation-summary li {
@@ -2443,7 +2443,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border-color: var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .info-banner.warning uui-icon {
@@ -2457,7 +2457,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           var(--uui-color-surface-alt) 0%,
           var(--uui-color-surface) 100%
         );
-        border-left: 4px solid var(--uui-color-interactive);
+        border-inline-start: 4px solid var(--uui-color-interactive);
       }
 
       .info-banner.info strong {
@@ -2473,7 +2473,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       .info-banner.info ul {
         margin: 0;
-        padding-left: var(--uui-size-space-4);
+        padding-inline-start: var(--uui-size-space-4);
       }
 
       .info-banner.info li {
@@ -2529,7 +2529,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       }
 
       .search-bar uui-icon[slot="prepend"] {
-        margin-left: 2px;
+        margin-inline-start: 2px;
       }
 
       .table-container {
@@ -2572,7 +2572,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       .actions-header {
         width: 120px;
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {
@@ -2655,7 +2655,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       .stock-action-buttons {
         display: flex;
         gap: var(--uui-size-space-2);
-        margin-left: auto;
+        margin-inline-start: auto;
       }
 
       .delta-positive {

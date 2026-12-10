@@ -496,7 +496,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       }
 
       .numeric-col {
-        text-align: right;
+        text-align: end;
         font-variant-numeric: tabular-nums;
       }
 
@@ -515,7 +515,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
 
       .checkbox-col {
         width: 36px;
-        padding-right: 0;
+        padding-inline-end: 0;
       }
 
       .sort-header-btn {
@@ -585,7 +585,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       }
 
       .currency-indicator {
-        margin-left: var(--uui-size-space-2);
+        margin-inline-start: var(--uui-size-space-2);
         padding: 1px 6px;
         border: 1px solid var(--uui-color-border);
         border-radius: 999px;

@@ -218,15 +218,15 @@ export class MerchelloCheckoutElement extends LightDomElement {
           aria-label=${this.engine.t("checkout.orderSummary", "Order summary")}
           class="order-first lg:order-last lg:col-span-5 relative lg:border-l lg:border-gray-200"
         >
-          <div class="hidden lg:block absolute inset-y-0 left-0 w-[200vw] checkout-summary-bg -z-10"></div>
-          <div class="lg:pl-8 lg:pt-8 lg:pr-2 lg:sticky lg:top-6">
+          <div class="hidden lg:block absolute inset-y-0 start-0 w-[200vw] checkout-summary-bg -z-10"></div>
+          <div class="lg:ps-8 lg:pt-8 lg:pe-2 lg:sticky lg:top-6">
             <merchello-order-summary .engine=${this.engine}></merchello-order-summary>
             ${this._renderSlot("summary-footer")}
           </div>
         </aside>
 
         <!-- Left Column: Delivery-First Checkout Flow -->
-        <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pr-10">
+        <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pe-10">
           <!-- Abandoned Cart Recovery Banner -->
           ${s.recoveryNotice || s.recoveryWarnings.length > 0
             ? html`
@@ -242,7 +242,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                       : nothing}
                     ${s.recoveryWarnings.length > 0
                       ? html`
-                          <ul class="list-disc pl-4 space-y-0.5 text-xs text-amber-800">
+                          <ul class="list-disc ps-4 space-y-0.5 text-xs text-amber-800">
                             ${s.recoveryWarnings.map((warning) => html`<li>${warning}</li>`)}
                           </ul>
                         `

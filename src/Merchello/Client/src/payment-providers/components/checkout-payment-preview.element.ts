@@ -278,7 +278,7 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
       border: none;
       color: inherit;
       font: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       border-radius: var(--uui-border-radius);
     }
@@ -402,7 +402,7 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
 
     .region-badge {
       font-size: 0.75rem;
-      margin-left: var(--uui-size-space-1);
+      margin-inline-start: var(--uui-size-space-1);
     }
 
     .method-provider {

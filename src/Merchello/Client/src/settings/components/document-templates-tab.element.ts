@@ -556,7 +556,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     }
     .actions-col {
       width: 110px;
-      text-align: right;
+      text-align: end;
     }
     .muted {
       color: var(--uui-color-text-alt);

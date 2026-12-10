@@ -1827,7 +1827,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       color: var(--uui-color-text);
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       font: inherit;
     }
@@ -2131,7 +2131,7 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
 
     .guidance-list {
       margin: var(--uui-size-space-2) 0;
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
       color: var(--uui-color-text);
       font-size: var(--uui-type-small-size);
       display: flex;

@@ -290,7 +290,7 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
 
     .suggestion-item {
       width: 100%;
-      text-align: left;
+      text-align: start;
       padding: var(--uui-size-space-3);
       border: 0;
       background: transparent;

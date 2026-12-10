@@ -140,7 +140,7 @@ export class MerchelloCultureSwitcherElement extends UmbElementMixin(LitElement)
         width: 8px;
         height: 8px;
         border-radius: 50%;
-        margin-right: 6px;
+        margin-inline-end: 6px;
       }
       .dot.translated {
         background: var(--uui-color-positive);

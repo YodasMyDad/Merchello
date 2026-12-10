@@ -172,7 +172,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                 <button
                   type="button"
                   @click=${() => this.engine.toggleSignInPanel(true)}
-                  class="underline font-medium ml-0.5"
+                  class="underline font-medium ms-0.5"
                 >
                   ${this.engine.t("checkout.signInExistingAccount", "sign in to an existing account")}
                 </button>

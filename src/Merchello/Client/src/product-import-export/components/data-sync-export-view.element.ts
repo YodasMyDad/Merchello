@@ -321,7 +321,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
     }
 
     .entity-card {
-      text-align: left;
+      text-align: start;
       padding: var(--uui-size-space-4);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);

@@ -1826,7 +1826,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       cursor: pointer;
       font: inherit;
       font-size: var(--uui-type-small-size);
-      text-align: left;
+      text-align: start;
       transition: border-color 120ms ease, background 120ms ease;
     }
 
@@ -2015,7 +2015,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       margin-bottom: var(--uui-size-space-4);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--uui-color-interactive);
+      border-inline-start: 3px solid var(--uui-color-interactive);
     }
 
     .info-callout uui-icon {
@@ -2134,7 +2134,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     }
 
     .rate-quick-actions uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .address-grid {

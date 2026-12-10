@@ -376,7 +376,7 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
 
       .actions-header {
         width: 80px;
-        text-align: right;
+        text-align: end;
       }
 
       .loading {

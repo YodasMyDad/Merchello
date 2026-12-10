@@ -480,7 +480,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

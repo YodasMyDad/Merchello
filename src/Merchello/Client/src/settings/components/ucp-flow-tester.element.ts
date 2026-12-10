@@ -2266,7 +2266,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
     .step-card {
       border: 1px solid var(--uui-color-divider);
-      border-left: 3px solid var(--uui-color-divider);
+      border-inline-start: 3px solid var(--uui-color-divider);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       transition: border-color 0.15s ease, background 0.15s ease;
@@ -2277,12 +2277,12 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }
 
     .step-card--running {
-      border-left-color: var(--uui-color-focus, #1a73e8);
+      border-inline-start-color: var(--uui-color-focus, #1a73e8);
       background: color-mix(in srgb, var(--uui-color-focus, #1a73e8) 4%, var(--uui-color-surface));
     }
 
     .step-card--success {
-      border-left-color: var(--uui-color-positive-standalone);
+      border-inline-start-color: var(--uui-color-positive-standalone);
       background: color-mix(in srgb, var(--uui-color-positive-standalone) 4%, var(--uui-color-surface));
     }
 
@@ -2291,7 +2291,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }
 
     .step-card--error {
-      border-left-color: var(--uui-color-danger-standalone);
+      border-inline-start-color: var(--uui-color-danger-standalone);
       background: color-mix(in srgb, var(--uui-color-danger-standalone) 4%, var(--uui-color-surface));
     }
 

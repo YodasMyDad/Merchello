@@ -670,12 +670,12 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
     }
 
     .provider-card.configured.enabled {
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
     }
 
     .provider-card.configured.disabled,
     .provider-card.available {
-      border-left: 3px solid var(--uui-color-border-emphasis);
+      border-inline-start: 3px solid var(--uui-color-border-emphasis);
     }
 
     .provider-drag-handle {
@@ -683,7 +683,7 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
       color: var(--uui-color-text-alt);
       display: flex;
       align-items: center;
-      padding-right: var(--uui-size-space-2);
+      padding-inline-end: var(--uui-size-space-2);
     }
 
     .provider-drag-handle:active {

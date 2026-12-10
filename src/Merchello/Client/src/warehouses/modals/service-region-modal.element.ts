@@ -346,7 +346,7 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
         padding: var(--uui-size-space-4);
         background: linear-gradient(135deg, var(--uui-color-surface-alt) 0%, var(--uui-color-surface) 100%);
         border: 1px solid var(--uui-color-border);
-        border-left: 4px solid var(--uui-color-interactive);
+        border-inline-start: 4px solid var(--uui-color-interactive);
         border-radius: var(--uui-border-radius);
       }
 
@@ -402,7 +402,7 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
         border-radius: var(--uui-border-radius);
         cursor: pointer;
         transition: all 0.15s ease;
-        text-align: left;
+        text-align: start;
         font: inherit;
         color: inherit;
       }
@@ -475,7 +475,7 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .mode-hint.warning uui-icon {

@@ -167,13 +167,13 @@ export class MerchelloHealthCheckCardElement extends UmbElementMixin(LitElement)
       padding: var(--uui-size-space-5);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
-      border-left: 4px solid var(--status-color, var(--uui-color-border));
+      border-inline-start: 4px solid var(--status-color, var(--uui-color-border));
       background: var(--uui-color-surface);
       cursor: default;
       transition: box-shadow 0.15s ease, border-color 0.15s ease;
       box-sizing: border-box;
       position: relative;
-      text-align: left;
+      text-align: start;
       width: 100%;
       height: 100%;
     }

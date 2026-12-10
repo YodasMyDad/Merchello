@@ -2004,7 +2004,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
 
     .stepper-right {
-      margin-left: auto;
+      margin-inline-start: auto;
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-2);
@@ -2194,7 +2194,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     .clean-table th,
     .clean-table td {
       padding: 8px 10px;
-      text-align: left;
+      text-align: start;
       border-bottom: 1px solid var(--uui-color-border);
       vertical-align: middle;
     }
@@ -2261,12 +2261,12 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       padding: var(--uui-size-space-4);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
-      border-left: 4px solid var(--uui-color-positive);
+      border-inline-start: 4px solid var(--uui-color-positive);
     }
 
     .safety-box ul {
       margin: 8px 0 0 0;
-      padding-left: 1.25rem;
+      padding-inline-start: 1.25rem;
       line-height: 1.5;
       font-size: var(--uui-type-small-size);
     }
@@ -2275,7 +2275,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       padding: var(--uui-size-space-3);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
       margin: var(--uui-size-space-3) 0 0 0;
     }
 
@@ -2403,7 +2403,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       left: 0;
       z-index: 2;
       background: var(--uui-color-surface);
-      border-right: 1px solid var(--uui-color-border);
+      border-inline-end: 1px solid var(--uui-color-border);
     }
 
     .step-footer {

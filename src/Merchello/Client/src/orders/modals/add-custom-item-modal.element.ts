@@ -1462,7 +1462,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
       width: 100%;
       border: 0;
       background: transparent;
-      text-align: left;
+      text-align: start;
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
       cursor: pointer;
       gap: 2px;
@@ -1626,7 +1626,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     .input-with-prefix .prefix {
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
-      border-right: none;
+      border-inline-end: none;
       padding: 0 var(--uui-size-space-3);
       height: 36px;
       display: flex;
@@ -1658,7 +1658,7 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
     .checkbox-hint {
       font-size: 0.75rem;
       color: var(--uui-color-text-alt);
-      margin-left: var(--uui-size-space-6);
+      margin-inline-start: var(--uui-size-space-6);
       width: 100%;
     }
 

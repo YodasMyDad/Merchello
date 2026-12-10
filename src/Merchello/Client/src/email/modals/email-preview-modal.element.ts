@@ -377,13 +377,13 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         border-radius: var(--uui-border-radius);
       }
 
       .warnings ul {
         margin: var(--uui-size-space-2) 0 0 0;
-        padding-left: var(--uui-size-space-5);
+        padding-inline-start: var(--uui-size-space-5);
       }
 
       .email-headers {
@@ -458,8 +458,8 @@ export class MerchelloEmailPreviewModalElement extends UmbModalBaseElement<
       .email-body-container.mobile iframe {
         width: 375px;
         max-width: 100%;
-        border-left: 1px solid var(--uui-color-border);
-        border-right: 1px solid var(--uui-color-border);
+        border-inline-start: 1px solid var(--uui-color-border);
+        border-inline-end: 1px solid var(--uui-color-border);
       }
 
       .no-body {

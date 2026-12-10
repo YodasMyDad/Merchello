@@ -714,7 +714,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
     .clean-table th,
     .clean-table td {
       padding: 8px 10px;
-      text-align: left;
+      text-align: start;
       border-bottom: 1px solid var(--uui-color-border);
     }
 

@@ -4542,7 +4542,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     }
 
     .back-button {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     #header {
@@ -4671,7 +4671,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     .error-banner ul {
       margin: var(--uui-size-space-2) 0 0;
-      padding-left: 20px;
+      padding-inline-start: 20px;
     }
 
     .error-inline {
@@ -4702,7 +4702,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     }
 
     .promotion-actions uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .url-row {
@@ -4925,7 +4925,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     .bullet-list {
       margin: var(--uui-size-space-2) 0 0;
-      padding-left: 20px;
+      padding-inline-start: 20px;
     }
 
     .bullet-list.mono {

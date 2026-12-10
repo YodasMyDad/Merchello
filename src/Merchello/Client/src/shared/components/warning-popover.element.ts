@@ -212,8 +212,8 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
       transform: translateX(-50%);
       width: 0;
       height: 0;
-      border-left: 6px solid transparent;
-      border-right: 6px solid transparent;
+      border-inline-start: 6px solid transparent;
+      border-inline-end: 6px solid transparent;
       border-top: 6px solid var(--uui-color-surface);
     }
 

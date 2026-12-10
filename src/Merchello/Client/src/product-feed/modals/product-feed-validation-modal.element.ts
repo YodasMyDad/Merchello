@@ -836,7 +836,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
     .feed-warnings-box ul {
       margin: var(--uui-size-space-2) 0 0;
-      padding-left: 20px;
+      padding-inline-start: 20px;
     }
 
     .issue-filters {
@@ -911,7 +911,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       width: 100%;
       border: none;
       background: transparent;
-      text-align: left;
+      text-align: start;
       padding: var(--uui-size-space-3);
       display: flex;
       flex-direction: column;
@@ -1002,7 +1002,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       align-items: center;
       padding: var(--uui-size-space-3);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);

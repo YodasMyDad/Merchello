@@ -412,7 +412,7 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
       color: var(--uui-color-text-alt);
       display: flex;
       align-items: center;
-      padding-right: var(--uui-size-space-2);
+      padding-inline-end: var(--uui-size-space-2);
     }
 
     .method-drag-handle:active {

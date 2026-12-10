@@ -361,7 +361,7 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
     .markdown-content ul,
     .markdown-content ol {
       margin: var(--uui-size-space-3) 0;
-      padding-left: var(--uui-size-space-6);
+      padding-inline-start: var(--uui-size-space-6);
     }
 
     .markdown-content li {
@@ -401,7 +401,7 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
     .markdown-content td {
       border: 1px solid var(--uui-color-border);
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      text-align: left;
+      text-align: start;
     }
 
     .markdown-content th {

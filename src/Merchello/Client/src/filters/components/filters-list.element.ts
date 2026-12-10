@@ -940,7 +940,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
       padding: 0;
       color: inherit;
       font: inherit;
-      text-align: left;
+      text-align: start;
     }
 
     .filter-group-name {
@@ -1017,7 +1017,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
       background: none;
       border: none;
       padding: 0;
-      text-align: left;
+      text-align: start;
       color: inherit;
       font: inherit;
       cursor: pointer;
@@ -1040,7 +1040,7 @@ export class MerchelloFiltersListElement extends UmbElementMixin(LitElement) {
     .filter-product-count {
       font-size: 0.75rem;
       color: var(--uui-color-text-alt);
-      margin-left: auto;
+      margin-inline-start: auto;
     }
 
     .empty-filters {

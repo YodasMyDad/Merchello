@@ -332,7 +332,7 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
 
       uui-table-head-cell.right,
       uui-table-cell.right {
-        text-align: right;
+        text-align: end;
       }
 
       .customer-name {

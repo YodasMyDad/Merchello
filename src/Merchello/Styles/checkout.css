@@ -50,11 +50,11 @@
 }
 
 .checkout-prose ul {
-  @apply list-disc pl-5 space-y-1 my-2;
+  @apply list-disc ps-5 space-y-1 my-2;
 }
 
 .checkout-prose ol {
-  @apply list-decimal pl-5 space-y-1 my-2;
+  @apply list-decimal ps-5 space-y-1 my-2;
 }
 
 .checkout-prose a {
@@ -72,7 +72,7 @@
 
 .checkout-prose th,
 .checkout-prose td {
-  @apply border px-2.5 py-1.5 text-left;
+  @apply border px-2.5 py-1.5 text-start;
   border-color: var(--checkout-border, #e5e7eb);
 }
 
@@ -325,7 +325,7 @@
   /* Mobile order summary toggle */
   .checkout-mobile-summary-toggle {
     @apply flex items-center justify-between w-full p-4 bg-gray-50
-           border border-gray-200 rounded-lg text-left;
+           border border-gray-200 rounded-lg text-start;
   }
 
   /* Price display */

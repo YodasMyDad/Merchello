@@ -920,7 +920,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         border-radius: var(--uui-border-radius);
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         color: var(--uui-color-text);
       }
 
@@ -1041,7 +1041,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

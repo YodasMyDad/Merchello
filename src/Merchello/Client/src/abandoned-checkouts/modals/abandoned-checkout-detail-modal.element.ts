@@ -887,7 +887,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       }
 
       .num-col {
-        text-align: right;
+        text-align: end;
       }
 
       .unsubscribed-note {
@@ -975,7 +975,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       }
 
       .recovery-actions uui-button uui-icon {
-        margin-right: var(--uui-size-space-1);
+        margin-inline-end: var(--uui-size-space-1);
       }
 
       .delivery-subject {

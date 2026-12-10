@@ -60,6 +60,7 @@
   <!-- Licensed under SIL Open Font License 1.1 - see Shared/Fonts/LICENSE -->
   <ItemGroup>
     <EmbeddedResource Include="Shared\Fonts\*.ttf" />
+    <EmbeddedResource Include="Localization\Resources\*.json" WithCulture="false" />
     <None Include="Shared\Fonts\LICENSE" Pack="true" PackagePath="licenses\" />
   </ItemGroup>
 

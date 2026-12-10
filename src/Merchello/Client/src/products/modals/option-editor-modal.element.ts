@@ -1000,7 +1000,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
       gap: var(--uui-size-space-3);
       padding: var(--uui-size-space-3);
       background: var(--uui-color-surface);
-      border-left: 3px solid var(--uui-color-selected);
+      border-inline-start: 3px solid var(--uui-color-selected);
       border-radius: var(--uui-border-radius);
     }
 
@@ -1028,7 +1028,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
       color: var(--uui-color-danger);
       border-radius: var(--uui-border-radius);
-      border-left: 3px solid var(--uui-color-danger);
+      border-inline-start: 3px solid var(--uui-color-danger);
     }
 
     .values-list {
@@ -1176,7 +1176,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     }
 
     .info-banner.addon-info {
-      border-left-color: var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start-color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .info-banner.addon-info uui-icon {
@@ -1191,11 +1191,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     }
 
     .modal-actions .delete-action {
-      margin-right: auto;
+      margin-inline-end: auto;
     }
 
     .modal-actions uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .empty-state {

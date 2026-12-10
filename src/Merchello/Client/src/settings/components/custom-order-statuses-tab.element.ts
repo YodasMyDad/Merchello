@@ -592,7 +592,7 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     }
     .actions-col {
       width: 110px;
-      text-align: right;
+      text-align: end;
     }
     .empty {
       color: var(--uui-color-text-alt);

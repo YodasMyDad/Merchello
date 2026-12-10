@@ -129,7 +129,7 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
       transition: border-color 0.15s ease, background-color 0.15s ease;
     }
 

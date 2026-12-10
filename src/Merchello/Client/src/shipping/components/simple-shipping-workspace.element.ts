@@ -786,7 +786,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
     }
 
     .actions-col {
-      text-align: right;
+      text-align: end;
     }
 
     .row-actions {

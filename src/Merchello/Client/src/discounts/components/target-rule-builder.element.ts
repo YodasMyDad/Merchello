@@ -585,11 +585,11 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     }
 
     .rule-card.inclusion {
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
     }
 
     .rule-card.exclusion {
-      border-left: 3px solid var(--uui-color-danger);
+      border-inline-start: 3px solid var(--uui-color-danger);
     }
 
     .rule-header {

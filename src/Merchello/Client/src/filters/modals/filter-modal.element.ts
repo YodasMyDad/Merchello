@@ -435,7 +435,7 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
     }
 
     .delete-action {
-      margin-right: auto;
+      margin-inline-end: auto;
     }
   `,
   ];

@@ -508,7 +508,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
       select { padding: 6px 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface); color: var(--uui-color-text); }
       .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
       .rule-card { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); margin-top: 8px; }
-      .sub-group { padding: 12px; margin-top: 10px; margin-left: 14px; border-left: 3px solid var(--uui-color-interactive); background: var(--uui-color-surface-alt); border-radius: var(--uui-border-radius); }
+      .sub-group { padding: 12px; margin-top: 10px; margin-inline-start: 14px; border-inline-start: 3px solid var(--uui-color-interactive); background: var(--uui-color-surface-alt); border-radius: var(--uui-border-radius); }
       .empty { color: var(--uui-color-text-alt); }
     `,
   ];

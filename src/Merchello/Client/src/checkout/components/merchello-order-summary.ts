@@ -210,7 +210,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                   @click=${() => void this.engine.removeDiscount(discount.id)}
                                   ?disabled=${s.removingDiscountId === discount.id}
                                   aria-label=${this.engine.t("checkout.removeDiscountAria", "Remove discount {0}", discount.code || discount.name)}
-                                  class="ml-0.5 text-gray-500 hover:text-gray-900 disabled:opacity-40"
+                                  class="ms-0.5 text-gray-500 hover:text-gray-900 disabled:opacity-40"
                                 >
                                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
@@ -289,7 +289,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                             @click=${() => void this.engine.removeGiftCard(gc.giftCardId)}
                             ?disabled=${s.removingGiftCardId === gc.giftCardId}
                             aria-label=${this.engine.t("checkout.removeGiftCardAria", "Remove gift card {0}", gc.maskedCode)}
-                            class="ml-0.5 text-emerald-700 hover:text-emerald-950 disabled:opacity-40"
+                            class="ms-0.5 text-emerald-700 hover:text-emerald-950 disabled:opacity-40"
                           >
                             ×
                           </button>
@@ -373,9 +373,9 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                       ? this.engine.t("checkout.dueToday", "Due today")
                       : this.engine.t("checkout.total", "Total")}
                 </span>
-                <div class="text-right">
+                <div class="text-end">
                   ${b.displayCurrencyCode
-                    ? html`<span class="text-xs font-medium text-gray-500 mr-1.5">${b.displayCurrencyCode}</span>`
+                    ? html`<span class="text-xs font-medium text-gray-500 me-1.5">${b.displayCurrencyCode}</span>`
                     : nothing}
                   <span class="text-xl font-semibold text-gray-900">
                     ${formattedRemainingDue}
@@ -410,7 +410,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 : nothing}
 
               ${b.displayPricesIncTax && b.taxIncludedMessage
-                ? html`<p class="text-xs text-gray-500 text-right">${b.taxIncludedMessage}</p>`
+                ? html`<p class="text-xs text-gray-500 text-end">${b.taxIncludedMessage}</p>`
                 : nothing}
             </div>
           </div>
@@ -449,7 +449,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 `}
           </div>
           <span
-            class="absolute -top-2 -right-2 min-w-[20px] h-5 px-1 bg-gray-600/90 text-white text-xs font-semibold rounded-full flex items-center justify-center"
+            class="absolute -top-2 -end-2 min-w-[20px] h-5 px-1 bg-gray-600/90 text-white text-xs font-semibold rounded-full flex items-center justify-center"
           >
             ${item.quantity}
           </span>

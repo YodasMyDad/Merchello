@@ -704,7 +704,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     }
 
     .actions-header {
-      text-align: right;
+      text-align: end;
     }
 
     .feed-name-block {

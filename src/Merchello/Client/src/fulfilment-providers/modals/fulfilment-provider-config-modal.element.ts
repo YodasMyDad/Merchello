@@ -573,7 +573,7 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
     }
 
     .checkbox-field .field-description {
-      margin-left: var(--uui-size-space-5);
+      margin-inline-start: var(--uui-size-space-5);
     }
 
     .password-field-wrapper {

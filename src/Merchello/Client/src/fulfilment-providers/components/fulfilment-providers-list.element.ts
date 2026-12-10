@@ -482,12 +482,12 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
     }
 
     .provider-card.configured.enabled {
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
     }
 
     .provider-card.configured.disabled,
     .provider-card.available {
-      border-left: 3px solid var(--uui-color-border-emphasis);
+      border-inline-start: 3px solid var(--uui-color-border-emphasis);
     }
 
     .provider-header {

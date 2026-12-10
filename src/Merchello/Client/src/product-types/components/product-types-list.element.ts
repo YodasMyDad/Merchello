@@ -496,7 +496,7 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     }
 
     .actions-header {
-      text-align: right;
+      text-align: end;
       width: 220px;
     }
 

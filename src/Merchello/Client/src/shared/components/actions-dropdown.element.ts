@@ -418,7 +418,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
 
       .caret {
         font-size: var(--uui-size-space-3);
-        margin-left: var(--uui-size-space-1);
+        margin-inline-start: var(--uui-size-space-1);
       }
 
       .dropdown-menu {

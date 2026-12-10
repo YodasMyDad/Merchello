@@ -1192,7 +1192,7 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
 
     .guide-steps {
       margin: 0;
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-2);

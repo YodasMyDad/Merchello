@@ -207,7 +207,7 @@ export class MerchelloSeedDataWorkspaceElement extends UmbElementMixin(LitElemen
 
     .info-notice {
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--uui-color-interactive);
+      border-inline-start: 3px solid var(--uui-color-interactive);
       color: var(--uui-color-text);
     }
 

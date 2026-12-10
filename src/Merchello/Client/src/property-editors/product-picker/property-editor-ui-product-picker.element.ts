@@ -605,7 +605,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
     }
 
     .product-item .product-price {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     .drag-handle {

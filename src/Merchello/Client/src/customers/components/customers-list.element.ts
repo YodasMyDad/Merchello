@@ -715,7 +715,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         font-weight: 500;
         color: var(--uui-color-interactive);
         cursor: pointer;
-        text-align: left;
+        text-align: start;
         align-self: flex-start;
       }
 
@@ -730,7 +730,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

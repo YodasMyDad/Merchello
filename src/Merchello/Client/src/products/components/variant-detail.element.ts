@@ -1048,7 +1048,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .back-button {
-        margin-right: var(--uui-size-space-2);
+        margin-inline-end: var(--uui-size-space-2);
       }
 
       .variant-switcher {
@@ -1110,12 +1110,12 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
       /* Info and error banners */
       .error-box {
         background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
-        border-left: 4px solid var(--uui-color-danger);
+        border-inline-start: 4px solid var(--uui-color-danger);
       }
 
       .info-banner {
         background: var(--uui-color-surface);
-        border-left: 3px solid var(--uui-color-selected);
+        border-inline-start: 3px solid var(--uui-color-selected);
       }
 
       .info-content {

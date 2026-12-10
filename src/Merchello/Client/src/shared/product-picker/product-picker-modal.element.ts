@@ -1561,7 +1561,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
     }
 
     .search-container uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
       color: var(--uui-color-text-alt);
     }
 
@@ -1841,7 +1841,7 @@ export class MerchelloProductPickerModalElement extends UmbModalBaseElement<
       cursor: pointer;
       transition: all 0.15s ease;
       width: 100%;
-      text-align: left;
+      text-align: start;
     }
 
     .shipping-option-button:hover {

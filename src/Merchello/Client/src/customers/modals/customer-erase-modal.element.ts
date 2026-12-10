@@ -596,7 +596,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .warning-banner uui-icon {
@@ -608,7 +608,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-positive) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--uui-color-positive);
-        border-left: 4px solid var(--uui-color-positive);
+        border-inline-start: 4px solid var(--uui-color-positive);
       }
 
       .success-banner uui-icon {

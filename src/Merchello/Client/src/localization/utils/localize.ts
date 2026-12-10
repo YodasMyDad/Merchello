@@ -1,5 +1,6 @@
 export interface LocalizationManagerLike {
   documentLanguage?: string;
+  documentDirection?: "ltr" | "rtl";
   localizations?: ReadonlyMap<string, object>;
   fallback?: object;
 }
@@ -13,8 +14,27 @@ interface LocalizeCapableHost {
     ) => string | null;
     string?: (text: string | undefined, ...args: unknown[]) => string;
     lang?: () => string;
+    dir?: () => string;
   };
 }
+
+const RTL_LANGUAGE_CODES = new Set([
+  "ar",
+  "arc",
+  "dv",
+  "fa",
+  "ha",
+  "he",
+  "iw",
+  "khw",
+  "ks",
+  "ku",
+  "ps",
+  "sd",
+  "ug",
+  "ur",
+  "yi",
+]);
 
 let activeLocalizationManager: LocalizationManagerLike | undefined;
 
@@ -107,6 +127,41 @@ export function getActiveBackofficeLocale(host?: object): string | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * Returns whether the given BCP-47 culture tag uses a right-to-left script (e.g. Arabic `ar`, Hebrew `he`).
+ */
+export function isRtlLanguage(culture?: string | null): boolean {
+  const normalized = culture?.trim().toLowerCase();
+  if (!normalized) return false;
+  const base = normalized.split(/[-_]/)[0];
+  return RTL_LANGUAGE_CODES.has(base);
+}
+
+/**
+ * Returns the active Umbraco Backoffice text direction (`ltr` or `rtl`), mirroring Umbraco's
+ * `this.localize.dir()` / `umbLocalizationManager.documentDirection` / `<html dir>`.
+ */
+export function getActiveBackofficeDirection(host?: object): "ltr" | "rtl" {
+  const hostDir = (host as LocalizeCapableHost | undefined)?.localize?.dir?.()?.trim().toLowerCase();
+  if (hostDir === "rtl" || hostDir === "ltr") {
+    return hostDir;
+  }
+
+  const managerDir = activeLocalizationManager?.documentDirection?.trim().toLowerCase();
+  if (managerDir === "rtl" || managerDir === "ltr") {
+    return managerDir;
+  }
+
+  if (typeof document !== "undefined") {
+    const docDir = document.documentElement?.dir?.trim().toLowerCase();
+    if (docDir === "rtl" || docDir === "ltr") {
+      return docDir;
+    }
+  }
+
+  return "ltr";
 }
 
 /**

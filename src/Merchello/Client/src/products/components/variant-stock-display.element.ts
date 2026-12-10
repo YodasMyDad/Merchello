@@ -383,7 +383,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
 
       .info-banner {
         background: var(--uui-color-surface-alt);
-        border-left: 4px solid var(--uui-color-interactive);
+        border-inline-start: 4px solid var(--uui-color-interactive);
       }
 
       .info-content {
@@ -413,7 +413,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
       .reserved-info {
         color: var(--uui-color-text-alt);
         font-size: 0.875rem;
-        margin-left: var(--uui-size-space-2);
+        margin-inline-start: var(--uui-size-space-2);
       }
 
       .simple-stock-row {

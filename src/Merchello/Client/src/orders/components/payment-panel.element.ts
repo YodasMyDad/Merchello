@@ -1013,7 +1013,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
       font-size: 0.875rem;
@@ -1054,21 +1054,21 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     .payment-item.refund {
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 3px solid var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .payment-item.failed {
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--uui-color-danger);
+      border-inline-start: 3px solid var(--uui-color-danger);
       opacity: 0.85;
     }
 
     .payment-item.authorized-item {
-      border-left: 3px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 3px solid var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .payment-item.disputed-item {
-      border-left: 3px solid var(--uui-color-danger);
+      border-inline-start: 3px solid var(--uui-color-danger);
     }
 
     .authorized-badge {
@@ -1097,7 +1097,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       background: color-mix(in srgb, var(--uui-color-danger) 12%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--uui-color-danger);
-      border-left: 4px solid var(--uui-color-danger);
+      border-inline-start: 4px solid var(--uui-color-danger);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
       font-size: 0.875rem;
@@ -1297,8 +1297,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     .refunds-list {
       margin-top: var(--uui-size-space-3);
-      padding-left: var(--uui-size-space-4);
-      border-left: 2px solid var(--uui-color-border);
+      padding-inline-start: var(--uui-size-space-4);
+      border-inline-start: 2px solid var(--uui-color-border);
     }
 
     .refunds-list .payment-item {

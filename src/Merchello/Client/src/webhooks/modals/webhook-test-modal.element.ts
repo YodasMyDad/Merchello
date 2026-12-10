@@ -206,7 +206,7 @@ export class MerchelloWebhookTestModalElement extends UmbModalBaseElement<
     }
 
     .test-section uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .subscription-info {

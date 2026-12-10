@@ -363,7 +363,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
     }
 
     uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
     }
 
     .results-header {

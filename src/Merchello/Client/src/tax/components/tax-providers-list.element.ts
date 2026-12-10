@@ -385,7 +385,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
     }
 
     .provider-card.active {
-      border-left: 4px solid var(--uui-color-positive);
+      border-inline-start: 4px solid var(--uui-color-positive);
       background: var(--uui-color-surface);
     }
 

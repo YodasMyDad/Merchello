@@ -459,13 +459,13 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
       }
 
       .scope-description {
-        margin-left: var(--uui-size-space-5);
+        margin-inline-start: var(--uui-size-space-5);
         font-size: var(--uui-type-small-size);
         color: var(--uui-color-text-alt);
       }
 
       .scope-reason {
-        margin-left: var(--uui-size-space-5);
+        margin-inline-start: var(--uui-size-space-5);
         margin-top: var(--uui-size-space-1);
         font-size: var(--uui-type-small-size);
         color: var(--uui-color-danger-standalone);

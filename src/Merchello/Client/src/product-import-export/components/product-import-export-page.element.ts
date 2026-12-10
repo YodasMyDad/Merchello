@@ -540,7 +540,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     }
 
     .actions uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .warning-tag {

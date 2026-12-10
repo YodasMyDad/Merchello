@@ -169,11 +169,11 @@ export class MerchelloAddressFormElement extends LightDomElement {
                     @keydown=${(e: KeyboardEvent) => this._onLookupKeydown(e)}
                     @blur=${() => window.setTimeout(() => this.engine.setAddressLookupOpen(prefix, false), 150)}
                     placeholder=${this.engine.t("checkout.addressLookupPlaceholder", "Start typing your address or postcode...")}
-                    class="checkout-input-compact pr-9"
+                    class="checkout-input-compact pe-9"
                   />
                   ${lookup.isLoading
                     ? html`
-                        <span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true">
+                        <span class="absolute end-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true">
                           <svg class="animate-spin h-4 w-4" viewBox="0 0 24 24">
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
                             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>

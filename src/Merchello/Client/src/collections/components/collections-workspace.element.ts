@@ -503,11 +503,11 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
       }
 
       .numeric-col {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-col {
-        text-align: right;
+        text-align: end;
         white-space: nowrap;
       }
 

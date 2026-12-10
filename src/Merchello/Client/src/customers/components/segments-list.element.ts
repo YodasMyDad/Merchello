@@ -354,7 +354,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

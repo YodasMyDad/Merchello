@@ -364,7 +364,7 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
     }
 
     uui-button uui-loader-circle {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
   `,
   ];
