@@ -70,4 +70,13 @@ public sealed class SearchInvoicesActionSettings
         Description = "Maximum number of invoices to return (clamped to Merchello:Automate:MaxSearchResults, default 50, max 100).",
         SortOrder = 9)]
     public int? MaxResults { get; set; } = 25;
+
+    [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        SupportsBindings = true,
+        Group = "Advanced",
+        SortOrder = 10)]
+    public string? StoreId { get; set; }
 }

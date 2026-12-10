@@ -4,7 +4,9 @@ using Merchello.Controllers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
+using Microsoft.AspNetCore.SignalR;
 using Shouldly;
+using Umbraco.Cms.Web.Common.Routing;
 using Xunit;
 
 namespace Merchello.Tests.Security;
@@ -76,9 +78,26 @@ public class BackofficeControllerAuthorizationCoverageTests
         "LocalizationApiController.GetLanguages",
     };
 
+    private static readonly string[] MerchelloAssemblyNames =
+    [
+        "Merchello",
+        "Merchello.Core",
+        "Merchello.AI",
+        "Merchello.Automate",
+        "Merchello.uSync",
+        "Merchello.Deploy"
+    ];
+
     [Fact]
     public void AllBackofficeControllerActions_HaveGranularPolicyOrAuditedAllowlistEntry()
     {
+        var baseAuthorize = typeof(MerchelloApiControllerBase)
+            .GetCustomAttributes<AuthorizeAttribute>(inherit: false)
+            .Select(a => a.Policy)
+            .ToList();
+        baseAuthorize.ShouldContain(MerchelloAuthorizationPolicies.SectionAccessMerchello);
+        typeof(MerchelloApiControllerBase).GetCustomAttribute<AllowAnonymousAttribute>(inherit: true).ShouldBeNull();
+
         var controllers = typeof(MerchelloApiControllerBase).Assembly
             .GetTypes()
             .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
@@ -89,9 +108,15 @@ public class BackofficeControllerAuthorizationCoverageTests
 
         var uncoveredActions = new List<string>();
         var unknownPolicies = new List<string>();
+        var unexpectedAllowAnonymous = new List<string>();
 
         foreach (var controller in controllers)
         {
+            if (controller.GetCustomAttribute<AllowAnonymousAttribute>(inherit: true) != null)
+            {
+                unexpectedAllowAnonymous.Add(controller.Name);
+            }
+
             var classPolicies = controller
                 .GetCustomAttributes<AuthorizeAttribute>(inherit: false)
                 .Select(a => a.Policy)
@@ -105,6 +130,11 @@ public class BackofficeControllerAuthorizationCoverageTests
             foreach (var action in actions)
             {
                 var actionKey = $"{controller.Name}.{action.Name}";
+                if (action.GetCustomAttribute<AllowAnonymousAttribute>(inherit: true) != null)
+                {
+                    unexpectedAllowAnonymous.Add(actionKey);
+                }
+
                 var actionPolicies = action
                     .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
                     .Select(a => a.Policy)
@@ -138,8 +168,71 @@ public class BackofficeControllerAuthorizationCoverageTests
             }
         }
 
+        unexpectedAllowAnonymous.ShouldBeEmpty(
+            $"Backoffice controllers/actions must never carry [AllowAnonymous]: {string.Join(", ", unexpectedAllowAnonymous)}");
         unknownPolicies.ShouldBeEmpty();
         uncoveredActions.ShouldBeEmpty(
             $"Backoffice actions missing granular [Authorize(Policy = ...)] attribute: {string.Join(", ", uncoveredActions)}");
+    }
+
+    [Fact]
+    public void AllBackofficeRouteControllersAndSignalRHubsAcrossMerchelloAssemblies_EnforceMerchelloSectionPolicy()
+    {
+        var assemblies = MerchelloAssemblyNames
+            .Select(Assembly.Load)
+            .Distinct()
+            .ToList();
+
+        var strayBackofficeControllers = new List<string>();
+        var unprotectedHubs = new List<string>();
+        var anonymousHubMembers = new List<string>();
+        var discoveredHubs = new List<Type>();
+
+        foreach (var assembly in assemblies)
+        {
+            foreach (var type in assembly.GetTypes().Where(t => !t.IsAbstract))
+            {
+                if (typeof(ControllerBase).IsAssignableFrom(type) &&
+                    type.GetCustomAttribute<BackOfficeRouteAttribute>(inherit: true) != null &&
+                    !typeof(MerchelloApiControllerBase).IsAssignableFrom(type))
+                {
+                    strayBackofficeControllers.Add(type.FullName ?? type.Name);
+                }
+
+                if (typeof(Hub).IsAssignableFrom(type))
+                {
+                    discoveredHubs.Add(type);
+
+                    var hasSectionPolicy = type
+                        .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                        .Any(a => string.Equals(a.Policy, MerchelloAuthorizationPolicies.SectionAccessMerchello, StringComparison.Ordinal));
+                    if (!hasSectionPolicy)
+                    {
+                        unprotectedHubs.Add(type.FullName ?? type.Name);
+                    }
+
+                    if (type.GetCustomAttribute<AllowAnonymousAttribute>(inherit: true) != null)
+                    {
+                        anonymousHubMembers.Add(type.FullName ?? type.Name);
+                    }
+
+                    foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                    {
+                        if (!method.IsSpecialName && method.GetCustomAttribute<AllowAnonymousAttribute>(inherit: true) != null)
+                        {
+                            anonymousHubMembers.Add($"{type.Name}.{method.Name}");
+                        }
+                    }
+                }
+            }
+        }
+
+        discoveredHubs.Count.ShouldBeGreaterThanOrEqualTo(2);
+        strayBackofficeControllers.ShouldBeEmpty(
+            $"Backoffice controllers must inherit MerchelloApiControllerBase: {string.Join(", ", strayBackofficeControllers)}");
+        unprotectedHubs.ShouldBeEmpty(
+            $"SignalR hubs must enforce SectionAccessMerchello: {string.Join(", ", unprotectedHubs)}");
+        anonymousHubMembers.ShouldBeEmpty(
+            $"SignalR hubs/methods must never carry [AllowAnonymous]: {string.Join(", ", anonymousHubMembers)}");
     }
 }

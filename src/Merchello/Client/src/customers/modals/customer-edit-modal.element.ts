@@ -421,15 +421,15 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     this._memberKey = target.value ?? "";
   }
 
-  private _getAddressTypeLabel(addressTypeLabel: string | null | undefined): string {
+  private _getAddressTypeLabel(addressTypeLabel: string | null | undefined, addressType?: number): string {
     const normalized = (addressTypeLabel ?? "").trim().toLowerCase();
-    if (normalized === "billing") {
+    if (normalized === "billing" || (!normalized && addressType === 1)) {
       return localizeTerm(this, "merchelloCustomers_addressTypeBilling", "Billing");
     }
-    if (normalized === "shipping") {
+    if (normalized === "shipping" || (!normalized && addressType === 2)) {
       return localizeTerm(this, "merchelloCustomers_addressTypeShipping", "Shipping");
     }
-    if (normalized === "both") {
+    if (normalized === "both" || (!normalized && addressType === 3)) {
       return localizeTerm(this, "merchelloCustomers_addressTypeBoth", "Billing & shipping");
     }
     return addressTypeLabel || localizeTerm(this, "merchelloCommon_address", "Address");
@@ -821,7 +821,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                                   (addr) => html`
                                     <div class="address-card">
                                       <div class="address-card-header">
-                                        <strong>${addr.label || this._getAddressTypeLabel(addr.addressTypeLabel)}</strong>
+                                        <strong>${addr.label || this._getAddressTypeLabel(addr.addressTypeLabel, addr.addressType)}</strong>
                                         ${addr.isDefault
                                           ? html`<uui-tag color="positive" look="primary">${localizeTerm(this, "merchelloCommon_default", "Default")}</uui-tag>`
                                           : nothing}
@@ -832,7 +832,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                                         ${addr.addressOne ? html`<div>${addr.addressOne}</div>` : nothing}
                                         ${addr.addressTwo ? html`<div>${addr.addressTwo}</div>` : nothing}
                                         <div>
-                                          ${[addr.townCity, addr.regionCode || addr.countyStateCode || addr.countyState, addr.postalCode]
+                                          ${[addr.townCity, addr.regionCode || addr.countyState, addr.postalCode]
                                             .filter(Boolean)
                                             .join(", ")}
                                         </div>

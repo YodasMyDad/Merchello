@@ -29,7 +29,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
@@ -37,9 +37,11 @@ jobs:
       - name: Validate version and tag
         id: release
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          version="${{ inputs.version }}"
+          version="${INPUT_VERSION}"
           if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "Version must be semver-like, for example 2.0.0 or 2.0.0-rc.1"
             exit 1
@@ -68,7 +70,7 @@ jobs:
           echo "commit_sha=${head_commit}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -81,7 +83,7 @@ jobs:
           npm run test:run
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
 
@@ -104,18 +106,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.validate-and-test.outputs.commit_sha }}
           fetch-depth: 0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -131,9 +133,10 @@ jobs:
 
       - name: Build and create NuGet packages
         shell: bash
+        env:
+          VERSION: ${{ needs.validate-and-test.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.validate-and-test.outputs.version }}"
           dotnet build src/Merchello/Merchello.csproj -c Release /p:Version="${VERSION}"
           dotnet build src/Merchello.AI/Merchello.AI.csproj -c Release /p:Version="${VERSION}"
           dotnet build src/Merchello.Automate/Merchello.Automate.csproj -c Release /p:Version="${VERSION}"
@@ -143,9 +146,10 @@ jobs:
 
       - name: Prepare and pack starter site template
         shell: bash
+        env:
+          VERSION: ${{ needs.validate-and-test.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.validate-and-test.outputs.version }}"
           CONTENT_DIR="src/Merchello.StarterSite.Template/content"
           PROJECT_DIR="${CONTENT_DIR}/Merchello.Site.Web"
 
@@ -270,6 +274,9 @@ jobs:
                   "Debug": true
                 }
               }
+            },
+            "Merchello": {
+              "InstallSeedData": true
             }
           }
           EOF
@@ -281,9 +288,10 @@ jobs:
 
       - name: Verify expected NuGet packages were created
         shell: bash
+        env:
+          VERSION: ${{ needs.validate-and-test.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.validate-and-test.outputs.version }}"
           expected_ids=(
             "Umbraco.Community.Merchello"
             "Umbraco.Community.Merchello.Core"
@@ -313,9 +321,11 @@ jobs:
 
       - name: Create and push release tag
         shell: bash
+        env:
+          TAG: ${{ needs.validate-and-test.outputs.tag }}
         run: |
           set -euo pipefail
-          tag="${{ needs.validate-and-test.outputs.tag }}"
+          tag="${TAG}"
           git fetch --tags --force
 
           existing_tag_commit="$(git rev-list -n 1 "${tag}" 2>/dev/null || true)"
@@ -373,10 +383,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate-and-test.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.validate-and-test.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          tag="${{ needs.validate-and-test.outputs.tag }}"
-          is_prerelease="${{ needs.validate-and-test.outputs.is_prerelease }}"
+          tag="${TAG}"
+          is_prerelease="${IS_PRERELEASE}"
 
           if gh release view "${tag}" >/dev/null 2>&1; then
             echo "GitHub release ${tag} already exists; skipping."

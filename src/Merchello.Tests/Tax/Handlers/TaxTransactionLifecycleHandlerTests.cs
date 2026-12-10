@@ -780,6 +780,100 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
         return invoice;
     }
 
+    [Fact]
+    public async Task XB_03_GrossPricingTaxExemptZeroDestination_StripsHomeVatWithoutPhantomDiscount()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("UK Standard 20%", 20m);
+        _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "GB", TaxPercentage = 20m });
+        _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "US", TaxPercentage = 0m });
+        var warehouse = dataBuilder.CreateWarehouse("UK Main", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Export Freight", warehouse, fixedCost: 0m);
+        var customer = dataBuilder.CreateCustomer("us-exempt@example.com");
+        customer.TaxExempt = true;
+        var invoice = dataBuilder.CreateInvoice(
+            customerEmail: customer.Email,
+            total: 83.33m,
+            customer: customer);
+        invoice.CurrencyCode = "GBP";
+        invoice.PricesIncludeTax = true;
+        invoice.SubTotal = 100.00m;
+        invoice.AdjustedSubTotal = 83.33m;
+        invoice.Tax = 0m;
+        invoice.Total = 83.33m;
+        invoice.ShippingAddress = new Address
+        {
+            AddressOne = "100 Main St",
+            TownCity = "New York",
+            PostalCode = "10001",
+            CountryCode = "US",
+            CountyState = new CountyState { RegionCode = "NY" }
+        };
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderAlias] = "avalara";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderTransactionId] = "tax_exempt_tx_01";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
+
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+        order.ShippingCost = 0m;
+        var productRoot = dataBuilder.CreateProductRoot("Export Widget", taxGroup);
+        var product = dataBuilder.CreateProduct("Export Widget", productRoot, price: 100.00m);
+        var lineItem = dataBuilder.CreateLineItem(order, product, quantity: 1, amount: 100.00m, taxRate: 0m);
+        lineItem.IsTaxable = true;
+        lineItem.TaxGroupId = taxGroup.Id;
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("avalara", recordedTxId: "avalara_exempt_01");
+        var paymentServiceMock = new Mock<IPaymentService>();
+        paymentServiceMock
+            .Setup(x => x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock
+            .Setup(x => x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings
+                {
+                    StoreCurrencyCode = "GBP",
+                    PricesIncludeTax = true,
+                    HomeTaxCountryCode = "GB",
+                    DefaultShippingCountry = "GB"
+                }
+            });
+
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            paymentServiceMock.Object,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance,
+            storeContext: null,
+            storeSettingsService: storeSettingsMock.Object,
+            warehouseService: null,
+            taxService: _fixture.GetService<ITaxService>());
+
+        var payment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = 83.33m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment
+        };
+
+        await handler.HandleAsync(new PaymentCreatedNotification(payment), CancellationToken.None);
+
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem();
+        var committed = lifecycleProvider.CommitRequests[0];
+        committed.LineItems.ShouldHaveSingleItem();
+        committed.LineItems[0].UnitPrice.ShouldBe(83.33m);
+        committed.LineItems[0].Discount.ShouldBe(0m);
+        committed.LineItems[0].TaxAmount.ShouldBe(0m);
+    }
+
     private static Mock<ITaxProviderManager> CreateProviderManagerMock(StubLifecycleTaxProvider provider)
     {
         var managerMock = new Mock<ITaxProviderManager>();

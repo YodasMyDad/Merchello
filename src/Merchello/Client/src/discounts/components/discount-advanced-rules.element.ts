@@ -327,6 +327,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
           ${settingKeys.map(
             (key) => html`
               <uui-input
+                label=${key}
                 placeholder=${key}
                 .value=${child.settings?.[key] ?? ""}
                 @input=${(e: Event) =>
@@ -413,8 +414,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
           ${tiers.map(
             (tier, idx) => html`
               <div class="row">
-                <uui-input type="number" step="0.01" placeholder=${localizeTerm(this, "merchelloDiscounts_minThreshold", "Min threshold")} .value=${String(tier.minThreshold)} @input=${(e: Event) => this._updateTier(idx, { minThreshold: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
-                <uui-input type="number" step="0.01" placeholder=${localizeTerm(this, "merchelloDiscounts_maxOptional", "Max (optional)")} .value=${tier.maxThreshold != null ? String(tier.maxThreshold) : ""} @input=${(e: Event) => {
+                <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloDiscounts_minThreshold", "Min threshold")} placeholder=${localizeTerm(this, "merchelloDiscounts_minThreshold", "Min threshold")} .value=${String(tier.minThreshold)} @input=${(e: Event) => this._updateTier(idx, { minThreshold: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
+                <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloDiscounts_maxOptional", "Max (optional)")} placeholder=${localizeTerm(this, "merchelloDiscounts_maxOptional", "Max (optional)")} .value=${tier.maxThreshold != null ? String(tier.maxThreshold) : ""} @input=${(e: Event) => {
                   const v = (e.target as HTMLInputElement).value.trim();
                   this._updateTier(idx, { maxThreshold: v ? Number(v) : null });
                 }}></uui-input>
@@ -422,7 +423,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                   <option value=${DiscountValueType.Percentage}>%</option>
                   <option value=${DiscountValueType.FixedAmount}>${localizeTerm(this, "merchelloDiscounts_valueFixed", "Fixed")}</option>
                 </select>
-                <uui-input type="number" step="0.01" placeholder=${localizeTerm(this, "merchelloCommon_value", "Value")} .value=${String(tier.value)} @input=${(e: Event) => this._updateTier(idx, { value: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
+                <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloCommon_value", "Value")} placeholder=${localizeTerm(this, "merchelloCommon_value", "Value")} .value=${String(tier.value)} @input=${(e: Event) => this._updateTier(idx, { value: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
                 <uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloDiscounts_removeTier", "Remove tier")} @click=${() => this._removeTier(idx)}>×</uui-button>
               </div>
             `,
@@ -441,8 +442,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
             `,
           )}
           <div class="row">
-            <uui-input placeholder=${localizeTerm(this, "merchelloDiscounts_currencyPlaceholder", "Currency (e.g. GBP)")} .value=${this._newCurrencyCode} @input=${(e: Event) => (this._newCurrencyCode = (e.target as HTMLInputElement).value)}></uui-input>
-            <uui-input type="number" step="0.01" placeholder=${localizeTerm(this, "merchelloCommon_amount", "Amount")} .value=${this._newCurrencyValue} @input=${(e: Event) => (this._newCurrencyValue = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input label=${localizeTerm(this, "merchelloDiscounts_currencyPlaceholder", "Currency (e.g. GBP)")} placeholder=${localizeTerm(this, "merchelloDiscounts_currencyPlaceholder", "Currency (e.g. GBP)")} .value=${this._newCurrencyCode} @input=${(e: Event) => (this._newCurrencyCode = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloCommon_amount", "Amount")} placeholder=${localizeTerm(this, "merchelloCommon_amount", "Amount")} .value=${this._newCurrencyValue} @input=${(e: Event) => (this._newCurrencyValue = (e.target as HTMLInputElement).value)}></uui-input>
             <uui-button look="secondary" label=${localizeTerm(this, "merchelloDiscounts_addCurrency", "Add Currency")} @click=${() => this._addCurrencyValue()}></uui-button>
           </div>
         </uui-box>
@@ -453,8 +454,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
               <uui-box headline=${localizeTerm(this, "merchelloDiscounts_bulkCouponGenerator", "Bulk Coupon Code Generator")}>
                 <div class="row">
                   <uui-input type="number" min="1" max="5000" label=${localizeTerm(this, "merchelloDiscounts_count", "Count")} .value=${this._bulkCount} @input=${(e: Event) => (this._bulkCount = (e.target as HTMLInputElement).value)}></uui-input>
-                  <uui-input placeholder=${localizeTerm(this, "merchelloDiscounts_prefixPlaceholder", "Prefix (e.g. VIP-)")} .value=${this._bulkPrefix} @input=${(e: Event) => (this._bulkPrefix = (e.target as HTMLInputElement).value)}></uui-input>
-                  <uui-input placeholder=${localizeTerm(this, "merchelloDiscounts_batchNamePlaceholder", "Batch name")} .value=${this._bulkBatch} @input=${(e: Event) => (this._bulkBatch = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-input label=${localizeTerm(this, "merchelloDiscounts_prefixPlaceholder", "Prefix (e.g. VIP-)")} placeholder=${localizeTerm(this, "merchelloDiscounts_prefixPlaceholder", "Prefix (e.g. VIP-)")} .value=${this._bulkPrefix} @input=${(e: Event) => (this._bulkPrefix = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-input label=${localizeTerm(this, "merchelloDiscounts_batchNamePlaceholder", "Batch name")} placeholder=${localizeTerm(this, "merchelloDiscounts_batchNamePlaceholder", "Batch name")} .value=${this._bulkBatch} @input=${(e: Event) => (this._bulkBatch = (e.target as HTMLInputElement).value)}></uui-input>
                   <uui-button look="primary" label=${localizeTerm(this, "merchelloDiscounts_generateCodes", "Generate Codes")} ?disabled=${this._isGeneratingBulk} @click=${() => void this._generateBulkCodes()}></uui-button>
                 </div>
                 ${this._isLoadingBulk

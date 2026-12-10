@@ -193,7 +193,7 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
                 <div class="balance-row">
                   <span>${this._result.maskedCode || this._t("widget.giftCardFallback", "Gift Card")}</span>
                   <strong>
-                    ${formatCurrencyFallback(this._result.currentBalance ?? 0, this._result.currencyCode)}
+                    ${formatCurrencyFallback(this._result.currentBalance ?? 0, this._result.currencyCode, locale)}
                   </strong>
                 </div>
                 ${this._result.expirationDate

@@ -36,7 +36,7 @@ public class GetProposalMcpTool(IMcpProposalService proposalService) : IMcpTool
 
         if (!McpProposalAccessHelper.CanReadProposal(proposal.RequiredPermissions, context.Auth))
         {
-            return McpToolResult.Error("forbidden", "Insufficient scopes or permissions to inspect this proposal.");
+            return McpToolResult.Error("not_found", $"Proposal '{proposalId}' was not found.");
         }
 
         var cleanBase = context.BaseUrl.TrimEnd('/');

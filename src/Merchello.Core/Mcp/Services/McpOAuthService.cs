@@ -285,6 +285,7 @@ public class McpOAuthService(
         }
 
         var ttlMinutes = Math.Max(1, mcpOptions.CurrentValue.AuthorizeRequestTtlMinutes);
+        var initiatingStoreId = storeContext?.GetStampStoreId();
         var entity = authorizeRequestFactory.Create(new CreateMcpOAuthAuthorizeRequestParameters
         {
             ClientId = client.ClientId,
@@ -293,7 +294,7 @@ public class McpOAuthService(
             CodeChallenge = parameters.CodeChallenge!.Trim(),
             CodeChallengeMethod = "S256",
             State = string.IsNullOrWhiteSpace(parameters.State) ? null : parameters.State.Trim(),
-            RequestedScopesJson = JsonSerializer.Serialize(requestedScopes),
+            RequestedScopesJson = SerializeAuthCodeScopesPayload(requestedScopes, initiatingStoreId),
             IncludeWriteProposals = requestedScopes.Any(McpScopes.IsWriteScope),
             ExpiresAtUtc = DateTime.UtcNow.AddMinutes(ttlMinutes)
         });
@@ -319,7 +320,7 @@ public class McpOAuthService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<McpOAuthConsentRequestDto>();
-        if (!await IsMcpEnabledAsync(ct))
+        if (!mcpOptions.CurrentValue.AllowEnable)
         {
             result.AddErrorMessage("MCP server is disabled.");
             return result;
@@ -359,10 +360,38 @@ public class McpOAuthService(
             return result;
         }
 
-        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var (requestedScopes, requestedStoreId) = ParseAuthCodeScopesPayload(req.RequestedScopesJson);
+        var effectiveStoreId = requestedStoreId ?? storeContext?.GetStampStoreId();
+        var requestStoreScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(effectiveStoreId, multiStoreService, ct);
+        using var requestStoreScope = storeContext.BeginResolvedStoreScope(requestStoreScopeTarget);
+
+        if (!await IsMcpEnabledAsync(ct))
+        {
+            result.AddErrorMessage("MCP server is disabled.");
+            return result;
+        }
+
         var hasSection = permissionEvaluator.HasSectionAccess(currentUser);
+        if (!hasSection)
+        {
+            result.AddErrorMessage("You do not have access to the Merchello section.");
+            return result;
+        }
+
+        if (multiStoreService != null)
+        {
+            var targetStore = effectiveStoreId.HasValue && effectiveStoreId.Value != Guid.Empty
+                ? await multiStoreService.GetStoreByIdAsync(effectiveStoreId.Value, ct)
+                : await multiStoreService.GetDefaultStoreAsync(ct);
+            if (targetStore != null && !permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+            {
+                result.AddErrorMessage($"You do not have permission to access store '{targetStore.DisplayName}'.");
+                return result;
+            }
+        }
+
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var livePermissions = permissionEvaluator.GetEffectivePermissions(currentUser);
-        var requestedScopes = DeserializeStringList(req.RequestedScopesJson);
         var allowedStoreScopes = runtimeSettings.Mcp.AllowedScopes is { Count: > 0 }
             ? new HashSet<string>(runtimeSettings.Mcp.AllowedScopes, StringComparer.OrdinalIgnoreCase)
             : null;
@@ -431,7 +460,7 @@ public class McpOAuthService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<McpOAuthConsentDecisionResultDto>();
-        if (!await IsMcpEnabledAsync(ct))
+        if (!mcpOptions.CurrentValue.AllowEnable)
         {
             result.AddErrorMessage("MCP server is disabled.");
             return result;
@@ -460,6 +489,35 @@ public class McpOAuthService(
         if (validScopes.Count == 0)
         {
             result.AddErrorMessage("At least one scope must be approved.");
+            return result;
+        }
+
+        // Load the authorize request first so we bind to its initiating StoreId rather than whatever store
+        // the Backoffice SPA currently has selected in X-Merchello-Store.
+        McpOAuthAuthorizeRequest? preloadedReq;
+        using (var preloadScope = efCoreScopeProvider.CreateScope())
+        {
+            preloadedReq = await preloadScope.ExecuteWithContextAsync(async db =>
+                await db.McpOAuthAuthorizeRequests
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(r => r.Id == requestId, ct));
+            preloadScope.Complete();
+        }
+
+        if (preloadedReq == null || preloadedReq.ConsumedAtUtc != null || preloadedReq.ExpiresAtUtc <= DateTime.UtcNow)
+        {
+            result.AddErrorMessage("Authorization request not found, expired, or already used.");
+            return result;
+        }
+
+        var (_, requestedStoreId) = ParseAuthCodeScopesPayload(preloadedReq.RequestedScopesJson);
+        var stampedStoreId = requestedStoreId ?? storeContext?.GetStampStoreId();
+        var requestStoreScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(stampedStoreId, multiStoreService, ct);
+        using var requestStoreScope = storeContext.BeginResolvedStoreScope(requestStoreScopeTarget);
+
+        if (!await IsMcpEnabledAsync(ct))
+        {
+            result.AddErrorMessage("MCP server is disabled.");
             return result;
         }
 
@@ -497,10 +555,11 @@ public class McpOAuthService(
             finalScopes.Insert(0, McpScopes.McpRead);
         }
 
-        var stampedStoreId = storeContext?.GetStampStoreId();
-        if (multiStoreService != null && stampedStoreId.HasValue)
+        if (multiStoreService != null)
         {
-            var activeStore = await multiStoreService.GetStoreByIdAsync(stampedStoreId.Value, ct);
+            var activeStore = stampedStoreId.HasValue && stampedStoreId.Value != Guid.Empty
+                ? await multiStoreService.GetStoreByIdAsync(stampedStoreId.Value, ct)
+                : await multiStoreService.GetDefaultStoreAsync(ct);
             if (activeStore != null && !permissionEvaluator.HasStoreAccess(currentUser, activeStore))
             {
                 result.AddErrorMessage($"You do not have permission to approve OAuth access for store '{activeStore.DisplayName}'.");
@@ -602,10 +661,61 @@ public class McpOAuthService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<McpOAuthConsentDecisionResultDto>();
+        if (!mcpOptions.CurrentValue.AllowEnable)
+        {
+            result.AddErrorMessage("MCP server is disabled.");
+            return result;
+        }
+
+        if (currentUser == null || !currentUser.IsApproved || currentUser.IsLockedOut)
+        {
+            result.AddErrorMessage("An active, approved Backoffice user is required.");
+            return result;
+        }
+
+        if (!permissionEvaluator.HasSectionAccess(currentUser))
+        {
+            result.AddErrorMessage("You do not have access to the Merchello section.");
+            return result;
+        }
+
+        McpOAuthAuthorizeRequest? preloadedReq;
+        using (var preloadScope = efCoreScopeProvider.CreateScope())
+        {
+            preloadedReq = await preloadScope.ExecuteWithContextAsync(async db =>
+                await db.McpOAuthAuthorizeRequests
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(r => r.Id == requestId, ct));
+            preloadScope.Complete();
+        }
+
+        if (preloadedReq == null || preloadedReq.ConsumedAtUtc != null || preloadedReq.ExpiresAtUtc <= DateTime.UtcNow)
+        {
+            result.AddErrorMessage("Authorization request not found, expired, or already used.");
+            return result;
+        }
+
+        var (_, requestedStoreId) = ParseAuthCodeScopesPayload(preloadedReq.RequestedScopesJson);
+        var effectiveStoreId = requestedStoreId ?? storeContext?.GetStampStoreId();
+        var requestStoreScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(effectiveStoreId, multiStoreService, ct);
+        using var requestStoreScope = storeContext.BeginResolvedStoreScope(requestStoreScopeTarget);
+
         if (!await IsMcpEnabledAsync(ct))
         {
             result.AddErrorMessage("MCP server is disabled.");
             return result;
+        }
+
+        if (multiStoreService != null)
+        {
+            var targetStore = effectiveStoreId.HasValue && effectiveStoreId.Value != Guid.Empty
+                ? await multiStoreService.GetStoreByIdAsync(effectiveStoreId.Value, ct)
+                : await multiStoreService.GetDefaultStoreAsync(ct);
+            if (targetStore != null && !permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+            {
+                result.AddErrorMessage($"You do not have permission to deny OAuth access for store '{targetStore.DisplayName}'.");
+                return result;
+            }
         }
 
         var now = DateTime.UtcNow;
@@ -1134,6 +1244,25 @@ public class McpOAuthService(
         if (user == null || !user.IsApproved || user.IsLockedOut || !permissionEvaluator.HasSectionAccess(user))
         {
             return McpOAuthTokenResult.Fail("invalid_grant", "Authorizing user is no longer active or permitted.");
+        }
+
+        if (multiStoreService != null)
+        {
+            var consentedStore = activeGrant.StoreId.HasValue && activeGrant.StoreId.Value != Guid.Empty
+                ? await multiStoreService.GetStoreByIdAsync(activeGrant.StoreId.Value, ct)
+                : await multiStoreService.GetDefaultStoreAsync(ct);
+            if (consentedStore != null && !permissionEvaluator.HasStoreAccess(user, consentedStore))
+            {
+                return McpOAuthTokenResult.Fail("invalid_grant", "Authorizing user no longer has access to the consented store.");
+            }
+        }
+
+        var refreshStoreScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(activeGrant.StoreId, multiStoreService, ct);
+        using var refreshStoreScope = storeContext.BeginResolvedStoreScope(refreshStoreScopeTarget);
+
+        if (!await IsMcpEnabledAsync(ct))
+        {
+            return McpOAuthTokenResult.Fail("invalid_grant", "MCP server is disabled for the consented store.");
         }
 
         var opts = mcpOptions.CurrentValue;

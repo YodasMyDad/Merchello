@@ -324,6 +324,12 @@ public class SubscriptionService(
             preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal] = true;
         }
 
+        if (parameters.InitialLineItemId.HasValue && parameters.InitialLineItemId.Value != Guid.Empty)
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionInitialLineItemId] =
+                parameters.InitialLineItemId.Value.ToString();
+        }
+
         var creatingNotification = new SubscriptionCreatingNotification(preFlightSubscription);
         if (await notificationPublisher.PublishCancelableAsync(creatingNotification, ct) || creatingNotification.Cancel)
         {

@@ -16,6 +16,7 @@ using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -43,7 +44,9 @@ public class OrderDataSyncProcessor(
     IMerchelloStoreSettingsService storeSettingsService,
     DataSyncIssueFactory issueFactory,
     DataSyncRunRecordFactory recordFactory,
-    ILogger<OrderDataSyncProcessor> logger) : IDataSyncEntityProcessor
+    ILogger<OrderDataSyncProcessor> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
 {
     private const int BatchSize = 50;
 
@@ -68,11 +71,17 @@ public class OrderDataSyncProcessor(
         var storeCurrency = storeSettings.Merchello.StoreCurrencyCode;
 
         var warehouses = await warehouseService.GetWarehouses(ct);
+        var allowedWarehouseIds = warehouses.Select(w => w.Id).ToHashSet();
         var warehousesByName = warehouses
             .Where(w => !string.IsNullOrWhiteSpace(w.Name))
             .GroupBy(w => w.Name!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
-        var defaultWarehouseId = opts.DefaultWarehouseId ?? warehouses.FirstOrDefault()?.Id ?? Guid.Empty;
+        var defaultWarehouseId = opts.DefaultWarehouseId.HasValue && allowedWarehouseIds.Contains(opts.DefaultWarehouseId.Value)
+            ? opts.DefaultWarehouseId.Value
+            : warehouses.FirstOrDefault()?.Id ?? Guid.Empty;
+
+        var stampStoreId = context.Run.StoreId ?? storeContext?.GetStampStoreId();
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
 
         // Preload existing Invoices, Customers, and 2-tier Product Catalog lookup
         HashSet<string> existingInvoiceNumbers;
@@ -86,7 +95,11 @@ public class OrderDataSyncProcessor(
                 await preloadScope.ExecuteWithContextAsync(async db =>
                 {
                     var invNums = new HashSet<string>(
-                        await db.Invoices.AsNoTracking().Select(i => i.InvoiceNumber).ToListAsync(ct),
+                        await db.Invoices
+                            .AsNoTracking()
+                            .ApplyStoreScope(storeContext, i => i.StoreId)
+                            .Select(i => i.InvoiceNumber)
+                            .ToListAsync(ct),
                         StringComparer.OrdinalIgnoreCase);
 
                     var customers = await db.Customers.AsNoTracking()
@@ -99,8 +112,15 @@ public class OrderDataSyncProcessor(
                         custMap.TryAdd(c.Email.Trim(), c.Id);
                     }
 
-                    var products = await db.Products.AsNoTracking()
-                        .Include(p => p.ProductRoot)
+                    var productQuery = db.Products.AsNoTracking().Include(p => p.ProductRoot).AsQueryable();
+                    if (allowedProductRootIds != null)
+                    {
+                        productQuery = allowedProductRootIds.Count == 0
+                            ? productQuery.Where(_ => false)
+                            : productQuery.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
+                    }
+
+                    var products = await productQuery
                         .Select(p => new
                         {
                             p.Id,
@@ -357,6 +377,7 @@ public class OrderDataSyncProcessor(
                         {
                             InvoiceNumber = invoiceNumber,
                             CustomerId = customerId,
+                            StoreId = stampStoreId,
                             BillingAddress = billingAddress,
                             ShippingAddress = shippingAddress,
                             CurrencyCode = currencyCode,
@@ -391,7 +412,7 @@ public class OrderDataSyncProcessor(
                         });
 
                         // 5. Create Order with mapped OrderStatus and backdated timestamps
-                        var warehouseId = ResolveWarehouseId(primary.Get("Location"), opts, warehousesByName, defaultWarehouseId);
+                        var warehouseId = ResolveWarehouseId(primary.Get("Location"), opts, warehousesByName, allowedWarehouseIds, defaultWarehouseId);
                         var orderStatus = ResolveOrderStatus(financialStatus, fulfillmentStatus, isCancelled);
                         var order = orderFactory.Create(
                             invoice,
@@ -712,7 +733,9 @@ public class OrderDataSyncProcessor(
             {
                 batch = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    var query = db.Invoices.AsNoTracking()
+                    var query = db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Include(i => i.Orders!)
                             .ThenInclude(o => o.LineItems)
                         .Include(i => i.Orders!)
@@ -1002,11 +1025,13 @@ public class OrderDataSyncProcessor(
         string? locationName,
         DataSyncImportOptionsDto opts,
         Dictionary<string, Guid> warehousesByName,
+        HashSet<Guid> allowedWarehouseIds,
         Guid fallbackWarehouseId)
     {
         if (!string.IsNullOrWhiteSpace(locationName))
         {
-            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId))
+            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId) &&
+                allowedWarehouseIds.Contains(mappedId))
             {
                 return mappedId;
             }
@@ -1018,6 +1043,19 @@ public class OrderDataSyncProcessor(
         }
 
         return fallbackWarehouseId;
+    }
+
+    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
     }
 
     private static bool TryMatchCatalogByTitle(

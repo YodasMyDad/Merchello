@@ -8,6 +8,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
+import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-search-providers-tab")
@@ -18,6 +19,7 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
   @state() private _isBusy = false;
   @state() private _isRebuilding = false;
   @state() private _draftConfigs: Record<string, Record<string, string>> = {};
+  @state() private _savedSecretKeys: Record<string, Set<string>> = {};
 
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
@@ -77,14 +79,24 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
     this._stats = statsRes.data ?? null;
 
     const drafts: Record<string, Record<string, string>> = {};
+    const savedSecrets: Record<string, Set<string>> = {};
     for (const p of providers) {
       const cfg: Record<string, string> = {};
+      const secretKeys = new Set<string>();
       for (const field of p.configurationFields ?? []) {
-        cfg[field.key] = p.configuration?.[field.key] ?? field.defaultValue ?? "";
+        const rawValue = p.configuration?.[field.key];
+        if (field.isSensitive && isMaskedProviderSecret(rawValue)) {
+          secretKeys.add(field.key);
+          cfg[field.key] = "";
+        } else {
+          cfg[field.key] = rawValue ?? field.defaultValue ?? "";
+        }
       }
       drafts[p.key] = cfg;
+      savedSecrets[p.key] = secretKeys;
     }
     this._draftConfigs = drafts;
+    this._savedSecretKeys = savedSecrets;
   }
 
   private async _activateProvider(provider: SearchProviderInfoDto): Promise<void> {
@@ -389,13 +401,24 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
                   ${provider.configurationFields && provider.configurationFields.length > 0
                     ? html`
                         <div class="config-fields">
-                          ${provider.configurationFields.map(
-                            (field) => html`
+                          ${provider.configurationFields.map((field) => {
+                            const hasSavedSecret =
+                              Boolean(field.isSensitive) &&
+                              Boolean(this._savedSecretKeys[provider.key]?.has(field.key));
+                            const placeholder = hasSavedSecret
+                              ? localizeTerm(
+                                  this,
+                                  "merchelloProviders_leaveBlankKeepSecret",
+                                  "Leave blank to keep existing secret",
+                                )
+                              : "";
+                            return html`
                               <uui-form-layout-item>
-                                <uui-label slot="label" ?required=${field.isRequired}>${field.label}</uui-label>
+                                <uui-label slot="label" ?required=${field.isRequired && !hasSavedSecret}>${field.label}</uui-label>
                                 <uui-input
                                   label=${field.label}
                                   type=${field.isSensitive ? "password" : "text"}
+                                  placeholder=${placeholder}
                                   .value=${this._draftConfigs[provider.key]?.[field.key] ?? ""}
                                   ?disabled=${!this._canManageProviders}
                                   @input=${(e: Event) =>
@@ -403,8 +426,8 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
                                 ></uui-input>
                                 ${field.description ? html`<div slot="description">${field.description}</div>` : nothing}
                               </uui-form-layout-item>
-                            `,
-                          )}
+                            `;
+                          })}
                           ${this._canManageProviders
                             ? html`
                                 <div class="actions">

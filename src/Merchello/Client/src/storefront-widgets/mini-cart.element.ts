@@ -8,6 +8,7 @@ import {
   defineCustomElement,
   dispatchMerchelloEvent,
   formatCurrencyFallback,
+  formatCustomPropertyValue,
   formatWidgetString,
   getMonogram,
   resolveBasketUrl,
@@ -560,7 +561,7 @@ export class MerchelloMiniCartElement extends LitElement {
         : 100;
     const locale = this._resolveCulture() || undefined;
     const formattedRemaining = this._basket.displayCurrencyCode
-      ? formatCurrencyFallback(remaining, this._basket.displayCurrencyCode)
+      ? formatCurrencyFallback(remaining, this._basket.displayCurrencyCode, locale)
       : `${this._basket.displayCurrencySymbol || ""}${remaining.toLocaleString(locale, {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
@@ -679,7 +680,7 @@ export class MerchelloMiniCartElement extends LitElement {
                                           ? html`<div class="item-meta">${item.selectedOptions.map((o) => `${o.optionName ?? ""}: ${o.valueName ?? ""}`).join(" • ")}</div>`
                                           : nothing}
                                         ${item.customProperties && Object.keys(item.customProperties).length > 0
-                                          ? html`<div class="item-meta">${Object.entries(item.customProperties).map(([k, v]) => `${k}: ${v}`).join(" • ")}</div>`
+                                          ? html`<div class="item-meta">${Object.entries(item.customProperties).map(([k, v]) => `${k}: ${formatCustomPropertyValue(v, this._t("cart.uploadedFile", "Uploaded file"))}`).join(" • ")}</div>`
                                           : nothing}
                                       </div>
                                       <span class="item-price">${lineTotal}</span>

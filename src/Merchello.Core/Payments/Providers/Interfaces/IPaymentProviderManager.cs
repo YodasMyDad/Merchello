@@ -103,6 +103,17 @@ public interface IPaymentProviderManager
     /// </summary>
     void RefreshCache();
 
+    /// <summary>
+    /// Asynchronously refresh the provider cache without blocking a thread-pool thread
+    /// while provider initialization is in flight.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task RefreshCacheAsync(CancellationToken cancellationToken = default)
+    {
+        RefreshCache();
+        return Task.CompletedTask;
+    }
+
     // =====================================================
     // Payment Methods
     // =====================================================

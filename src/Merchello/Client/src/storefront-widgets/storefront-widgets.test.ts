@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "./account-portal.element.js";
+import "./gift-card-balance.element.js";
 import "./mini-cart.element.js";
 import { getSafeTrackingUrl, type MerchelloAccountPortalElement } from "./account-portal.element.js";
+import type { MerchelloGiftCardBalanceElement } from "./gift-card-balance.element.js";
 import type { MerchelloMiniCartElement } from "./mini-cart.element.js";
+import { formatCurrencyFallback, formatCustomPropertyValue } from "./widget-utils.js";
 
 describe("Drop-in storefront web components", () => {
   afterEach(() => {
@@ -919,5 +922,100 @@ describe("Drop-in storefront web components", () => {
 
     expect(portal.shadowRoot?.querySelector(".portal")?.getAttribute("dir")).toBe("rtl");
     expect(portal.shadowRoot?.textContent).toContain("התחבר כדי לצפות בחשבון שלך");
+  });
+
+  it("S06-03: merchello-mini-cart formats merchello-upload tokens as clean filenames", async () => {
+    expect(formatCustomPropertyValue("merchello-upload:8f2e9c1b:company-logo.png")).toBe("company-logo.png");
+    expect(formatCustomPropertyValue("merchello-upload:8f2e9c1b:", "Uploaded file")).toBe("Uploaded file");
+    expect(formatCustomPropertyValue("Engraved text")).toBe("Engraved text");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/basket")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: "li-upload-1",
+                    name: "Custom Mug",
+                    quantity: 1,
+                    formattedDisplayLineTotal: "$25.00",
+                    customProperties: {
+                      Artwork: "merchello-upload:8f2e9c1b-1234:logo.png",
+                      Note: "Gift wrap",
+                    },
+                  },
+                ],
+                itemCount: 1,
+                formattedDisplayTotal: "$25.00",
+                isEmpty: false,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ strings: {} }), { status: 200 }));
+      }),
+    );
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    document.body.appendChild(el);
+    el.open();
+    await el.refresh();
+    await el.updateComplete;
+
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Artwork: logo.png");
+    expect(text).toContain("Note: Gift wrap");
+    expect(text).not.toContain("merchello-upload:");
+  });
+
+  it("S06-04: formatCurrencyFallback and gift-card-balance forward resolved culture locale", async () => {
+    const deFormatted = formatCurrencyFallback(12.5, "EUR", "de-DE");
+    const enFormatted = formatCurrencyFallback(12.5, "EUR", "en-US");
+    expect(deFormatted).toContain("12,50");
+    expect(enFormatted).toContain("12.50");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/check-balance")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                isValid: true,
+                maskedCode: "****-1234",
+                currentBalance: 42.5,
+                currencyCode: "EUR",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ strings: {} }), { status: 200 }));
+      }),
+    );
+
+    const card = document.createElement("merchello-gift-card-balance") as MerchelloGiftCardBalanceElement;
+    card.culture = "de-DE";
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    const input = card.shadowRoot?.querySelector<HTMLInputElement>("#gc-code");
+    expect(input).not.toBeNull();
+    input!.value = "TEST-1234";
+    input!.dispatchEvent(new Event("input"));
+
+    const form = card.shadowRoot?.querySelector<HTMLFormElement>("form");
+    await card.checkBalance(new Event("submit"));
+    await card.updateComplete;
+    expect(form).not.toBeNull();
+
+    const text = card.shadowRoot?.textContent ?? "";
+    expect(text).toContain("42,50");
   });
 });

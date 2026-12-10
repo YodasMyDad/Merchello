@@ -886,10 +886,12 @@ public class MerchelloCheckoutController(
             });
         }
 
-        var recoveryResult = await abandonedCheckoutService.RestoreBasketFromRecoveryAsync(token, ct);
-        if (recoveryResult.ResultObject == null)
+        // Validate recovery token read-only BEFORE checking ownership so unauthenticated prefetchers/scanners
+        // never overwrite a member's live basket or prematurely mark AbandonedCheckout as Recovered.
+        var validationResult = await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct);
+        if (validationResult?.ResultObject == null)
         {
-            var message = recoveryResult.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
+            var message = validationResult?.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
             logger.LogInformation("Checkout recovery link failed: {Message}", message);
 
             var (code, heading, customerMessage) = ClassifyRecoveryFailure(message, recoveryStrings);
@@ -909,36 +911,57 @@ public class MerchelloCheckoutController(
             });
         }
 
-        var basket = recoveryResult.ResultObject;
-        if (!string.IsNullOrWhiteSpace(basket.Culture) &&
-            !string.Equals(basket.Culture, recoveryCulture, StringComparison.OrdinalIgnoreCase))
+        var validatedBasket = validationResult.ResultObject;
+        if (!string.IsNullOrWhiteSpace(validatedBasket.Culture) &&
+            !string.Equals(validatedBasket.Culture, recoveryCulture, StringComparison.OrdinalIgnoreCase))
         {
-            (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(basket.Culture, ct);
+            (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(validatedBasket.Culture, ct);
         }
 
         var currentMember = await memberManager.GetCurrentMemberAsync();
         var isOwnerAuthenticated = false;
-        if (basket.CustomerId.HasValue && currentMember != null)
+        if (validatedBasket.CustomerId.HasValue && currentMember != null && customerService != null)
         {
-            if (customerService != null)
-            {
-                var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
-                isOwnerAuthenticated = signedInCustomer != null && signedInCustomer.Id == basket.CustomerId.Value;
-            }
-            else
-            {
-                isOwnerAuthenticated = true;
-            }
+            var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
+            isOwnerAuthenticated = signedInCustomer != null && signedInCustomer.Id == validatedBasket.CustomerId.Value;
         }
 
-        var isUnownedCustomerBasket = basket.CustomerId.HasValue && !isOwnerAuthenticated;
+        var isUnownedCustomerBasket = validatedBasket.CustomerId.HasValue && !isOwnerAuthenticated;
 
         // Protect saved street/phone/email PII and B2B TaxExempt privileges when an unauthenticated device
         // or different logged-in member opens a customer-owned recovery link: clone into a fresh guest basket
-        // so the original customer basket and PII remain untouched and CustomerId/TaxExempt are never inherited.
+        // without mutating the original customer basket or marking the abandoned checkout as Recovered.
+        Basket basket;
         if (isUnownedCustomerBasket)
         {
-            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(basket, ct);
+            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(validatedBasket, ct);
+        }
+        else
+        {
+            var recoveryResult = await abandonedCheckoutService.RestoreBasketFromRecoveryAsync(token, ct);
+            if (recoveryResult.ResultObject == null)
+            {
+                var message = recoveryResult.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
+                logger.LogInformation("Checkout recovery link failed: {Message}", message);
+
+                var (code, heading, customerMessage) = ClassifyRecoveryFailure(message, recoveryStrings);
+                return View(ResolveCheckoutViewName("Checkout/RecoveryStatus"), new CheckoutRecoveryStatusViewModel(
+                    checkoutSettings,
+                    merchelloSettings.Store,
+                    code,
+                    heading,
+                    customerMessage)
+                {
+                    Culture = recoveryCulture,
+                    LocalizedStrings = recoveryStrings,
+                    StoreKey = ActiveStoreKey,
+                    StoreHomeUrl = StoreHomeUrl,
+                    CheckoutBaseUrl = CheckoutBaseUrl,
+                    LayoutViewName = ResolveCheckoutLayoutName()
+                });
+            }
+
+            basket = recoveryResult.ResultObject;
         }
 
         var sessionBilling = basket.BillingAddress ?? new Address();

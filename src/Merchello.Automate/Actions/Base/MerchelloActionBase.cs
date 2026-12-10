@@ -1,11 +1,19 @@
 using Merchello.Automate.Security;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Data;
+using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Warehouses.Models;
+using Merchello.Core.Warehouses.Services.Interfaces;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Automate.Core.Actions;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Automate.Actions.Base;
 
@@ -126,30 +134,68 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
 
     /// <summary>
     /// Runs an Automate action callback inside an explicit <see cref="IStoreContext"/> scope when an
-    /// optional StoreId or StoreKey is provided, enforcing Workspace Service Account store RBAC when
-    /// <paramref name="actionContext"/> is supplied.
+    /// optional StoreId or StoreKey is provided (or binds the default store when ambient scope is empty),
+    /// enforcing Workspace Service Account store RBAC when <paramref name="actionContext"/> is supplied.
     /// </summary>
     protected static async Task<ActionResult> RunInOptionalStoreScopeAsync(
         IServiceProvider scopedServices,
         string? storeIdOrKey,
         Func<Task<ActionResult>> callback,
         CancellationToken cancellationToken,
-        ActionContext? actionContext = null)
+        ActionContext? actionContext = null,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
     {
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+
         if (string.IsNullOrWhiteSpace(storeIdOrKey))
         {
-            if (actionContext is not null)
+            if (storeContext is not null &&
+                storeContext.CurrentStoreId != Guid.Empty &&
+                !storeContext.IsAllStoresScope)
             {
-                var defaultStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
-                var defaultStore = defaultStoreService is not null
-                    ? await defaultStoreService.GetDefaultStoreAsync(cancellationToken)
-                    : null;
+                if (actionContext is not null)
+                {
+                    var activeAuthFailure = await AuthorizeStoreForContextAsync(
+                        scopedServices,
+                        actionContext,
+                        storeContext.CurrentStoreId,
+                        cancellationToken,
+                        explicitAuthorizer);
+                    if (activeAuthFailure is not null)
+                    {
+                        return activeAuthFailure;
+                    }
+                }
+
+                return await callback();
+            }
+
+            if (multiStoreService is not null)
+            {
+                var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
                 if (defaultStore is not null)
                 {
-                    var defaultAuthFailure = await AuthorizeStoreForContextAsync(scopedServices, actionContext, defaultStore.Id, cancellationToken);
-                    if (defaultAuthFailure is not null)
+                    if (actionContext is not null)
                     {
-                        return defaultAuthFailure;
+                        var defaultAuthFailure = await AuthorizeStoreForContextAsync(
+                            scopedServices,
+                            actionContext,
+                            defaultStore.Id,
+                            cancellationToken,
+                            explicitAuthorizer);
+                        if (defaultAuthFailure is not null)
+                        {
+                            return defaultAuthFailure;
+                        }
+                    }
+
+                    if (storeContext is not null)
+                    {
+                        using (storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, defaultStore.IsDefault))
+                        {
+                            return await callback();
+                        }
                     }
                 }
             }
@@ -157,8 +203,6 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
             return await callback();
         }
 
-        var storeContext = scopedServices.GetService<IStoreContext>();
-        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
         if (storeContext is null || multiStoreService is null)
         {
             return await callback();
@@ -176,7 +220,12 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
 
         if (actionContext is not null)
         {
-            var storeAuthFailure = await AuthorizeStoreForContextAsync(scopedServices, actionContext, store.Id, cancellationToken);
+            var storeAuthFailure = await AuthorizeStoreForContextAsync(
+                scopedServices,
+                actionContext,
+                store.Id,
+                cancellationToken,
+                explicitAuthorizer);
             if (storeAuthFailure is not null)
             {
                 return storeAuthFailure;
@@ -187,6 +236,330 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
         {
             return await callback();
         }
+    }
+
+    /// <summary>
+    /// Runs an Automate action callback inside the resolved entity store's <see cref="IStoreContext"/> scope
+    /// (or the default store when <paramref name="entityStoreId"/> is null/empty), enforcing Service Account store RBAC.
+    /// </summary>
+    protected static async Task<ActionResult> RunInEntityStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext? actionContext,
+        Guid? entityStoreId,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        if (!entityStoreId.HasValue || entityStoreId.Value == Guid.Empty)
+        {
+            return await RunInOptionalStoreScopeAsync(
+                scopedServices,
+                storeIdOrKey: null,
+                callback,
+                cancellationToken,
+                actionContext,
+                explicitAuthorizer);
+        }
+
+        if (actionContext is not null)
+        {
+            var storeAuthFailure = await AuthorizeStoreForContextAsync(
+                scopedServices,
+                actionContext,
+                entityStoreId.Value,
+                cancellationToken,
+                explicitAuthorizer);
+            if (storeAuthFailure is not null)
+            {
+                return storeAuthFailure;
+            }
+        }
+
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+        if (storeContext is null || multiStoreService is null)
+        {
+            return await callback();
+        }
+
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+            entityStoreId,
+            multiStoreService,
+            cancellationToken);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+        return await callback();
+    }
+
+    protected static async Task<ActionResult> RunInInvoiceStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid invoiceId,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        var storeId = await ResolveInvoiceStoreIdAsync(scopedServices, invoiceId, explicitAuthorizer, cancellationToken);
+        return await RunInEntityStoreScopeAsync(scopedServices, actionContext, storeId, callback, cancellationToken, explicitAuthorizer);
+    }
+
+    protected static async Task<ActionResult> RunInOrderStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid orderId,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        var storeId = await ResolveOrderStoreIdAsync(scopedServices, orderId, explicitAuthorizer, cancellationToken);
+        return await RunInEntityStoreScopeAsync(scopedServices, actionContext, storeId, callback, cancellationToken, explicitAuthorizer);
+    }
+
+    protected static async Task<ActionResult> RunInDraftOrderStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid draftOrderId,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        var storeId = await ResolveDraftOrderStoreIdAsync(scopedServices, draftOrderId, explicitAuthorizer, cancellationToken);
+        return await RunInEntityStoreScopeAsync(scopedServices, actionContext, storeId, callback, cancellationToken, explicitAuthorizer);
+    }
+
+    protected static async Task<ActionResult> RunInShipmentStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid shipmentId,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        var storeId = await ResolveShipmentStoreIdAsync(scopedServices, shipmentId, explicitAuthorizer, cancellationToken);
+        return await RunInEntityStoreScopeAsync(scopedServices, actionContext, storeId, callback, cancellationToken, explicitAuthorizer);
+    }
+
+    protected static async Task<ActionResult> RunInProductFeedStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid feedId,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        var storeId = await ResolveProductFeedStoreIdAsync(scopedServices, feedId, explicitAuthorizer, cancellationToken);
+        return await RunInEntityStoreScopeAsync(scopedServices, actionContext, storeId, callback, cancellationToken, explicitAuthorizer);
+    }
+
+    protected static async Task<ActionResult> RunInSubscriptionStoreScopeAsync(
+        IServiceProvider scopedServices,
+        ActionContext actionContext,
+        Guid subscriptionId,
+        string? explicitStoreIdOrKey,
+        Func<Task<ActionResult>> callback,
+        CancellationToken cancellationToken,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitStoreIdOrKey))
+        {
+            return await RunInOptionalStoreScopeAsync(
+                scopedServices,
+                explicitStoreIdOrKey,
+                callback,
+                cancellationToken,
+                actionContext,
+                explicitAuthorizer);
+        }
+
+        var storeId = await ResolveSubscriptionStoreIdAsync(scopedServices, subscriptionId, explicitAuthorizer, cancellationToken);
+        return await RunInEntityStoreScopeAsync(scopedServices, actionContext, storeId, callback, cancellationToken, explicitAuthorizer);
+    }
+
+    protected static async Task<ActionResult?> ValidateStoreWarehouseAndProductAccessAsync(
+        IServiceProvider scopedServices,
+        Guid? warehouseId,
+        Guid? productRootId,
+        Guid? productId,
+        CancellationToken cancellationToken)
+    {
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+        if (storeContext is null ||
+            multiStoreService is null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var storeId = storeContext.CurrentStoreId;
+
+        if (warehouseId.HasValue)
+        {
+            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeId, cancellationToken);
+            if (allowedWarehouseIds is not null && !allowedWarehouseIds.Contains(warehouseId.Value))
+            {
+                return FailAuth($"Warehouse '{warehouseId.Value}' is not assigned to the active store.");
+            }
+        }
+
+        if (productRootId.HasValue || productId.HasValue)
+        {
+            var allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeId, cancellationToken);
+            if (allowedProductRootIds is not null)
+            {
+                if (productRootId.HasValue && !allowedProductRootIds.Contains(productRootId.Value))
+                {
+                    return FailAuth($"Product root '{productRootId.Value}' is not assigned to the active store.");
+                }
+
+                if (productId.HasValue)
+                {
+                    var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+                    if (efScopeProvider is not null)
+                    {
+                        Guid? owningRootId;
+                        using (var efScope = efScopeProvider.CreateScope())
+                        {
+                            owningRootId = await efScope.ExecuteWithContextAsync(async db =>
+                                await db.Products
+                                    .AsNoTracking()
+                                    .Where(p => p.Id == productId.Value)
+                                    .Select(p => (Guid?)p.ProductRootId)
+                                    .FirstOrDefaultAsync(cancellationToken));
+                            efScope.Complete();
+                        }
+
+                        if (owningRootId.HasValue && !allowedProductRootIds.Contains(owningRootId.Value))
+                        {
+                            return FailAuth($"Product '{productId.Value}' is not assigned to the active store.");
+                        }
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    protected static async Task<List<WarehouseInventoryItem>> GetScopedLowStockProductsAsync(
+        IServiceProvider scopedServices,
+        IWarehouseService warehouseService,
+        Guid? requestedWarehouseId,
+        CancellationToken cancellationToken)
+    {
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+
+        HashSet<Guid>? allowedWarehouseIds = null;
+        HashSet<Guid>? allowedProductRootIds = null;
+        if (storeContext is not null &&
+            multiStoreService is not null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+        }
+
+        List<WarehouseInventoryItem> items;
+        if (allowedWarehouseIds is not null)
+        {
+            if (requestedWarehouseId.HasValue)
+            {
+                items = allowedWarehouseIds.Contains(requestedWarehouseId.Value)
+                    ? await warehouseService.GetLowStockProducts(requestedWarehouseId.Value, cancellationToken)
+                    : [];
+            }
+            else if (allowedWarehouseIds.Count == 0)
+            {
+                items = [];
+            }
+            else
+            {
+                items = [];
+                foreach (var allowedWhId in allowedWarehouseIds)
+                {
+                    var warehouseItems = await warehouseService.GetLowStockProducts(allowedWhId, cancellationToken);
+                    items.AddRange(warehouseItems);
+                }
+            }
+        }
+        else
+        {
+            items = await warehouseService.GetLowStockProducts(requestedWarehouseId, cancellationToken);
+        }
+
+        if (allowedProductRootIds is null || items.Count == 0)
+        {
+            return items;
+        }
+
+        if (allowedProductRootIds.Count == 0)
+        {
+            return [];
+        }
+
+        var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        if (efScopeProvider is null)
+        {
+            return items;
+        }
+
+        var productIds = items.Select(i => i.ProductId).Distinct().ToList();
+        var allowedProductIds = new HashSet<Guid>();
+        using (var efScope = efScopeProvider.CreateScope())
+        {
+            await efScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                foreach (var chunk in productIds.Chunk(500))
+                {
+                    var chunkIds = chunk.ToList();
+                    var matched = await db.Products
+                        .AsNoTracking()
+                        .Where(p => chunkIds.Contains(p.Id) && allowedProductRootIds.Contains(p.ProductRootId))
+                        .Select(p => p.Id)
+                        .ToListAsync(cancellationToken);
+                    foreach (var id in matched)
+                    {
+                        allowedProductIds.Add(id);
+                    }
+                }
+
+                return true;
+            });
+            efScope.Complete();
+        }
+
+        return items.Where(i => allowedProductIds.Contains(i.ProductId)).ToList();
+    }
+
+    protected static async Task<List<ProductStockLevel>> FilterWarehouseStockLevelsAsync(
+        IServiceProvider scopedServices,
+        List<ProductStockLevel> levels,
+        CancellationToken cancellationToken)
+    {
+        if (levels.Count == 0)
+        {
+            return levels;
+        }
+
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+        if (storeContext is null ||
+            multiStoreService is null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return levels;
+        }
+
+        var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+        if (allowedWarehouseIds is null)
+        {
+            return levels;
+        }
+
+        return levels.Where(l => allowedWarehouseIds.Contains(l.WarehouseId)).ToList();
     }
 
     /// <summary>
@@ -249,68 +622,243 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
         var paymentService = scopedServices.GetService<IPaymentService>();
         var invoiceService = scopedServices.GetService<IInvoiceService>();
         var storeContext = scopedServices.GetService<IStoreContext>();
-        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
 
         Guid? targetStoreId = null;
         if (paymentService is not null)
         {
-            var payment = await paymentService.GetPaymentAsync(paymentId, cancellationToken);
-            if (payment is not null)
+            using (storeContext?.BeginAllStoresScope())
             {
-                var invoice = payment.Invoice ?? (invoiceService is not null
-                    ? await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken)
-                    : null);
-                targetStoreId = invoice?.StoreId;
-            }
-        }
-
-        if (!targetStoreId.HasValue || targetStoreId.Value == Guid.Empty)
-        {
-            var defaultStore = multiStoreService is not null
-                ? await multiStoreService.GetDefaultStoreAsync(cancellationToken)
-                : null;
-            if (defaultStore is not null)
-            {
-                var defaultStoreAuthFailure = await AuthorizeStoreForContextAsync(
-                    scopedServices,
-                    actionContext,
-                    defaultStore.Id,
-                    cancellationToken,
-                    explicitAuthorizer);
-                if (defaultStoreAuthFailure is not null)
+                var payment = await paymentService.GetPaymentAsync(paymentId, cancellationToken);
+                if (payment is not null)
                 {
-                    return defaultStoreAuthFailure;
+                    var invoice = payment.Invoice ?? (invoiceService is not null
+                        ? await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken)
+                        : null);
+                    targetStoreId = invoice?.StoreId;
                 }
             }
-
-            return await callback();
         }
 
-        var storeAuthFailure = await AuthorizeStoreForContextAsync(
+        return await RunInEntityStoreScopeAsync(
             scopedServices,
             actionContext,
-            targetStoreId.Value,
+            targetStoreId,
+            callback,
             cancellationToken,
             explicitAuthorizer);
-        if (storeAuthFailure is not null)
+    }
+
+    private static bool NeedsStoreLookup(IServiceProvider scopedServices, IMerchelloAutomateAuthorizer? explicitAuthorizer) =>
+        scopedServices.GetService<IStoreContext>() is not null ||
+        scopedServices.GetService<IMerchelloMultiStoreService>() is not null ||
+        explicitAuthorizer is not null ||
+        scopedServices.GetService<IMerchelloAutomateAuthorizer>() is not null;
+
+    private static async Task<Guid?> ResolveInvoiceStoreIdAsync(
+        IServiceProvider scopedServices,
+        Guid invoiceId,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer,
+        CancellationToken cancellationToken)
+    {
+        if (!NeedsStoreLookup(scopedServices, explicitAuthorizer))
         {
-            return storeAuthFailure;
+            return null;
         }
 
-        if (storeContext is null || multiStoreService is null)
+        var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        if (efScopeProvider is not null)
         {
-            return await callback();
+            using var efScope = efScopeProvider.CreateScope();
+            var storeId = await efScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => i.Id == invoiceId)
+                    .Select(i => i.StoreId)
+                    .FirstOrDefaultAsync(cancellationToken));
+            efScope.Complete();
+            return storeId;
         }
 
-        var store = await multiStoreService.GetStoreByIdAsync(targetStoreId.Value, cancellationToken);
-        if (store is null)
+        var invoiceService = scopedServices.GetService<IInvoiceService>();
+        if (invoiceService is null)
         {
-            return FailValidation($"Store '{targetStoreId.Value}' was not found.");
+            return null;
         }
 
-        using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+        using (scopedServices.GetService<IStoreContext>()?.BeginAllStoresScope())
         {
-            return await callback();
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+            return invoice?.StoreId;
+        }
+    }
+
+    private static async Task<Guid?> ResolveOrderStoreIdAsync(
+        IServiceProvider scopedServices,
+        Guid orderId,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer,
+        CancellationToken cancellationToken)
+    {
+        if (!NeedsStoreLookup(scopedServices, explicitAuthorizer))
+        {
+            return null;
+        }
+
+        var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        if (efScopeProvider is not null)
+        {
+            using var efScope = efScopeProvider.CreateScope();
+            var storeId = await efScope.ExecuteWithContextAsync(async db =>
+                await db.Orders
+                    .AsNoTracking()
+                    .Where(o => o.Id == orderId)
+                    .Select(o => o.StoreId ?? (o.Invoice != null ? o.Invoice.StoreId : null))
+                    .FirstOrDefaultAsync(cancellationToken));
+            efScope.Complete();
+            return storeId;
+        }
+
+        var invoiceService = scopedServices.GetService<IInvoiceService>();
+        if (invoiceService is null)
+        {
+            return null;
+        }
+
+        using (scopedServices.GetService<IStoreContext>()?.BeginAllStoresScope())
+        {
+            var order = await invoiceService.GetOrderWithDetailsAsync(orderId, cancellationToken);
+            return order?.StoreId ?? order?.Invoice?.StoreId;
+        }
+    }
+
+    private static async Task<Guid?> ResolveDraftOrderStoreIdAsync(
+        IServiceProvider scopedServices,
+        Guid draftOrderId,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer,
+        CancellationToken cancellationToken)
+    {
+        if (!NeedsStoreLookup(scopedServices, explicitAuthorizer))
+        {
+            return null;
+        }
+
+        var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        if (efScopeProvider is not null)
+        {
+            using var efScope = efScopeProvider.CreateScope();
+            var storeId = await efScope.ExecuteWithContextAsync(async db =>
+                await db.DraftOrders
+                    .AsNoTracking()
+                    .Where(d => d.Id == draftOrderId)
+                    .Select(d => d.StoreId)
+                    .FirstOrDefaultAsync(cancellationToken));
+            efScope.Complete();
+            return storeId;
+        }
+
+        var draftOrderService = scopedServices.GetService<IDraftOrderService>();
+        if (draftOrderService is null)
+        {
+            return null;
+        }
+
+        using (scopedServices.GetService<IStoreContext>()?.BeginAllStoresScope())
+        {
+            var draft = await draftOrderService.GetByIdAsync(draftOrderId, cancellationToken);
+            return draft?.StoreId;
+        }
+    }
+
+    private static async Task<Guid?> ResolveShipmentStoreIdAsync(
+        IServiceProvider scopedServices,
+        Guid shipmentId,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer,
+        CancellationToken cancellationToken)
+    {
+        if (!NeedsStoreLookup(scopedServices, explicitAuthorizer))
+        {
+            return null;
+        }
+
+        var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        if (efScopeProvider is null)
+        {
+            return null;
+        }
+
+        using var efScope = efScopeProvider.CreateScope();
+        var storeId = await efScope.ExecuteWithContextAsync(async db =>
+            await db.Shipments
+                .AsNoTracking()
+                .Where(s => s.Id == shipmentId)
+                .Select(s => s.Order.StoreId ?? (s.Order.Invoice != null ? s.Order.Invoice.StoreId : null))
+                .FirstOrDefaultAsync(cancellationToken));
+        efScope.Complete();
+        return storeId;
+    }
+
+    private static async Task<Guid?> ResolveProductFeedStoreIdAsync(
+        IServiceProvider scopedServices,
+        Guid feedId,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer,
+        CancellationToken cancellationToken)
+    {
+        if (!NeedsStoreLookup(scopedServices, explicitAuthorizer))
+        {
+            return null;
+        }
+
+        var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        if (efScopeProvider is null)
+        {
+            return null;
+        }
+
+        using var efScope = efScopeProvider.CreateScope();
+        var storeId = await efScope.ExecuteWithContextAsync(async db =>
+            await db.ProductFeeds
+                .AsNoTracking()
+                .Where(f => f.Id == feedId)
+                .Select(f => f.StoreId)
+                .FirstOrDefaultAsync(cancellationToken));
+        efScope.Complete();
+        return storeId;
+    }
+
+    private static async Task<Guid?> ResolveSubscriptionStoreIdAsync(
+        IServiceProvider scopedServices,
+        Guid subscriptionId,
+        IMerchelloAutomateAuthorizer? explicitAuthorizer,
+        CancellationToken cancellationToken)
+    {
+        if (!NeedsStoreLookup(scopedServices, explicitAuthorizer))
+        {
+            return null;
+        }
+
+        var efScopeProvider = scopedServices.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        if (efScopeProvider is not null)
+        {
+            using var efScope = efScopeProvider.CreateScope();
+            var storeId = await efScope.ExecuteWithContextAsync(async db =>
+                await db.Subscriptions
+                    .AsNoTracking()
+                    .Where(s => s.Id == subscriptionId)
+                    .Select(s => s.StoreId)
+                    .FirstOrDefaultAsync(cancellationToken));
+            efScope.Complete();
+            return storeId;
+        }
+
+        var subscriptionService = scopedServices.GetService<ISubscriptionService>();
+        if (subscriptionService is null)
+        {
+            return null;
+        }
+
+        using (scopedServices.GetService<IStoreContext>()?.BeginAllStoresScope())
+        {
+            var sub = await subscriptionService.GetByIdAsync(subscriptionId, cancellationToken);
+            return sub?.StoreId;
         }
     }
 

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Merchello.AI.Security;
+using Merchello.Core.Mcp.Security;
 using Umbraco.AI.Core.EntityAdapter;
 
 namespace Merchello.AI.EntityAdapters;
@@ -11,6 +13,12 @@ namespace Merchello.AI.EntityAdapters;
 internal static class MerchelloEntityFormatHelper
 {
     internal static string FormatEntity(
+        AISerializedEntity entity,
+        string displayType,
+        params string[] excludedRootKeys) =>
+        MerchelloAIOutputSanitizer.WrapMarkdown(FormatEntityCore(entity, displayType, excludedRootKeys));
+
+    internal static string FormatEntityCore(
         AISerializedEntity entity,
         string displayType,
         params string[] excludedRootKeys)
@@ -53,7 +61,9 @@ internal static class MerchelloEntityFormatHelper
                 continue;
             }
 
-            var formatted = FormatScalar(prop.Value);
+            var formatted = McpOutputFilter.IsSensitiveKeyName(prop.Name)
+                ? McpOutputFilter.RedactedPlaceholder
+                : FormatScalar(prop.Value);
             if (!string.IsNullOrWhiteSpace(formatted))
             {
                 sb.AppendLine($"- **{HumanizeKey(prop.Name)}**: {formatted}");
@@ -85,9 +95,11 @@ internal static class MerchelloEntityFormatHelper
 
             var alias = TryGetString(item, "alias") ?? "unknown";
             var label = TryGetString(item, "label") ?? HumanizeKey(alias);
-            var valueText = item.TryGetProperty("value", out var valueProp)
-                ? FormatValue(valueProp)
-                : "(empty)";
+            var valueText = McpOutputFilter.IsSensitiveKeyName(alias) || McpOutputFilter.IsSensitiveKeyName(label)
+                ? McpOutputFilter.RedactedPlaceholder
+                : item.TryGetProperty("value", out var valueProp)
+                    ? FormatValue(valueProp)
+                    : "(empty)";
 
             if (valueText.Contains('\n'))
             {

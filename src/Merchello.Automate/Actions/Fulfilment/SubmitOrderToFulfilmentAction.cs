@@ -42,56 +42,59 @@ public sealed class SubmitOrderToFulfilmentAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var submissionService = scope.ServiceProvider.GetRequiredService<IFulfilmentSubmissionService>();
-
-        var isRetry = string.Equals(settings.Mode, "Retry", StringComparison.OrdinalIgnoreCase);
-        var result = isRetry
-            ? await submissionService.RetryOrderAsync(orderId, cancellationToken)
-            : await submissionService.SubmitOrderAsync(
-                new SubmitFulfilmentOrderParameters
-                {
-                    OrderId = orderId,
-                    Source = FulfilmentSubmissionSource.ExplicitRelease,
-                    RequirePaidInvoice = settings.RequirePaidInvoice
-                },
-                cancellationToken);
-
-        if (!result.Success)
+        return await RunInOrderStoreScopeAsync(scope.ServiceProvider, context, orderId, async () =>
         {
-            var error = string.Join(
-                "; ",
-                result.Messages
-                    .Where(m => m.ResultMessageType == ResultMessageType.Error && !string.IsNullOrWhiteSpace(m.Message))
-                    .Select(m => m.Message!));
-            if (string.IsNullOrWhiteSpace(error))
+            var submissionService = scope.ServiceProvider.GetRequiredService<IFulfilmentSubmissionService>();
+
+            var isRetry = string.Equals(settings.Mode, "Retry", StringComparison.OrdinalIgnoreCase);
+            var result = isRetry
+                ? await submissionService.RetryOrderAsync(orderId, cancellationToken)
+                : await submissionService.SubmitOrderAsync(
+                    new SubmitFulfilmentOrderParameters
+                    {
+                        OrderId = orderId,
+                        Source = FulfilmentSubmissionSource.ExplicitRelease,
+                        RequirePaidInvoice = settings.RequirePaidInvoice
+                    },
+                    cancellationToken);
+
+            if (!result.Success)
             {
-                error = $"Fulfilment submission failed for order {orderId}.";
+                var error = string.Join(
+                    "; ",
+                    result.Messages
+                        .Where(m => m.ResultMessageType == ResultMessageType.Error && !string.IsNullOrWhiteSpace(m.Message))
+                        .Select(m => m.Message!));
+                if (string.IsNullOrWhiteSpace(error))
+                {
+                    error = $"Fulfilment submission failed for order {orderId}.";
+                }
+
+                context.LogWarning(error);
+                return SuccessWithOutcome(
+                    MerchelloAutomateConstants.Outcomes.Failed,
+                    new SubmitOrderToFulfilmentActionOutput
+                    {
+                        OrderId = orderId,
+                        Submitted = false,
+                        Mode = isRetry ? "Retry" : "Submit",
+                        OrderStatus = result.ResultObject?.Status.ToString(),
+                        ErrorMessage = error
+                    });
             }
 
-            context.LogWarning(error);
+            var order = result.ResultObject;
+            context.LogInfo($"Fulfilment {(isRetry ? "retry" : "submission")} succeeded for order {orderId} (ref: {order?.FulfilmentProviderReference}).");
             return SuccessWithOutcome(
-                MerchelloAutomateConstants.Outcomes.Failed,
+                MerchelloAutomateConstants.Outcomes.Submitted,
                 new SubmitOrderToFulfilmentActionOutput
                 {
                     OrderId = orderId,
-                    Submitted = false,
+                    Submitted = true,
                     Mode = isRetry ? "Retry" : "Submit",
-                    OrderStatus = result.ResultObject?.Status.ToString(),
-                    ErrorMessage = error
+                    ProviderReference = order?.FulfilmentProviderReference,
+                    OrderStatus = order?.Status.ToString()
                 });
-        }
-
-        var order = result.ResultObject;
-        context.LogInfo($"Fulfilment {(isRetry ? "retry" : "submission")} succeeded for order {orderId} (ref: {order?.FulfilmentProviderReference}).");
-        return SuccessWithOutcome(
-            MerchelloAutomateConstants.Outcomes.Submitted,
-            new SubmitOrderToFulfilmentActionOutput
-            {
-                OrderId = orderId,
-                Submitted = true,
-                Mode = isRetry ? "Retry" : "Submit",
-                ProviderReference = order?.FulfilmentProviderReference,
-                OrderStatus = order?.Status.ToString()
-            });
+        }, cancellationToken);
     }
 }

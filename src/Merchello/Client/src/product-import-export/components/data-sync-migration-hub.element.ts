@@ -14,10 +14,13 @@ import {
   type DataSyncMigrationOverviewDto,
 } from "@product-import-export/types/data-sync.types.js";
 import {
+  canImportDataSyncEntity,
   getEntityLabel,
   getMigrationPipelineSteps,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-data-sync-migration-hub")
@@ -36,7 +39,20 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
 
   #studioContext?: MerchelloProductImportExportWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+
+  private get _canImportAny(): boolean {
+    return this.#permissions.hasAny([
+      MERCHELLO_PERMISSIONS.catalogWrite,
+      MERCHELLO_PERMISSIONS.customersWrite,
+      MERCHELLO_PERMISSIONS.ordersWrite,
+    ]);
+  }
+
+  private _canImport(entityType: DataSyncEntityType): boolean {
+    return canImportDataSyncEntity(this.#permissions, entityType);
+  }
 
   constructor() {
     super();
@@ -98,6 +114,9 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
 
   private async _handleShopifyPull(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (!this._canImport(this._shopifyEntity)) {
+      return;
+    }
     if (!this._shopifyDomain.trim() || !this._shopifyToken.trim()) {
       this._shopifyPullError = localizeTerm(
         this,
@@ -195,14 +214,18 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
               <uui-icon name="icon-refresh"></uui-icon>
               ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
             </uui-button>
-            <uui-button
-              label=${localizeTerm(this, "merchelloImportExport_openImportWorkbench", "Open Import Workbench")}
-              look="primary"
-              color="positive"
-              @click=${() => this._openEntityImport(DataSyncEntityType.Products)}>
-              <uui-icon name="icon-page-up"></uui-icon>
-              ${localizeTerm(this, "merchelloImportExport_openImportWorkbench", "Open Import Workbench")}
-            </uui-button>
+            ${this._canImportAny
+              ? html`
+                  <uui-button
+                    label=${localizeTerm(this, "merchelloImportExport_openImportWorkbench", "Open Import Workbench")}
+                    look="primary"
+                    color="positive"
+                    @click=${() => this._openEntityImport(DataSyncEntityType.Products)}>
+                    <uui-icon name="icon-page-up"></uui-icon>
+                    ${localizeTerm(this, "merchelloImportExport_openImportWorkbench", "Open Import Workbench")}
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
 
@@ -268,13 +291,17 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
                   <p class="step-desc">${step.subtitle}</p>
                   <div class="step-count">${step.countLabel}</div>
                   <div class="step-actions">
-                    <uui-button
-                      label=${localizeTerm(this, "merchelloImportExport_importEntityAria", "Import %0%", step.title)}
-                      look=${step.isRecommendedNext ? "primary" : "secondary"}
-                      color=${step.isRecommendedNext ? "positive" : "default"}
-                      @click=${() => this._openEntityImport(step.entityType)}>
-                      ${localizeTerm(this, "merchelloImportExport_importEntityButton", "Import %0%", getEntityLabel(step.entityType))}
-                    </uui-button>
+                    ${this._canImport(step.entityType)
+                      ? html`
+                          <uui-button
+                            label=${localizeTerm(this, "merchelloImportExport_importEntityAria", "Import %0%", step.title)}
+                            look=${step.isRecommendedNext ? "primary" : "secondary"}
+                            color=${step.isRecommendedNext ? "positive" : "default"}
+                            @click=${() => this._openEntityImport(step.entityType)}>
+                            ${localizeTerm(this, "merchelloImportExport_importEntityButton", "Import %0%", getEntityLabel(step.entityType))}
+                          </uui-button>
+                        `
+                      : nothing}
                     <uui-button
                       label=${localizeTerm(this, "merchelloImportExport_downloadTemplateAria", "Download %0% CSV template", step.title)}
                       look="outline"
@@ -374,7 +401,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
                   type="submit"
                   label=${localizeTerm(this, "merchelloImportExport_pullIntoWorkbenchAria", "Pull from Shopify into Workbench")}
                   look="primary"
-                  ?disabled=${this._isPullingShopify}>
+                  ?disabled=${this._isPullingShopify || !this._canImport(this._shopifyEntity)}>
                   ${this._isPullingShopify
                     ? localizeTerm(this, "merchelloImportExport_pullingFromShopify", "Pulling from Shopify...")
                     : localizeTerm(this, "merchelloImportExport_pullIntoWorkbenchButton", "Pull into Workbench")}

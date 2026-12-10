@@ -3,6 +3,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Dtos;
@@ -569,6 +570,43 @@ public class StorefrontApiController(
         if (!conversionResult.Success)
         {
             return BadRequest(new { message = conversionResult.Messages.FirstOrDefault()?.Message ?? "Currency change failed" });
+        }
+
+        // Refresh shipping country/region, Market pricing, tax basis, and totals even when currency is unchanged (e.g. FR -> DE)
+        var activeBasket = conversionResult.ResultObject ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (activeBasket != null)
+        {
+            var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
+            var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode) ? null : request.RegionCode.Trim();
+
+            activeBasket.ShippingAddress ??= new Address();
+            activeBasket.ShippingAddress.CountryCode = normalizedCountry;
+            activeBasket.ShippingAddress.CountyState ??= new CountyState();
+            activeBasket.ShippingAddress.CountyState.RegionCode = normalizedRegion;
+            activeBasket.CurrencySymbol = currency.CurrencySymbol;
+
+            await checkoutService.RefreshBasketMarketPricingAsync(
+                activeBasket,
+                normalizedCountry,
+                currency.CurrencyCode,
+                ct);
+
+            await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+            {
+                Basket = activeBasket,
+                CountryCode = normalizedCountry,
+                RegionCode = normalizedRegion
+            }, ct);
+
+            await checkoutDiscountService.RefreshPromotionalDiscountsAsync(
+                activeBasket,
+                normalizedCountry,
+                ct);
+
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters
+            {
+                Basket = activeBasket
+            }, ct);
         }
 
         return Ok(storefrontDtoMapper.MapSetCountryResult(country, currency));

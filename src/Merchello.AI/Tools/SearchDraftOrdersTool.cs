@@ -77,7 +77,7 @@ public sealed class SearchDraftOrdersTool(
                 draftNumber = d.DraftNumber,
                 status = d.Status.ToString(),
                 customerId = d.CustomerId,
-                customerEmail = d.CustomerEmail,
+                customerEmail = MerchelloAIOutputSanitizer.RedactText(d.CustomerEmail),
                 currencyCode = d.CurrencyCode,
                 total = d.Total,
                 itemCount = d.TotalItemCount,

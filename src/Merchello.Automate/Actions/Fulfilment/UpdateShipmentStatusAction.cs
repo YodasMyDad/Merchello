@@ -40,35 +40,38 @@ public sealed class UpdateShipmentStatusAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var shipmentService = scope.ServiceProvider.GetRequiredService<IShipmentService>();
+        return await RunInShipmentStoreScopeAsync(scope.ServiceProvider, context, shipmentId, async () =>
+        {
+            var shipmentService = scope.ServiceProvider.GetRequiredService<IShipmentService>();
 
-        using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-        var result = await shipmentService.UpdateShipmentStatusAsync(
-            new UpdateShipmentStatusParameters
+            using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+            var result = await shipmentService.UpdateShipmentStatusAsync(
+                new UpdateShipmentStatusParameters
+                {
+                    ShipmentId = shipmentId,
+                    NewStatus = targetStatus,
+                    Carrier = string.IsNullOrWhiteSpace(settings.Carrier) ? null : settings.Carrier.Trim(),
+                    TrackingNumber = string.IsNullOrWhiteSpace(settings.TrackingNumber) ? null : settings.TrackingNumber.Trim(),
+                    TrackingUrl = string.IsNullOrWhiteSpace(settings.TrackingUrl) ? null : settings.TrackingUrl.Trim()
+                },
+                cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
             {
-                ShipmentId = shipmentId,
-                NewStatus = targetStatus,
-                Carrier = string.IsNullOrWhiteSpace(settings.Carrier) ? null : settings.Carrier.Trim(),
-                TrackingNumber = string.IsNullOrWhiteSpace(settings.TrackingNumber) ? null : settings.TrackingNumber.Trim(),
-                TrackingUrl = string.IsNullOrWhiteSpace(settings.TrackingUrl) ? null : settings.TrackingUrl.Trim()
-            },
-            cancellationToken);
+                return FailFromCrudResult(context, result, $"Failed to update shipment {shipmentId}.");
+            }
 
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to update shipment {shipmentId}.");
-        }
-
-        var shipment = result.ResultObject;
-        context.LogInfo($"Updated shipment {shipmentId} to status '{shipment.Status}'.");
-        return Success(new UpdateShipmentStatusActionOutput
-        {
-            ShipmentId = shipment.Id,
-            OrderId = shipment.OrderId,
-            Status = shipment.Status.ToString(),
-            Carrier = shipment.Carrier,
-            TrackingNumber = shipment.TrackingNumber,
-            TrackingUrl = shipment.TrackingUrl
-        });
+            var shipment = result.ResultObject;
+            context.LogInfo($"Updated shipment {shipmentId} to status '{shipment.Status}'.");
+            return Success(new UpdateShipmentStatusActionOutput
+            {
+                ShipmentId = shipment.Id,
+                OrderId = shipment.OrderId,
+                Status = shipment.Status.ToString(),
+                Carrier = shipment.Carrier,
+                TrackingNumber = shipment.TrackingNumber,
+                TrackingUrl = shipment.TrackingUrl
+            });
+        }, cancellationToken);
     }
 }

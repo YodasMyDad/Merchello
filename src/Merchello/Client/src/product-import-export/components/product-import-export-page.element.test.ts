@@ -6,6 +6,10 @@ const apiMocks = vi.hoisted(() => ({
   startProductExport: vi.fn(),
 }));
 
+const permState = vi.hoisted(() => ({
+  granted: new Set<string>(["Merchello.Catalog.Write"]),
+}));
+
 vi.mock("@umbraco-cms/backoffice/external/lit", () => {
   class TestLitElement extends HTMLElement {
     connectedCallback(): void {}
@@ -47,8 +51,26 @@ vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: apiMocks,
 }));
 
+vi.mock("@permissions/services/permissions.store.js", () => ({
+  arePermissionsLoaded: () => true,
+  getCurrentUserPermissions: vi.fn(),
+  subscribePermissions: () => () => {},
+  hasPermission: (verb: string) => permState.granted.has(verb),
+  hasAnyPermission: (verbs: readonly string[]) => verbs.some((v) => permState.granted.has(v)),
+  hasAllPermissions: (verbs: readonly string[]) => verbs.every((v) => permState.granted.has(v)),
+}));
+
 vi.mock("@product-import-export/components/product-sync-runs-list.element.js", () => ({}));
 
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { DataSyncDirection, DataSyncEntityType } from "@product-import-export/types/data-sync.types.js";
+import {
+  canCancelDataSyncRun,
+  canExportDataSyncEntity,
+  canImportDataSyncEntity,
+  canRevertDataSyncEntity,
+} from "@product-import-export/utils/data-sync-helpers.js";
 import {
   ProductSyncProfile,
 } from "@product-import-export/types/product-import-export.types.js";
@@ -57,6 +79,7 @@ import { MerchelloProductImportExportPageElement } from "@product-import-export/
 describe("product import/export page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    permState.granted = new Set<string>([MERCHELLO_PERMISSIONS.catalogWrite]);
     apiMocks.validateProductImport.mockResolvedValue({ data: { isValid: true, errorCount: 0, warningCount: 0, rowCount: 1, distinctHandleCount: 1, issues: [] } });
     apiMocks.startProductImport.mockResolvedValue({ data: { id: "run-1" } });
     apiMocks.startProductExport.mockResolvedValue({ data: { id: "run-2" } });
@@ -89,5 +112,42 @@ describe("product import/export page", () => {
     expect(apiMocks.startProductExport).toHaveBeenCalledWith({
       profile: ProductSyncProfile.MerchelloExtended,
     });
+  });
+
+  it("S13-03: blocks product import/export mutations and data sync entity actions for Catalog.Read-only users", async () => {
+    permState.granted = new Set<string>([MERCHELLO_PERMISSIONS.catalogRead]);
+
+    const element = new MerchelloProductImportExportPageElement();
+    (element as any)._selectedFile = new File(["csv"], "products.csv", { type: "text/csv" });
+    (element as any)._validationResult = { isValid: true, rowCount: 1, distinctHandleCount: 1, warningCount: 0, errorCount: 0, issues: [] };
+
+    await (element as any)._validateImport();
+    await (element as any)._startImport();
+    await (element as any)._startExport();
+
+    expect(apiMocks.validateProductImport).not.toHaveBeenCalled();
+    expect(apiMocks.startProductImport).not.toHaveBeenCalled();
+    expect(apiMocks.startProductExport).not.toHaveBeenCalled();
+
+    const perms = new MerchelloPermissionsController({
+      addController: () => {},
+      removeController: () => {},
+      requestUpdate: () => {},
+      updateComplete: Promise.resolve(true),
+    });
+    expect(canImportDataSyncEntity(perms, DataSyncEntityType.Products)).toBe(false);
+    expect(canExportDataSyncEntity(perms, DataSyncEntityType.Products)).toBe(false);
+    expect(canRevertDataSyncEntity(perms, DataSyncEntityType.Products)).toBe(false);
+    expect(canCancelDataSyncRun(perms, DataSyncEntityType.Orders, DataSyncDirection.Import)).toBe(false);
+
+    permState.granted = new Set<string>([
+      MERCHELLO_PERMISSIONS.ordersRead,
+      MERCHELLO_PERMISSIONS.ordersWrite,
+      MERCHELLO_PERMISSIONS.customersExport,
+      MERCHELLO_PERMISSIONS.ordersDelete,
+    ]);
+    expect(canImportDataSyncEntity(perms, DataSyncEntityType.Orders)).toBe(true);
+    expect(canExportDataSyncEntity(perms, DataSyncEntityType.Orders)).toBe(true);
+    expect(canRevertDataSyncEntity(perms, DataSyncEntityType.Orders)).toBe(true);
   });
 });

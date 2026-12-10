@@ -159,6 +159,15 @@ public class McpProposalService(
         });
 
         proposal.ReviewPath = proposal.ReviewPath.Replace("{proposalId}", proposal.Id.ToString("D"), StringComparison.OrdinalIgnoreCase);
+        if (storeContext != null &&
+            !storeContext.IsDefaultStore &&
+            !storeContext.IsAllStoresScope &&
+            !string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey) &&
+            !proposal.ReviewPath.Contains("storeId=", StringComparison.OrdinalIgnoreCase))
+        {
+            var separator = proposal.ReviewPath.Contains('?') ? "&" : "?";
+            proposal.ReviewPath = $"{proposal.ReviewPath}{separator}storeId={Uri.EscapeDataString(storeContext.CurrentStoreKey)}";
+        }
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -396,6 +405,11 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(401, "unauthorized", "An active Backoffice user is required.");
         }
 
+        if (!permissionEvaluator.HasSectionAccess(currentUser))
+        {
+            return McpProposalExecutionResult.Fail(403, "forbidden", "You do not have access to the Merchello section.");
+        }
+
         var proposal = await LoadProposalNoTrackingAsync(proposalId, ct);
         if (proposal == null)
         {
@@ -409,6 +423,15 @@ public class McpProposalService(
                 403,
                 "forbidden",
                 $"Your Umbraco user group does not have access to store '{cancelStore.DisplayName}'.");
+        }
+
+        var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson);
+        if (requiredPermissions.Count > 0 && !permissionEvaluator.HasAllPermissions(currentUser, requiredPermissions))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                "You do not have the required Merchello permission(s) to cancel this proposal.");
         }
 
         using var cancelStoreScope = cancelStore != null && storeContext != null
@@ -650,6 +673,44 @@ public class McpProposalService(
                 query = query.Where(p => allowedKinds.Contains(p.ActionKind));
             }
 
+            if (parameters?.CurrentUser != null)
+            {
+                var currentUser = parameters.CurrentUser;
+                if (!currentUser.IsApproved || currentUser.IsLockedOut || !permissionEvaluator.HasSectionAccess(currentUser))
+                {
+                    return (new List<McpActionProposal>(), 0);
+                }
+
+                var distinctPermJsons = await query
+                    .Select(p => p.RequiredPermissionsJson)
+                    .Distinct()
+                    .ToListAsync(ct);
+
+                var includeNull = distinctPermJsons.Any(j => j == null);
+                var allowedJsons = distinctPermJsons
+                    .Where(j => j != null && CanUserReadProposalPermissions(j, currentUser))
+                    .Cast<string>()
+                    .ToList();
+
+                if (!includeNull && allowedJsons.Count == 0)
+                {
+                    return (new List<McpActionProposal>(), 0);
+                }
+
+                if (includeNull && allowedJsons.Count > 0)
+                {
+                    query = query.Where(p => p.RequiredPermissionsJson == null || allowedJsons.Contains(p.RequiredPermissionsJson));
+                }
+                else if (includeNull)
+                {
+                    query = query.Where(p => p.RequiredPermissionsJson == null);
+                }
+                else
+                {
+                    query = query.Where(p => p.RequiredPermissionsJson != null && allowedJsons.Contains(p.RequiredPermissionsJson));
+                }
+            }
+
             if (parameters?.AuthorizedContext != null)
             {
                 var authCtx = parameters.AuthorizedContext;
@@ -713,6 +774,51 @@ public class McpProposalService(
         }
 
         return MapToDetailDto(entity, DateTime.UtcNow);
+    }
+
+    public async Task<McpProposalDetailDto?> GetProposalForUserAsync(
+        Guid proposalId,
+        IUser currentUser,
+        CancellationToken ct = default)
+    {
+        if (currentUser == null || !currentUser.IsApproved || currentUser.IsLockedOut || !permissionEvaluator.HasSectionAccess(currentUser))
+        {
+            return null;
+        }
+
+        var entity = await LoadProposalNoTrackingAsync(proposalId, ct);
+        if (entity == null)
+        {
+            return null;
+        }
+
+        // Authorize directly against proposal.StoreId (matching ExecuteAsync/CancelAsync) so
+        // cross-store ?mcpProposal= deep links open cleanly for authorized users while blocking unauthorized stores.
+        var targetStore = await ResolveProposalStoreAsync(entity.StoreId, ct);
+        if (targetStore != null)
+        {
+            if (!permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+            {
+                return null;
+            }
+        }
+        else if (!entity.StoreId.MatchesStoreScope(storeContext))
+        {
+            return null;
+        }
+
+        if (!CanUserReadProposalPermissions(entity.RequiredPermissionsJson, currentUser))
+        {
+            return null;
+        }
+
+        return MapToDetailDto(entity, DateTime.UtcNow);
+    }
+
+    private bool CanUserReadProposalPermissions(string? requiredPermissionsJson, IUser currentUser)
+    {
+        var requiredPermissions = DeserializeStringList(requiredPermissionsJson);
+        return requiredPermissions.Count == 0 || permissionEvaluator.HasAllPermissions(currentUser, requiredPermissions);
     }
 
     private async Task<McpActionProposal?> LoadProposalNoTrackingAsync(Guid proposalId, CancellationToken ct)

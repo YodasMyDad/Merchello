@@ -22,6 +22,7 @@ using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -81,7 +82,8 @@ public class PostPurchaseUpsellService(
     IMerchelloNotificationPublisher? notificationPublisher = null,
     IFulfilmentSubmissionService? fulfilmentSubmissionService = null,
     ITaxProviderManager? taxProviderManager = null,
-    IStoreContext? storeContext = null) : IPostPurchaseUpsellService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IPostPurchaseUpsellService
 {
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -713,8 +715,9 @@ public class PostPurchaseUpsellService(
         if (chargeAmount <= 0)
             return OperationResult<PostPurchaseResultDto>.Fail("Nothing to charge.");
 
-        // Always use a server-deterministic idempotency key so retries/double-clicks cannot trigger duplicate charges
-        var idempotencyKey = $"pp:{parameters.InvoiceId:N}:{parameters.UpsellRuleId:N}:{parameters.ProductId:N}:{parameters.Quantity}";
+        // Always use a server-deterministic idempotency key bound to saved method + charge amount
+        // so double-clicks cannot trigger duplicate charges while switching cards after a decline succeeds.
+        var idempotencyKey = $"pp:{parameters.InvoiceId:N}:{parameters.UpsellRuleId:N}:{parameters.ProductId:N}:{parameters.Quantity}:{parameters.SavedPaymentMethodId:N}:{chargeAmount.ToString(CultureInfo.InvariantCulture)}";
 
         // Charge saved payment method
         var chargeResult = await savedPaymentMethodService.ChargeAsync(new ChargeSavedMethodParameters
@@ -1593,6 +1596,10 @@ public class PostPurchaseUpsellService(
             }
         }
 
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, ct);
+        using var storeScopeLease = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+        var effectiveStoreId = await ResolveEffectiveInvoiceStoreIdAsync(invoice.StoreId, storeScopeTarget, ct);
+
         var fulfillment = await shippingService.GetFulfillmentOptionsForProductAsync(
             productId,
             invoice.ShippingAddress.CountryCode!,
@@ -1605,6 +1612,15 @@ public class PostPurchaseUpsellService(
         }
 
         var warehouseId = fulfillment.FulfillingWarehouse.Id;
+
+        if (multiStoreService != null && effectiveStoreId.HasValue && effectiveStoreId.Value != Guid.Empty)
+        {
+            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(effectiveStoreId.Value, ct);
+            if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(warehouseId))
+            {
+                return (null, product, "Product is not available for fulfillment in this store.");
+            }
+        }
 
         var isTracked = await inventoryService.IsStockTrackedAsync(productId, warehouseId, ct);
         if (isTracked)
@@ -2214,30 +2230,38 @@ public class PostPurchaseUpsellService(
     };
 
     private static string? FormatExpiry(int? month, int? year)
-    {
-        if (!month.HasValue || !year.HasValue || month.Value is < 1 or > 12 || year.Value < 0)
-            return null;
-
-        return $"{month.Value:D2}/{year.Value % 100:D2}";
-    }
+        => SavedPaymentMethodExpiryHelper.FormatExpiry(month, year);
 
     private static bool IsExpired(int? month, int? year)
+        => SavedPaymentMethodExpiryHelper.IsExpired(month, year);
+
+    private async Task<Guid?> ResolveEffectiveInvoiceStoreIdAsync(
+        Guid? invoiceStoreId,
+        (Guid StoreId, string? StoreKey, bool IsDefault)? resolvedTarget,
+        CancellationToken ct)
     {
-        if (!month.HasValue || !year.HasValue)
-            return false;
+        if (invoiceStoreId.HasValue && invoiceStoreId.Value != Guid.Empty)
+        {
+            return invoiceStoreId.Value;
+        }
 
-        if (month.Value is < 1 or > 12)
-            return true;
+        if (resolvedTarget.HasValue && resolvedTarget.Value.StoreId != Guid.Empty)
+        {
+            return resolvedTarget.Value.StoreId;
+        }
 
-        var normalizedYear = year.Value is >= 0 and < 100
-            ? 2000 + year.Value
-            : year.Value;
+        if (multiStoreService != null)
+        {
+            var defaultStore = await multiStoreService.GetDefaultStoreAsync(ct);
+            if (defaultStore != null)
+            {
+                return defaultStore.Id;
+            }
+        }
 
-        if (normalizedYear is < 1 or > 9998)
-            return true;
-
-        var now = DateTime.UtcNow;
-        return new DateTime(normalizedYear, month.Value, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1) <= now;
+        return storeContext != null && storeContext.CurrentStoreId != Guid.Empty
+            ? storeContext.CurrentStoreId
+            : null;
     }
 }
 

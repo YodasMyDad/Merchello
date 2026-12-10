@@ -91,14 +91,14 @@ public sealed class SearchProductsTool(
             {
                 productRootId = p.ProductRootId,
                 defaultVariantId = p.Id,
-                rootName = p.RootName,
-                sku = p.Sku,
+                rootName = MerchelloAIOutputSanitizer.WrapText(p.RootName),
+                sku = MerchelloAIOutputSanitizer.WrapText(p.Sku),
                 price = p.Price,
                 minPrice = p.MinPrice,
                 maxPrice = p.MaxPrice,
                 variantCount = p.VariantCount,
-                productTypeName = p.ProductTypeName,
-                collectionNames = p.CollectionNames,
+                productTypeName = MerchelloAIOutputSanitizer.WrapText(p.ProductTypeName),
+                collectionNames = MerchelloAIOutputSanitizer.WrapList(p.CollectionNames),
                 isDigitalProduct = p.IsDigitalProduct,
                 purchaseable = p.Purchaseable,
                 purchaseStatus = p.PurchaseStatusLabel

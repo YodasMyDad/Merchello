@@ -354,13 +354,14 @@ public class RevolutPaymentProvider(
             }
 
             var merchantReference = ResolveMerchantReference(order);
-            if (request.InvoiceId != Guid.Empty && !string.IsNullOrWhiteSpace(merchantReference))
+            if (request.InvoiceId != Guid.Empty)
             {
-                if (!Guid.TryParse(merchantReference.Trim(), out var orderInvoiceId) ||
+                if (string.IsNullOrWhiteSpace(merchantReference) ||
+                    !Guid.TryParse(merchantReference.Trim(), out var orderInvoiceId) ||
                     orderInvoiceId != request.InvoiceId)
                 {
                     logger.LogWarning(
-                        "Revolut order {OrderId} merchant reference '{MerchantReference}' does not match requested invoice {InvoiceId}.",
+                        "Revolut order {OrderId} merchant reference '{MerchantReference}' is missing or does not match requested invoice {InvoiceId}.",
                         orderId, merchantReference, request.InvoiceId);
                     return PaymentResult.Failed("Order does not match the requested invoice.");
                 }

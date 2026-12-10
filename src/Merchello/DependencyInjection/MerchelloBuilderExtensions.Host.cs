@@ -85,8 +85,9 @@ internal static partial class MerchelloBuilderExtensions
             });
         });
 
-        // Keep Merchello middleware registration internal once the host has opted in.
-        builder.Services.AddTransient<IStartupFilter, MerchelloStartupFilter>();
+        // GoogleAutoDiscountMiddleware and AgentAuthenticationMiddleware are registered
+        // in UmbracoPipelineFilter.PostPipeline below, strictly after MerchelloStoreContextMiddleware
+        // so both observe the resolved per-store IStoreContext.
 
         // Align ASP.NET Core Session IdleTimeout with CheckoutSettings.SessionSlidingTimeoutMinutes
         // (so ASP.NET Core's 20m default never silently truncates Merchello's 30m checkout timeout)
@@ -127,14 +128,20 @@ internal static partial class MerchelloBuilderExtensions
         });
 
         // Register Merchello rate limiter (post-routing so [EnableRateLimiting] metadata is visible),
-        // store context middleware (post-pipeline so OpenIddict authentication & authorization have already run
-        // and Backoffice per-store RBAC sees the authenticated Umbraco user),
-        // and SignalR hubs via Umbraco's pipeline filter (no Program.cs changes required).
+        // store context middleware followed by Google Auto Discount and Agent Authentication middleware
+        // (post-pipeline so OpenIddict authentication & authorization have already run, Backoffice
+        // per-store RBAC sees the authenticated Umbraco user, and store-scoped middlewares observe
+        // the resolved IStoreContext), and SignalR hubs via Umbraco's pipeline filter.
         builder.Services.Configure<UmbracoPipelineOptions>(options =>
             options.AddFilter(new UmbracoPipelineFilter(
                 "Merchello",
                 postRouting: app => app.UseRateLimiter(),
-                postPipeline: app => app.UseMiddleware<MerchelloStoreContextMiddleware>(),
+                postPipeline: app =>
+                {
+                    app.UseMiddleware<MerchelloStoreContextMiddleware>();
+                    app.UseGoogleAutoDiscount();
+                    app.UseAgentAuthentication();
+                },
                 endpoints: app => app.UseEndpoints(endpoints => endpoints.MapMerchelloHubs()))));
 
         builder.Services.Configure<RazorViewEngineOptions>(options =>

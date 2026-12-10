@@ -541,7 +541,7 @@ public class CheckoutDtoMapper(
         {
             try
             {
-                var runtimeCurrency = storeSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+                var runtimeCurrency = storeSettingsService.TryGetCachedRuntimeSettings()?.Merchello.StoreCurrencyCode;
                 if (!string.IsNullOrWhiteSpace(runtimeCurrency))
                 {
                     return runtimeCurrency;

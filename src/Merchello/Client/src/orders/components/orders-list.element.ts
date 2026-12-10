@@ -980,8 +980,8 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     .stat-icon--orders {
-      background: var(--uui-color-current-standalone);
-      color: var(--uui-color-current-contrast);
+      background: var(--uui-color-interactive);
+      color: var(--uui-color-selected-contrast, #fff);
     }
 
     .stat-icon--items {

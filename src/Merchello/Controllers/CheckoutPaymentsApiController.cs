@@ -445,7 +445,7 @@ public class CheckoutPaymentsApiController(
         var ip = HttpContext?.Connection.RemoteIpAddress?.ToString();
         if (string.IsNullOrWhiteSpace(ip))
         {
-            return true;
+            ip = "unknown";
         }
 
         var result = rateLimiter.TryAcquire($"checkout-pay:{bucket}:{ip}", MaxPaymentRequestsPerMinute, PaymentRateLimitWindow);

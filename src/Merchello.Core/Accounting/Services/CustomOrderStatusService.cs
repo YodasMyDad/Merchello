@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -24,7 +25,9 @@ public partial class CustomOrderStatusService(
     CustomOrderStatusFactory customOrderStatusFactory,
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<CustomOrderStatusService> logger,
-    IStoreContext? storeContext = null) : ICustomOrderStatusService
+    IStoreContext? storeContext = null,
+    IOrderStatusHandler? orderStatusHandler = null,
+    IInvoiceService? invoiceService = null) : ICustomOrderStatusService
 {
     [GeneratedRegex("^[a-z0-9][a-z0-9\\-_]{0,99}$", RegexOptions.Compiled)]
     private static partial Regex AliasRegex();
@@ -310,9 +313,81 @@ public partial class CustomOrderStatusService(
             return result;
         }
 
-        // Phase 3 (short write scope): persist update
+        // Phase 2b (no DB scope): if syncing the mapped core OrderStatus, enforce IOrderStatusHandler transitions
+        // and delegate lifecycle mutations (timestamps, stock release, invoice auto-cancellation) to IInvoiceService.
+        var wantsCoreStatusSync = parameters.SyncMappedOrderStatus &&
+                                  targetStatus != null &&
+                                  orderSnapshot.Status != targetStatus.MappedOrderStatus;
+        var coreStatusHandledByInvoiceService = false;
+
+        if (wantsCoreStatusSync)
+        {
+            if (orderStatusHandler != null &&
+                !await orderStatusHandler.CanTransitionAsync(orderSnapshot, targetStatus!.MappedOrderStatus, ct))
+            {
+                result.AddErrorMessage(
+                    $"Cannot transition order from {orderSnapshot.Status} to {targetStatus.MappedOrderStatus}.");
+                return result;
+            }
+
+            if (invoiceService != null)
+            {
+                var syncReason = string.IsNullOrWhiteSpace(parameters.Reason)
+                    ? $"Custom status assigned: {targetStatus!.Name}"
+                    : parameters.Reason;
+
+                if (targetStatus!.MappedOrderStatus == OrderStatus.Cancelled)
+                {
+                    var cancelResult = await invoiceService.CancelOrderAsync(orderSnapshot.Id, syncReason, ct);
+
+                    if (!cancelResult.Success || !cancelResult.ResultObject)
+                    {
+                        foreach (var message in cancelResult.Messages)
+                        {
+                            result.Messages.Add(message);
+                        }
+
+                        if (result.Success)
+                        {
+                            result.AddErrorMessage("Failed to cancel order while syncing mapped custom status.");
+                        }
+
+                        return result;
+                    }
+                }
+                else
+                {
+                    var updateResult = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
+                    {
+                        OrderId = orderSnapshot.Id,
+                        NewStatus = targetStatus.MappedOrderStatus,
+                        Reason = syncReason
+                    }, ct);
+
+                    if (!updateResult.Success || !updateResult.ResultObject)
+                    {
+                        foreach (var message in updateResult.Messages)
+                        {
+                            result.Messages.Add(message);
+                        }
+
+                        if (result.Success)
+                        {
+                            result.AddErrorMessage(
+                                $"Failed to transition order to {targetStatus.MappedOrderStatus} while syncing mapped custom status.");
+                        }
+
+                        return result;
+                    }
+                }
+
+                coreStatusHandledByInvoiceService = true;
+            }
+        }
+
+        // Phase 3 (short write scope): persist custom status assignment (and core status fallback if invoiceService is absent)
         var oldCoreStatus = orderSnapshot.Status;
-        var coreStatusChanged = false;
+        var coreStatusChangedLocally = false;
         Order? updatedOrder;
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
@@ -329,11 +404,21 @@ public partial class CustomOrderStatusService(
 
                 order.CustomOrderStatusId = targetStatus?.Id;
                 order.CustomOrderStatus = targetStatus;
-                if (parameters.SyncMappedOrderStatus && targetStatus != null && order.Status != targetStatus.MappedOrderStatus)
+                if (wantsCoreStatusSync && !coreStatusHandledByInvoiceService && targetStatus != null && order.Status != targetStatus.MappedOrderStatus)
                 {
                     oldCoreStatus = order.Status;
+                    if (orderStatusHandler != null)
+                    {
+                        await orderStatusHandler.OnStatusChangingAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);
+                    }
+
                     order.Status = targetStatus.MappedOrderStatus;
-                    coreStatusChanged = true;
+                    if (orderStatusHandler != null)
+                    {
+                        await orderStatusHandler.OnStatusChangedAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);
+                    }
+
+                    coreStatusChangedLocally = true;
                 }
 
                 order.DateUpdated = DateTime.UtcNow;
@@ -355,7 +440,7 @@ public partial class CustomOrderStatusService(
                 new OrderCustomStatusChangedNotification(updatedOrder, previousStatus, targetStatus, parameters.Reason),
                 ct);
 
-            if (coreStatusChanged)
+            if (coreStatusChangedLocally)
             {
                 await notificationPublisher.PublishAsync(
                     new OrderStatusChangedNotification(updatedOrder, oldCoreStatus, updatedOrder.Status, parameters.Reason),

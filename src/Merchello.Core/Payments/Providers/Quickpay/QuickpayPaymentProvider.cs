@@ -424,17 +424,17 @@ public class QuickpayPaymentProvider(
                     "test_mode_mismatch");
             }
 
-            // Validate invoice correlation if variables contain invoice_id
+            // Validate invoice correlation (fail closed when invoice_id is missing or mismatched)
             if (request.InvoiceId != Guid.Empty)
             {
                 var variableInvoiceId = TryExtractInvoiceId(payment.Variables);
-                if (variableInvoiceId.HasValue && variableInvoiceId.Value != request.InvoiceId)
+                if (!variableInvoiceId.HasValue || variableInvoiceId.Value != request.InvoiceId)
                 {
                     logger.LogWarning(
-                        "Quickpay payment {PaymentId} invoice_id mismatch. Expected {ExpectedInvoiceId}, got {ActualInvoiceId}.",
+                        "Quickpay payment {PaymentId} invoice_id missing or mismatch. Expected {ExpectedInvoiceId}, got {ActualInvoiceId}.",
                         payment.Id,
                         request.InvoiceId,
-                        variableInvoiceId.Value);
+                        variableInvoiceId);
                     return PaymentResult.Failed("Quickpay payment does not match this invoice.", "invoice_mismatch");
                 }
             }

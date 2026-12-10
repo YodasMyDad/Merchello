@@ -1888,7 +1888,37 @@ public class CheckoutService(
             return basketFactory.Create(customerId, currency, currencySymbol);
         }
 
-        var effectiveSettings = _storeSettingsService?.GetRuntimeSettings().Merchello ?? _settings;
+        var effectiveSettings = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Merchello ?? _settings;
+        var resolvedCurrency = !string.IsNullOrWhiteSpace(currency)
+            ? currency
+            : effectiveSettings.StoreCurrencyCode;
+        var resolvedSymbol = !string.IsNullOrWhiteSpace(currencySymbol)
+            ? currencySymbol
+            : (string.Equals(resolvedCurrency, effectiveSettings.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+               !string.IsNullOrWhiteSpace(effectiveSettings.CurrencySymbol)
+                ? effectiveSettings.CurrencySymbol
+                : currencyService.GetCurrency(resolvedCurrency).Symbol);
+
+        return basketFactory.Create(
+            customerId,
+            resolvedCurrency,
+            resolvedSymbol);
+    }
+
+    public async Task<Basket> CreateBasketAsync(
+        string? currency = null,
+        string? currencySymbol = null,
+        Guid? customerId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(currency) && !string.IsNullOrWhiteSpace(currencySymbol))
+        {
+            return basketFactory.Create(customerId, currency, currencySymbol);
+        }
+
+        var effectiveSettings = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello
+            : _settings;
         var resolvedCurrency = !string.IsNullOrWhiteSpace(currency)
             ? currency
             : effectiveSettings.StoreCurrencyCode;
@@ -2558,6 +2588,7 @@ public class CheckoutService(
                                 return true;
                             }
 
+                            updatedBasket.DateUpdated = DateTime.UtcNow;
                             updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
                             await db.SaveChangesAsync(cancellationToken);
                             return true;
@@ -4343,15 +4374,23 @@ public class CheckoutService(
             }, ct);
         }
 
-        if (resolved.MarketId.HasValue)
+        if (resolved.MarketId.HasValue || resolved.PriceListId.HasValue)
         {
             basket.MarketId = resolved.MarketId;
             basket.PricesIncludeTax = resolved.PricesIncludeTax;
+            var protectedData = basket.GetProtectedExtendedData();
+            protectedData[Constants.ExtendedDataKeys.PricesIncludeTaxOverride] = resolved.PricesIncludeTax ? "true" : "false";
+            basket.SetProtectedExtendedData(protectedData);
         }
         else if (!string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh))
         {
             basket.MarketId = null;
             basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+            var protectedData = basket.GetProtectedExtendedData();
+            if (protectedData.Remove(Constants.ExtendedDataKeys.PricesIncludeTaxOverride))
+            {
+                basket.SetProtectedExtendedData(protectedData);
+            }
         }
 
         if (resolved.IsFixedPresentmentOverride &&
@@ -4416,12 +4455,13 @@ public class CheckoutService(
         Basket sourceBasket,
         CancellationToken cancellationToken = default)
     {
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var effectiveCurrency = !string.IsNullOrWhiteSpace(sourceBasket.Currency)
             ? sourceBasket.Currency
-            : _settings.StoreCurrencyCode;
+            : effectiveSettings.StoreCurrencyCode;
         var effectiveSymbol = !string.IsNullOrWhiteSpace(sourceBasket.CurrencySymbol)
             ? sourceBasket.CurrencySymbol
-            : _settings.CurrencySymbol;
+            : effectiveSettings.CurrencySymbol;
         var guestBasket = basketFactory.Create(null, effectiveCurrency, effectiveSymbol);
         guestBasket.StoreId = sourceBasket.StoreId;
         guestBasket.Culture = sourceBasket.Culture;
@@ -4506,12 +4546,28 @@ public class CheckoutService(
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         basket.MarketId = null;
         basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+        var protectedData = basket.GetProtectedExtendedData();
+        var clearedOverride = protectedData.Remove(Constants.ExtendedDataKeys.PricesIncludeTaxOverride);
+        clearedOverride |= protectedData.Remove(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride);
+        if (clearedOverride)
+        {
+            basket.SetProtectedExtendedData(protectedData);
+        }
 
         await RefreshBasketLineItemPricesAsync(
             basket,
             cancellationToken,
             forceCountryResolution: !string.IsNullOrWhiteSpace(normalizedCountry));
     }
+
+    /// <inheritdoc />
+    public Task ResolveLineItemPriceAsync(
+        Basket basket,
+        LineItem lineItem,
+        Products.Models.Product? product,
+        string? countryCode,
+        CancellationToken cancellationToken = default) =>
+        ApplyResolvedUnitPriceAsync(basket, lineItem, product, countryCode, cancellationToken);
 
     private async Task<bool> RefreshBasketLineItemPricesAsync(
         Basket basket,

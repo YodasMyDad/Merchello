@@ -571,7 +571,7 @@ public class ShippingCostResolverTests
         var usdSettings = Options.Create(new MerchelloSettings { StoreCurrencyCode = "USD" });
         var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
         storeSettingsMock
-            .Setup(s => s.GetRuntimeSettings())
+            .Setup(s => s.TryGetCachedRuntimeSettings())
             .Returns(new MerchelloStoreRuntimeSettings
             {
                 Merchello = new MerchelloSettings { StoreCurrencyCode = "JPY" }

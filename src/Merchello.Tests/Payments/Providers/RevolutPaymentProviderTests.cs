@@ -515,6 +515,7 @@ public class RevolutPaymentProviderTests
     {
         HttpRequestMessage? capturedRequest = null;
 
+        var invoiceId = Guid.NewGuid();
         var handler = new StubHttpMessageHandler((req, _) =>
         {
             capturedRequest = req;
@@ -522,6 +523,7 @@ public class RevolutPaymentProviderTests
                 {
                   "id": "rev_ord_status_1",
                   "state": "{{revolutState}}",
+                  "merchant_order_ext_ref": "{{invoiceId}}",
                   "amount": 2500,
                   "currency": "EUR"
                 }
@@ -534,7 +536,7 @@ public class RevolutPaymentProviderTests
 
         var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
-            InvoiceId = Guid.NewGuid(),
+            InvoiceId = invoiceId,
             ProviderAlias = "revolut",
             SessionId = "rev_ord_status_1",
             Amount = 25m,

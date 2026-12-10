@@ -1,9 +1,12 @@
 import {
+  DataSyncDirection,
   DataSyncEntityType,
   type DataSyncColumnMappingDto,
   type DataSyncMigrationOverviewDto,
   type DataSyncTargetFieldDto,
 } from "@product-import-export/types/data-sync.types.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import type { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { formatNumber } from "@shared/utils/formatting.js";
 import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
@@ -197,4 +200,65 @@ export function getNextMigrationEntity(current: DataSyncEntityType): DataSyncEnt
     default:
       return null;
   }
+}
+
+export function canImportDataSyncEntity(
+  permissions: MerchelloPermissionsController,
+  entityType: DataSyncEntityType,
+): boolean {
+  switch (entityType) {
+    case DataSyncEntityType.Products:
+    case DataSyncEntityType.Inventory:
+      return permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+    case DataSyncEntityType.Customers:
+      return permissions.has(MERCHELLO_PERMISSIONS.customersWrite);
+    case DataSyncEntityType.Orders:
+      return permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
+    default:
+      return false;
+  }
+}
+
+export function canExportDataSyncEntity(
+  permissions: MerchelloPermissionsController,
+  entityType: DataSyncEntityType,
+): boolean {
+  switch (entityType) {
+    case DataSyncEntityType.Products:
+    case DataSyncEntityType.Inventory:
+      return permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+    case DataSyncEntityType.Customers:
+      return permissions.has(MERCHELLO_PERMISSIONS.customersExport);
+    case DataSyncEntityType.Orders:
+      return permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport]);
+    default:
+      return false;
+  }
+}
+
+export function canRevertDataSyncEntity(
+  permissions: MerchelloPermissionsController,
+  entityType: DataSyncEntityType,
+): boolean {
+  switch (entityType) {
+    case DataSyncEntityType.Products:
+    case DataSyncEntityType.Inventory:
+      return permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
+    case DataSyncEntityType.Customers:
+      return permissions.has(MERCHELLO_PERMISSIONS.customersErase);
+    case DataSyncEntityType.Orders:
+      return permissions.has(MERCHELLO_PERMISSIONS.ordersDelete);
+    default:
+      return false;
+  }
+}
+
+export function canCancelDataSyncRun(
+  permissions: MerchelloPermissionsController,
+  entityType: DataSyncEntityType,
+  direction: DataSyncDirection,
+): boolean {
+  return direction === DataSyncDirection.Export
+    ? canExportDataSyncEntity(permissions, entityType)
+    : canImportDataSyncEntity(permissions, entityType);
 }

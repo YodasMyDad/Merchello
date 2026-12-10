@@ -802,8 +802,8 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                   <uui-button look="secondary" label=${localizeTerm(this, "merchelloGiftCards_reload", "Reload")} ?disabled=${this._isBusy} @click=${() => void this._handleReload()}></uui-button>
                 </div>
                 <div class="row">
-                  <uui-input type="number" step="0.01" placeholder=${localizeTerm(this, "merchelloGiftCards_adjustAmountPlaceholder", "+/- delta amount")} .value=${this._adjustAmount} @input=${(e: Event) => (this._adjustAmount = (e.target as HTMLInputElement).value)}></uui-input>
-                  <uui-input placeholder=${localizeTerm(this, "merchelloGiftCards_adjustReasonPlaceholder", "Adjustment reason")} .value=${this._adjustReason} @input=${(e: Event) => (this._adjustReason = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloGiftCards_adjustAmountPlaceholder", "+/- delta amount")} placeholder=${localizeTerm(this, "merchelloGiftCards_adjustAmountPlaceholder", "+/- delta amount")} .value=${this._adjustAmount} @input=${(e: Event) => (this._adjustAmount = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-input label=${localizeTerm(this, "merchelloGiftCards_adjustReasonPlaceholder", "Adjustment reason")} placeholder=${localizeTerm(this, "merchelloGiftCards_adjustReasonPlaceholder", "Adjustment reason")} .value=${this._adjustReason} @input=${(e: Event) => (this._adjustReason = (e.target as HTMLInputElement).value)}></uui-input>
                   <uui-button look="secondary" label=${localizeTerm(this, "merchelloGiftCards_adjust", "Adjust")} ?disabled=${this._isBusy} @click=${() => void this._handleAdjust()}></uui-button>
                 </div>
               </div>

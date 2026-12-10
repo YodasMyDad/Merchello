@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 
 namespace Merchello.Email.Services;
 
@@ -48,6 +49,19 @@ public class EmailRazorViewRenderer(
     {
         // Always render in an isolated DefaultHttpContext so live request RouteData and TempData are never mutated
         var httpContext = CreateIsolatedHttpContext();
+        if (httpContext.RequestServices.GetService<IMerchelloStoreSettingsService>() is { } storeSettingsService)
+        {
+            try
+            {
+                httpContext.Items[MjmlHelper.RuntimeSettingsItemKey] =
+                    await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogDebug(ex, "Failed to preload DB-backed store runtime settings for email Razor rendering.");
+            }
+        }
+
         var razorViewEngine = httpContext.RequestServices.GetRequiredService<IRazorViewEngine>();
 
         // Try to find the view strictly within configured template locations

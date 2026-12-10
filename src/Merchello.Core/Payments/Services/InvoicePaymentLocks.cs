@@ -82,6 +82,51 @@ internal static class InvoicePaymentLocks
         }
     }
 
+    public static async Task ExecuteLockedAllAsync(
+        IEnumerable<Guid> invoiceIds,
+        Func<Task> action,
+        CancellationToken cancellationToken = default)
+    {
+        var held = HeldStripes.Value ?? ImmutableHashSet<int>.Empty;
+        var stripesToAcquire = invoiceIds
+            .Where(id => id != Guid.Empty)
+            .Select(GetStripe)
+            .Distinct()
+            .Where(stripe => !held.Contains(stripe))
+            .OrderBy(stripe => stripe)
+            .ToArray();
+
+        if (stripesToAcquire.Length == 0)
+        {
+            await action();
+            return;
+        }
+
+        var previous = HeldStripes.Value;
+        var acquiredCount = 0;
+        try
+        {
+            var nextHeld = previous ?? ImmutableHashSet<int>.Empty;
+            for (var i = 0; i < stripesToAcquire.Length; i++)
+            {
+                await Locks[stripesToAcquire[i]].WaitAsync(cancellationToken);
+                acquiredCount++;
+                nextHeld = nextHeld.Add(stripesToAcquire[i]);
+                HeldStripes.Value = nextHeld;
+            }
+
+            await action();
+        }
+        finally
+        {
+            HeldStripes.Value = previous;
+            for (var i = acquiredCount - 1; i >= 0; i--)
+            {
+                Locks[stripesToAcquire[i]].Release();
+            }
+        }
+    }
+
     private static int GetStripe(Guid invoiceId) =>
         (invoiceId.GetHashCode() & int.MaxValue) % Locks.Length;
 }

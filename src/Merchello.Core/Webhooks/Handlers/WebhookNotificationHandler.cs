@@ -19,6 +19,7 @@ using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -121,7 +122,7 @@ public class WebhookNotificationHandler(
             notification.Order.InvoiceId,
             notification.Order.Status,
             notification.Order.DateCreated
-        }, notification.Order.Id, "Order", token => BeginOrderStoreScopeAsync(notification.Order, token), ct);
+        }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public Task HandleAsync(OrderSavedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.OrderUpdated, notification, new
@@ -130,7 +131,7 @@ public class WebhookNotificationHandler(
             notification.Order.InvoiceId,
             notification.Order.Status,
             notification.Order.DateUpdated
-        }, notification.Order.Id, "Order", token => BeginOrderStoreScopeAsync(notification.Order, token), ct);
+        }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.OrderStatusChanged, notification, new
@@ -144,7 +145,7 @@ public class WebhookNotificationHandler(
             PreviousStatus = notification.OldStatus.ToString(),
             NewStatus = notification.NewStatus.ToString(),
             notification.Reason
-        }, notification.Order.Id, "Order", token => BeginOrderStoreScopeAsync(notification.Order, token), ct);
+        }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
     {
@@ -175,7 +176,8 @@ public class WebhookNotificationHandler(
                 notification.Reason
             };
 
-            using var storeScope = await BeginOrderStoreScopeAsync(notification.Order, ct);
+            var storeScopeTarget = await ResolveOrderStoreScopeTargetAsync(notification.Order, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
             await DispatchInActiveScopeAsync(Constants.WebhookTopics.OrderCustomStatusChanged, notification, payload, notification.Order.Id, "Order", ct);
 
@@ -267,7 +269,7 @@ public class WebhookNotificationHandler(
             payment.AmountInStoreCurrency,
             payment.PaymentSuccess,
             payment.PaymentProviderAlias
-        }, payment.InvoiceId, "Payment", token => BeginPaymentStoreScopeAsync(payment, token), ct);
+        }, payment.InvoiceId, "Payment", token => ResolvePaymentStoreScopeTargetAsync(payment, token), ct);
     }
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
@@ -279,7 +281,7 @@ public class WebhookNotificationHandler(
             notification.RefundPayment.CurrencyCode,
             notification.RefundPayment.AmountInStoreCurrency,
             notification.RefundReason
-        }, notification.RefundPayment.InvoiceId, "Payment", token => BeginPaymentStoreScopeAsync(notification.RefundPayment, token), ct);
+        }, notification.RefundPayment.InvoiceId, "Payment", token => ResolvePaymentStoreScopeTargetAsync(notification.RefundPayment, token), ct);
 
     #endregion
 
@@ -371,7 +373,7 @@ public class WebhookNotificationHandler(
             notification.Shipment.ShippedDate,
             notification.Shipment.ActualDeliveryDate,
             notification.Shipment.DateCreated
-        }, notification.Shipment.Id, "Shipment", token => BeginShipmentStoreScopeAsync(notification.Shipment, token), ct);
+        }, notification.Shipment.Id, "Shipment", token => ResolveShipmentStoreScopeTargetAsync(notification.Shipment, token), ct);
 
     public Task HandleAsync(ShipmentSavedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.ShipmentUpdated, notification, new
@@ -385,7 +387,7 @@ public class WebhookNotificationHandler(
             notification.Shipment.ShippedDate,
             notification.Shipment.ActualDeliveryDate,
             notification.Shipment.DateCreated
-        }, notification.Shipment.Id, "Shipment", token => BeginShipmentStoreScopeAsync(notification.Shipment, token), ct);
+        }, notification.Shipment.Id, "Shipment", token => ResolveShipmentStoreScopeTargetAsync(notification.Shipment, token), ct);
 
     public Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.ShipmentStatusChanged, notification, new
@@ -400,7 +402,7 @@ public class WebhookNotificationHandler(
             notification.Shipment.TrackingUrl,
             notification.Shipment.ShippedDate,
             notification.Shipment.ActualDeliveryDate
-        }, notification.Shipment.Id, "Shipment", token => BeginShipmentStoreScopeAsync(notification.Shipment, token), ct);
+        }, notification.Shipment.Id, "Shipment", token => ResolveShipmentStoreScopeTargetAsync(notification.Shipment, token), ct);
 
     #endregion
 
@@ -565,7 +567,8 @@ public class WebhookNotificationHandler(
     {
         try
         {
-            using var storeScope = await BeginEntityStoreScopeAsync(entityStoreId, ct);
+            var storeScopeTarget = await ResolveEntityStoreScopeTargetAsync(entityStoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             var storeCurrencyCode = await ResolveStoreCurrencyCodeAsync(ct);
             await DispatchCoreAsync(topic, notification, payloadFactory(storeCurrencyCode), entityId, entityType, ct);
         }
@@ -602,7 +605,7 @@ public class WebhookNotificationHandler(
             notification.CustomerName,
             notification.BasketTotal,
             notification.CurrencyCode
-        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutAbandonedFirstNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.CheckoutAbandonedFirst, notification, new
@@ -616,7 +619,7 @@ public class WebhookNotificationHandler(
             notification.RecoveryLink,
             notification.EmailSequenceNumber,
             notification.ItemCount
-        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutAbandonedReminderNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.CheckoutAbandonedReminder, notification, new
@@ -630,7 +633,7 @@ public class WebhookNotificationHandler(
             notification.RecoveryLink,
             notification.EmailSequenceNumber,
             notification.ItemCount
-        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutAbandonedFinalNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.CheckoutAbandonedFinal, notification, new
@@ -644,7 +647,7 @@ public class WebhookNotificationHandler(
             notification.RecoveryLink,
             notification.EmailSequenceNumber,
             notification.ItemCount
-        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutRecoveredNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.CheckoutRecovered, notification, new
@@ -655,7 +658,7 @@ public class WebhookNotificationHandler(
             notification.BasketTotal,
             notification.CurrencyCode,
             notification.OriginalAbandonmentDate
-        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutRecoveryConvertedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.CheckoutConverted, notification, new
@@ -667,7 +670,7 @@ public class WebhookNotificationHandler(
             notification.CurrencyCode,
             notification.OriginalAbandonmentDate,
             notification.RecoveredDate
-        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginCheckoutRecoveryConvertedStoreScopeAsync(notification.InvoiceId, notification.AbandonedCheckoutId, token), ct);
+        }, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveCheckoutRecoveryConvertedStoreScopeTargetAsync(notification.InvoiceId, notification.AbandonedCheckoutId, token), ct);
 
     #endregion
 
@@ -701,7 +704,7 @@ public class WebhookNotificationHandler(
             ProviderKey = notification.ProviderConfiguration.ProviderKey,
             ProviderReference = notification.ProviderReference,
             SubmittedAt = notification.Order.FulfilmentSubmittedAt
-        }, notification.Order.Id, "Order", token => BeginOrderStoreScopeAsync(notification.Order, token, notification.ProviderConfiguration.StoreId), ct);
+        }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token, notification.ProviderConfiguration.StoreId), ct);
 
     public Task HandleAsync(FulfilmentSubmissionFailedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.FulfilmentFailed, notification, new
@@ -710,7 +713,7 @@ public class WebhookNotificationHandler(
             ProviderKey = notification.ProviderConfiguration.ProviderKey,
             notification.ErrorMessage,
             notification.RetryCount
-        }, notification.Order.Id, "Order", token => BeginOrderStoreScopeAsync(notification.Order, token, notification.ProviderConfiguration.StoreId), ct);
+        }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token, notification.ProviderConfiguration.StoreId), ct);
 
     public Task HandleAsync(FulfilmentInventoryUpdatedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.FulfilmentInventoryUpdated, notification, new
@@ -720,7 +723,7 @@ public class WebhookNotificationHandler(
             notification.SyncLog.ItemsSucceeded,
             notification.SyncLog.ItemsFailed,
             notification.SyncLog.CompletedAt
-        }, notification.ProviderConfiguration.Id, "FulfilmentProviderConfiguration", token => BeginProviderConfigurationStoreScopeAsync(notification.ProviderConfiguration.StoreId, token), ct);
+        }, notification.ProviderConfiguration.Id, "FulfilmentProviderConfiguration", token => ResolveProviderConfigurationStoreScopeTargetAsync(notification.ProviderConfiguration.StoreId, token), ct);
 
     public Task HandleAsync(FulfilmentProductSyncedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.FulfilmentProductSynced, notification, new
@@ -730,7 +733,7 @@ public class WebhookNotificationHandler(
             notification.SyncLog.ItemsSucceeded,
             notification.SyncLog.ItemsFailed,
             notification.SyncLog.CompletedAt
-        }, notification.ProviderConfiguration.Id, "FulfilmentProviderConfiguration", token => BeginProviderConfigurationStoreScopeAsync(notification.ProviderConfiguration.StoreId, token), ct);
+        }, notification.ProviderConfiguration.Id, "FulfilmentProviderConfiguration", token => ResolveProviderConfigurationStoreScopeTargetAsync(notification.ProviderConfiguration.StoreId, token), ct);
 
     #endregion
 
@@ -913,7 +916,7 @@ public class WebhookNotificationHandler(
 
     #endregion
 
-    private async Task<IDisposable?> BeginEntityStoreScopeAsync(Guid? entityStoreId, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveEntityStoreScopeTargetAsync(Guid? entityStoreId, CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -922,52 +925,48 @@ public class WebhookNotificationHandler(
 
         if (entityStoreId.HasValue && entityStoreId.Value != Guid.Empty)
         {
-            if (!storeContext.IsAllStoresScope && storeContext.CurrentStoreId == entityStoreId.Value)
-            {
-                return null;
-            }
-
             var store = multiStoreService != null
                 ? await multiStoreService.GetStoreByIdAsync(entityStoreId.Value, ct)
                 : null;
-            return storeContext.BeginScope(entityStoreId.Value, store?.StoreKey, store?.IsDefault ?? false);
-        }
-
-        if (!storeContext.IsAllStoresScope && storeContext.IsDefaultStore)
-        {
-            return null;
+            return (entityStoreId.Value, store?.StoreKey ?? storeContext.CurrentStoreKey, store?.IsDefault ?? false);
         }
 
         var defaultStore = multiStoreService != null
             ? await multiStoreService.GetDefaultStoreAsync(ct)
             : null;
-        return storeContext.BeginScope(
+        return (
             defaultStore?.Id ?? Guid.Empty,
             defaultStore?.StoreKey ?? StoreContext.DefaultStoreKey,
-            isDefaultStore: true);
+            true);
     }
 
-    private Task<IDisposable?> BeginAmbientOrDefaultStoreScopeAsync(CancellationToken ct)
+    private Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveAmbientOrDefaultStoreScopeTargetAsync(CancellationToken ct)
     {
-        if (storeContext == null || !storeContext.IsAllStoresScope)
+        if (storeContext == null)
         {
-            return Task.FromResult<IDisposable?>(null);
+            return Task.FromResult<(Guid StoreId, string? StoreKey, bool IsDefault)?>(null);
         }
 
-        return BeginEntityStoreScopeAsync(null, ct);
+        if (storeContext.IsAllStoresScope)
+        {
+            return ResolveEntityStoreScopeTargetAsync(null, ct);
+        }
+
+        return Task.FromResult<(Guid StoreId, string? StoreKey, bool IsDefault)?>(
+            (storeContext.CurrentStoreId, storeContext.CurrentStoreKey, storeContext.IsDefaultStore));
     }
 
-    private Task<IDisposable?> BeginProviderConfigurationStoreScopeAsync(Guid? providerStoreId, CancellationToken ct)
+    private Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveProviderConfigurationStoreScopeTargetAsync(Guid? providerStoreId, CancellationToken ct)
     {
         if (providerStoreId.HasValue && providerStoreId.Value != Guid.Empty)
         {
-            return BeginEntityStoreScopeAsync(providerStoreId, ct);
+            return ResolveEntityStoreScopeTargetAsync(providerStoreId, ct);
         }
 
-        return BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginOrderStoreScopeAsync(
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveOrderStoreScopeTargetAsync(
         Accounting.Models.Order order,
         CancellationToken ct,
         Guid? fallbackStoreId = null)
@@ -993,10 +992,10 @@ public class WebhookNotificationHandler(
             entityStoreId = fallbackStoreId;
         }
 
-        return await BeginEntityStoreScopeAsync(entityStoreId, ct);
+        return await ResolveEntityStoreScopeTargetAsync(entityStoreId, ct);
     }
 
-    private async Task<IDisposable?> BeginPaymentStoreScopeAsync(Accounting.Models.Payment payment, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolvePaymentStoreScopeTargetAsync(Accounting.Models.Payment payment, CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -1005,7 +1004,7 @@ public class WebhookNotificationHandler(
 
         if (payment.Invoice != null)
         {
-            return await BeginEntityStoreScopeAsync(payment.Invoice.StoreId, ct);
+            return await ResolveEntityStoreScopeTargetAsync(payment.Invoice.StoreId, ct);
         }
 
         if (payment.InvoiceId != Guid.Empty && invoiceService != null)
@@ -1013,14 +1012,14 @@ public class WebhookNotificationHandler(
             var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, ct);
             if (invoice != null)
             {
-                return await BeginEntityStoreScopeAsync(invoice.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(invoice.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginShipmentStoreScopeAsync(Shipping.Models.Shipment shipment, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveShipmentStoreScopeTargetAsync(Shipping.Models.Shipment shipment, CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -1029,7 +1028,7 @@ public class WebhookNotificationHandler(
 
         if (shipment.Order != null)
         {
-            return await BeginOrderStoreScopeAsync(shipment.Order, ct);
+            return await ResolveOrderStoreScopeTargetAsync(shipment.Order, ct);
         }
 
         if (shipment.OrderId != Guid.Empty && invoiceService != null)
@@ -1037,14 +1036,14 @@ public class WebhookNotificationHandler(
             var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
             if (order != null)
             {
-                return await BeginEntityStoreScopeAsync(order.StoreId ?? order.Invoice?.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(order.StoreId ?? order.Invoice?.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginAbandonedCheckoutStoreScopeAsync(Guid abandonedCheckoutId, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveAbandonedCheckoutStoreScopeTargetAsync(Guid abandonedCheckoutId, CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -1056,14 +1055,14 @@ public class WebhookNotificationHandler(
             var abandoned = await abandonedCheckoutService.GetByIdAsync(abandonedCheckoutId, ct);
             if (abandoned != null)
             {
-                return await BeginEntityStoreScopeAsync(abandoned.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(abandoned.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginCheckoutRecoveryConvertedStoreScopeAsync(
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveCheckoutRecoveryConvertedStoreScopeTargetAsync(
         Guid invoiceId,
         Guid abandonedCheckoutId,
         CancellationToken ct)
@@ -1078,11 +1077,11 @@ public class WebhookNotificationHandler(
             var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
             if (invoice != null)
             {
-                return await BeginEntityStoreScopeAsync(invoice.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(invoice.StoreId, ct);
             }
         }
 
-        return await BeginAbandonedCheckoutStoreScopeAsync(abandonedCheckoutId, ct);
+        return await ResolveAbandonedCheckoutStoreScopeTargetAsync(abandonedCheckoutId, ct);
     }
 
     private async Task<string?> ResolveStoreCurrencyCodeAsync(CancellationToken ct)
@@ -1110,7 +1109,7 @@ public class WebhookNotificationHandler(
         string entityType,
         Guid? entityStoreId,
         CancellationToken ct) where T : class
-        => DispatchScopedAsync(topic, notification, payload, entityId, entityType, token => BeginEntityStoreScopeAsync(entityStoreId, token), ct);
+        => DispatchScopedAsync(topic, notification, payload, entityId, entityType, token => ResolveEntityStoreScopeTargetAsync(entityStoreId, token), ct);
 
     private Task DispatchAmbientAsync<T>(
         string topic,
@@ -1119,7 +1118,7 @@ public class WebhookNotificationHandler(
         Guid entityId,
         string entityType,
         CancellationToken ct) where T : class
-        => DispatchScopedAsync(topic, notification, payload, entityId, entityType, BeginAmbientOrDefaultStoreScopeAsync, ct);
+        => DispatchScopedAsync(topic, notification, payload, entityId, entityType, ResolveAmbientOrDefaultStoreScopeTargetAsync, ct);
 
     private async Task DispatchScopedAsync<T>(
         string topic,
@@ -1127,12 +1126,13 @@ public class WebhookNotificationHandler(
         T payload,
         Guid entityId,
         string entityType,
-        Func<CancellationToken, Task<IDisposable?>> beginStoreScopeAsync,
+        Func<CancellationToken, Task<(Guid StoreId, string? StoreKey, bool IsDefault)?>> resolveStoreScopeTargetAsync,
         CancellationToken ct) where T : class
     {
         try
         {
-            using var storeScope = await beginStoreScopeAsync(ct);
+            var storeScopeTarget = await resolveStoreScopeTargetAsync(ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             await DispatchCoreAsync(topic, notification, payload, entityId, entityType, ct);
         }
         catch (Exception ex)

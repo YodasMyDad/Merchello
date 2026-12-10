@@ -53,7 +53,8 @@ public class CheckoutPaymentsOrchestrationService(
     ICheckoutDiscountService? checkoutDiscountService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    ICurrencyService? currencyService = null) : ICheckoutPaymentsOrchestrationService
+    ICurrencyService? currencyService = null,
+    IBasketCalculationService? basketCalculationService = null) : ICheckoutPaymentsOrchestrationService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -1392,6 +1393,16 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
+        if (authorizedMethod.IntegrationType == PaymentIntegrationType.Redirect)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = "Redirect payment methods must be completed via a payment session redirect."
+            });
+        }
+
         // Check if vaulting is available and requested (or required for subscription renewals)
         var vaultingEnabled = provider.Metadata.SupportsVaultedPayments
             && provider.Setting?.IsVaultingEnabled == true;
@@ -2608,6 +2619,7 @@ public class CheckoutPaymentsOrchestrationService(
 
         // Authoritatively resolve shipping cost and recalculate basket server-side (tamper guard)
         decimal? shippingOverride = 0m;
+        decimal? taxableShippingOverride = 0m;
         if (requiresShipping)
         {
             var groupingResult = await checkoutService.GetOrderGroupsAsync(
@@ -2629,6 +2641,8 @@ public class CheckoutPaymentsOrchestrationService(
             }
 
             decimal resolvedShipping = 0m;
+            decimal resolvedTaxableShipping = 0m;
+            var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (var group in groupingResult.Groups)
             {
                 if (!session.SelectedShippingOptions.TryGetValue(group.GroupId, out var selectedKey) ||
@@ -2652,10 +2666,25 @@ public class CheckoutPaymentsOrchestrationService(
                     });
                 }
 
-                resolvedShipping += Math.Max(0m, matchedOption.Cost);
+                var optionCost = Math.Max(0m, matchedOption.Cost);
+                resolvedShipping += optionCost;
+
+                var ratesIncludeTax = basketCalculationService != null
+                    ? await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+                        matchedOption.ProviderKey,
+                        providerRatesIncludeTaxCache,
+                        cancellationToken)
+                    : (session.QuotedShippingCosts.TryGetValue(group.GroupId, out var quoted) &&
+                       string.Equals(quoted.SelectionKey, selectedKey, StringComparison.OrdinalIgnoreCase) &&
+                       quoted.RatesIncludeTax);
+                if (!ratesIncludeTax)
+                {
+                    resolvedTaxableShipping += optionCost;
+                }
             }
 
             shippingOverride = resolvedShipping;
+            taxableShippingOverride = resolvedTaxableShipping;
         }
 
         await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
@@ -2664,6 +2693,7 @@ public class CheckoutPaymentsOrchestrationService(
             CountryCode = session.ShippingAddress.CountryCode ?? session.BillingAddress.CountryCode,
             RegionCode = session.ShippingAddress.CountyState?.RegionCode ?? session.BillingAddress.CountyState?.RegionCode,
             ShippingAmountOverride = shippingOverride,
+            TaxableShippingAmountOverride = taxableShippingOverride,
             ClearPaymentMethodSelection = true
         }, cancellationToken);
 

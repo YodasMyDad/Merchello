@@ -33,7 +33,7 @@ public sealed class CancelSubscriptionAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
+        return await RunInSubscriptionStoreScopeAsync(scope.ServiceProvider, context, subscriptionId, settings.StoreId, async () =>
         {
             var subscriptionService = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
             using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
@@ -56,6 +56,6 @@ public sealed class CancelSubscriptionAction(
                 Status = sub.Status.ToString(),
                 CancelAtPeriodEnd = sub.CancelAtPeriodEnd
             });
-        }, cancellationToken, context);
+        }, cancellationToken);
     }
 }

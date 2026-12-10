@@ -40,6 +40,11 @@ public class MerchelloStoreContextMiddleware(
             return;
         }
 
+        var isBackofficeApi =
+            path.StartsWith("/umbraco/api/v1", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/umbraco/merchello/presenceHub", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/umbraco/merchello/dataSyncHub", StringComparison.OrdinalIgnoreCase);
+
         try
         {
             var explicitHeader = context.Request.Headers[Constants.MultiStore.StoreHeaderName].FirstOrDefault();
@@ -47,13 +52,10 @@ public class MerchelloStoreContextMiddleware(
             var explicitToken = !string.IsNullOrWhiteSpace(explicitHeader) ? explicitHeader.Trim() : explicitQuery?.Trim();
             var hasExplicitRequestToken = !string.IsNullOrWhiteSpace(explicitToken);
 
-            var isBackofficeApi =
-                path.StartsWith("/umbraco/api/v1", StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith("/umbraco/merchello/presenceHub", StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith("/umbraco/merchello/dataSyncHub", StringComparison.OrdinalIgnoreCase);
             var isAllRequested = isBackofficeApi &&
                 string.Equals(explicitToken, Constants.MultiStore.AllStoresScopeToken, StringComparison.OrdinalIgnoreCase);
             var isAccessibleBootstrap = path.Equals("/umbraco/api/v1/stores/accessible", StringComparison.OrdinalIgnoreCase);
+            var skipSingleStoreApply = false;
 
             Guid? umbracoRootKey = null;
             string? umbracoDomainPathPrefix = null;
@@ -192,12 +194,20 @@ public class MerchelloStoreContextMiddleware(
                                 isMultiStoreActive,
                                 isAllStoresScope: true);
                             storeContext.SetAllowedStores(null);
-                            await next(context);
-                            return;
+                            skipSingleStoreApply = true;
                         }
-
-                        if (accessible.Count >= 2)
+                        else if (accessible.Count >= 2)
                         {
+                            var includesDefaultStore = accessible.Any(s => s.IsDefault);
+                            if (!includesDefaultStore &&
+                                IsMutatingProviderManagementRequest(context.Request.Method, path))
+                            {
+                                await WriteForbiddenAsync(
+                                    context,
+                                    "Select a specific store to manage store provider overrides. Modifying global provider defaults requires Default Store access.");
+                                return;
+                            }
+
                             var anchor = accessible.FirstOrDefault(s => s.IsDefault) ?? accessible[0];
                             storeContext.SetStore(
                                 anchor.Id,
@@ -207,12 +217,10 @@ public class MerchelloStoreContextMiddleware(
                                 isAllStoresScope: true);
                             storeContext.SetAllowedStores(
                                 accessible.Select(s => s.Id).ToList(),
-                                includesDefaultStore: accessible.Any(s => s.IsDefault));
-                            await next(context);
-                            return;
+                                includesDefaultStore: includesDefaultStore);
+                            skipSingleStoreApply = true;
                         }
-
-                        if (accessible.Count == 1)
+                        else if (accessible.Count == 1)
                         {
                             resolvedStore = accessible[0];
                         }
@@ -223,7 +231,7 @@ public class MerchelloStoreContextMiddleware(
                         }
                     }
 
-                    if (!permissionEvaluator.HasStoreAccess(currentUser, resolvedStore))
+                    if (!skipSingleStoreApply && !permissionEvaluator.HasStoreAccess(currentUser, resolvedStore))
                     {
                         if (!string.IsNullOrWhiteSpace(explicitToken) && !isAllRequested)
                         {
@@ -248,7 +256,7 @@ public class MerchelloStoreContextMiddleware(
                 }
             }
 
-            if (resolvedStore != null)
+            if (!skipSingleStoreApply && resolvedStore != null)
             {
                 storeContext.SetStore(
                     resolvedStore.Id,
@@ -284,9 +292,24 @@ public class MerchelloStoreContextMiddleware(
                 }
             }
         }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            // Never block requests if DB is still running initial startup migrations
+            if (isBackofficeApi)
+            {
+                logger.LogError(ex, "Store context resolution failed for backoffice request {Path}; failing closed.", path);
+                if (!context.Response.HasStarted)
+                {
+                    await WriteStoreResolutionUnavailableAsync(context);
+                }
+
+                return;
+            }
+
+            // Never block public storefront requests if DB is still running initial startup migrations
             logger.LogDebug(ex, "Store context resolution fell back to default store for path {Path}", path);
         }
 
@@ -313,13 +336,40 @@ public class MerchelloStoreContextMiddleware(
         return null;
     }
 
-    private static async Task WriteForbiddenAsync(HttpContext context)
+    private static async Task WriteForbiddenAsync(
+        HttpContext context,
+        string message = "You do not have permission to access the requested store.")
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         context.Response.ContentType = "application/json";
         await context.Response.WriteAsync(
-            """{"error":"You do not have permission to access the requested store."}""",
+            System.Text.Json.JsonSerializer.Serialize(new { error = message }),
             context.RequestAborted);
+    }
+
+    private static async Task WriteStoreResolutionUnavailableAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsync(
+            """{"error":"Unable to verify store context for this request."}""",
+            context.RequestAborted);
+    }
+
+    private static bool IsMutatingProviderManagementRequest(string method, string path)
+    {
+        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method))
+        {
+            return false;
+        }
+
+        return path.StartsWith("/umbraco/api/v1/payment-providers", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/umbraco/api/v1/shipping-providers", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/umbraco/api/v1/fulfilment-providers", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/umbraco/api/v1/tax-providers", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/umbraco/api/v1/exchange-rate-providers", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/umbraco/api/v1/address-lookup-providers", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/umbraco/api/v1/search-providers", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task WriteStoreNotFoundAsync(HttpContext context)

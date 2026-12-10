@@ -166,6 +166,7 @@ public class InvoiceFactory(ICurrencyService currencyService)
         return new Invoice
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = parameters.StoreId,
             InvoiceNumber = parameters.InvoiceNumber,
             CustomerId = parameters.CustomerId,
             BasketId = null,

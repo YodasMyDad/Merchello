@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Mail;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Merchello.Core.Data;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Dtos;
@@ -47,12 +48,13 @@ public class EmailService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IOptionsMonitor<GlobalSettings>? globalSettings = null,
     ICatalogLocalizationService? catalogLocalizationService = null,
-    IStoreContext? storeContext = null) : IEmailService
+    IStoreContext? storeContext = null,
+    IMjmlCompiler? mjmlCompiler = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
     private const int InlineDeliveryTimeoutSeconds = 5;
-    private const int SendingRecoveryGraceSeconds = 60;
+    private const int SendingRecoveryGraceSeconds = 600;
     private const int MaxErrorMessageLength = 2000;
     private const int MaxRecipientsLength = 2000;
     private const int MaxSubjectLength = 500;
@@ -74,6 +76,12 @@ public class EmailService(
     private static readonly MethodInfo ResolveTokensGenericMethod =
         typeof(IEmailTokenResolver).GetMethod(nameof(IEmailTokenResolver.ResolveTokens))
         ?? throw new InvalidOperationException("Could not locate ResolveTokens<TNotification> method");
+    private static readonly MethodInfo ResolveTokenGenericMethod =
+        typeof(IEmailTokenResolver).GetMethod(nameof(IEmailTokenResolver.ResolveToken))
+        ?? throw new InvalidOperationException("Could not locate ResolveToken<TNotification> method");
+    private static readonly Regex InlineTokenRegex = new(
+        @"\{\{([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]+))?\}\}",
+        RegexOptions.Compiled);
     private static readonly MethodInfo GenerateAttachmentsGenericMethod =
         typeof(IEmailAttachmentResolver).GetMethod(nameof(IEmailAttachmentResolver.GenerateAttachmentsAsync))
         ?? throw new InvalidOperationException("Could not locate GenerateAttachmentsAsync<TNotification> method");
@@ -88,8 +96,8 @@ public class EmailService(
         var context = await CreateRuntimeEmailContextAsync(config, notification, ct);
         var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
 
-        // Validate recipient email(s) upfront so broken expressions fail immediately instead of wasting retries
-        var validationError = ValidateRecipientAddresses(resolved.To);
+        // Validate recipient email(s), subject, and optional Cc/Bcc/ReplyTo upfront so broken expressions fail immediately
+        var validationError = ValidateEmailFields(resolved);
 
         // Render the template only when recipients are valid
         string? body = null;
@@ -247,7 +255,7 @@ public class EmailService(
         try
         {
             var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
-            var recipientError = ValidateRecipientAddresses(resolved.To);
+            var recipientError = ValidateEmailFields(resolved);
             if (recipientError != null)
             {
                 logger.LogWarning("Immediate email for configuration {ConfigurationId} failed validation: {Error}", config.Id, recipientError);
@@ -1170,7 +1178,7 @@ public class EmailService(
         if (!string.IsNullOrWhiteSpace(config.ReplyToExpression))
         {
             var resolved = ResolveTokensRuntime(config.ReplyToExpression, context.EmailModel, context.NotificationType);
-            if (!string.IsNullOrWhiteSpace(resolved) && !tokenResolver.HasUnresolvedTokens(resolved))
+            if (!string.IsNullOrWhiteSpace(resolved))
             {
                 return resolved.Trim();
             }
@@ -1179,6 +1187,74 @@ public class EmailService(
         return !string.IsNullOrWhiteSpace(effectiveEmail.DefaultReplyToAddress)
             ? effectiveEmail.DefaultReplyToAddress.Trim()
             : null;
+    }
+
+    private string? ValidateEmailFields(ResolvedEmailFields resolved)
+    {
+        var recipientError = ValidateRecipientAddresses(resolved.To);
+        if (recipientError != null)
+        {
+            return recipientError;
+        }
+
+        if (!string.IsNullOrEmpty(resolved.Subject))
+        {
+            if (tokenResolver.HasUnresolvedTokens(resolved.Subject))
+            {
+                return $"Email subject expression contains unresolved tokens: {resolved.Subject}";
+            }
+
+            if (resolved.Subject.Contains('\r') || resolved.Subject.Contains('\n'))
+            {
+                return "Email subject contains invalid line break characters.";
+            }
+        }
+
+        if (ValidateOptionalAddresses(resolved.Cc, "CC") is { } ccError)
+        {
+            return ccError;
+        }
+
+        if (ValidateOptionalAddresses(resolved.Bcc, "BCC") is { } bccError)
+        {
+            return bccError;
+        }
+
+        if (ValidateOptionalAddresses(resolved.ReplyTo, "Reply-To") is { } replyToError)
+        {
+            return replyToError;
+        }
+
+        return null;
+    }
+
+    private string? ValidateOptionalAddresses(string? addressesInput, string fieldLabel)
+    {
+        if (string.IsNullOrWhiteSpace(addressesInput))
+        {
+            return null;
+        }
+
+        if (tokenResolver.HasUnresolvedTokens(addressesInput))
+        {
+            return $"{fieldLabel} email expression contains unresolved tokens: {addressesInput}";
+        }
+
+        if (addressesInput.Contains('\r') || addressesInput.Contains('\n'))
+        {
+            return $"{fieldLabel} email address contains invalid line break characters.";
+        }
+
+        var addresses = SplitAddresses(addressesInput);
+        foreach (var address in addresses)
+        {
+            if (address.Contains('\r') || address.Contains('\n') || !MailAddress.TryCreate(address, out _))
+            {
+                return $"Invalid {fieldLabel} email address: {address}";
+            }
+        }
+
+        return null;
     }
 
     private string? ValidateRecipientAddresses(string? recipients)
@@ -1218,6 +1294,31 @@ public class EmailService(
         var method = ResolveTokensGenericMethod.MakeGenericMethod(notificationType);
         var resolved = method.Invoke(tokenResolver, [template, emailModel]) as string;
         return resolved ?? template;
+    }
+
+    private string ResolveTokensHtmlEncodedRuntime(string template, object emailModel, Type notificationType)
+    {
+        if (string.IsNullOrEmpty(template))
+            return template;
+
+        var method = ResolveTokenGenericMethod.MakeGenericMethod(notificationType);
+        return InlineTokenRegex.Replace(template, match =>
+        {
+            var path = match.Groups[1].Value;
+            var fallbackGroup = match.Groups[2];
+            var value = method.Invoke(tokenResolver, [path, emailModel]) as string;
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return WebUtility.HtmlEncode(value);
+            }
+
+            if (fallbackGroup.Success)
+            {
+                return WebUtility.HtmlEncode(fallbackGroup.Value.Trim());
+            }
+
+            return value != null ? WebUtility.HtmlEncode(value) : match.Value;
+        });
     }
 
     private async Task<string> RenderTemplateRuntimeAsync(
@@ -1262,10 +1363,23 @@ public class EmailService(
                 var emailTranslation = await catalogLocalizationService.GetEmailTranslationAsync(config.Id, targetCulture, ct);
                 if (!string.IsNullOrWhiteSpace(emailTranslation?.BodyTemplate))
                 {
-                    var renderedInline = ResolveTokensRuntime(
+                    var renderedInline = ResolveTokensHtmlEncodedRuntime(
                         emailTranslation.BodyTemplate,
                         context.EmailModel,
                         context.NotificationType);
+
+                    if (mjmlCompiler != null && mjmlCompiler.IsMjml(renderedInline))
+                    {
+                        var compileResult = mjmlCompiler.Compile(renderedInline);
+                        if (!compileResult.Success)
+                        {
+                            throw new InvalidOperationException(
+                                $"Localized MJML email template failed to compile: {string.Join("; ", compileResult.Errors)}");
+                        }
+
+                        return (compileResult.Html, effectiveTemplatePath);
+                    }
+
                     return (renderedInline, effectiveTemplatePath);
                 }
 
@@ -1616,7 +1730,7 @@ public class EmailService(
 
         try
         {
-            return _storeSettingsService.GetRuntimeSettings().Merchello;
+            return _storeSettingsService.TryGetCachedRuntimeSettings()?.Merchello ?? merchelloSettings.Value;
         }
         catch (Exception ex)
         {

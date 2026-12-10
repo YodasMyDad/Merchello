@@ -116,22 +116,76 @@ public sealed class InvokeMerchelloActionAction(
             SupplierId = supplierId
         };
 
-        var result = await merchelloAction.ExecuteAsync(actionContext, cancellationToken);
-        if (!result.Success)
+        async Task<AutomateActionResult> ExecuteScopedAsync()
         {
-            var message = result.Message ?? $"Merchello action '{actionKey}' failed.";
-            context.LogError(message);
-            return FailOperation(message);
+            if (await ValidateStoreWarehouseAndProductAccessAsync(
+                scope.ServiceProvider,
+                warehouseId,
+                productRootId,
+                productId,
+                cancellationToken) is { } accessDenied)
+            {
+                return accessDenied;
+            }
+
+            var result = await merchelloAction.ExecuteAsync(actionContext, cancellationToken);
+            if (!result.Success)
+            {
+                var message = result.Message ?? $"Merchello action '{actionKey}' failed.";
+                context.LogError(message);
+                return FailOperation(message);
+            }
+
+            context.LogInfo($"Executed Merchello action '{actionKey}' ({merchelloAction.Metadata.DisplayName}): {result.Message ?? "OK"}.");
+            return Success(new InvokeMerchelloActionActionOutput
+            {
+                ActionKey = merchelloAction.Metadata.Key,
+                DisplayName = merchelloAction.Metadata.DisplayName,
+                Succeeded = true,
+                Message = result.Message
+            });
         }
 
-        context.LogInfo($"Executed Merchello action '{actionKey}' ({merchelloAction.Metadata.DisplayName}): {result.Message ?? "OK"}.");
-        return Success(new InvokeMerchelloActionActionOutput
+        if (!string.IsNullOrWhiteSpace(settings.StoreId))
         {
-            ActionKey = merchelloAction.Metadata.Key,
-            DisplayName = merchelloAction.Metadata.DisplayName,
-            Succeeded = true,
-            Message = result.Message
-        });
+            return await RunInOptionalStoreScopeAsync(
+                scope.ServiceProvider,
+                settings.StoreId,
+                ExecuteScopedAsync,
+                cancellationToken,
+                context,
+                authorizer);
+        }
+
+        if (invoiceId.HasValue)
+        {
+            return await RunInInvoiceStoreScopeAsync(
+                scope.ServiceProvider,
+                context,
+                invoiceId.Value,
+                ExecuteScopedAsync,
+                cancellationToken,
+                authorizer);
+        }
+
+        if (orderId.HasValue)
+        {
+            return await RunInOrderStoreScopeAsync(
+                scope.ServiceProvider,
+                context,
+                orderId.Value,
+                ExecuteScopedAsync,
+                cancellationToken,
+                authorizer);
+        }
+
+        return await RunInOptionalStoreScopeAsync(
+            scope.ServiceProvider,
+            storeIdOrKey: null,
+            ExecuteScopedAsync,
+            cancellationToken,
+            context,
+            authorizer);
     }
 
     private static string ResolveDefaultPermission(ActionCategory category) =>

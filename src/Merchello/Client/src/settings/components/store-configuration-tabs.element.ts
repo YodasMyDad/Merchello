@@ -946,6 +946,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       store: {
@@ -988,6 +989,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       invoiceReminders: {
@@ -1029,6 +1031,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const termsUrl = this._getStringOrNullFromPropertyValue(values.termsUrl);
     const privacyUrl = this._getStringOrNullFromPropertyValue(values.privacyUrl);
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       policies: {
@@ -1078,6 +1081,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const bodyFontFamily =
       this._getFirstDropdownValue(values.bodyFontFamily) || this._configuration.checkout.bodyFontFamily;
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       checkout: {
@@ -1243,6 +1247,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       ? rawAgents.split(/[\n,]+/).map((s) => s.trim()).filter((s) => s.length > 0)
       : null;
 
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       ucp: {
@@ -1554,6 +1559,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     @change=${(e: Event) => {
                       if (!this._configuration) return;
                       const code = (e.target as HTMLSelectElement).value;
+                      this._isDirty = true;
                       this._configuration = {
                         ...this._configuration,
                         store: {
@@ -1589,6 +1595,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               @change=${(e: Event) => {
                 if (!this._configuration) return;
                 const code = (e.target as HTMLSelectElement).value || null;
+                this._isDirty = true;
                 this._configuration = {
                   ...this._configuration,
                   store: {
@@ -2861,6 +2868,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _handleMcpConfigChange(e: CustomEvent<StoreConfigurationMcpDto>): void {
     if (!this._configuration) return;
+    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       mcp: e.detail,

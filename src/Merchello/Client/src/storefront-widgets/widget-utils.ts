@@ -426,16 +426,42 @@ export function dispatchMerchelloEvent<T = Record<string, unknown>>(name: string
   window.dispatchEvent(detail === undefined ? new CustomEvent(name) : new CustomEvent<T>(name, { detail }));
 }
 
-export function formatCurrencyFallback(amount: number, currencyCode?: string | null): string {
+export function formatCurrencyFallback(
+  amount: number,
+  currencyCode?: string | null,
+  locale?: string,
+): string {
   const code = currencyCode?.trim() || "USD";
+  const resolvedLocale = locale?.trim() || undefined;
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(resolvedLocale, {
       style: "currency",
       currency: code,
     }).format(amount);
   } catch {
     return `${code} ${amount}`;
   }
+}
+
+export function formatCustomPropertyValue(
+  value: string | null | undefined,
+  fallbackLabel = "Uploaded file",
+): string {
+  const raw = (value ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+
+  const uploadPrefix = "merchello-upload:";
+  if (raw.toLowerCase().startsWith(uploadPrefix)) {
+    const rest = raw.slice(uploadPrefix.length);
+    const colonIdx = rest.indexOf(":");
+    const candidate = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
+    const filename = candidate.split(/[\\/]/).pop()?.trim();
+    return filename || fallbackLabel;
+  }
+
+  return raw;
 }
 
 export interface UpsellElementStyle {

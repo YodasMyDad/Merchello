@@ -248,6 +248,7 @@ public class DataSyncApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CommitSession(Guid sessionId, CancellationToken cancellationToken = default)
     {
         var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
@@ -263,6 +264,12 @@ public class DataSyncApiController(
 
         var (userId, userName) = GetCurrentUser();
         var result = await dataSyncService.CommitSessionAsync(sessionId, userId, userName, cancellationToken);
+        if (!result.Success &&
+            result.Messages.Any(m => m.Message?.Contains("already been committed", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            return Conflict(string.Join("; ", result.Messages.Select(m => m.Message)));
+        }
+
         return MapCrudResult(result);
     }
 
@@ -531,21 +538,21 @@ public class DataSyncApiController(
     }
 
     private bool HasAnyDataSyncReadPermission() =>
-        currentUserPermissionService == null ||
+        currentUserPermissionService != null &&
         currentUserPermissionService.HasAnyPermission(
             MerchelloPermissions.Catalog.Read,
             MerchelloPermissions.Customers.Read,
             MerchelloPermissions.Orders.Read);
 
     private bool HasAnyDataSyncWritePermission() =>
-        currentUserPermissionService == null ||
+        currentUserPermissionService != null &&
         currentUserPermissionService.HasAnyPermission(
             MerchelloPermissions.Catalog.Write,
             MerchelloPermissions.Customers.Write,
             MerchelloPermissions.Orders.Write);
 
     private bool CanReadEntityType(DataSyncEntityType entityType) =>
-        currentUserPermissionService == null ||
+        currentUserPermissionService != null &&
         entityType switch
         {
             DataSyncEntityType.Products or DataSyncEntityType.Inventory =>
@@ -558,7 +565,7 @@ public class DataSyncApiController(
         };
 
     private bool CanImportEntityType(DataSyncEntityType entityType) =>
-        currentUserPermissionService == null ||
+        currentUserPermissionService != null &&
         entityType switch
         {
             DataSyncEntityType.Products or DataSyncEntityType.Inventory =>
@@ -571,7 +578,7 @@ public class DataSyncApiController(
         };
 
     private bool CanExportEntityType(DataSyncEntityType entityType) =>
-        currentUserPermissionService == null ||
+        currentUserPermissionService != null &&
         entityType switch
         {
             DataSyncEntityType.Products or DataSyncEntityType.Inventory =>
@@ -586,7 +593,7 @@ public class DataSyncApiController(
         };
 
     private bool CanRevertEntityType(DataSyncEntityType entityType) =>
-        currentUserPermissionService == null ||
+        currentUserPermissionService != null &&
         entityType switch
         {
             DataSyncEntityType.Products or DataSyncEntityType.Inventory =>

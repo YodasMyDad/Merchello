@@ -165,6 +165,7 @@ public class ShippingQuoteService(
             parameters.DestinationPostal,
             destinationCity,
             parameters.Currency,
+            parameters.ItemsSubtotal,
             parameters.Packages);
         var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
         var cacheTags = storeId != Guid.Empty
@@ -304,6 +305,7 @@ public class ShippingQuoteService(
         string? destinationPostal,
         string? destinationCity,
         string currency,
+        decimal itemsSubtotal,
         IReadOnlyCollection<ShipmentPackage> packages)
     {
         var destination = string.IsNullOrEmpty(destinationState)
@@ -332,8 +334,10 @@ public class ShippingQuoteService(
         var packagesHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(packagesString)))[..16];
 
+        var normalizedSubtotal = Math.Round(itemsSubtotal, 2, MidpointRounding.AwayFromZero)
+            .ToString("F2", CultureInfo.InvariantCulture);
         var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
-        var suffix = $"wh:{warehouseId}:{destination}:{currency}:{packagesHash}";
+        var suffix = $"wh:{warehouseId}:{destination}:{currency}:{normalizedSubtotal}:{packagesHash}";
         return storeId != Guid.Empty
             ? StoreCacheKeyHelper.BuildKey(storeId, "shipping-quote", suffix)
             : $"{Constants.CacheKeys.ShippingQuotePrefix}{suffix}";

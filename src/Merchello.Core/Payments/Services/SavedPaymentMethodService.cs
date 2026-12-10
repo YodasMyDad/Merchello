@@ -573,9 +573,7 @@ public class SavedPaymentMethodService(
             if (paymentResult.Success && paymentResult.Status == PaymentResultStatus.Completed)
             {
                 // Completed vaulted charge has moved funds at the provider: never let caller disconnect
-                // abort metadata updates or payment persistence, and keep the idempotency processing marker
-                // active until RecordPaymentAsync durably commits (or clears it via CachePaymentResult).
-                hasProcessingMarker = false;
+                // abort metadata updates or payment persistence.
                 var postChargeCt = CancellationToken.None;
 
                 // Update last used date (best-effort; UpdateLastUsedAsync handles its own errors)
@@ -631,6 +629,39 @@ public class SavedPaymentMethodService(
                     }
 
                     parameters.OnPaymentRecorded?.Invoke(recordResult);
+
+                    if (recordResult.Success)
+                    {
+                        // RecordPaymentAsync durably committed and cached the idempotency result.
+                        hasProcessingMarker = false;
+                    }
+                    else
+                    {
+                        // Keep hasProcessingMarker = true so finally releases the processing marker instead
+                        // of blocking retries for 5 minutes, and propagate the recording error onto result.
+                        var recordErrors = recordResult.Messages
+                            .Where(m => m.ResultMessageType == Shared.Models.Enums.ResultMessageType.Error && !string.IsNullOrWhiteSpace(m.Message))
+                            .Select(m => m.Message!)
+                            .ToList();
+
+                        if (recordErrors.Count > 0)
+                        {
+                            foreach (var err in recordErrors)
+                            {
+                                result.AddErrorMessage(err);
+                            }
+                        }
+                        else
+                        {
+                            result.AddErrorMessage("Payment succeeded at the provider but failed to record.");
+                        }
+                    }
+                }
+                else
+                {
+                    // Caller owns recording the payment after ChargeAsync returns; keep the processing marker
+                    // active until RecordPaymentAsync caches the payment result.
+                    hasProcessingMarker = false;
                 }
             }
             else if (!paymentResult.Success)

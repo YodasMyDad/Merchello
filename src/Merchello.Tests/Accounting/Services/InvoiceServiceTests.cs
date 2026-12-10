@@ -616,8 +616,8 @@ public class InvoiceServiceTests : IClassFixture<ServiceTestFixture>
             ("PROD-002", 1));
         _fixture.DbContext.Baskets.Add(basket);
 
-        // Create an invoice with matching line items
-        var invoice = dataBuilder.CreateInvoice(customer: customer);
+        // Create an invoice with matching line items and totals
+        var invoice = dataBuilder.CreateInvoice(customer: customer, total: 0m);
         invoice.BasketId = basket.Id;
         invoice.DateCreated = invoiceTime;
         invoice.DateUpdated = invoiceTime;

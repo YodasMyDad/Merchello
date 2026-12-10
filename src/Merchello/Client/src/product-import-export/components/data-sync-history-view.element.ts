@@ -13,7 +13,13 @@ import {
   type DataSyncIssueDto,
   type DataSyncRunDto,
 } from "@product-import-export/types/data-sync.types.js";
-import { getEntityLabel, triggerBlobDownload } from "@product-import-export/utils/data-sync-helpers.js";
+import {
+  canCancelDataSyncRun,
+  canRevertDataSyncEntity,
+  getEntityLabel,
+  triggerBlobDownload,
+} from "@product-import-export/utils/data-sync-helpers.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-data-sync-history-view")
@@ -34,7 +40,16 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
   @state() private _confirmRevertRunId: string | null = null;
 
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+
+  private _canCancel(run: DataSyncRunDto): boolean {
+    return run.canCancel && canCancelDataSyncRun(this.#permissions, run.entityType, run.direction);
+  }
+
+  private _canRevert(run: DataSyncRunDto): boolean {
+    return run.canRevert && canRevertDataSyncEntity(this.#permissions, run.entityType);
+  }
 
   constructor() {
     super();
@@ -145,6 +160,11 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
   }
 
   private async _cancelRun(runId: string): Promise<void> {
+    const run = this._runs.find((r) => r.id === runId);
+    if (run && !this._canCancel(run)) {
+      return;
+    }
+
     this._busyRunId = runId;
     const { error } = await MerchelloApi.cancelDataSyncRun(runId);
     if (!this.#isConnected) return;
@@ -163,6 +183,11 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
   }
 
   private async _confirmAndRevertRun(runId: string): Promise<void> {
+    const run = this._runs.find((r) => r.id === runId);
+    if (run && !this._canRevert(run)) {
+      return;
+    }
+
     this._busyRunId = runId;
     this._confirmRevertRunId = null;
     const { data, error } = await MerchelloApi.revertDataSyncRun(runId);
@@ -378,7 +403,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
                   </uui-button>
                 `
               : nothing}
-            ${run.canCancel
+            ${this._canCancel(run)
               ? html`
                   <uui-button
                     label=${localizeTerm(this, "merchelloImportExport_cancelRunAria", "Cancel run")}
@@ -391,7 +416,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
                   </uui-button>
                 `
               : nothing}
-            ${run.canRevert
+            ${this._canRevert(run)
               ? this._confirmRevertRunId === run.id
                 ? html`
                     <uui-button

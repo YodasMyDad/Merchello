@@ -11,6 +11,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -18,6 +19,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -42,7 +44,9 @@ public class TaxTransactionLifecycleHandler(
     ILogger<TaxTransactionLifecycleHandler> logger,
     IStoreContext? storeContext = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IWarehouseService? warehouseService = null)
+    IWarehouseService? warehouseService = null,
+    ITaxService? taxService = null,
+    IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
@@ -73,7 +77,8 @@ public class TaxTransactionLifecycleHandler(
                 return;
             }
 
-            using var storeScope = BeginInvoiceStoreScope(invoice);
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, cancellationToken);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             var lifecycleProvider = await ResolveLifecycleProviderAsync(providerAlias, cancellationToken);
             if (lifecycleProvider == null)
             {
@@ -183,7 +188,8 @@ public class TaxTransactionLifecycleHandler(
                 return;
             }
 
-            using var storeScope = BeginInvoiceStoreScope(invoice);
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, cancellationToken);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             var lifecycleProvider = await ResolveLifecycleProviderAsync(providerAlias, cancellationToken);
             if (lifecycleProvider == null)
             {
@@ -197,7 +203,7 @@ public class TaxTransactionLifecycleHandler(
             }
 
             var shippingPricesIncludeTax = await ResolveShippingPricesIncludeTaxAsync(invoice, cancellationToken);
-            var summary = BuildInvoiceTaxSummary(invoice, shippingPricesIncludeTax);
+            var summary = await BuildInvoiceTaxSummaryAsync(invoice, shippingPricesIncludeTax, cancellationToken);
 
             var payments = invoice.Payments?.ToList()
                 ?? (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken))?.ToList()
@@ -367,7 +373,7 @@ public class TaxTransactionLifecycleHandler(
         }
 
         var shippingPricesIncludeTax = await ResolveShippingPricesIncludeTaxAsync(invoice, cancellationToken);
-        var summary = BuildInvoiceTaxSummary(invoice, shippingPricesIncludeTax);
+        var summary = await BuildInvoiceTaxSummaryAsync(invoice, shippingPricesIncludeTax, cancellationToken);
         var providerBaseTotal = summary.ProviderCoveredTotal > 0m
             ? summary.ProviderCoveredTotal
             : invoice.Total;
@@ -486,7 +492,8 @@ public class TaxTransactionLifecycleHandler(
                 return;
             }
 
-            using var storeScope = BeginInvoiceStoreScope(invoice);
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, cancellationToken);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             var lifecycleProvider = await ResolveLifecycleProviderAsync(providerAlias, cancellationToken);
             if (lifecycleProvider == null)
             {
@@ -500,7 +507,7 @@ public class TaxTransactionLifecycleHandler(
             }
 
             var shippingPricesIncludeTax = await ResolveShippingPricesIncludeTaxAsync(invoice, cancellationToken);
-            var summary = BuildInvoiceTaxSummary(invoice, shippingPricesIncludeTax);
+            var summary = await BuildInvoiceTaxSummaryAsync(invoice, shippingPricesIncludeTax, cancellationToken);
             var originAddress = await ResolveOriginAddressAsync(invoice, cancellationToken);
             var isTaxExempt = GetExtendedDataBool(invoice, Constants.ExtendedDataKeys.IsTaxExempt);
             var taxExemptionNumber = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxExemptionNumber);
@@ -575,31 +582,6 @@ public class TaxTransactionLifecycleHandler(
             string.Equals(p.Metadata.Alias, providerAlias, StringComparison.OrdinalIgnoreCase));
 
         return match?.Provider as ITaxTransactionLifecycleProvider;
-    }
-
-    private IDisposable? BeginInvoiceStoreScope(Invoice invoice)
-    {
-        if (storeContext == null)
-        {
-            return null;
-        }
-
-        if (!invoice.StoreId.HasValue || invoice.StoreId.Value == Guid.Empty)
-        {
-            if (!storeContext.IsDefaultStore || storeContext.IsAllStoresScope || storeContext.CurrentStoreId != Guid.Empty)
-            {
-                return storeContext.BeginScope(Guid.Empty, StoreContext.DefaultStoreKey, isDefaultStore: true);
-            }
-
-            return null;
-        }
-
-        if (storeContext.CurrentStoreId == invoice.StoreId.Value && !storeContext.IsAllStoresScope)
-        {
-            return null;
-        }
-
-        return storeContext.BeginScope(invoice.StoreId.Value);
     }
 
     private async Task<bool> ResolveShippingPricesIncludeTaxAsync(Invoice invoice, CancellationToken cancellationToken)
@@ -709,13 +691,73 @@ public class TaxTransactionLifecycleHandler(
         return (totalPaid, totalRefunded, netPaid);
     }
 
-    private InvoiceTaxSummary BuildInvoiceTaxSummary(Invoice invoice, bool shippingPricesIncludeTax)
+    private async Task<InvoiceTaxSummary> BuildInvoiceTaxSummaryAsync(
+        Invoice invoice,
+        bool shippingPricesIncludeTax,
+        CancellationToken cancellationToken)
     {
         var currencyCode = invoice.CurrencyCode;
         var allLineItems = invoice.Orders?
             .SelectMany(o => o.LineItems ?? [])
             .ToList() ?? [];
         var isTaxExempt = GetExtendedDataBool(invoice, Constants.ExtendedDataKeys.IsTaxExempt);
+
+        var enableCrossBorderDynamicVat = false;
+        Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
+        decimal? homeShippingTaxRate = null;
+        if (invoice.PricesIncludeTax || shippingPricesIncludeTax)
+        {
+            string homeCountry = Constants.FallbackCountryCode;
+            if (storeSettingsService != null)
+            {
+                try
+                {
+                    var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+                    enableCrossBorderDynamicVat = runtime.Merchello.EnableCrossBorderDynamicVat;
+                    homeCountry = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
+                        ? runtime.Merchello.HomeTaxCountryCode
+                        : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogDebug(ex, "Unable to read store settings while building tax lifecycle summary for invoice {InvoiceId}.", invoice.Id);
+                }
+            }
+
+            if (isTaxExempt || enableCrossBorderDynamicVat)
+            {
+                if (taxService != null)
+                {
+                    var groupIds = allLineItems
+                        .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+                                     li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty)
+                        .Select(li => li.TaxGroupId!.Value)
+                        .Distinct()
+                        .ToList();
+                    if (groupIds.Count > 0)
+                    {
+                        homeTaxRatesByGroup = new Dictionary<Guid, decimal>(groupIds.Count);
+                        foreach (var groupId in groupIds)
+                        {
+                            homeTaxRatesByGroup[groupId] = await taxService.GetApplicableRateAsync(groupId, homeCountry, null, cancellationToken);
+                        }
+                    }
+                }
+
+                if (shippingPricesIncludeTax && isTaxExempt)
+                {
+                    var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, cancellationToken);
+                    if (homeShipConfig is { Mode: ShippingTaxMode.FixedRate, Rate: > 0m })
+                    {
+                        homeShippingTaxRate = homeShipConfig.Rate;
+                    }
+                    else if (homeShipConfig is { Mode: ShippingTaxMode.NotTaxed })
+                    {
+                        homeShippingTaxRate = 0m;
+                    }
+                }
+            }
+        }
 
         var giftCardTotal = currencyService.Round(
             allLineItems
@@ -758,7 +800,9 @@ public class TaxTransactionLifecycleHandler(
             shippingTax = 0m;
             if (shippingPricesIncludeTax)
             {
-                var shippingRate = ResolveEffectiveShippingRateForFallback(invoice, allLineItems, allowProductRateFallback: true);
+                var shippingRate = homeShippingTaxRate is > 0m
+                    ? homeShippingTaxRate
+                    : ResolveEffectiveShippingRateForFallback(invoice, allLineItems, allowProductRateFallback: true, homeTaxRatesByGroup);
                 netShipping = shippingRate is > 0m
                     ? currencyService.Round(effectiveShipping / (1m + (shippingRate.Value / 100m)), currencyCode)
                     : effectiveShipping;
@@ -826,6 +870,8 @@ public class TaxTransactionLifecycleHandler(
             invoice,
             allLineItems,
             isTaxExempt,
+            enableCrossBorderDynamicVat,
+            homeTaxRatesByGroup,
             netSubTotal,
             providerLineTax,
             currencyCode);
@@ -918,9 +964,11 @@ public class TaxTransactionLifecycleHandler(
     private static decimal? ResolveEffectiveShippingRateForFallback(
         Invoice invoice,
         List<LineItem> allLineItems,
-        bool allowProductRateFallback)
+        bool allowProductRateFallback,
+        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup = null)
     {
-        if (TryGetExtendedDataDecimal(invoice, Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var explicitRate) &&
+        if (homeTaxRatesByGroup == null &&
+            TryGetExtendedDataDecimal(invoice, Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var explicitRate) &&
             explicitRate > 0m)
         {
             return explicitRate;
@@ -944,7 +992,14 @@ public class TaxTransactionLifecycleHandler(
         foreach (var li in sellable)
         {
             var lineTotal = Math.Max(0m, li.Amount * li.Quantity);
-            var rate = li.IsTaxable && li.TaxRate > 0m ? li.TaxRate : 0m;
+            var rate = li.IsTaxable
+                ? (homeTaxRatesByGroup != null &&
+                   li.TaxGroupId.HasValue &&
+                   homeTaxRatesByGroup.TryGetValue(li.TaxGroupId.Value, out var homeRate) &&
+                   homeRate > 0m
+                    ? homeRate
+                    : (li.TaxRate > 0m ? li.TaxRate : 0m))
+                : 0m;
             var weight = invoice.PricesIncludeTax && rate > 0m
                 ? lineTotal / (1m + (rate / 100m))
                 : lineTotal;
@@ -954,13 +1009,17 @@ public class TaxTransactionLifecycleHandler(
 
         return totalWeight > 0m && weightedRateSum > 0m
             ? weightedRateSum / totalWeight
-            : null;
+            : (TryGetExtendedDataDecimal(invoice, Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var fallbackExplicit) && fallbackExplicit > 0m
+                ? fallbackExplicit
+                : null);
     }
 
     private List<TaxTransactionLifecycleLineItem> BuildLifecycleLineItems(
         Invoice invoice,
         List<LineItem> allLineItems,
         bool isTaxExempt,
+        bool enableCrossBorderDynamicVat,
+        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup,
         decimal targetNetSubTotal,
         decimal targetLineTax,
         string currencyCode)
@@ -997,20 +1056,48 @@ public class TaxTransactionLifecycleHandler(
                 : line.Amount;
             var discountedTotal = currencyService.Round(discountedUnitAmount * line.Quantity, currencyCode);
 
+            // Under PricesIncludeTax with TaxExempt or EnableCrossBorderDynamicVat, catalog line.Amount embeds
+            // the store's home VAT rate even when destination line.TaxRate is 0% or a different foreign VAT rate.
+            decimal embeddedVatRate = 0m;
+            if (invoice.PricesIncludeTax && line.IsTaxable)
+            {
+                if ((isTaxExempt || enableCrossBorderDynamicVat) &&
+                    line.TaxGroupId.HasValue &&
+                    homeTaxRatesByGroup != null &&
+                    homeTaxRatesByGroup.TryGetValue(line.TaxGroupId.Value, out var resolvedHomeRate) &&
+                    resolvedHomeRate > 0m)
+                {
+                    embeddedVatRate = resolvedHomeRate;
+                }
+                else if (line.TaxRate > 0m)
+                {
+                    embeddedVatRate = line.TaxRate;
+                }
+            }
+
             decimal netLineTotal;
             decimal lineTax;
             if (invoice.PricesIncludeTax)
             {
                 if (isTaxExempt)
                 {
-                    netLineTotal = line.IsTaxable && line.TaxRate > 0m
-                        ? currencyService.Round(discountedTotal / (1m + (line.TaxRate / 100m)), currencyCode)
+                    netLineTotal = embeddedVatRate > 0m
+                        ? currencyService.Round(discountedTotal / (1m + (embeddedVatRate / 100m)), currencyCode)
                         : discountedTotal;
                     lineTax = 0m;
                 }
-                else if (line.IsTaxable && line.TaxRate > 0m)
+                else if (enableCrossBorderDynamicVat)
                 {
-                    netLineTotal = currencyService.Round(discountedTotal / (1m + (line.TaxRate / 100m)), currencyCode);
+                    netLineTotal = embeddedVatRate > 0m
+                        ? currencyService.Round(discountedTotal / (1m + (embeddedVatRate / 100m)), currencyCode)
+                        : discountedTotal;
+                    lineTax = line.IsTaxable && line.TaxRate > 0m
+                        ? currencyService.Round(netLineTotal * (line.TaxRate / 100m), currencyCode)
+                        : 0m;
+                }
+                else if (embeddedVatRate > 0m)
+                {
+                    netLineTotal = currencyService.Round(discountedTotal / (1m + (embeddedVatRate / 100m)), currencyCode);
                     lineTax = Math.Max(0m, currencyService.Round(discountedTotal - netLineTotal, currencyCode));
                 }
                 else
@@ -1027,8 +1114,8 @@ public class TaxTransactionLifecycleHandler(
                     : 0m;
             }
 
-            var undiscountedNetUnitPrice = invoice.PricesIncludeTax && line.IsTaxable && line.TaxRate > 0m
-                ? currencyService.Round(line.Amount / (1m + (line.TaxRate / 100m)), currencyCode)
+            var undiscountedNetUnitPrice = invoice.PricesIncludeTax && embeddedVatRate > 0m
+                ? currencyService.Round(line.Amount / (1m + (embeddedVatRate / 100m)), currencyCode)
                 : line.Amount;
 
             drafts.Add(new LifecycleLineDraft(

@@ -678,7 +678,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
   private _renderMarkdown(text: string): unknown {
     const parsed = marked.parse(text, { breaks: true, gfm: true, async: false }) as string;
-    const sanitized = DOMPurify.sanitize(parsed, { ADD_ATTR: ["target", "rel"] });
+    const sanitized = DOMPurify.sanitize(parsed, { FORBID_ATTR: ["target", "rel"] });
     const hardened = sanitized.replace(
       /<a\s+([^>]*href=[^>]*)>/gi,
       '<a $1 target="_blank" rel="noopener noreferrer">'
@@ -2864,13 +2864,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     /* Source badges for non-web orders */
     .badge.source {
-      background: var(--uui-color-current-standalone);
-      color: var(--uui-color-current-contrast);
+      background: var(--uui-color-interactive);
+      color: var(--uui-color-selected-contrast, #fff);
     }
 
     .badge.source-ucp {
-      background: var(--uui-color-current-standalone);
-      color: var(--uui-color-current-contrast);
+      background: var(--uui-color-selected);
+      color: var(--uui-color-selected-contrast, #fff);
     }
 
     .badge.source-api {
@@ -3490,8 +3490,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       width: 40px;
       height: 40px;
       border-radius: 50%;
-      background: var(--uui-color-current-standalone);
-      color: var(--uui-color-current-contrast);
+      background: var(--uui-color-interactive);
+      color: var(--uui-color-selected-contrast, #fff);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -3679,8 +3679,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       display: inline-block;
       font-size: 0.7rem;
       font-weight: 500;
-      color: var(--uui-color-current-contrast);
-      background: var(--uui-color-current-standalone);
+      color: var(--uui-color-selected-contrast, #fff);
+      background: var(--uui-color-interactive);
       padding: 2px 8px;
       border-radius: 10px;
       width: fit-content;

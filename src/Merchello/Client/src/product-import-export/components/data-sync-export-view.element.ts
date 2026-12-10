@@ -13,7 +13,12 @@ import {
   DataSyncRunStatus,
   type DataSyncRunDto,
 } from "@product-import-export/types/data-sync.types.js";
-import { getEntityLabel, triggerBlobDownload } from "@product-import-export/utils/data-sync-helpers.js";
+import {
+  canExportDataSyncEntity,
+  getEntityLabel,
+  triggerBlobDownload,
+} from "@product-import-export/utils/data-sync-helpers.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-data-sync-export-view")
@@ -26,8 +31,13 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
 
   #studioContext?: MerchelloProductImportExportWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #pollTimer?: ReturnType<typeof setInterval>;
   #isConnected = false;
+
+  private _canExport(entityType: DataSyncEntityType): boolean {
+    return canExportDataSyncEntity(this.#permissions, entityType);
+  }
 
   constructor() {
     super();
@@ -70,6 +80,10 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
   }
 
   private async _startExport(): Promise<void> {
+    if (!this._canExport(this._selectedEntity)) {
+      return;
+    }
+
     this._isStarting = true;
     this._errorMessage = null;
 
@@ -242,7 +256,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
               label=${localizeTerm(this, "merchelloImportExport_startCsvExportAria", "Start CSV export")}
               look="primary"
               color="positive"
-              ?disabled=${this._isStarting}
+              ?disabled=${this._isStarting || !this._canExport(this._selectedEntity)}
               @click=${this._startExport}>
               <uui-icon name="icon-page-down"></uui-icon>
               ${this._isStarting

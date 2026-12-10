@@ -38,33 +38,36 @@ public sealed class AddInvoiceNoteAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+        return await RunInInvoiceStoreScopeAsync(scope.ServiceProvider, context, invoiceId, async () =>
+        {
+            var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
 
-        var authorName = FormatActorName(context);
-        var result = await invoiceService.AddNoteAsync(
-            new AddInvoiceNoteParameters
+            var authorName = FormatActorName(context);
+            var result = await invoiceService.AddNoteAsync(
+                new AddInvoiceNoteParameters
+                {
+                    InvoiceId = invoiceId,
+                    Text = settings.Text.Trim(),
+                    VisibleToCustomer = settings.VisibleToCustomer,
+                    AuthorId = GetActorUserId(context),
+                    AuthorName = authorName
+                },
+                cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
+            {
+                return FailFromCrudResult(context, result, $"Failed to add note to invoice {invoiceId}.");
+            }
+
+            context.LogInfo($"Added note to invoice {invoiceId} (visibleToCustomer: {settings.VisibleToCustomer}).");
+            return Success(new AddInvoiceNoteActionOutput
             {
                 InvoiceId = invoiceId,
-                Text = settings.Text.Trim(),
-                VisibleToCustomer = settings.VisibleToCustomer,
-                AuthorId = GetActorUserId(context),
-                AuthorName = authorName
-            },
-            cancellationToken);
-
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to add note to invoice {invoiceId}.");
-        }
-
-        context.LogInfo($"Added note to invoice {invoiceId} (visibleToCustomer: {settings.VisibleToCustomer}).");
-        return Success(new AddInvoiceNoteActionOutput
-        {
-            InvoiceId = invoiceId,
-            Text = result.ResultObject.Description ?? settings.Text.Trim(),
-            VisibleToCustomer = result.ResultObject.VisibleToCustomer,
-            AuthorName = result.ResultObject.Author ?? authorName,
-            DateCreatedUtc = result.ResultObject.DateCreated
-        });
+                Text = result.ResultObject.Description ?? settings.Text.Trim(),
+                VisibleToCustomer = result.ResultObject.VisibleToCustomer,
+                AuthorName = result.ResultObject.Author ?? authorName,
+                DateCreatedUtc = result.ResultObject.DateCreated
+            });
+        }, cancellationToken);
     }
 }

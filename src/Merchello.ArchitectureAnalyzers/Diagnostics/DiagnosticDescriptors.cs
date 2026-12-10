@@ -266,4 +266,40 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Umbraco EFCoreScope.Complete() only marks the scope completed; commit, DbContext pool return, and SQLite write-lock release happen in Dispose(). Awaiting while an undisposed scope remains open keeps transactions and locks active and can deadlock.");
+
+    public static readonly DiagnosticDescriptor NoExecutionContextSuppressFlowWithStoreContext = new(
+        id: DiagnosticIds.NoExecutionContextSuppressFlowWithStoreContext,
+        title: "Restore IStoreContext when scheduling background work under ExecutionContext.SuppressFlow()",
+        messageFormat: "ExecutionContext.SuppressFlow() in '{0}' suppresses AsyncLocal IStoreContext state without establishing a store scope inside the scheduled delegate. Capture the active store and call IStoreContext.BeginScope(...) inside the worker.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "ExecutionContext.SuppressFlow() strips AsyncLocal values including IStoreContext. Background tasks scheduled from store-aware types must explicitly re-establish store scope via BeginScope.");
+
+    public static readonly DiagnosticDescriptor RequireStoreScopeOnProviderManagerCallForEntity = new(
+        id: DiagnosticIds.RequireStoreScopeOnProviderManagerCallForEntity,
+        title: "Establish entity store scope before resolving providers for an Invoice or Order",
+        messageFormat: "Method '{0}' resolves provider '{1}' while operating on an Invoice/Order without binding store scope. Call BeginScope/BeginResolvedStoreScope for the entity's StoreId first.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Provider managers partition configurations and credentials by IStoreContext. Resolving providers for an entity loaded under AllStoresScope or an async handler without binding the entity's StoreId risks using the wrong store's credentials.");
+
+    public static readonly DiagnosticDescriptor NoFailOpenNullServiceAuthorization = new(
+        id: DiagnosticIds.NoFailOpenNullServiceAuthorization,
+        title: "Authorization and permission checks must fail closed when a dependency is null",
+        messageFormat: "Authorization/permission check in '{0}' returns 'true' when '{1}' is null. Fail closed (return false) when security dependencies are unavailable.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Returning true when a permission, authorization, or ownership dependency is null creates a fail-open security bypass.");
+
+    public static readonly DiagnosticDescriptor RequireStoreIdQueryFilterOrScope = new(
+        id: DiagnosticIds.RequireStoreIdQueryFilterOrScope,
+        title: "Queries on store-scoped DbSets must apply store scoping",
+        messageFormat: "Query on store-scoped DbSet '{0}' in '{1}' does not apply ApplyStoreScope, MatchesStoreScope, or an explicit StoreId filter",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Store-aware services and controllers querying store-scoped DbSets must filter or verify StoreId to prevent cross-store data leaks.");
 }

@@ -112,6 +112,8 @@ public static class Constants
         public const string TaxExemptionNumber = "TaxExemptionNumber";
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
+        public const string PricesIncludeTaxOverride = "PricesIncludeTaxOverride";
+        public const string ShippingPricesIncludeTaxOverride = "ShippingPricesIncludeTaxOverride";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
         public const string TaxProviderRecordedTransactionId = "TaxProviderRecordedTransactionId";
         public const string TaxProviderCommittedAtUtc = "TaxProviderCommittedAtUtc";
@@ -170,6 +172,7 @@ public static class Constants
         public const string SubscriptionBillingIntervalCount = "SubscriptionBillingIntervalCount";
         public const string SubscriptionTrialDays = "SubscriptionTrialDays";
         public const string SubscriptionTaxIncludedInRenewal = "SubscriptionTaxIncludedInRenewal";
+        public const string SubscriptionInitialLineItemId = "SubscriptionInitialLineItemId";
         public const string StripePriceId = "Stripe:PriceId";
         public const string PayPalPlanId = "PayPal:PlanId";
         public const string BraintreePlanId = "Braintree:PlanId";

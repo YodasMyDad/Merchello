@@ -38,6 +38,8 @@ const IMPORT_EXPORT_PERMISSIONS = [
   MERCHELLO_PERMISSIONS.catalogWrite,
   MERCHELLO_PERMISSIONS.customersExport,
   MERCHELLO_PERMISSIONS.customersWrite,
+  MERCHELLO_PERMISSIONS.ordersRead,
+  MERCHELLO_PERMISSIONS.ordersWrite,
 ];
 
 export const manifests: Array<UmbExtensionManifest> = [
@@ -237,6 +239,8 @@ export const manifests: Array<UmbExtensionManifest> = [
           MERCHELLO_PERMISSIONS.discountsRead,
           MERCHELLO_PERMISSIONS.customersExport,
           MERCHELLO_PERMISSIONS.customersWrite,
+          MERCHELLO_PERMISSIONS.ordersRead,
+          MERCHELLO_PERMISSIONS.ordersWrite,
         ],
       },
     ],

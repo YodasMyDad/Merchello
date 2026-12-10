@@ -5,6 +5,7 @@ using Merchello.Core.Search.Dtos;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
 using Merchello.Core.Search.Providers.Interfaces;
+using Merchello.Core.Search.Providers.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Core.Tax.Providers;
@@ -37,10 +38,39 @@ public class SearchProviderManager(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>> settingsByKey,
         IServiceScope providerScope)
     {
+        private int _refCount = 1;
+        private volatile string _activeKey = activeKey;
+        private volatile IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>> _settingsByKey = settingsByKey;
+
         public IReadOnlyList<ISearchProvider> Providers { get; } = providers;
-        public string ActiveKey { get; } = activeKey;
-        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>> SettingsByKey { get; } = settingsByKey;
+        public string ActiveKey { get => _activeKey; set => _activeKey = value; }
+        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>> SettingsByKey { get => _settingsByKey; set => _settingsByKey = value; }
         public IServiceScope ProviderScope { get; } = providerScope;
+
+        public bool TryAddRef()
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _refCount);
+                if (current <= 0)
+                {
+                    return false;
+                }
+
+                if (Interlocked.CompareExchange(ref _refCount, current + 1, current) == current)
+                {
+                    return true;
+                }
+            }
+        }
+
+        public void ReleaseRef()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0)
+            {
+                DisposeSnapshot(this);
+            }
+        }
     }
 
     private readonly IProviderSettingsProtector _settingsProtector =
@@ -93,12 +123,28 @@ public class SearchProviderManager(
     public async Task<ISearchProvider> GetActiveProviderAsync(CancellationToken ct = default)
     {
         var snapshot = await EnsureLoadedAsync(ct);
-        return snapshot.Providers.FirstOrDefault(p =>
-                   string.Equals(p.Metadata.Key, snapshot.ActiveKey, StringComparison.OrdinalIgnoreCase))
-               ?? snapshot.Providers.FirstOrDefault(p =>
-                   string.Equals(p.Metadata.Key, DatabaseSearchProvider.ProviderKey, StringComparison.OrdinalIgnoreCase))
-               ?? snapshot.Providers[0];
+        return SelectActiveProvider(snapshot);
     }
+
+    public async Task<SearchProviderLease> AcquireActiveProviderLeaseAsync(CancellationToken ct = default)
+    {
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var snapshot = await EnsureLoadedAsync(ct);
+            if (snapshot.TryAddRef())
+            {
+                return new SearchProviderLease(SelectActiveProvider(snapshot), snapshot.ReleaseRef);
+            }
+        }
+    }
+
+    private static ISearchProvider SelectActiveProvider(ProviderSnapshot snapshot) =>
+        snapshot.Providers.FirstOrDefault(p =>
+            string.Equals(p.Metadata.Key, snapshot.ActiveKey, StringComparison.OrdinalIgnoreCase))
+        ?? snapshot.Providers.FirstOrDefault(p =>
+            string.Equals(p.Metadata.Key, DatabaseSearchProvider.ProviderKey, StringComparison.OrdinalIgnoreCase))
+        ?? snapshot.Providers[0];
 
     public async Task<bool> SetActiveProviderAsync(string providerKey, CancellationToken ct = default)
     {
@@ -155,11 +201,7 @@ public class SearchProviderManager(
             var current = _snapshot;
             if (current != null)
             {
-                _snapshot = new ProviderSnapshot(
-                    current.Providers,
-                    match.Metadata.Key,
-                    current.SettingsByKey,
-                    current.ProviderScope);
+                current.ActiveKey = match.Metadata.Key;
             }
         }
         finally
@@ -258,11 +300,23 @@ public class SearchProviderManager(
             scope.Complete();
         }
 
+        // Hold a lease while reconfiguring in-place (when no distributed cache invalidator tears down the snapshot)
+        // so RefreshCache cannot dispose match mid-ConfigureAsync, and never await provider I/O inside _lock.
+        if (cacheService == null && snapshot.TryAddRef())
+        {
+            try
+            {
+                await match.ConfigureAsync(merged, ct);
+            }
+            finally
+            {
+                snapshot.ReleaseRef();
+            }
+        }
+
         await _lock.WaitAsync(ct);
         try
         {
-            await match.ConfigureAsync(merged, ct);
-
             var current = _snapshot;
             if (current != null)
             {
@@ -273,11 +327,7 @@ public class SearchProviderManager(
                     [match.Metadata.Key] = new Dictionary<string, string?>(merged, StringComparer.OrdinalIgnoreCase)
                 };
 
-                _snapshot = new ProviderSnapshot(
-                    current.Providers,
-                    current.ActiveKey,
-                    updatedSettings,
-                    current.ProviderScope);
+                current.SettingsByKey = updatedSettings;
             }
         }
         finally
@@ -328,7 +378,7 @@ public class SearchProviderManager(
             }
         }
 
-        DisposeSnapshot(previous);
+        previous?.ReleaseRef();
     }
 
     private async Task<ProviderSnapshot> EnsureLoadedAsync(CancellationToken ct)
@@ -450,7 +500,7 @@ public class SearchProviderManager(
             _lock.Release();
         }
 
-        DisposeSnapshot(previous);
+        previous?.ReleaseRef();
         _lock.Dispose();
     }
 

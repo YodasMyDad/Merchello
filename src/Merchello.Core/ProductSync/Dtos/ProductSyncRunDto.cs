@@ -5,6 +5,7 @@ namespace Merchello.Core.ProductSync.Dtos;
 public class ProductSyncRunDto
 {
     public Guid Id { get; set; }
+    public Guid? StoreId { get; set; }
     public ProductSyncDirection Direction { get; set; }
     public ProductSyncProfile Profile { get; set; }
     public ProductSyncRunStatus Status { get; set; }

@@ -29,12 +29,15 @@ import {
   type DataSyncSessionDto,
 } from "@product-import-export/types/data-sync.types.js";
 import {
+  canImportDataSyncEntity,
+  canRevertDataSyncEntity,
   computeMappingStats,
   formatFileSize,
   getEntityLabel,
   getNextMigrationEntity,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 type WorkbenchStep = 1 | 2 | 3 | 4 | 5;
@@ -464,8 +467,18 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
   }
 
+  #permissions = new MerchelloPermissionsController(this);
+
+  private _canImport(entityType: DataSyncEntityType): boolean {
+    return canImportDataSyncEntity(this.#permissions, entityType);
+  }
+
+  private _canRevert(entityType: DataSyncEntityType): boolean {
+    return canRevertDataSyncEntity(this.#permissions, entityType);
+  }
+
   private async _cancelActiveRun(): Promise<void> {
-    if (!this._activeRun) return;
+    if (!this._activeRun || !this._canImport(this._activeRun.entityType)) return;
     const { data, error } = await MerchelloApi.cancelDataSyncRun(this._activeRun.id);
     if (!this.#isConnected) return;
     if (error) {
@@ -476,7 +489,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   }
 
   private async _revertActiveRun(): Promise<void> {
-    if (!this._activeRun) return;
+    if (!this._activeRun || !this._canRevert(this._activeRun.entityType)) return;
     this._isReverting = true;
     this._confirmRevert = false;
     const { data, error } = await MerchelloApi.revertDataSyncRun(this._activeRun.id);
@@ -712,6 +725,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   label=${localizeTerm(this, "merchelloImportExport_chooseCsvFileAria", "Choose CSV file")}
                   look="primary"
                   color="positive"
+                  ?disabled=${!this._canImport(this._entityType)}
                   @click=${() => this._fileInput?.click()}>
                   ${localizeTerm(this, "merchelloImportExport_chooseFileButton", "Choose file")}
                 </uui-button>
@@ -1787,7 +1801,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
             label=${localizeTerm(this, "merchelloImportExport_startImportNowAria", "Start Import Now")}
             look="primary"
             color="positive"
-            ?disabled=${hasBlockingErrors || this._isCommitting}
+            ?disabled=${hasBlockingErrors || this._isCommitting || !this._canImport(session.entityType)}
             @click=${this._commitImport}>
             ${this._isCommitting
               ? localizeTerm(this, "merchelloImportExport_startingImport", "Starting import...")
@@ -1818,7 +1832,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
             <p class="muted">${run.stageMessage || localizeTerm(this, "merchelloImportExport_workingMessage", "Working...")}</p>
           </div>
           <div class="live-actions">
-            ${run.canCancel
+            ${run.canCancel && this._canImport(run.entityType)
               ? html`<uui-button
                   label=${localizeTerm(this, "merchelloImportExport_cancelImportAria", "Cancel import")}
                   look="secondary"
@@ -1827,7 +1841,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   ${localizeTerm(this, "merchelloImportExport_cancelRunButton", "Cancel run")}
                 </uui-button>`
               : nothing}
-            ${run.canRevert
+            ${run.canRevert && this._canRevert(run.entityType)
               ? this._confirmRevert
                 ? html`
                     <uui-button

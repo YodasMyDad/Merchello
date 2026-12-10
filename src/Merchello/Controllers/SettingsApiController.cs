@@ -187,6 +187,17 @@ public class SettingsApiController(
         [FromBody] StoreConfigurationDto configuration,
         CancellationToken ct)
     {
+        if (storeContext is { IsAllStoresScope: true })
+        {
+            return Conflict(new
+            {
+                errors = new[]
+                {
+                    "Store configuration conflict: cannot save store settings while 'All Stores' is selected. Select a specific store first."
+                }
+            });
+        }
+
         if (storeContext != null &&
             configuration != null &&
             !string.IsNullOrWhiteSpace(configuration.StoreKey))

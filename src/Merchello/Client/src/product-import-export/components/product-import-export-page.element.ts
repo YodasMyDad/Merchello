@@ -12,6 +12,8 @@ import {
 } from "@product-import-export/types/product-import-export.types.js";
 import type { MerchelloProductSyncRunsListElement } from "@product-import-export/components/product-sync-runs-list.element.js";
 import "@product-import-export/components/product-sync-runs-list.element.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-product-import-export-page")
@@ -32,7 +34,12 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
   private _runsList?: MerchelloProductSyncRunsListElement;
 
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+
+  private get _canWriteCatalog(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+  }
 
   constructor() {
     super();
@@ -81,6 +88,9 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
   }
 
   private async _validateImport(): Promise<void> {
+    if (!this._canWriteCatalog) {
+      return;
+    }
     if (!this._selectedFile) {
       this._validationError = localizeTerm(this, "merchelloImportExport_selectCsvBeforeValidating", "Select a CSV file before validating.");
       return;
@@ -131,6 +141,9 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
   }
 
   private async _startImport(): Promise<void> {
+    if (!this._canWriteCatalog) {
+      return;
+    }
     if (!this._selectedFile) {
       this._notify(
         "warning",
@@ -193,6 +206,9 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
   }
 
   private async _startExport(): Promise<void> {
+    if (!this._canWriteCatalog) {
+      return;
+    }
     this._isStartingExport = true;
 
     const { data, error } = await MerchelloApi.startProductExport({
@@ -326,7 +342,9 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
   }
 
   override render() {
-    const canStartImport = this._selectedFile !== null &&
+    const canWriteCatalog = this._canWriteCatalog;
+    const canStartImport = canWriteCatalog &&
+      this._selectedFile !== null &&
       this._validationResult !== null &&
       this._validationResult.errorCount === 0 &&
       !this._isValidating &&
@@ -408,7 +426,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
               <uui-button
                 look="secondary"
                 label=${localizeTerm(this, "merchelloImportExport_validateImportFileAria", "Validate import file")}
-                ?disabled=${!this._selectedFile || this._isValidating || this._isStartingImport}
+                ?disabled=${!canWriteCatalog || !this._selectedFile || this._isValidating || this._isStartingImport}
                 @click=${this._validateImport}>
                 <uui-icon name=${this._isValidating ? "icon-hourglass" : "icon-search"}></uui-icon>
                 ${this._isValidating
@@ -478,7 +496,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
                 look="primary"
                 color="positive"
                 label=${localizeTerm(this, "merchelloImportExport_startExportButton", "Start export")}
-                ?disabled=${this._isStartingExport}
+                ?disabled=${!canWriteCatalog || this._isStartingExport}
                 @click=${this._startExport}>
                 <uui-icon name=${this._isStartingExport ? "icon-hourglass" : "icon-page-up"}></uui-icon>
                 ${this._isStartingExport

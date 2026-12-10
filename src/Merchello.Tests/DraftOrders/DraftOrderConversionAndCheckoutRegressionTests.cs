@@ -548,4 +548,142 @@ public class DraftOrderConversionAndCheckoutRegressionTests : IClassFixture<Serv
             pwB.ReservedStock.ShouldBe(2);
         }
     }
+
+    [Fact]
+    public async Task S07_03_GrossPricingTaxExempt_StripsHomeVatFromShippingAndCustomItems_AndMatchesDraftCheckoutBasket()
+    {
+        var settingsOptions = _fixture.GetService<IOptions<MerchelloSettings>>();
+        var settings = settingsOptions.Value;
+        var origPricesIncludeTax = settings.PricesIncludeTax;
+        var origShippingPricesIncludeTax = settings.ShippingPricesIncludeTax;
+        var origHomeTaxCountry = settings.HomeTaxCountryCode;
+        var origDefaultShippingCountry = settings.DefaultShippingCountry;
+        var origCurrency = settings.StoreCurrencyCode;
+
+        try
+        {
+            settings.StoreCurrencyCode = "GBP";
+            settings.PricesIncludeTax = true;
+            settings.ShippingPricesIncludeTax = true;
+            settings.HomeTaxCountryCode = "GB";
+            settings.DefaultShippingCountry = "GB";
+
+            _fixture.TaxProviderManagerMock
+                .Setup(m => m.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Core.Tax.Providers.Models.ShippingTaxConfigurationResult.FixedRate(20m));
+            _fixture.TaxProviderManagerMock
+                .Setup(m => m.GetShippingTaxConfigurationAsync("US", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Core.Tax.Providers.Models.ShippingTaxConfigurationResult.NotTaxed());
+
+            var storeSettingsService = _fixture.GetService<Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService>();
+            var draftService = _fixture.GetService<IDraftOrderService>();
+            var checkoutService = _fixture.GetService<ICheckoutService>();
+            var dataBuilder = _fixture.CreateDataBuilder();
+            var warehouse = dataBuilder.CreateWarehouse("UK Main", "GB");
+            dataBuilder.AddServiceRegion(warehouse, "US");
+            var shippingOption = dataBuilder.CreateShippingOption("UK Gross Freight", warehouse, fixedCost: 12m);
+            var customer = dataBuilder.CreateCustomer("b2b-draft-exempt@example.com");
+            customer.TaxExempt = true;
+            var productRoot = dataBuilder.CreateProductRoot("Zero-Rated Manual");
+            var product = dataBuilder.CreateProduct("Zero-Rated Manual", productRoot, price: 50m);
+            dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+            dataBuilder.CreateProductWarehouse(product, warehouse, stock: 10);
+            await dataBuilder.SaveChangesAsync();
+
+            var createRes = await draftService.CreateAsync(new CreateDraftOrderDto
+            {
+                CustomerId = customer.Id,
+                CustomerEmail = customer.Email,
+                CurrencyCode = "GBP",
+                TaxExempt = true,
+                BillingAddress = new AddressDto
+                {
+                    Name = "US B2B Buyer",
+                    AddressOne = "100 Main St",
+                    TownCity = "New York",
+                    PostalCode = "10001",
+                    CountryCode = "US",
+                    Email = customer.Email
+                },
+                ShippingSameAsBilling = true,
+                SelectedShippingOptionId = shippingOption.Id,
+                ShippingAmount = 12m,
+                ReserveInventory = false,
+                LineItems =
+                [
+                    new CreateDraftOrderLineItemDto
+                    {
+                        ProductId = product.Id,
+                        WarehouseId = warehouse.Id,
+                        Sku = product.Sku,
+                        Name = "Zero-Rated Manual",
+                        Quantity = 1,
+                        UnitPrice = 50m,
+                        IsTaxable = false
+                    },
+                    new CreateDraftOrderLineItemDto
+                    {
+                        ProductId = null,
+                        Sku = "CUSTOM-VAT-20",
+                        Name = "Custom Bespoke Fitting",
+                        Quantity = 1,
+                        UnitPrice = 120m,
+                        IsTaxable = true,
+                        TaxGroupId = null,
+                        TaxRate = 20m,
+                        LineItemType = LineItemType.Custom
+                    }
+                ]
+            });
+
+            createRes.Success.ShouldBeTrue();
+            var draft = createRes.ResultObject!;
+
+            // Non-taxable £50 + Custom £120 stripped 20% -> £100 + Shipping £12 stripped 20% -> £10 = £160.00, Tax £0.00
+            draft.Tax.ShouldBe(0m);
+            draft.Total.ShouldBe(160.00m);
+
+            // Now generate payment link -> StartDraftCheckout and verify checkout basket total matches £160.00!
+            var linkRes = await draftService.GeneratePaymentLinkAsync(new GenerateDraftPaymentLinkParameters
+            {
+                DraftOrderId = draft.Id,
+                BaseOriginUrl = "https://store.example.test"
+            });
+            linkRes.Success.ShouldBeTrue();
+            var token = linkRes.ResultObject!.Token;
+            token.ShouldNotBeNullOrWhiteSpace();
+
+            var controller = new DraftOrderCheckoutController(
+                draftService,
+                checkoutService,
+                _fixture.GetService<ICheckoutSessionService>(),
+                _fixture.GetService<LineItemFactory>(),
+                _fixture.GetService<Core.Shared.Services.Interfaces.ICurrencyService>(),
+                settingsOptions,
+                storeSettingsService: storeSettingsService)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext()
+                }
+            };
+
+            var actionResult = await controller.StartDraftCheckout(token);
+            actionResult.ShouldBeOfType<OkObjectResult>();
+
+            await using var db = _fixture.CreateDbContext();
+            var baskets = await db.Baskets.AsNoTracking().ToListAsync();
+            var basket = baskets.Last();
+            basket.Tax.ShouldBe(0m);
+            basket.Total.ShouldBe(160.00m);
+        }
+        finally
+        {
+            settings.StoreCurrencyCode = origCurrency;
+            settings.PricesIncludeTax = origPricesIncludeTax;
+            settings.ShippingPricesIncludeTax = origShippingPricesIncludeTax;
+            settings.HomeTaxCountryCode = origHomeTaxCountry;
+            settings.DefaultShippingCountry = origDefaultShippingCountry;
+        }
+    }
 }

@@ -4,6 +4,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Dtos;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Models.Enums;
+using Merchello.Core.Webhooks.Services;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Webhooks.Services.Parameters;
 using Microsoft.AspNetCore.Mvc;
@@ -158,7 +159,11 @@ public class WebhooksApiControllerTests
                 Topic = "order.created",
                 TargetUrl = "https://example.com/hook",
                 AuthType = WebhookAuthType.BearerToken,
-                AuthHeaderValue = "super-secret-bearer-token"
+                AuthHeaderValue = "super-secret-bearer-token",
+                Headers = new Dictionary<string, string>
+                {
+                    ["X-Partner-Secret"] = "super-secret-partner-header"
+                }
             });
         webhookServiceMock
             .Setup(x => x.GetRecentDeliveriesAsync(subscriptionId, 10, It.IsAny<CancellationToken>()))
@@ -171,6 +176,9 @@ public class WebhooksApiControllerTests
         var ok = result.ShouldBeOfType<OkObjectResult>();
         var dto = ok.Value.ShouldBeOfType<WebhookSubscriptionDetailDto>();
         dto.HasAuthHeaderValue.ShouldBeTrue();
+        dto.HasCustomHeaders.ShouldBeTrue();
+        dto.Headers["X-Partner-Secret"].ShouldBe(WebhookService.MaskedHeaderValuePlaceholder);
+        dto.Headers["X-Partner-Secret"].ShouldNotContain("super-secret-partner-header");
         dto.Secret.ShouldBeNull();
     }
 }

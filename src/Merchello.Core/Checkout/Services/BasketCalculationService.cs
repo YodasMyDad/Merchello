@@ -12,6 +12,8 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Settings.Models;
@@ -52,7 +54,8 @@ public class BasketCalculationService(
     IPaymentProviderManager? paymentProviderManager = null,
     IWarehouseService? warehouseService = null,
     IPriceAdjusterPipeline? priceAdjusterPipeline = null,
-    IPriceFreezerService? priceFreezerService = null) : IBasketCalculationService
+    IPriceFreezerService? priceFreezerService = null,
+    IMarketService? marketService = null) : IBasketCalculationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -295,11 +298,49 @@ public class BasketCalculationService(
         basket.IsTaxExempt = isTaxExempt;
         var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
         var roundingMode = effectiveSettings.OrderRoundingMode;
-        // Let Market-specific PricesIncludeTax override store-level gross pricing when a Market is bound
-        var pricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : effectiveSettings.PricesIncludeTax;
+        // Let Market-specific or PriceList-specific PricesIncludeTax override store-level gross pricing
+        var protectedBasketData = basket.GetProtectedExtendedData();
+        var parsedPricesIncludeTaxOverride = false;
+        var hasPricesIncludeTaxOverride = protectedBasketData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesIncludeTaxOverride) &&
+            bool.TryParse(rawPricesIncludeTaxOverride, out parsedPricesIncludeTaxOverride);
+        var pricesIncludeTax = hasPricesIncludeTaxOverride
+            ? parsedPricesIncludeTaxOverride
+            : (basket.MarketId.HasValue
+                ? basket.PricesIncludeTax
+                : effectiveSettings.PricesIncludeTax);
+
+        // Honor Market.ShippingPricesIncludeTax when a Market is bound (or matches shipping country) and snapshot onto basket
         var shippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax;
+        if (marketService != null)
+        {
+            Market? activeMarket = null;
+            if (basket.MarketId.HasValue)
+            {
+                activeMarket = await marketService.GetMarketByIdAsync(basket.MarketId.Value, cancellationToken);
+            }
+            else if (!string.IsNullOrWhiteSpace(providerCountryCode))
+            {
+                activeMarket = await marketService.ResolveMarketForCountryAsync(providerCountryCode, cancellationToken);
+            }
+
+            if (activeMarket?.ShippingPricesIncludeTax.HasValue == true)
+            {
+                shippingPricesIncludeTax = activeMarket.ShippingPricesIncludeTax.Value;
+                protectedBasketData[Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride] =
+                    shippingPricesIncludeTax ? "true" : "false";
+                basket.SetProtectedExtendedData(protectedBasketData);
+            }
+            else if (protectedBasketData.Remove(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride))
+            {
+                basket.SetProtectedExtendedData(protectedBasketData);
+            }
+        }
+        else if (protectedBasketData.TryGetValue(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride, out var rawShippingPricesIncludeTaxOverride) &&
+                 bool.TryParse(rawShippingPricesIncludeTaxOverride, out var parsedShippingPricesIncludeTaxOverride))
+        {
+            shippingPricesIncludeTax = parsedShippingPricesIncludeTaxOverride;
+        }
+
         var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
         basket.PricesIncludeTax = pricesIncludeTax;
 

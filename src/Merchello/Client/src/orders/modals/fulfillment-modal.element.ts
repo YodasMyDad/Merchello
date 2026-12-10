@@ -1436,8 +1436,8 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
     }
 
     .shipment-status-badge.shipped {
-      background: var(--uui-color-current-standalone);
-      color: var(--uui-color-current-contrast);
+      background: var(--uui-color-interactive);
+      color: var(--uui-color-selected-contrast, #fff);
     }
 
     .shipment-status-badge.delivered {

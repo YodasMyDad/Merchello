@@ -40,41 +40,44 @@ public sealed class IssueGiftCardAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var giftCardService = scope.ServiceProvider.GetRequiredService<IGiftCardService>();
-
-        using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-        var result = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
-            InitialBalance = settings.InitialBalance,
-            CurrencyCode = string.IsNullOrWhiteSpace(settings.CurrencyCode) ? null : settings.CurrencyCode.Trim().ToUpperInvariant(),
-            CardType = GiftCardType.Digital,
-            ActivateImmediately = settings.ActivateImmediately,
-            IssuedToCustomerId = customerId,
-            RecipientEmail = string.IsNullOrWhiteSpace(settings.RecipientEmail) ? null : settings.RecipientEmail.Trim(),
-            RecipientName = string.IsNullOrWhiteSpace(settings.RecipientName) ? null : settings.RecipientName.Trim(),
-            PersonalMessage = string.IsNullOrWhiteSpace(settings.PersonalMessage) ? null : settings.PersonalMessage.Trim(),
-            ExpirationDate = settings.ExpiryDays is > 0 ? DateTime.UtcNow.AddDays(settings.ExpiryDays.Value) : null,
-            PerformedBy = FormatActorName(context)
-        }, cancellationToken);
+            var giftCardService = scope.ServiceProvider.GetRequiredService<IGiftCardService>();
 
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, "Failed to issue gift card.");
-        }
+            using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+            var result = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
+            {
+                InitialBalance = settings.InitialBalance,
+                CurrencyCode = string.IsNullOrWhiteSpace(settings.CurrencyCode) ? null : settings.CurrencyCode.Trim().ToUpperInvariant(),
+                CardType = GiftCardType.Digital,
+                ActivateImmediately = settings.ActivateImmediately,
+                IssuedToCustomerId = customerId,
+                RecipientEmail = string.IsNullOrWhiteSpace(settings.RecipientEmail) ? null : settings.RecipientEmail.Trim(),
+                RecipientName = string.IsNullOrWhiteSpace(settings.RecipientName) ? null : settings.RecipientName.Trim(),
+                PersonalMessage = string.IsNullOrWhiteSpace(settings.PersonalMessage) ? null : settings.PersonalMessage.Trim(),
+                ExpirationDate = settings.ExpiryDays is > 0 ? DateTime.UtcNow.AddDays(settings.ExpiryDays.Value) : null,
+                PerformedBy = FormatActorName(context)
+            }, cancellationToken);
 
-        var card = result.ResultObject;
-        var masked = string.IsNullOrEmpty(card.Code) || card.Code.Length <= 4 ? "****" : $"****-{card.Code[^4..]}";
-        context.LogInfo($"Issued gift card {card.Id} ({masked}) for {card.InitialBalance} {card.CurrencyCode}.");
+            if (!result.Success || result.ResultObject is null)
+            {
+                return FailFromCrudResult(context, result, "Failed to issue gift card.");
+            }
 
-        return Success(new IssueGiftCardActionOutput
-        {
-            GiftCardId = card.Id,
-            MaskedCode = masked,
-            InitialBalance = card.InitialBalance,
-            CurrencyCode = card.CurrencyCode,
-            Status = card.Status.ToString(),
-            RecipientEmail = card.RecipientEmail,
-            ExpirationDateUtc = card.ExpirationDate
-        });
+            var card = result.ResultObject;
+            var masked = string.IsNullOrEmpty(card.Code) || card.Code.Length <= 4 ? "****" : $"****-{card.Code[^4..]}";
+            context.LogInfo($"Issued gift card {card.Id} ({masked}) for {card.InitialBalance} {card.CurrencyCode}.");
+
+            return Success(new IssueGiftCardActionOutput
+            {
+                GiftCardId = card.Id,
+                MaskedCode = masked,
+                InitialBalance = card.InitialBalance,
+                CurrencyCode = card.CurrencyCode,
+                Status = card.Status.ToString(),
+                RecipientEmail = card.RecipientEmail,
+                ExpirationDateUtc = card.ExpirationDate
+            });
+        }, cancellationToken, context);
     }
 }

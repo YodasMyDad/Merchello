@@ -1,8 +1,11 @@
 using Merchello.Authorization;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Umbraco.Cms.Core.Models.Membership;
@@ -14,7 +17,9 @@ namespace Merchello.DataSync;
 public sealed class MerchelloDataSyncHub(
     IDataSyncService dataSyncService,
     IAuthorizationHelper authorizationHelper,
-    IMerchelloPermissionEvaluator permissionEvaluator) : Hub
+    IMerchelloPermissionEvaluator permissionEvaluator,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IStoreContext? storeContext = null) : Hub
 {
     public async Task SubscribeRun(string runId)
     {
@@ -30,7 +35,12 @@ public sealed class MerchelloDataSyncHub(
             return;
         }
 
-        var run = await dataSyncService.GetRunAsync(parsed, Context.ConnectionAborted);
+        DataSyncRunDto? run;
+        using (storeContext?.BeginAllStoresScope())
+        {
+            run = await dataSyncService.GetRunAsync(parsed, Context.ConnectionAborted);
+        }
+
         if (run == null)
         {
             return;
@@ -47,6 +57,29 @@ public sealed class MerchelloDataSyncHub(
         if (requiredPermission == null || !permissionEvaluator.HasPermission(user, requiredPermission))
         {
             throw new HubException("You do not have permission to monitor this data sync run.");
+        }
+
+        if (!permissionEvaluator.IsAdministrator(user))
+        {
+            if (multiStoreService != null)
+            {
+                var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, Context.ConnectionAborted);
+                if (allStores.Count > 0)
+                {
+                    var targetStore = run.StoreId.HasValue
+                        ? allStores.FirstOrDefault(s => s.Id == run.StoreId.Value)
+                        : allStores.FirstOrDefault(s => s.IsDefault);
+
+                    if (targetStore == null || !permissionEvaluator.HasStoreAccess(user, targetStore))
+                    {
+                        throw new HubException("You do not have permission to monitor this data sync run.");
+                    }
+                }
+            }
+            else if (run.StoreId.HasValue && storeContext != null && !run.StoreId.MatchesStoreScope(storeContext))
+            {
+                throw new HubException("You do not have permission to monitor this data sync run.");
+            }
         }
 
         await Groups.AddToGroupAsync(Context.ConnectionId, BuildRunGroupName(parsed));

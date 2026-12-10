@@ -570,6 +570,9 @@ public class ServiceTestFixture : IDisposable
             .Setup(s => s.GetRuntimeSettings())
             .Returns(runtimeSettings);
         storeSettingsMock
+            .Setup(s => s.TryGetCachedRuntimeSettings())
+            .Returns(runtimeSettings);
+        storeSettingsMock
             .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(runtimeSettings);
         services.AddSingleton(storeSettingsMock.Object);

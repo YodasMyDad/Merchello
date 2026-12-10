@@ -1214,6 +1214,7 @@ public class DiscountService(
     #region Code Generation & Validation
 
     /// <inheritdoc />
+    [Obsolete("Use GenerateUniqueCodeAsync instead to avoid synchronous blocking on database I/O.")]
     public string GenerateUniqueCode(int length = 8)
     {
         Task<string> task;
@@ -1237,20 +1238,35 @@ public class DiscountService(
             for (var attempt = 0; attempt < maxAttempts; attempt++)
             {
                 var candidate = CreateRandomCode(clampedLength);
-                var exists = await db.Discounts.AsNoTracking().AnyAsync(d => d.Code == candidate, ct);
-                if (!exists)
+                if (!await CodeExistsInDatabaseAsync(db, candidate, ct))
                 {
                     return candidate;
                 }
             }
 
-            // Fallback to a longer collision-resistant code if all attempts collided
+            // Fallback to a longer collision-resistant code and verify uniqueness across both tables
             var fallbackLength = Math.Min(32, clampedLength + 4);
-            return CreateRandomCode(fallbackLength);
+            for (var fallbackAttempt = 0; fallbackAttempt < maxAttempts; fallbackAttempt++)
+            {
+                var fallback = CreateRandomCode(fallbackLength);
+                if (!await CodeExistsInDatabaseAsync(db, fallback, ct))
+                {
+                    return fallback;
+                }
+            }
+
+            throw new InvalidOperationException("Unable to generate a unique discount code after repeated collision checks.");
         });
         scope.Complete();
         return code;
     }
+
+    private static async Task<bool> CodeExistsInDatabaseAsync(
+        MerchelloDbContext db,
+        string candidate,
+        CancellationToken ct) =>
+        await db.Discounts.AsNoTracking().AnyAsync(d => d.Code == candidate, ct) ||
+        await db.DiscountCouponCodes.AsNoTracking().AnyAsync(c => c.Code == candidate, ct);
 
     private static string CreateRandomCode(int length)
     {
@@ -2163,7 +2179,8 @@ public class DiscountService(
         int? perCustomerLimit,
         IReadOnlyCollection<Guid>? excludedInvoiceIds,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? discountCouponCodeId = null)
     {
         var excludedIds = excludedInvoiceIds is { Count: > 0 } ? excludedInvoiceIds : null;
 
@@ -2280,6 +2297,7 @@ public class DiscountService(
             DiscountId = discountId,
             InvoiceId = invoiceId,
             CustomerId = effectiveCustomerId,
+            DiscountCouponCodeId = discountCouponCodeId,
             Amount = amount,
             DateCreated = DateTime.UtcNow
         };
@@ -2840,10 +2858,26 @@ public class DiscountService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWithContextAsync(async db =>
-            await db.DiscountCouponCodes
+        {
+            var matched = await db.DiscountCouponCodes
+                .AsNoTracking()
                 .ApplyStoreScope(storeContext, c => c.StoreId)
                 .Where(c =>
                     c.Code == normalizedCode &&
+                    !c.IsRevoked &&
+                    c.RedemptionCount < c.MaxRedemptions &&
+                    (c.ExpiresAtUtc == null || c.ExpiresAtUtc >= now))
+                .Select(c => new { c.Id, c.DiscountId })
+                .FirstOrDefaultAsync(ct);
+
+            if (matched == null)
+            {
+                return 0;
+            }
+
+            var rows = await db.DiscountCouponCodes
+                .Where(c =>
+                    c.Id == matched.Id &&
                     !c.IsRevoked &&
                     c.RedemptionCount < c.MaxRedemptions &&
                     (c.ExpiresAtUtc == null || c.ExpiresAtUtc >= now))
@@ -2851,7 +2885,20 @@ public class DiscountService(
                     .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount + 1)
                     .SetProperty(c => c.RedeemedByCustomerId, customerId)
                     .SetProperty(c => c.RedeemedInvoiceId, invoiceId)
-                    .SetProperty(c => c.RedeemedAtUtc, now), ct));
+                    .SetProperty(c => c.RedeemedAtUtc, now), ct);
+
+            if (rows > 0 && invoiceId != Guid.Empty)
+            {
+                await db.DiscountUsages
+                    .Where(u => u.DiscountId == matched.DiscountId &&
+                                u.InvoiceId == invoiceId &&
+                                u.DiscountCouponCodeId == null)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(u => u.DiscountCouponCodeId, matched.Id), ct);
+            }
+
+            return rows;
+        });
         scope.Complete();
 
         return updated > 0;

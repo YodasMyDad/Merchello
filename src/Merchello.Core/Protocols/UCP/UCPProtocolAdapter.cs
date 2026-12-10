@@ -84,6 +84,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private readonly IUcpOrderMapper _orderMapper;
     private readonly IUcpCatalogService _catalogService;
     private readonly IUcpHttpMessageSigner _httpMessageSigner;
+    private readonly IStoreContext? _storeContext;
 
     public UCPProtocolAdapter(
         ICheckoutService checkoutService,
@@ -105,7 +106,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         ICheckoutDiscountService? checkoutDiscountService = null,
         IExchangeRateCache? exchangeRateCache = null,
         ICurrencyService? currencyService = null,
-        IMerchelloStoreSettingsService? storeSettingsService = null)
+        IMerchelloStoreSettingsService? storeSettingsService = null,
+        IStoreContext? storeContext = null)
     {
         _checkoutService = checkoutService;
         _checkoutSessionService = checkoutSessionService;
@@ -127,6 +129,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         _exchangeRateCache = exchangeRateCache;
         _currencyService = currencyService;
         _storeSettingsService = storeSettingsService;
+        _storeContext = storeContext;
     }
 
     public CommerceProtocolAdapterMetadata Metadata
@@ -155,7 +158,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
         try
         {
-            return _storeSettingsService.GetRuntimeSettings();
+            return _storeSettingsService.TryGetCachedRuntimeSettings();
         }
         catch
         {
@@ -317,7 +320,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
             var transientMessages = new List<CheckoutMessageState>();
             var currency = await ResolveRequestedCurrencyAsync(createRequest.Currency, runtimeSettings, ct);
-            var basket = _checkoutService.CreateBasket(currency);
+            var basket = _checkoutService.CreateBasket(
+                currency,
+                _currencyService?.GetCurrency(currency).Symbol ?? runtimeSettings?.Merchello.CurrencySymbol);
 
             // Persist initial durable ProtocolSession immediately so CheckoutSessionService binds cleanly
             var businessCaps = BuildCapabilitiesMap(effectiveUcp);
@@ -340,6 +345,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var protocolSession = new ProtocolSession
             {
                 Id = basket.Id,
+                StoreId = ResolveCurrentStampStoreId(),
                 Protocol = ProtocolAliases.Ucp,
                 SessionType = "checkout",
                 AgentId = agentId,
@@ -1303,7 +1309,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var transientMessages = new List<CheckoutMessageState>();
             var requestedCurrency = createRequest.Currency ?? createRequest.Context?.Currency;
             var currency = await ResolveRequestedCurrencyAsync(requestedCurrency, runtimeSettings, ct);
-            var basket = _checkoutService.CreateBasket(currency);
+            var basket = _checkoutService.CreateBasket(
+                currency,
+                _currencyService?.GetCurrency(currency).Symbol ?? runtimeSettings?.Merchello.CurrencySymbol);
 
             var businessCaps = BuildCapabilitiesMap(effectiveUcp);
             var negotiatedCaps = UcpCapabilityNegotiator.BuildOperationResponseCapabilities(
@@ -1322,6 +1330,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var protocolSession = new ProtocolSession
             {
                 Id = basket.Id,
+                StoreId = ResolveCurrentStampStoreId(),
                 Protocol = ProtocolAliases.Ucp,
                 SessionType = "cart",
                 AgentId = agentId,
@@ -1832,8 +1841,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         }
 
         // Idempotent conversion check: if an active checkout already exists for this cart_id, return it
+        var activeScope = ResolveActiveScopeFilter();
         var existingCheckout = await _protocolSessionStore.FindActiveCheckoutByCartIdAsync(cartBasketId, agentIdentity.AgentId, ct);
-        if (existingCheckout != null)
+        if (existingCheckout != null &&
+            (!activeScope.HasValue || existingCheckout.StoreId.MatchesStoreScope(activeScope.Value)))
         {
             var existingStateData = _protocolSessionStore.DeserializeState(existingCheckout);
             if (existingCheckout.Status is ProtocolSessionStatuses.Completed &&
@@ -1896,6 +1907,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         var convertedSession = new ProtocolSession
         {
             Id = cartBasketId,
+            StoreId = cartSession?.StoreId ?? ResolveCurrentStampStoreId(),
             Protocol = ProtocolAliases.Ucp,
             SessionType = "checkout",
             AgentId = agentIdentity.AgentId,
@@ -3308,12 +3320,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return (null, ProtocolResponse.Unauthorized("Agent authentication is required."));
         }
 
+        var activeScope = ResolveActiveScopeFilter();
         var session = await _protocolSessionStore.GetByIdAsync(id, ct);
         if (session == null)
         {
             // Fallback for pre-existing baskets without a ProtocolSession record
             var basket = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = id }, ct);
-            if (basket == null)
+            if (basket == null || (activeScope.HasValue && !basket.StoreId.MatchesStoreScope(activeScope.Value)))
             {
                 return (null, ProtocolResponse.NotFound($"{(expectedSessionType == "cart" ? "Cart" : "Checkout session")} '{id}' not found."));
             }
@@ -3331,6 +3344,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return (null, null);
         }
 
+        if (activeScope.HasValue && !session.StoreId.MatchesStoreScope(activeScope.Value))
+        {
+            // Return 404 on cross-store access to prevent resource ID enumeration
+            return (null, ProtocolResponse.NotFound($"{(expectedSessionType == "cart" ? "Cart" : "Checkout session")} '{id}' not found."));
+        }
+
         if (!string.Equals(session.AgentId, agentIdentity.AgentId, StringComparison.OrdinalIgnoreCase))
         {
             // Return 404 on cross-agent access to prevent resource ID enumeration
@@ -3343,6 +3362,20 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         }
 
         return (session, null);
+    }
+
+    private StoreScopeFilter? ResolveActiveScopeFilter() =>
+        _storeContext?.GetScopeFilter() ?? StoreContext.TryGetAmbientScopeFilter();
+
+    private Guid? ResolveCurrentStampStoreId()
+    {
+        if (_storeContext != null)
+        {
+            return _storeContext.GetStampStoreId();
+        }
+
+        var ambient = StoreContext.TryGetAmbientScopeFilter();
+        return ambient is { StoreId: var sid } && sid != Guid.Empty ? sid : null;
     }
 
     private async Task MergeAndSaveProtocolSessionMetadataAsync(

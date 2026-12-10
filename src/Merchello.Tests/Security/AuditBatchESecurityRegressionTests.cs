@@ -672,9 +672,12 @@ public class AuditBatchESecurityRegressionTests : IClassFixture<ServiceTestFixtu
         actionResolverMock.Setup(x => x.GetAction("test.order-action")).Returns(serverActionMock.Object);
         actionResolverMock.Setup(x => x.GetAction("test.order-download")).Returns(downloadActionMock.Object);
 
+        var permissionServiceMock = new Mock<Merchello.Authorization.Services.Interfaces.IMerchelloCurrentUserPermissionService>();
+        permissionServiceMock.Setup(x => x.HasPermission(It.IsAny<string>())).Returns(true);
+
         var controller = new ActionsApiController(
             actionResolverMock.Object,
-            currentUserPermissionService: null,
+            currentUserPermissionService: permissionServiceMock.Object,
             invoiceService: invoiceServiceMock.Object,
             storeContext: storeContext);
 

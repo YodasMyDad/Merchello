@@ -44,7 +44,11 @@ public sealed class GetStockAlertsTool(
 
         var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
         var limit = Math.Clamp(args.Limit, 1, 100);
-        var items = await warehouseService.GetLowStockProducts(args.WarehouseId, cancellationToken);
+        var items = await MerchelloAIStoreScopeHelper.GetScopedLowStockProductsAsync(
+            scope.ServiceProvider,
+            warehouseService,
+            args.WarehouseId,
+            cancellationToken);
 
         var sorted = items
             .OrderBy(i => i.AvailableStock)
@@ -59,8 +63,8 @@ public sealed class GetStockAlertsTool(
             items = sorted.Take(limit).Select(i => new
             {
                 productId = i.ProductId,
-                productName = i.ProductName,
-                sku = i.Sku,
+                productName = MerchelloAIOutputSanitizer.WrapText(i.ProductName),
+                sku = MerchelloAIOutputSanitizer.WrapText(i.Sku),
                 stock = i.Stock,
                 reservedStock = i.ReservedStock,
                 availableStock = i.AvailableStock,

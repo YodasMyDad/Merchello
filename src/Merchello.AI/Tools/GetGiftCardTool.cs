@@ -53,6 +53,7 @@ public sealed class GetGiftCardTool(
             return MerchelloAIToolResults.NotFound($"Gift card '{args.GiftCardId}' was not found.");
         }
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
         var transactions = await giftCardService.GetTransactionsAsync(card.Id, cancellationToken);
 
         return new
@@ -67,8 +68,10 @@ public sealed class GetGiftCardTool(
             isReloadable = card.IsReloadable,
             purchasedByCustomerId = card.PurchasedByCustomerId,
             issuedToCustomerId = card.IssuedToCustomerId,
-            recipientEmail = card.RecipientEmail,
-            recipientName = card.RecipientName,
+            recipientEmail = canReadCustomerPii
+                ? MerchelloAIOutputSanitizer.RedactText(card.RecipientEmail)
+                : MerchelloAIOutputSanitizer.MaskEmail(card.RecipientEmail),
+            recipientName = MerchelloAIOutputSanitizer.WrapText(card.RecipientName),
             activationDateUtc = card.ActivationDate,
             expirationDateUtc = card.ExpirationDate,
             dateCreatedUtc = card.DateCreated,
@@ -82,7 +85,7 @@ public sealed class GetGiftCardTool(
                     amount = t.Amount,
                     balanceAfter = t.BalanceAfter,
                     invoiceId = t.InvoiceId,
-                    description = t.Description,
+                    description = MerchelloAIOutputSanitizer.WrapText(t.Description),
                     dateCreatedUtc = t.DateCreated
                 })
                 .ToList()
