@@ -24,7 +24,7 @@ Enterprise ecommerce NuGet package for Umbraco v17+ (`net10.0`). Ethos: make ent
 
 ## Build, Test, and Migrations
 
-- **Release branches:** `v17/main` (tracked by `main`) ships **`2.x`** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`); `v18/main` ships **`3.x`** for Umbraco 18 (`[18.0.0, 19.0.0)`); future Umbraco 19 ships **`4.x`** from `v19/main`. CPM lives in `src/Directory.Packages.props` (`Merchello.Site` and `Merchello.StarterSite.Template` opt out); shared NuGet metadata lives in `src/Directory.Build.props`. `.github/workflows/ci.yml` runs client + .NET tests; `.github/workflows/release.yml` publishes all 10 packages via NuGet Trusted Publishing (OIDC, owner `leen3o`).
+- **Release branches:** `v17/main` (tracked by `main`) ships **`2.x`** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`); `v18/main` ships **`3.x`** for Umbraco 18 (`[18.0.0, 19.0.0)`); future Umbraco 19 ships **`4.x`** from `v19/main` on `.NET 11` (note `.NET 11` **runtime async** opt-in, **Umbraco Search** in core, and **v19 segments / Umbraco Engage** evaluation — see `docs/future/README.md`). CPM lives in `src/Directory.Packages.props` (`Merchello.Site` and `Merchello.StarterSite.Template` opt out); shared NuGet metadata lives in `src/Directory.Build.props`. `.github/workflows/ci.yml` runs client + .NET tests; `.github/workflows/release.yml` publishes all 10 packages via NuGet Trusted Publishing (OIDC, owner `leen3o`).
 
 ```powershell
 # Frontend (must build before packing Merchello NuGet so wwwroot/App_Plugins/Merchello is populated)
