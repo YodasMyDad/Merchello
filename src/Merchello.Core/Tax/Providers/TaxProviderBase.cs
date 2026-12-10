@@ -10,7 +10,10 @@ namespace Merchello.Core.Tax.Providers;
 /// </summary>
 public abstract class TaxProviderBase : ITaxProvider
 {
-    protected TaxProviderConfiguration? Configuration { get; private set; }
+    private volatile TaxProviderConfiguration? _configuration;
+    private volatile IReadOnlyDictionary<string, string>? _taxGroupMappings;
+
+    protected TaxProviderConfiguration? Configuration => _configuration;
 
     /// <inheritdoc />
     public abstract TaxProviderMetadata Metadata { get; }
@@ -27,7 +30,8 @@ public abstract class TaxProviderBase : ITaxProvider
         TaxProviderConfiguration? configuration,
         CancellationToken cancellationToken = default)
     {
-        Configuration = configuration;
+        _configuration = configuration;
+        _taxGroupMappings = ParseTaxGroupMappings(configuration?.GetValue("taxGroupMappings"));
         return ValueTask.CompletedTask;
     }
 
@@ -103,10 +107,24 @@ public abstract class TaxProviderBase : ITaxProvider
             return null;
         }
 
-        var mappingsJson = GetConfigValue("taxGroupMappings");
-        if (string.IsNullOrWhiteSpace(mappingsJson))
+        var mappings = _taxGroupMappings;
+        if (mappings == null || mappings.Count == 0)
         {
             return null;
+        }
+
+        return mappings.GetValueOrDefault(taxGroupId.Value.ToString());
+    }
+
+    /// <summary>
+    /// Parses a serialized <c>taxGroupMappings</c> JSON dictionary into an immutable case-insensitive lookup.
+    /// </summary>
+    protected static IReadOnlyDictionary<string, string> ParseTaxGroupMappings(string? mappingsJson)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(mappingsJson))
+        {
+            return result;
         }
 
         try
@@ -114,17 +132,23 @@ public abstract class TaxProviderBase : ITaxProvider
             var rawMappings = JsonSerializer.Deserialize<Dictionary<string, string>>(mappingsJson);
             if (rawMappings == null || rawMappings.Count == 0)
             {
-                return null;
+                return result;
             }
 
-            var mappings = new Dictionary<string, string>(rawMappings, StringComparer.OrdinalIgnoreCase);
-            var mappedCode = mappings.GetValueOrDefault(taxGroupId.Value.ToString());
-            return string.IsNullOrWhiteSpace(mappedCode) ? null : mappedCode.Trim();
+            foreach (var kvp in rawMappings)
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
+                {
+                    result[kvp.Key.Trim()] = kvp.Value.Trim();
+                }
+            }
         }
-        catch
+        catch (JsonException)
         {
-            return null;
+            // Ignore malformed mappings JSON and fall back to default tax code.
         }
+
+        return result;
     }
 
     /// <summary>

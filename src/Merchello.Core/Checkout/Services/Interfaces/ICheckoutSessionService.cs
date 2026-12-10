@@ -92,4 +92,14 @@ public interface ICheckoutSessionService
         Guid basketId,
         List<AppliedGiftCardSessionItem> appliedGiftCards,
         CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Persists or clears the active express checkout provider order ID bound to this checkout session.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveActiveExpressOrderAsync(
+        Guid basketId,
+        string? orderId,
+        string? providerAlias,
+        CancellationToken ct = default) => Task.CompletedTask;
 }

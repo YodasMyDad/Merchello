@@ -1,0 +1,11 @@
+@model MerchelloCountrySwitcherViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/country-switcher.js"></script>
+}
+<merchello-country-switcher class="@Model.CssClass"
+                            api-base="@Model.ApiBase"
+                            store-key="@Model.StoreKey"
+                            reload-on-change="@(Model.ReloadOnChange ? "true" : "false")"
+                            compact="@(Model.Compact ? "true" : "false")"
+                            appearance="@Model.Appearance"></merchello-country-switcher>

@@ -1,6 +1,7 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 import "@shared/components/product-image.element.js";
 
@@ -54,7 +55,7 @@ export class MerchelloLineItemIdentityElement extends UmbElementMixin(LitElement
 
   override render() {
     const mediaKey = typeof this.mediaKey === "string" ? this.mediaKey.trim() : "";
-    const displayName = this.name || "Unknown item";
+    const displayName = this.name || localizeTerm(this, "merchelloShared_unknownItem", "Unknown item");
     const showImage = Boolean(mediaKey) || !this.hidePlaceholder;
 
     return html`

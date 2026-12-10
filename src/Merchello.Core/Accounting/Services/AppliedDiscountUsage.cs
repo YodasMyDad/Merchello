@@ -5,4 +5,5 @@ internal sealed record AppliedDiscountUsage(
     decimal Amount,
     int? TotalUsageLimit,
     int? PerCustomerUsageLimit,
-    string? Code);
+    string? Code,
+    bool IsBulkCodePool = false);

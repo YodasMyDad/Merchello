@@ -470,6 +470,11 @@ public class WarehousesApiController(
     [ProducesResponseType<List<DestinationDto>>(StatusCodes.Status200OK)]
     public async Task<List<DestinationDto>> GetAvailableDestinations(Guid warehouseId, CancellationToken ct)
     {
+        if (await warehouseService.GetWarehouseByIdAsync(warehouseId, ct) == null)
+        {
+            return [];
+        }
+
         var countries = await locationsService.GetAvailableCountriesForWarehouseAsync(
             new GetAvailableCountriesForWarehouseParameters { WarehouseId = warehouseId },
             ct);
@@ -484,6 +489,11 @@ public class WarehousesApiController(
     [ProducesResponseType<List<RegionDto>>(StatusCodes.Status200OK)]
     public async Task<List<RegionDto>> GetAvailableRegions(Guid warehouseId, string countryCode, CancellationToken ct)
     {
+        if (await warehouseService.GetWarehouseByIdAsync(warehouseId, ct) == null)
+        {
+            return [];
+        }
+
         var regions = await locationsService.GetAvailableRegionsForWarehouseAsync(
             new GetAvailableRegionsForWarehouseParameters
             {

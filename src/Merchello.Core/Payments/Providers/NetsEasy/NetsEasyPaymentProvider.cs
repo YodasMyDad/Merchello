@@ -516,10 +516,10 @@ public partial class NetsEasyPaymentProvider(
             }
 
             using var doc = JsonDocument.Parse(text);
-            var chargeId = doc.RootElement.TryGetProperty("chargeId", out var cid) && !string.IsNullOrWhiteSpace(cid.GetString())
-                ? cid.GetString()!
-                : transactionId;
-            return PaymentCaptureResult.Successful(chargeId, quantizedAmount, replacePaymentTransactionId: true);
+            _ = doc.RootElement.TryGetProperty("chargeId", out _);
+            // Keep Payment.TransactionId anchored to paymentId so subsequent payment.charge.created.v2
+            // and payment.refund.completed webhooks reconcile cleanly without inserting duplicate rows.
+            return PaymentCaptureResult.Successful(transactionId, quantizedAmount, replacePaymentTransactionId: false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -628,72 +628,119 @@ public partial class NetsEasyPaymentProvider(
         var idempotencyKey = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
             ? request.IdempotencyKey.Trim()
             : Guid.NewGuid().ToString("N");
-        var refundPayload = new
-        {
-            amount = minorAmount,
-            orderItems = new[]
-            {
-                CreateSingleOrderItem(
-                    request.TransactionId,
-                    string.IsNullOrWhiteSpace(request.Reason) ? "Merchello refund" : request.Reason,
-                    minorAmount)
-            }
-        };
+        var refundReason = string.IsNullOrWhiteSpace(request.Reason) ? "Merchello refund" : request.Reason;
 
         try
         {
-            var chargeId = request.TransactionId;
-            using var initialResponse = await SendAsync(
-                config,
-                HttpMethod.Post,
-                $"charges/{Uri.EscapeDataString(chargeId)}/refunds",
-                refundPayload,
-                idempotencyKey,
-                cancellationToken);
-
-            var response = initialResponse;
-            HttpResponseMessage? retryResponse = null;
-            try
+            // Payments store paymentId as TransactionId; resolve all charges (multi-capture safe) before posting
+            // /charges/{chargeId}/refunds, falling back to request.TransactionId for legacy payments storing chargeId directly.
+            var charges = await TryResolveChargesFromPaymentAsync(config, request.TransactionId, cancellationToken);
+            if (charges.Count == 0)
             {
-                // Auto-charged Nets Easy payments store paymentId as TransactionId; resolve the underlying chargeId when needed.
-                if (response.StatusCode == HttpStatusCode.NotFound)
+                return await ExecuteSingleChargeRefundAsync(
+                    config,
+                    request.TransactionId,
+                    request.TransactionId,
+                    refundReason,
+                    minorAmount,
+                    quantizedAmount,
+                    idempotencyKey,
+                    cancellationToken);
+            }
+
+            // Prefer a single charge that can absorb the full refund amount.
+            var singleTarget = charges.FirstOrDefault(c => c.RemainingMinorAmount >= minorAmount);
+            if (!string.IsNullOrWhiteSpace(singleTarget.ChargeId))
+            {
+                return await ExecuteSingleChargeRefundAsync(
+                    config,
+                    request.TransactionId,
+                    singleTarget.ChargeId,
+                    refundReason,
+                    minorAmount,
+                    quantizedAmount,
+                    idempotencyKey,
+                    cancellationToken);
+            }
+
+            // Distribute across multiple partial-capture charges when no single charge has enough remaining capacity.
+            var eligibleCharges = charges.Where(c => c.RemainingMinorAmount > 0).ToList();
+            long totalRemaining = 0;
+            foreach (var charge in eligibleCharges)
+            {
+                totalRemaining = charge.RemainingMinorAmount >= long.MaxValue - totalRemaining
+                    ? long.MaxValue
+                    : totalRemaining + charge.RemainingMinorAmount;
+            }
+
+            if (totalRemaining < minorAmount)
+            {
+                logger.LogWarning(
+                    "Nets Easy refund of {RequestedMinor} minor units exceeds remaining refundable amount ({RemainingMinor}) across {ChargeCount} charge(s) for payment {TransactionId}.",
+                    minorAmount,
+                    totalRemaining,
+                    eligibleCharges.Count,
+                    request.TransactionId);
+                return RefundResult.Failure("Requested refund exceeds remaining refundable amount across captured Nets Easy charges.");
+            }
+
+            var remainingToRefund = minorAmount;
+            var refundedIds = new List<string>(eligibleCharges.Count);
+            long refundedMinorTotal = 0;
+
+            foreach (var charge in eligibleCharges)
+            {
+                if (remainingToRefund <= 0)
                 {
-                    var resolvedChargeId = await TryResolveChargeIdFromPaymentAsync(config, request.TransactionId, cancellationToken);
-                    if (!string.IsNullOrWhiteSpace(resolvedChargeId) &&
-                        !string.Equals(resolvedChargeId, chargeId, StringComparison.Ordinal))
+                    break;
+                }
+
+                var sliceMinor = Math.Min(remainingToRefund, charge.RemainingMinorAmount);
+                var sliceIdempotencyKey = BuildChargeRefundIdempotencyKey(idempotencyKey, charge.ChargeId);
+                var slicePayload = new
+                {
+                    amount = sliceMinor,
+                    orderItems = new[]
                     {
-                        retryResponse = await SendAsync(
-                            config,
-                            HttpMethod.Post,
-                            $"charges/{Uri.EscapeDataString(resolvedChargeId)}/refunds",
-                            refundPayload,
-                            idempotencyKey,
-                            cancellationToken);
-                        response = retryResponse;
+                        CreateSingleOrderItem(request.TransactionId, refundReason, sliceMinor)
                     }
-                }
+                };
 
-                var text = await response.Content.ReadAsStringAsync(cancellationToken);
-                if (!response.IsSuccessStatusCode)
+                using var sliceResponse = await SendAsync(
+                    config,
+                    HttpMethod.Post,
+                    $"charges/{Uri.EscapeDataString(charge.ChargeId)}/refunds",
+                    slicePayload,
+                    sliceIdempotencyKey,
+                    cancellationToken);
+
+                var sliceText = await sliceResponse.Content.ReadAsStringAsync(cancellationToken);
+                if (!sliceResponse.IsSuccessStatusCode)
                 {
-                    logger.LogWarning(
-                        "Nets Easy refund failed ({StatusCode}) for transaction {TransactionId}: {ResponseBody}",
-                        (int)response.StatusCode,
+                    logger.LogError(
+                        "Nets Easy split refund failed ({StatusCode}) on charge {ChargeId} for payment {TransactionId} after refunding {RefundedMinor} minor units ({RefundIds}): {ResponseBody}",
+                        (int)sliceResponse.StatusCode,
+                        charge.ChargeId,
                         request.TransactionId,
-                        TruncateForLog(text));
-                    return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
+                        refundedMinorTotal,
+                        string.Join(",", refundedIds),
+                        TruncateForLog(sliceText));
+                    return RefundResult.Failure(
+                        refundedMinorTotal > 0
+                            ? $"Nets Easy split refund partially completed ({currencyService.FromMinorUnits(refundedMinorTotal, currency)} {currency} refunded; manual reconciliation required) before failing ({(int)sliceResponse.StatusCode})."
+                            : $"Nets Easy refund failed ({(int)sliceResponse.StatusCode}).");
                 }
 
-                using var doc = JsonDocument.Parse(text);
-                var refundId = doc.RootElement.TryGetProperty("refundId", out var rid) && !string.IsNullOrWhiteSpace(rid.GetString())
+                using var sliceDoc = JsonDocument.Parse(sliceText);
+                var sliceRefundId = sliceDoc.RootElement.TryGetProperty("refundId", out var rid) && !string.IsNullOrWhiteSpace(rid.GetString())
                     ? rid.GetString()!
                     : $"nets_ref_{Guid.NewGuid():N}";
-                return RefundResult.Successful(refundId, quantizedAmount);
+                refundedIds.Add(sliceRefundId);
+                refundedMinorTotal += sliceMinor;
+                remainingToRefund -= sliceMinor;
             }
-            finally
-            {
-                retryResponse?.Dispose();
-            }
+
+            return RefundResult.Successful(string.Join(",", refundedIds), quantizedAmount);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -820,7 +867,7 @@ public partial class NetsEasyPaymentProvider(
                     ? refundId
                     : paymentId,
                 OriginalTransactionId = eventType == WebhookEventType.RefundCompleted
-                    ? (!string.IsNullOrWhiteSpace(chargeId) ? chargeId : paymentId)
+                    ? (!string.IsNullOrWhiteSpace(paymentId) ? paymentId : chargeId)
                     : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
@@ -1101,11 +1148,66 @@ public partial class NetsEasyPaymentProvider(
             ErrorMessage: null);
     }
 
-    private async Task<string?> TryResolveChargeIdFromPaymentAsync(
+    private readonly record struct NetsEasyChargeInfo(string ChargeId, long RemainingMinorAmount);
+
+    private async Task<RefundResult> ExecuteSingleChargeRefundAsync(
+        NetsEasyConfig config,
+        string transactionId,
+        string targetChargeId,
+        string refundReason,
+        long minorAmount,
+        decimal quantizedAmount,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        var refundPayload = new
+        {
+            amount = minorAmount,
+            orderItems = new[]
+            {
+                CreateSingleOrderItem(transactionId, refundReason, minorAmount)
+            }
+        };
+
+        using var response = await SendAsync(
+            config,
+            HttpMethod.Post,
+            $"charges/{Uri.EscapeDataString(targetChargeId)}/refunds",
+            refundPayload,
+            idempotencyKey,
+            cancellationToken);
+
+        var text = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            logger.LogWarning(
+                "Nets Easy refund failed ({StatusCode}) for transaction {TransactionId} (charge {ChargeId}): {ResponseBody}",
+                (int)response.StatusCode,
+                transactionId,
+                targetChargeId,
+                TruncateForLog(text));
+            return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
+        }
+
+        using var doc = JsonDocument.Parse(text);
+        var refundId = doc.RootElement.TryGetProperty("refundId", out var rid) && !string.IsNullOrWhiteSpace(rid.GetString())
+            ? rid.GetString()!
+            : $"nets_ref_{Guid.NewGuid():N}";
+        return RefundResult.Successful(refundId, quantizedAmount);
+    }
+
+    private static string BuildChargeRefundIdempotencyKey(string baseKey, string chargeId)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{baseKey}:{chargeId}"));
+        return Convert.ToHexString(hash)[..32].ToLowerInvariant();
+    }
+
+    private async Task<List<NetsEasyChargeInfo>> TryResolveChargesFromPaymentAsync(
         NetsEasyConfig config,
         string paymentId,
         CancellationToken ct)
     {
+        var results = new List<NetsEasyChargeInfo>();
         using var lookup = await SendAsync(
             config,
             HttpMethod.Get,
@@ -1115,7 +1217,7 @@ public partial class NetsEasyPaymentProvider(
             ct);
         if (!lookup.IsSuccessStatusCode)
         {
-            return null;
+            return results;
         }
 
         var json = await lookup.Content.ReadAsStringAsync(ct);
@@ -1123,16 +1225,98 @@ public partial class NetsEasyPaymentProvider(
         var payment = doc.RootElement.TryGetProperty("payment", out var p) && p.ValueKind == JsonValueKind.Object
             ? p
             : doc.RootElement;
-        if (payment.TryGetProperty("charges", out var charges) &&
-            charges.ValueKind == JsonValueKind.Array &&
-            charges.GetArrayLength() > 0 &&
-            charges[0].ValueKind == JsonValueKind.Object &&
-            charges[0].TryGetProperty("chargeId", out var cidEl))
+
+        // Collect any top-level payment.refunds[] keyed by chargeId in case per-charge refunds[] isn't nested.
+        var topLevelRefundsByCharge = new Dictionary<string, long>(StringComparer.Ordinal);
+        if (payment.TryGetProperty("refunds", out var paymentRefunds) &&
+            paymentRefunds.ValueKind == JsonValueKind.Array)
         {
-            return cidEl.GetString();
+            foreach (var refundEl in paymentRefunds.EnumerateArray())
+            {
+                if (refundEl.ValueKind != JsonValueKind.Object || IsFailedOrCancelledRefund(refundEl))
+                {
+                    continue;
+                }
+
+                if (refundEl.TryGetProperty("chargeId", out var rcEl) &&
+                    !string.IsNullOrWhiteSpace(rcEl.GetString()) &&
+                    refundEl.TryGetProperty("amount", out var raEl) &&
+                    raEl.TryGetInt64(out var refundAmt) &&
+                    refundAmt > 0)
+                {
+                    var cid = rcEl.GetString()!;
+                    topLevelRefundsByCharge[cid] = topLevelRefundsByCharge.GetValueOrDefault(cid) + refundAmt;
+                }
+            }
         }
 
-        return null;
+        if (payment.TryGetProperty("charges", out var charges) &&
+            charges.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var chargeEl in charges.EnumerateArray())
+            {
+                if (chargeEl.ValueKind != JsonValueKind.Object ||
+                    !chargeEl.TryGetProperty("chargeId", out var cidEl))
+                {
+                    continue;
+                }
+
+                var chargeId = cidEl.GetString();
+                if (string.IsNullOrWhiteSpace(chargeId))
+                {
+                    continue;
+                }
+
+                if (!chargeEl.TryGetProperty("amount", out var amtEl) || !amtEl.TryGetInt64(out var chargeAmount))
+                {
+                    // Legacy/minimal payload without amount metadata: treat as unbounded capacity.
+                    results.Add(new NetsEasyChargeInfo(chargeId, long.MaxValue));
+                    continue;
+                }
+
+                long refundedMinor = 0;
+                if (chargeEl.TryGetProperty("refunds", out var chargeRefunds) &&
+                    chargeRefunds.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var refundEl in chargeRefunds.EnumerateArray())
+                    {
+                        if (refundEl.ValueKind != JsonValueKind.Object || IsFailedOrCancelledRefund(refundEl))
+                        {
+                            continue;
+                        }
+
+                        if (refundEl.TryGetProperty("amount", out var raEl) &&
+                            raEl.TryGetInt64(out var refundAmt) &&
+                            refundAmt > 0)
+                        {
+                            refundedMinor += refundAmt;
+                        }
+                    }
+                }
+                else if (topLevelRefundsByCharge.TryGetValue(chargeId, out var topLevelRefunded))
+                {
+                    refundedMinor = topLevelRefunded;
+                }
+
+                var remaining = Math.Max(0L, chargeAmount - refundedMinor);
+                results.Add(new NetsEasyChargeInfo(chargeId, remaining));
+            }
+        }
+
+        return results;
+    }
+
+    private static bool IsFailedOrCancelledRefund(JsonElement refundEl)
+    {
+        if (!refundEl.TryGetProperty("state", out var stateEl) || stateEl.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var state = stateEl.GetString();
+        return string.Equals(state, "Failed", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(state, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(state, "Canceled", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<HttpResponseMessage> SendAsync(
@@ -1144,7 +1328,7 @@ public partial class NetsEasyPaymentProvider(
         CancellationToken ct)
     {
         var client = httpClientFactory?.CreateClient(HttpClientName) ?? FallbackHttpClient.Value;
-        var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
         request.Headers.TryAddWithoutValidation("Authorization", config.SecretKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

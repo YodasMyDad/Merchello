@@ -80,8 +80,8 @@ public sealed class SearchSubscriptionsTool(
             items = page.Items.Select(s => new
             {
                 s.Id,
-                s.PlanName,
-                s.CustomerEmail,
+                PlanName = MerchelloAIOutputSanitizer.WrapText(s.PlanName),
+                CustomerEmail = MerchelloAIOutputSanitizer.RedactText(s.CustomerEmail),
                 status = s.StatusLabel,
                 s.PaymentProviderAlias,
                 interval = $"{s.BillingIntervalCount} {s.BillingInterval}",

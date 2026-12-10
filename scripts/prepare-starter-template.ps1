@@ -38,12 +38,11 @@ New-Item -ItemType Directory -Path $projectDir -Force | Out-Null
 
 # Exclusion list (matches CI workflow)
 $excludeDirs = @("bin", "obj", ".vs", ".template.config", "App_Data")
-$excludeFiles = @(
+$excludeFilePatterns = @(
     ".gitignore",
     "appsettings.Development.json",
     "appsettings-schema.json",
-    "appsettings-schema.Umbraco.Cms.json",
-    "appsettings-schema.usync.json",
+    "appsettings-schema.*.json",
     "umbraco-package-schema.json"
 )
 
@@ -98,7 +97,7 @@ foreach ($item in $allItems) {
         }
         Copy-Item -Path $item.FullName -Destination (Join-Path $projectDir $item.Name) -Recurse -Force
     } else {
-        if ($excludeFiles -contains $item.Name) { continue }
+        if ($excludeFilePatterns | Where-Object { $item.Name -like $_ }) { continue }
         Copy-Item -Path $item.FullName -Destination $projectDir -Force
     }
 }
@@ -200,6 +199,9 @@ $devAppSettings = @"
         "Debug": true
       }
     }
+  },
+  "Merchello": {
+    "InstallSeedData": true
   }
 }
 "@

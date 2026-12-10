@@ -1,0 +1,25 @@
+@model MerchelloProductGridViewModel
+@{
+    var classes = string.IsNullOrWhiteSpace(Model.CssClass)
+        ? "merchello-product-grid"
+        : $"merchello-product-grid {Model.CssClass}";
+    var cardView = string.IsNullOrWhiteSpace(Model.CardViewName)
+        ? "/App_Plugins/Merchello/Views/Widgets/ProductCard.cshtml"
+        : Model.CardViewName;
+}
+@if (Model.Products.Count == 0)
+{
+    if (!string.IsNullOrWhiteSpace(Model.EmptyMessage))
+    {
+        <div class="merchello-product-grid__empty">@Model.EmptyMessage</div>
+    }
+}
+else
+{
+    <div class="@classes" style="--merchello-grid-columns: @Model.Columns">
+        @foreach (var product in Model.Products)
+        {
+            @await Html.PartialAsync(cardView, product)
+        }
+    </div>
+}

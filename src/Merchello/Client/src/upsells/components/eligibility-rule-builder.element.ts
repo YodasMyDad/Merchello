@@ -6,19 +6,17 @@ import { UpsellEligibilityType, type UpsellEligibilityRuleDto } from "@upsells/t
 import { MERCHELLO_CUSTOMER_PICKER_MODAL } from "@customers/modals/customer-picker-modal.token.js";
 import { MERCHELLO_SEGMENT_PICKER_MODAL } from "@customers/modals/segment-picker-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
-const ELIGIBILITY_TYPE_OPTIONS = [
-  { value: UpsellEligibilityType.AllCustomers, label: "Everyone" },
-  { value: UpsellEligibilityType.CustomerSegments, label: "Customer segments" },
-  { value: UpsellEligibilityType.SpecificCustomers, label: "Specific customers" },
-];
-
-function getEligibilityTypeSelectOptions(currentValue: UpsellEligibilityType): Array<{ name: string; value: string; selected: boolean }> {
-  return ELIGIBILITY_TYPE_OPTIONS.map((opt) => ({
-    name: opt.label,
-    value: String(opt.value),
-    selected: opt.value === currentValue,
-  }));
+function getEligibilityTypeSelectOptions(
+  host: object | undefined,
+  currentValue: UpsellEligibilityType,
+): Array<{ name: string; value: string; selected: boolean }> {
+  return [
+    { name: localizeTerm(host, "merchelloUpsells_eligibilityEveryone", "Everyone"), value: String(UpsellEligibilityType.AllCustomers), selected: UpsellEligibilityType.AllCustomers === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_eligibilityCustomerSegments", "Customer segments"), value: String(UpsellEligibilityType.CustomerSegments), selected: UpsellEligibilityType.CustomerSegments === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_eligibilitySpecificCustomers", "Specific customers"), value: String(UpsellEligibilityType.SpecificCustomers), selected: UpsellEligibilityType.SpecificCustomers === currentValue },
+  ];
 }
 
 interface SelectedChip {
@@ -197,27 +195,31 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
 
   private _getPickerLabel(type: UpsellEligibilityType): string {
     switch (type) {
-      case UpsellEligibilityType.CustomerSegments: return "Select segments";
-      case UpsellEligibilityType.SpecificCustomers: return "Select customers";
-      default: return "Select";
+      case UpsellEligibilityType.CustomerSegments: return localizeTerm(this, "merchelloUpsells_selectSegments", "Select segments");
+      case UpsellEligibilityType.SpecificCustomers: return localizeTerm(this, "merchelloUpsells_selectCustomers", "Select customers");
+      default: return localizeTerm(this, "merchelloCommon_select", "Select");
     }
   }
 
   override render() {
     return html`
       ${this.rules.length === 0
-        ? html`<div class="empty-state">No eligibility rules added. This upsell is available to everyone.</div>`
+        ? html`<div class="empty-state">${localizeTerm(this, "merchelloUpsells_noEligibilityRules", "No eligibility rules added. This upsell is available to everyone.")}</div>`
         : nothing}
       ${this._hasEveryoneWithRestrictive()
         ? html`
             <div class="warning-banner" role="alert">
-              Eligibility rules use OR logic. Because an "Everyone" rule is included, this upsell will be shown to all customers regardless of other segment or customer rules.
+              ${localizeTerm(
+                this,
+                "merchelloUpsells_everyoneOverrideWarning",
+                "Eligibility rules use OR logic. Because an \"Everyone\" rule is included, this upsell will be shown to all customers regardless of other segment or customer rules.",
+              )}
             </div>
           `
         : nothing}
       ${this.rules.map((rule, index) => this._renderRule(rule, index))}
-      <uui-button look="placeholder" @click=${this._handleAddRule} label="Add eligibility rule">
-        <uui-icon name="icon-add"></uui-icon> Add eligibility rule
+      <uui-button look="placeholder" @click=${this._handleAddRule} label=${localizeTerm(this, "merchelloUpsells_addEligibilityRule", "Add eligibility rule")}>
+        <uui-icon name="icon-add"></uui-icon> ${localizeTerm(this, "merchelloUpsells_addEligibilityRule", "Add eligibility rule")}
       </uui-button>
     `;
   }
@@ -229,15 +231,15 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
       <div class="rule-card">
         <div class="rule-header">
           <uui-select
-            label=${`Eligibility type for rule ${index + 1}`}
-            .options=${getEligibilityTypeSelectOptions(rule.eligibilityType)}
+            label=${localizeTerm(this, "merchelloUpsells_eligibilityTypeRuleLabel", "Eligibility type for rule %0%", index + 1)}
+            .options=${getEligibilityTypeSelectOptions(this, rule.eligibilityType)}
             @change=${(e: Event) => this._handleTypeChange(index, (e.target as HTMLSelectElement).value as UpsellEligibilityType)}
           ></uui-select>
           <uui-button
             look="secondary"
             color="danger"
             compact
-            label=${`Remove eligibility rule ${index + 1}`}
+            label=${localizeTerm(this, "merchelloUpsells_removeEligibilityRuleLabel", "Remove eligibility rule %0%", index + 1)}
             @click=${() => this._handleRemoveRule(index)}
           >
             <uui-icon name="icon-trash"></uui-icon>
@@ -252,12 +254,12 @@ export class MerchelloUpsellEligibilityRuleBuilderElement extends UmbElementMixi
                   ? chips.map((chip) => html`
                       <span class="chip">
                         <span>${chip.name}</span>
-                        <uui-button compact label=${`Remove ${chip.name}`} @click=${() => this._removeItem(index, rule, chip.id)}>
+                        <uui-button compact label=${localizeTerm(this, "merchelloUpsells_removeItem", "Remove %0%", chip.name)} @click=${() => this._removeItem(index, rule, chip.id)}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
                       </span>
                     `)
-                  : html`<span class="empty-selection">No items selected yet.</span>`}
+                  : html`<span class="empty-selection">${localizeTerm(this, "merchelloUpsells_noItemsSelectedYet", "No items selected yet.")}</span>`}
               </div>
               <uui-button look="outline" @click=${() => this._openPicker(index, rule)} label=${this._getPickerLabel(rule.eligibilityType)}>
                 ${this._getPickerLabel(rule.eligibilityType)}

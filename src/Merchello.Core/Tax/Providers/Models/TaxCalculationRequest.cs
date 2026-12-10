@@ -18,6 +18,11 @@ public class TaxCalculationRequest
     public Address? BillingAddress { get; init; }
 
     /// <summary>
+    /// Optional warehouse/store ship-from origin address for multi-warehouse and origin-based tax calculation.
+    /// </summary>
+    public Address? OriginAddress { get; init; }
+
+    /// <summary>
     /// Currency code for the transaction.
     /// </summary>
     public required string CurrencyCode { get; init; }

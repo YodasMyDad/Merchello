@@ -570,6 +570,9 @@ public class ServiceTestFixture : IDisposable
             .Setup(s => s.GetRuntimeSettings())
             .Returns(runtimeSettings);
         storeSettingsMock
+            .Setup(s => s.TryGetCachedRuntimeSettings())
+            .Returns(runtimeSettings);
+        storeSettingsMock
             .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(runtimeSettings);
         services.AddSingleton(storeSettingsMock.Object);
@@ -2164,6 +2167,14 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<IEnumerable<string>?>(),
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<List<CatalogProductTypeDto>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<List<CatalogFilterGroupDto>>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<List<CatalogFilterGroupDto>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
             .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);

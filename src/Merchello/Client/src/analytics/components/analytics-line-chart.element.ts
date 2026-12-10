@@ -7,6 +7,7 @@ import {
   query,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 import { Chart, registerables } from "chart.js";
 import type { TimeSeriesDataPointDto } from "@analytics/types/analytics.types.js";
 import { formatCurrency, formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
@@ -100,7 +101,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
     const datasets = [
       {
-        label: "Current Period",
+        label: localizeTerm(this, "merchelloAnalytics_currentPeriod", "Current Period"),
         data: currentValues,
         borderColor: primaryColor,
         backgroundColor: "rgba(53, 68, 177, 0.1)",
@@ -114,7 +115,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
     if (hasComparison) {
       datasets.push({
-        label: "Comparison Period",
+        label: localizeTerm(this, "merchelloAnalytics_comparisonPeriod", "Comparison Period"),
         data: comparisonValues as number[],
         borderColor: mutedColor,
         backgroundColor: "transparent",
@@ -217,7 +218,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     const date = match
       ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
       : new Date(dateStr);
-    return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return date.toLocaleDateString(getActiveBackofficeLocale(this), { month: "short", day: "numeric" });
   }
 
   private _formatDisplayValue(value: number): string {
@@ -293,8 +294,8 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
           ${this.isLoading
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
             : this.data.length === 0
-              ? html`<div class="empty">No data available for this period</div>`
-              : html`<canvas role="img" aria-label="${this.headline} chart"></canvas>`}
+              ? html`<div class="empty">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+              : html`<canvas role="img" aria-label=${localizeTerm(this, "merchelloAnalytics_chartAriaLabel", "%0% chart", this.headline)}></canvas>`}
         </div>
       </uui-box>
     `;

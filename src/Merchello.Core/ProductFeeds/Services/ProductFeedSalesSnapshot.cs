@@ -43,7 +43,32 @@ internal sealed class ProductFeedSalesSnapshot
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var rawRows = await scope.ExecuteWithContextAsync(async db =>
-                await db.LineItems
+            {
+                var feedStoreId = runContext.Feed?.StoreId;
+                var isDefaultStoreFeed = false;
+                if (feedStoreId.HasValue && feedStoreId.Value != Guid.Empty)
+                {
+                    isDefaultStoreFeed = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.Id == feedStoreId.Value)
+                        .Select(s => s.IsDefault)
+                        .FirstOrDefaultAsync(cancellationToken);
+                }
+                else
+                {
+                    var defaultStoreId = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.IsDefault)
+                        .Select(s => (Guid?)s.Id)
+                        .FirstOrDefaultAsync(cancellationToken);
+                    if (defaultStoreId.HasValue && defaultStoreId.Value != Guid.Empty)
+                    {
+                        feedStoreId = defaultStoreId.Value;
+                        isDefaultStoreFeed = true;
+                    }
+                }
+
+                var query = db.LineItems
                     .AsNoTracking()
                     .Where(li => li.LineItemType == LineItemType.Product
                               && li.ProductId != null
@@ -52,14 +77,32 @@ internal sealed class ProductFeedSalesSnapshot
                               && !li.Order.Invoice.IsDeleted
                               && !li.Order.Invoice.IsCancelled
                               && li.Order.Status != OrderStatus.Cancelled
-                              && li.Order.DateCreated >= cutoffUtc)
+                              && li.Order.DateCreated >= cutoffUtc);
+
+                if (feedStoreId.HasValue && feedStoreId.Value != Guid.Empty)
+                {
+                    var targetStoreId = feedStoreId.Value;
+                    query = isDefaultStoreFeed
+                        ? query.Where(li => li.Order!.Invoice!.StoreId == null ||
+                                            li.Order.Invoice.StoreId == Guid.Empty ||
+                                            li.Order.Invoice.StoreId == targetStoreId)
+                        : query.Where(li => li.Order!.Invoice!.StoreId == targetStoreId);
+                }
+                else
+                {
+                    query = query.Where(li => li.Order!.Invoice!.StoreId == null ||
+                                              li.Order.Invoice.StoreId == Guid.Empty);
+                }
+
+                return await query
                     .Select(li => new
                     {
                         ProductId = li.ProductId!.Value,
                         li.Quantity,
                         UnitAmount = li.AmountInStoreCurrency ?? li.Amount
                     })
-                    .ToListAsync(cancellationToken)) ?? [];
+                    .ToListAsync(cancellationToken);
+            }) ?? [];
             scope.Complete();
 
             rows = rawRows.Select(r => (r.ProductId, r.Quantity, r.UnitAmount)).ToList();

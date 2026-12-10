@@ -10,24 +10,22 @@ import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collectio
 import { MERCHELLO_PRODUCT_TYPE_PICKER_MODAL } from "@product-types/modals/product-type-picker-modal.token.js";
 import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-picker-modal.token.js";
 import { MERCHELLO_FILTER_PICKER_MODAL } from "@filters/modals/filter-picker-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
-const TRIGGER_TYPE_OPTIONS = [
-  { value: UpsellTriggerType.ProductTypes, label: "Product types" },
-  { value: UpsellTriggerType.ProductFilters, label: "Product filters" },
-  { value: UpsellTriggerType.Collections, label: "Collections" },
-  { value: UpsellTriggerType.SpecificProducts, label: "Specific products" },
-  { value: UpsellTriggerType.Suppliers, label: "Suppliers" },
-  { value: UpsellTriggerType.MinimumCartValue, label: "Minimum cart value" },
-  { value: UpsellTriggerType.MaximumCartValue, label: "Maximum cart value" },
-  { value: UpsellTriggerType.CartValueBetween, label: "Cart value between" },
-];
-
-function getTriggerTypeSelectOptions(currentValue: UpsellTriggerType): Array<{ name: string; value: string; selected: boolean }> {
-  return TRIGGER_TYPE_OPTIONS.map((opt) => ({
-    name: opt.label,
-    value: String(opt.value),
-    selected: opt.value === currentValue,
-  }));
+function getTriggerTypeSelectOptions(
+  host: object | undefined,
+  currentValue: UpsellTriggerType,
+): Array<{ name: string; value: string; selected: boolean }> {
+  return [
+    { name: localizeTerm(host, "merchelloUpsells_ruleTypeProductTypes", "Product types"), value: String(UpsellTriggerType.ProductTypes), selected: UpsellTriggerType.ProductTypes === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_ruleTypeProductFilters", "Product filters"), value: String(UpsellTriggerType.ProductFilters), selected: UpsellTriggerType.ProductFilters === currentValue },
+    { name: localizeTerm(host, "merchello_collections", "Collections"), value: String(UpsellTriggerType.Collections), selected: UpsellTriggerType.Collections === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_ruleTypeSpecificProducts", "Specific products"), value: String(UpsellTriggerType.SpecificProducts), selected: UpsellTriggerType.SpecificProducts === currentValue },
+    { name: localizeTerm(host, "merchello_suppliers", "Suppliers"), value: String(UpsellTriggerType.Suppliers), selected: UpsellTriggerType.Suppliers === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_triggerMinCartValue", "Minimum cart value"), value: String(UpsellTriggerType.MinimumCartValue), selected: UpsellTriggerType.MinimumCartValue === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_triggerMaxCartValue", "Maximum cart value"), value: String(UpsellTriggerType.MaximumCartValue), selected: UpsellTriggerType.MaximumCartValue === currentValue },
+    { name: localizeTerm(host, "merchelloUpsells_triggerCartValueBetween", "Cart value between"), value: String(UpsellTriggerType.CartValueBetween), selected: UpsellTriggerType.CartValueBetween === currentValue },
+  ];
 }
 
 interface SelectedChip {
@@ -357,16 +355,16 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
   private _getCartValueError(rule: UpsellTriggerRuleDto): string | null {
     if (rule.triggerType === UpsellTriggerType.MinimumCartValue || rule.triggerType === UpsellTriggerType.MaximumCartValue) {
       if (rule.value != null && rule.value < 0) {
-        return "Cart value must be 0 or greater.";
+        return localizeTerm(this, "merchelloUpsells_cartValueMinError", "Cart value must be 0 or greater.");
       }
       return null;
     }
     if (rule.triggerType === UpsellTriggerType.CartValueBetween) {
       if ((rule.min != null && rule.min < 0) || (rule.max != null && rule.max < 0)) {
-        return "Minimum and maximum cart values must be 0 or greater.";
+        return localizeTerm(this, "merchelloUpsells_cartValueMinMaxError", "Minimum and maximum cart values must be 0 or greater.");
       }
       if (rule.min != null && rule.max != null && rule.min > rule.max) {
-        return "Minimum cart value cannot exceed maximum cart value.";
+        return localizeTerm(this, "merchelloUpsells_cartValueRangeError", "Minimum cart value cannot exceed maximum cart value.");
       }
     }
     return null;
@@ -374,23 +372,23 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
 
   private _getPickerLabel(type: UpsellTriggerType): string {
     switch (type) {
-      case UpsellTriggerType.ProductTypes: return "Select product types";
-      case UpsellTriggerType.ProductFilters: return "Select filters";
-      case UpsellTriggerType.Collections: return "Select collections";
-      case UpsellTriggerType.SpecificProducts: return "Select products";
-      case UpsellTriggerType.Suppliers: return "Select suppliers";
-      default: return "Select";
+      case UpsellTriggerType.ProductTypes: return localizeTerm(this, "merchelloUpsells_selectProductTypes", "Select product types");
+      case UpsellTriggerType.ProductFilters: return localizeTerm(this, "merchelloUpsells_selectFilters", "Select filters");
+      case UpsellTriggerType.Collections: return localizeTerm(this, "merchelloUpsells_selectCollections", "Select collections");
+      case UpsellTriggerType.SpecificProducts: return localizeTerm(this, "merchelloCommon_selectProducts", "Select products");
+      case UpsellTriggerType.Suppliers: return localizeTerm(this, "merchelloUpsells_selectSuppliers", "Select suppliers");
+      default: return localizeTerm(this, "merchelloCommon_select", "Select");
     }
   }
 
   override render() {
     return html`
       ${this.rules.length === 0
-        ? html`<div class="empty-state">No trigger rules added. Add a rule to define when this upsell should appear.</div>`
+        ? html`<div class="empty-state">${localizeTerm(this, "merchelloUpsells_noTriggerRules", "No trigger rules added. Add a rule to define when this upsell should appear.")}</div>`
         : nothing}
       ${this.rules.map((rule, index) => this._renderRule(rule, index))}
-      <uui-button look="placeholder" @click=${this._handleAddRule} label="Add trigger rule">
-        <uui-icon name="icon-add"></uui-icon> Add trigger rule
+      <uui-button look="placeholder" @click=${this._handleAddRule} label=${localizeTerm(this, "merchelloUpsells_addTriggerRule", "Add trigger rule")}>
+        <uui-icon name="icon-add"></uui-icon> ${localizeTerm(this, "merchelloUpsells_addTriggerRule", "Add trigger rule")}
       </uui-button>
     `;
   }
@@ -403,15 +401,15 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
       <div class="rule-card">
         <div class="rule-header">
           <uui-select
-            label=${`Trigger type for rule ${index + 1}`}
-            .options=${getTriggerTypeSelectOptions(rule.triggerType)}
+            label=${localizeTerm(this, "merchelloUpsells_triggerTypeRuleLabel", "Trigger type for rule %0%", index + 1)}
+            .options=${getTriggerTypeSelectOptions(this, rule.triggerType)}
             @change=${(e: Event) => this._handleTypeChange(index, (e.target as HTMLSelectElement).value as UpsellTriggerType)}
           ></uui-select>
           <uui-button
             look="secondary"
             color="danger"
             compact
-            label=${`Remove trigger rule ${index + 1}`}
+            label=${localizeTerm(this, "merchelloUpsells_removeTriggerRuleLabel", "Remove trigger rule %0%", index + 1)}
             @click=${() => this._handleRemoveRule(index)}
           >
             <uui-icon name="icon-trash"></uui-icon>
@@ -426,12 +424,12 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
                   ? triggerChips.map((chip) => html`
                       <span class="chip">
                         <span>${chip.name}</span>
-                        <uui-button compact label=${`Remove ${chip.name}`} @click=${() => this._removeItem(index, rule, chip.id)}>
+                        <uui-button compact label=${localizeTerm(this, "merchelloUpsells_removeItem", "Remove %0%", chip.name)} @click=${() => this._removeItem(index, rule, chip.id)}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
                       </span>
                     `)
-                  : html`<span class="empty-selection">No trigger items selected yet.</span>`}
+                  : html`<span class="empty-selection">${localizeTerm(this, "merchelloUpsells_noTriggerItemsSelected", "No trigger items selected yet.")}</span>`}
               </div>
               <uui-button look="outline" @click=${() => this._openPicker(index, rule)} label=${this._getPickerLabel(rule.triggerType)}>
                 ${this._getPickerLabel(rule.triggerType)}
@@ -441,21 +439,27 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
             ${this._supportsFilterExtraction(rule.triggerType)
               ? html`
                 <div class="filter-extraction">
-                  <label>Extract these filter values from matching trigger products for filter-matched recommendations (optional):</label>
+                  <label>
+                    ${localizeTerm(
+                      this,
+                      "merchelloUpsells_extractFilterValuesLabel",
+                      "Extract these filter values from matching trigger products for filter-matched recommendations (optional):",
+                    )}
+                  </label>
                   <div class="tags">
                     ${extractFilterChips.length > 0
                       ? extractFilterChips.map((chip) => html`
                           <span class="chip chip-filter">
                             <span>${chip.name}</span>
-                            <uui-button compact label=${`Remove filter ${chip.name}`} @click=${() => this._removeFilter(index, rule, chip.id)}>
+                            <uui-button compact label=${localizeTerm(this, "merchelloUpsells_removeFilter", "Remove filter %0%", chip.name)} @click=${() => this._removeFilter(index, rule, chip.id)}>
                               <uui-icon name="icon-wrong"></uui-icon>
                             </uui-button>
                           </span>
                         `)
-                      : html`<span class="empty-selection">All filter values on triggering products will be extracted when filter matching is enabled.</span>`}
+                      : html`<span class="empty-selection">${localizeTerm(this, "merchelloUpsells_allFilterValuesExtracted", "All filter values on triggering products will be extracted when filter matching is enabled.")}</span>`}
                   </div>
-                  <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label="Select filter values to extract">
-                    Select filter values
+                  <uui-button look="outline" @click=${() => this._openFilterValuePicker(index, rule)} label=${localizeTerm(this, "merchelloUpsells_selectFilterValuesToExtract", "Select filter values to extract")}>
+                    ${localizeTerm(this, "merchelloUpsells_selectFilterValues", "Select filter values")}
                   </uui-button>
                 </div>
               `
@@ -478,13 +482,13 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           ? html`
             <div class="cart-value-grid">
               <div class="cart-field">
-                <uui-label for=${`cart-min-${index}`}>Minimum cart value</uui-label>
+                <uui-label for=${`cart-min-${index}`}>${localizeTerm(this, "merchelloUpsells_triggerMinCartValue", "Minimum cart value")}</uui-label>
                 <uui-input
                   id=${`cart-min-${index}`}
                   type="number"
                   step=${step}
                   min="0"
-                  label="Minimum cart value"
+                  label=${localizeTerm(this, "merchelloUpsells_triggerMinCartValue", "Minimum cart value")}
                   .value=${rule.min != null ? String(rule.min) : ""}
                   @input=${(e: Event) => this._handleCartValueChange(index, "min", (e.target as HTMLInputElement).value)}
                 >
@@ -492,13 +496,13 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
                 </uui-input>
               </div>
               <div class="cart-field">
-                <uui-label for=${`cart-max-${index}`}>Maximum cart value</uui-label>
+                <uui-label for=${`cart-max-${index}`}>${localizeTerm(this, "merchelloUpsells_triggerMaxCartValue", "Maximum cart value")}</uui-label>
                 <uui-input
                   id=${`cart-max-${index}`}
                   type="number"
                   step=${step}
                   min="0"
-                  label="Maximum cart value"
+                  label=${localizeTerm(this, "merchelloUpsells_triggerMaxCartValue", "Maximum cart value")}
                   .value=${rule.max != null ? String(rule.max) : ""}
                   @input=${(e: Event) => this._handleCartValueChange(index, "max", (e.target as HTMLInputElement).value)}
                 >
@@ -510,14 +514,18 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
           : html`
             <div class="cart-field">
               <uui-label for=${`cart-val-${index}`}>
-                ${rule.triggerType === UpsellTriggerType.MinimumCartValue ? "Minimum cart value" : "Maximum cart value"}
+                ${rule.triggerType === UpsellTriggerType.MinimumCartValue
+                  ? localizeTerm(this, "merchelloUpsells_triggerMinCartValue", "Minimum cart value")
+                  : localizeTerm(this, "merchelloUpsells_triggerMaxCartValue", "Maximum cart value")}
               </uui-label>
               <uui-input
                 id=${`cart-val-${index}`}
                 type="number"
                 step=${step}
                 min="0"
-                label=${rule.triggerType === UpsellTriggerType.MinimumCartValue ? "Minimum cart value" : "Maximum cart value"}
+                label=${rule.triggerType === UpsellTriggerType.MinimumCartValue
+                  ? localizeTerm(this, "merchelloUpsells_triggerMinCartValue", "Minimum cart value")
+                  : localizeTerm(this, "merchelloUpsells_triggerMaxCartValue", "Maximum cart value")}
                 .value=${rule.value != null ? String(rule.value) : ""}
                 @input=${(e: Event) => this._handleCartValueChange(index, "value", (e.target as HTMLInputElement).value)}
               >
@@ -526,7 +534,7 @@ export class MerchelloUpsellTriggerRuleBuilderElement extends UmbElementMixin(Li
             </div>
           `}
         ${cartError ? html`<div class="validation-error" role="alert">${cartError}</div>` : nothing}
-        <div class="cart-value-help">Amount uses store currency (${this._currencyCode}).</div>
+        <div class="cart-value-help">${localizeTerm(this, "merchelloUpsells_amountUsesStoreCurrency", "Amount uses store currency (%0%).", this._currencyCode)}</div>
       </div>
     `;
   }

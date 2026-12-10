@@ -15,4 +15,28 @@ public class TaxJarShippingBreakdown
 
     [JsonPropertyName("combined_tax_rate")]
     public decimal CombinedTaxRate { get; set; }
+
+    [JsonPropertyName("country_tax_rate")]
+    public decimal CountryTaxRate { get; set; }
+
+    [JsonPropertyName("country_tax_collectable")]
+    public decimal CountryTaxCollectable { get; set; }
+
+    [JsonPropertyName("gst_tax_rate")]
+    public decimal GstTaxRate { get; set; }
+
+    [JsonPropertyName("gst")]
+    public decimal Gst { get; set; }
+
+    [JsonPropertyName("pst_tax_rate")]
+    public decimal PstTaxRate { get; set; }
+
+    [JsonPropertyName("pst")]
+    public decimal Pst { get; set; }
+
+    [JsonPropertyName("qst_tax_rate")]
+    public decimal QstTaxRate { get; set; }
+
+    [JsonPropertyName("qst")]
+    public decimal Qst { get; set; }
 }

@@ -415,4 +415,50 @@ describe("store-configuration-tabs element (FE-03)", () => {
       window.removeEventListener("merchello:settings-save-state", onSaveState);
     }
   });
+
+  it("S13-01: sets _isDirty = true across all configuration dataset and MCP mutation handlers", async () => {
+    const cfg = createConfig("store-a", "Store A");
+    cfg.checkout.orderTerms = { showCheckbox: false, checkboxText: "", checkboxRequired: false };
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: cfg });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    const raw = element as unknown as {
+      _isDirty: boolean;
+      _handleStoreSettingsDatasetChange: (e: Event) => void;
+      _handleInvoiceRemindersDatasetChange: (e: Event) => void;
+      _handlePoliciesDatasetChange: (e: Event) => void;
+      _handleCheckoutBrandingDatasetChange: (e: Event) => void;
+      _handleUcpDatasetChange: (e: Event) => void;
+      _handleMcpConfigChange: (e: CustomEvent<unknown>) => void;
+    };
+
+    const datasetEvent = (value: Array<{ alias: string; value: unknown }>) =>
+      ({ target: { value } }) as unknown as Event;
+
+    const cases: Array<() => void> = [
+      () => raw._handleStoreSettingsDatasetChange(datasetEvent([{ alias: "name", value: "Renamed" }])),
+      () => raw._handleInvoiceRemindersDatasetChange(datasetEvent([{ alias: "reminderDaysBeforeDue", value: 5 }])),
+      () => raw._handlePoliciesDatasetChange(datasetEvent([{ alias: "termsUrl", value: "https://example.com/terms" }])),
+      () => raw._handleCheckoutBrandingDatasetChange(datasetEvent([{ alias: "logoMaxWidth", value: 240 }])),
+      () => raw._handleUcpDatasetChange(datasetEvent([{ alias: "publicBaseUrl", value: "https://shop.example.com" }])),
+      () => raw._handleMcpConfigChange(new CustomEvent("change", { detail: { enabled: true, allowWriteProposals: false, publicBaseUrl: null, dailyToolCallQuota: 2000, defaultRateLimitPerMinute: 60, allowedScopes: [] } })),
+    ];
+
+    for (const mutate of cases) {
+      raw._isDirty = false;
+      mutate();
+      expect(raw._isDirty).toBe(true);
+
+      const beforeSwitchEvent = new CustomEvent<{ isDirty?: boolean }>("merchello:before-store-change", {
+        cancelable: true,
+        detail: {},
+      });
+      window.dispatchEvent(beforeSwitchEvent);
+      expect(beforeSwitchEvent.defaultPrevented).toBe(true);
+      expect(beforeSwitchEvent.detail.isDirty).toBe(true);
+    }
+  });
 });

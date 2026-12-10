@@ -743,6 +743,58 @@ public class WorldPayPaymentProviderTests
         googleExpressConfig.SdkConfig["environment"].ShouldBe("PRODUCTION");
     }
 
+    [Fact]
+    public async Task RefundPaymentAsync_MultiplePartialRefunds_ExtractCommandIdAndNeverCollideOnSharedPaymentId()
+    {
+        var callCount = 0;
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            callCount++;
+            if (callCount == 1)
+            {
+                // Response returns shared paymentId plus a unique commandId
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """
+                    {
+                      "paymentId": "pay_shared_123",
+                      "commandId": "cmd_ref_001"
+                    }
+                    """));
+            }
+
+            // Response omits commandId and only echoes shared paymentId -> must generate unique ID, never reuse paymentId
+            return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """
+                {
+                  "paymentId": "pay_shared_123"
+                }
+                """));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var ref1 = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "link_data_token_1",
+            Amount = 10.00m,
+            CurrencyCode = "GBP"
+        });
+        var ref2 = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "link_data_token_1",
+            Amount = 10.00m,
+            CurrencyCode = "GBP"
+        });
+
+        ref1.Success.ShouldBeTrue();
+        ref2.Success.ShouldBeTrue();
+        ref1.RefundTransactionId.ShouldBe("cmd_ref_001");
+        ref2.RefundTransactionId.ShouldNotBeNullOrWhiteSpace();
+        ref2.RefundTransactionId.ShouldNotBe("pay_shared_123");
+        ref2.RefundTransactionId.ShouldNotBe(ref1.RefundTransactionId);
+    }
+
     private sealed class StubHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {

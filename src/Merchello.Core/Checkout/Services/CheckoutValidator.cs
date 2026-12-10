@@ -37,7 +37,7 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddressRequest(SaveAddressesRequestDto request)
     {
-        var billingPhoneRequired = _storeSettingsService?.GetRuntimeSettings().Checkout.BillingPhoneRequired
+        var billingPhoneRequired = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout.BillingPhoneRequired
             ?? _checkoutSettings.BillingPhoneRequired;
         return ValidateAddressRequestCore(request, billingPhoneRequired);
     }
@@ -138,7 +138,7 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddress(AddressDto address, string prefix)
     {
-        var billingPhoneRequired = _storeSettingsService?.GetRuntimeSettings().Checkout.BillingPhoneRequired
+        var billingPhoneRequired = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout.BillingPhoneRequired
             ?? _checkoutSettings.BillingPhoneRequired;
         return ValidateAddressCore(address, prefix, billingPhoneRequired);
     }

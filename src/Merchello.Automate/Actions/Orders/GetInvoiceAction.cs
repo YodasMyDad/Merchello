@@ -41,74 +41,77 @@ public sealed class GetInvoiceAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
-        var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
-
-        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
-        if (invoice is null)
+        return await RunInInvoiceStoreScopeAsync(scope.ServiceProvider, context, invoiceId, async () =>
         {
-            context.LogInfo($"Invoice {invoiceId} was not found.");
-            return SuccessWithOutcome(
-                MerchelloAutomateConstants.Outcomes.NotFound,
-                new GetInvoiceActionOutput { Found = false, InvoiceId = invoiceId });
-        }
+            var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+            var paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
 
-        var payments = invoice.Payments ?? (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken)).ToList();
-        var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-        {
-            Payments = payments,
-            InvoiceTotal = invoice.Total,
-            CurrencyCode = invoice.CurrencyCode,
-            InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
-            StoreCurrencyCode = invoice.StoreCurrencyCode
-        });
-
-        var orders = (invoice.Orders ?? [])
-            .Select(o => new AutomateInvoiceOrderSummary
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+            if (invoice is null)
             {
-                OrderId = o.Id,
-                WarehouseId = o.WarehouseId,
-                Status = o.Status.ToString(),
-                ShippingCost = o.ShippingCost,
-                LineItemCount = o.LineItems?.Count ?? 0,
-                ShipmentCount = o.Shipments?.Count ?? 0
-            })
-            .ToList();
+                context.LogInfo($"Invoice {invoiceId} was not found.");
+                return SuccessWithOutcome(
+                    MerchelloAutomateConstants.Outcomes.NotFound,
+                    new GetInvoiceActionOutput { Found = false, InvoiceId = invoiceId });
+            }
 
-        var output = new GetInvoiceActionOutput
-        {
-            Found = true,
-            InvoiceId = invoice.Id,
-            InvoiceNumber = invoice.InvoiceNumber,
-            CustomerId = invoice.CustomerId != Guid.Empty ? invoice.CustomerId : null,
-            CustomerEmail = invoice.BillingAddress?.Email,
-            SourceType = invoice.Source?.Type ?? Merchello.Core.Constants.InvoiceSources.Web,
-            Channel = invoice.Channel,
-            PurchaseOrder = invoice.PurchaseOrder,
-            IsCancelled = invoice.IsCancelled,
-            DueDateUtc = invoice.DueDate,
-            SubTotal = invoice.SubTotal,
-            Discount = invoice.Discount,
-            Tax = invoice.Tax,
-            Total = invoice.Total,
-            CurrencyCode = invoice.CurrencyCode,
-            TotalInStoreCurrency = invoice.TotalInStoreCurrency ?? invoice.Total,
-            StoreCurrencyCode = invoice.StoreCurrencyCode,
-            PricingExchangeRate = invoice.PricingExchangeRate,
-            PaymentStatus = paymentDetails.Status.ToString(),
-            TotalPaid = paymentDetails.TotalPaid,
-            TotalRefunded = paymentDetails.TotalRefunded,
-            BalanceDue = paymentDetails.BalanceDue,
-            BalanceDueInStoreCurrency = paymentDetails.BalanceDueInStoreCurrency,
-            HasActiveDispute = paymentDetails.HasActiveDispute,
-            MaxRiskScore = paymentDetails.MaxRiskScore,
-            RiskLevel = paymentDetails.RiskLevel,
-            OrderCount = orders.Count,
-            Orders = orders,
-            DateCreatedUtc = invoice.DateCreated
-        };
+            var payments = invoice.Payments ?? (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken)).ToList();
+            var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = payments,
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
 
-        context.LogInfo($"Loaded invoice {invoice.InvoiceNumber} ({output.PaymentStatus}, balance due: {output.BalanceDue} {output.CurrencyCode}).");
-        return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Found, output);
+            var orders = (invoice.Orders ?? [])
+                .Select(o => new AutomateInvoiceOrderSummary
+                {
+                    OrderId = o.Id,
+                    WarehouseId = o.WarehouseId,
+                    Status = o.Status.ToString(),
+                    ShippingCost = o.ShippingCost,
+                    LineItemCount = o.LineItems?.Count ?? 0,
+                    ShipmentCount = o.Shipments?.Count ?? 0
+                })
+                .ToList();
+
+            var output = new GetInvoiceActionOutput
+            {
+                Found = true,
+                InvoiceId = invoice.Id,
+                InvoiceNumber = invoice.InvoiceNumber,
+                CustomerId = invoice.CustomerId != Guid.Empty ? invoice.CustomerId : null,
+                CustomerEmail = invoice.BillingAddress?.Email,
+                SourceType = invoice.Source?.Type ?? Merchello.Core.Constants.InvoiceSources.Web,
+                Channel = invoice.Channel,
+                PurchaseOrder = invoice.PurchaseOrder,
+                IsCancelled = invoice.IsCancelled,
+                DueDateUtc = invoice.DueDate,
+                SubTotal = invoice.SubTotal,
+                Discount = invoice.Discount,
+                Tax = invoice.Tax,
+                Total = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                TotalInStoreCurrency = invoice.TotalInStoreCurrency ?? invoice.Total,
+                StoreCurrencyCode = invoice.StoreCurrencyCode,
+                PricingExchangeRate = invoice.PricingExchangeRate,
+                PaymentStatus = paymentDetails.Status.ToString(),
+                TotalPaid = paymentDetails.TotalPaid,
+                TotalRefunded = paymentDetails.TotalRefunded,
+                BalanceDue = paymentDetails.BalanceDue,
+                BalanceDueInStoreCurrency = paymentDetails.BalanceDueInStoreCurrency,
+                HasActiveDispute = paymentDetails.HasActiveDispute,
+                MaxRiskScore = paymentDetails.MaxRiskScore,
+                RiskLevel = paymentDetails.RiskLevel,
+                OrderCount = orders.Count,
+                Orders = orders,
+                DateCreatedUtc = invoice.DateCreated
+            };
+
+            context.LogInfo($"Loaded invoice {invoice.InvoiceNumber} ({output.PaymentStatus}, balance due: {output.BalanceDue} {output.CurrencyCode}).");
+            return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Found, output);
+        }, cancellationToken);
     }
 }

@@ -18,6 +18,8 @@ public class SimulatePaymentWebhookMcpTool(
     public string RequiredScope => McpScopes.ProvidersStage;
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Providers.Manage];
     public bool IsStageTool => false;
+    public bool ReadOnlyHint => false;
+    public bool IdempotentHint => false;
     public string InputSchemaJson => """{"type":"object","required":["alias","eventType"],"properties":{"alias":{"type":"string"},"eventType":{"type":"string","description":"Webhook event template type supported by the provider."},"amount":{"type":"number","minimum":0.01,"default":10.0}}}""";
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["errorMessage"], StringComparer.OrdinalIgnoreCase);
 

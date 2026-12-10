@@ -185,7 +185,7 @@ Explore the Starter Site, built-in self-hosted `/checkout`, Backoffice operation
 
 === ":material-robot-outline: AI, Automation & MCP"
 
-    Pair native **Umbraco.AI** (25 RBAC Copilot tools + 6 entity adapters) and **Umbraco Automate** (36 event triggers + 30 actions + 5 pickers) with Merchello's built-in **OAuth 2.1 MCP server** (63 tools, diff-previewed Backoffice proposals, zero-secret handoff) and **UCP** agentic checkout.
+    Pair native **Umbraco.AI** (25 RBAC Copilot tools + 6 entity adapters) and **Umbraco Automate** (36 event triggers + 30 actions + 5 pickers) with Merchello's built-in **OAuth 2.1 MCP server** (91 tools, mode/collection/slice filtering, diff-previewed Backoffice proposals, zero-secret handoff) and **UCP** agentic checkout.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -287,7 +287,7 @@ All Merchello packages target Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) on `
 
     ---
 
-    Native `Umbraco.AI` (25 tools), native `Umbraco.Automate` (36 triggers, 30 actions), built-in OAuth 2.1 MCP server (63 tools), and Universal Commerce Protocol (UCP).
+    Native `Umbraco.AI` (25 tools), native `Umbraco.Automate` (36 triggers, 30 actions), built-in OAuth 2.1 MCP server (91 tools, `2025-11-25`), and Universal Commerce Protocol (UCP).
 
     [AI &amp; Agents](ai/index.md) &middot; [Umbraco.AI](ai/umbraco-ai.md) &middot; [Automation](automation/index.md) &middot; [Built-In MCP](ai/mcp-server.md) &middot; [UCP](ucp/ucp-overview.md)
 

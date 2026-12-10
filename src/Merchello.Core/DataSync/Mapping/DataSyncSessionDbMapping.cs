@@ -11,6 +11,7 @@ public class DataSyncSessionDbMapping : IEntityTypeConfiguration<DataSyncSession
         builder.ToTable("merchelloDataSyncSessions");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
         builder.Property(x => x.EntityType).IsRequired();
         builder.Property(x => x.SourceAdapterAlias).IsRequired().HasMaxLength(100);
         builder.Property(x => x.Status).HasDefaultValue(DataSyncSessionStatus.Uploaded);
@@ -23,6 +24,7 @@ public class DataSyncSessionDbMapping : IEntityTypeConfiguration<DataSyncSession
         builder.Property(x => x.DateCreatedUtc).IsRequired();
         builder.Property(x => x.DateUpdatedUtc).IsRequired();
 
+        builder.HasIndex(x => x.StoreId);
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.EntityType);
         builder.HasIndex(x => x.DateCreatedUtc);

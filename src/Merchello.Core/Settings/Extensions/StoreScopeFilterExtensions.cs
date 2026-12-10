@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 
 namespace Merchello.Core.Settings.Extensions;
@@ -134,5 +135,79 @@ public static class StoreScopeFilterExtensions
         }
 
         return entityStoreId.HasValue && entityStoreId.Value == filter.StoreId;
+    }
+
+    /// <summary>
+    /// Resolves the target store metadata needed to enter a store scope synchronously in the caller.
+    /// IMPORTANT: Never call <see cref="IStoreContext.BeginScope(Guid, string?, bool)"/> inside an
+    /// <c>async</c> helper method — .NET <see cref="AsyncLocal{T}"/> mutations made inside an
+    /// <c>async</c> method do not flow back out to the caller when the task completes.
+    /// Await this method and then call <see cref="BeginResolvedStoreScope"/> synchronously.
+    /// </summary>
+    public static async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveStoreScopeTargetAsync(
+        this IStoreContext? storeContext,
+        Guid? entityStoreId,
+        IMerchelloMultiStoreService? multiStoreService,
+        CancellationToken cancellationToken = default)
+    {
+        if (storeContext == null)
+        {
+            return null;
+        }
+
+        if (entityStoreId.HasValue && entityStoreId.Value != Guid.Empty)
+        {
+            if (storeContext.CurrentStoreId == entityStoreId.Value && !storeContext.IsAllStoresScope)
+            {
+                return null;
+            }
+
+            if (multiStoreService != null)
+            {
+                var store = await multiStoreService.GetStoreByIdAsync(entityStoreId.Value, cancellationToken);
+                if (store != null)
+                {
+                    return (store.Id, store.StoreKey, store.IsDefault);
+                }
+            }
+
+            return (entityStoreId.Value, null, false);
+        }
+
+        if (multiStoreService != null)
+        {
+            var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+            if (defaultStore != null)
+            {
+                if (storeContext.CurrentStoreId == defaultStore.Id && !storeContext.IsAllStoresScope && storeContext.IsDefaultStore)
+                {
+                    return null;
+                }
+
+                return (defaultStore.Id, defaultStore.StoreKey, defaultStore.IsDefault);
+            }
+        }
+
+        if (storeContext.IsAllStoresScope || !storeContext.IsDefaultStore)
+        {
+            return (Guid.Empty, StoreContext.DefaultStoreKey, true);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Synchronously enters the store scope previously resolved by <see cref="ResolveStoreScopeTargetAsync"/>.
+    /// </summary>
+    public static IDisposable? BeginResolvedStoreScope(
+        this IStoreContext? storeContext,
+        (Guid StoreId, string? StoreKey, bool IsDefault)? target)
+    {
+        if (storeContext == null || !target.HasValue)
+        {
+            return null;
+        }
+
+        return storeContext.BeginScope(target.Value.StoreId, target.Value.StoreKey, target.Value.IsDefault);
     }
 }

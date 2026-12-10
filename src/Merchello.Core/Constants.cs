@@ -112,7 +112,13 @@ public static class Constants
         public const string TaxExemptionNumber = "TaxExemptionNumber";
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
+        public const string PricesIncludeTaxOverride = "PricesIncludeTaxOverride";
+        public const string ShippingPricesIncludeTaxOverride = "ShippingPricesIncludeTaxOverride";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
+        public const string TaxProviderRecordedTransactionId = "TaxProviderRecordedTransactionId";
+        public const string TaxProviderCommittedAtUtc = "TaxProviderCommittedAtUtc";
+        public const string TaxProviderVoidedAtUtc = "TaxProviderVoidedAtUtc";
+        public const string TaxProviderRefundedPaymentIds = "TaxProviderRefundedPaymentIds";
         public const string TaxIsEstimated = "TaxIsEstimated";
         public const string TaxEstimationReason = "TaxEstimationReason";
 
@@ -166,6 +172,7 @@ public static class Constants
         public const string SubscriptionBillingIntervalCount = "SubscriptionBillingIntervalCount";
         public const string SubscriptionTrialDays = "SubscriptionTrialDays";
         public const string SubscriptionTaxIncludedInRenewal = "SubscriptionTaxIncludedInRenewal";
+        public const string SubscriptionInitialLineItemId = "SubscriptionInitialLineItemId";
         public const string StripePriceId = "Stripe:PriceId";
         public const string PayPalPlanId = "PayPal:PlanId";
         public const string BraintreePlanId = "Braintree:PlanId";
@@ -440,11 +447,14 @@ public static class Constants
         public const string CheckoutRecovered = "checkout.recovered";
         public const string CheckoutConverted = "checkout.converted";
 
-        // Gift Cards
+        // Gift Cards (email-only topics accidentally duplicated here; use Constants.EmailTopics instead)
+        [Obsolete("Email-only topic. Use Constants.EmailTopics.GiftCardDelivered for email or Constants.WebhookTopics.GiftCardActivated for webhooks.")]
         public const string GiftCardDelivered = "gift_card.delivered";
+        [Obsolete("Email-only topic. Use Constants.EmailTopics.GiftCardExpiring for email.")]
         public const string GiftCardExpiring = "gift_card.expiring";
 
-        // Draft Orders
+        // Draft Orders (email-only topic accidentally duplicated here; use Constants.EmailTopics instead)
+        [Obsolete("Email-only topic. Use Constants.EmailTopics.DraftOrderPaymentLink for email or Constants.WebhookTopics.DraftOrderLinkSent for webhooks.")]
         public const string DraftOrderPaymentLink = "draft_order.payment_link";
 
         // Baskets

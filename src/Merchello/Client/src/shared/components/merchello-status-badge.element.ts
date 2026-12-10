@@ -2,10 +2,13 @@ import { LitElement, html } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { localizeStatusLabel } from "@localization/utils/localize.js";
 
 /**
  * Reusable status badge component.
  * Expects CSS class and label values provided by the backend.
+ * Known built-in status labels are localized automatically via Umbraco's active Backoffice culture;
+ * custom merchant statuses pass through unchanged.
  *
  * @example
  * ```html
@@ -28,7 +31,8 @@ export class MerchelloStatusBadgeElement extends UmbElementMixin(LitElement) {
   label = "";
 
   override render() {
-    return html`<span class="badge ${this.cssClass}">${this.label}</span>`;
+    const displayLabel = localizeStatusLabel(this, this.label, this.cssClass);
+    return html`<span class="badge ${this.cssClass}">${displayLabel}</span>`;
   }
 
   static override readonly styles = [badgeStyles];

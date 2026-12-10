@@ -133,17 +133,23 @@ public class ShippingOptionInfo
     {
         var utc = utcNow.Kind == DateTimeKind.Utc ? utcNow : utcNow.ToUniversalTime();
         var effectiveMinDays = Math.Max(0, option.MinDeliveryDays ?? (option.IsNextDay ? 1 : 0));
-        if (option.NextDayCutOffTime.HasValue &&
+        var cutoffShift = option.NextDayCutOffTime.HasValue &&
             utc.TimeOfDay >= option.NextDayCutOffTime.Value &&
-            (option.IsNextDay || effectiveMinDays <= 1))
-        {
-            effectiveMinDays += 1;
-        }
+            (option.IsNextDay || effectiveMinDays <= 1)
+            ? 1
+            : 0;
+        effectiveMinDays += cutoffShift;
 
         var minDate = utc.Date.AddDays(effectiveMinDays);
-        DateTime? maxDate = option.MaxDeliveryDays.HasValue && option.MaxDeliveryDays.Value >= effectiveMinDays
-            ? utc.Date.AddDays(option.MaxDeliveryDays.Value)
-            : null;
+        DateTime? maxDate = null;
+        if (option.MaxDeliveryDays.HasValue)
+        {
+            var effectiveMaxDays = option.MaxDeliveryDays.Value + cutoffShift;
+            if (effectiveMaxDays >= effectiveMinDays)
+            {
+                maxDate = utc.Date.AddDays(effectiveMaxDays);
+            }
+        }
         return (minDate, maxDate);
     }
 

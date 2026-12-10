@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Middleware;
 
@@ -14,7 +16,8 @@ public class GoogleAutoDiscountMiddleware(
     RequestDelegate next,
     IDataProtectionProvider dataProtectionProvider,
     ILogger<GoogleAutoDiscountMiddleware> logger,
-    IOptions<MerchelloSettings>? merchelloSettings = null)
+    IOptions<MerchelloSettings>? merchelloSettings = null,
+    IRuntimeState? runtimeState = null)
 {
     private const string CookieName = "merchello_gad";
     private const string HttpContextKey = "MerchelloGoogleAutoDiscount";
@@ -32,6 +35,12 @@ public class GoogleAutoDiscountMiddleware(
         IProductFeedService productFeedService,
         IGoogleAutoDiscountService autoDiscountService)
     {
+        if (runtimeState is not null && runtimeState.Level != RuntimeLevel.Run)
+        {
+            await next(context);
+            return;
+        }
+
         try
         {
             // Handle pv2 parameter on GET requests

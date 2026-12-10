@@ -13,7 +13,7 @@ Merchello is designed to make both **code-first Umbraco development** and **live
 | **`llms.txt` & `llms-full.txt`** | Machine-readable index and full-text Merchello v2/v3 documentation at `/llms.txt` and `/llms-full.txt` on the docs site | Pre-install & coding: give any LLM authoritative Merchello APIs and invariants in one fetch |
 | **Merchello Agent Skill (`skills/merchello-umbraco-setup/`)** | Step-by-step installation, Razor storefront, headless SPA, and custom provider playbook + code templates | Coding inside Claude Code, Cursor, Antigravity, Codex, or Copilot |
 | **Umbraco Developer MCP (`@umbraco-cms/mcp-dev`)** | Official Umbraco CMS MCP server for creating Document Types, Data Types, Media, and Content pages | Scaffolding Umbraco CMS content models, home/category/basket pages, and media |
-| **Merchello Built-In MCP (`/merchello/mcp`)** | Built-in OAuth 2.1 commerce MCP server with 63 tools, 7 resources, and 8 guided prompts | Configuring store settings, tax, shipping, DataSync product imports, and zero-secret provider handoffs on the running store |
+| **Merchello Built-In MCP (`/merchello/mcp`)** | Built-in OAuth 2.1 commerce MCP server (`2025-11-25`) with 91 tools, 9 resources, 5 resource templates, 11 prompts, and Umbraco-style mode/collection/slice filtering | Configuring stores, tax, shipping, markets & price lists, multi-language translations, bundles, DataSync imports, draft orders, gift cards, subscriptions, Config Sync, and zero-secret provider handoffs |
 
 ## End-to-End Workflow: From `dotnet new umbraco` to Live Store
 
@@ -65,9 +65,9 @@ Running both MCP servers side-by-side gives your AI assistant clean separation o
 | Responsibility | MCP Server |
 | --- | --- |
 | Umbraco Document Types, Element Types (for custom product properties), Data Types, Media folders, Home/Category/Basket CMS nodes | **Umbraco Developer MCP** (`@umbraco-cms/mcp-dev`) |
-| Store currency & mode, tax groups & shipping tax, warehouses & shipping rates, product catalog & DataSync CSV imports, zero-secret payment provider handoff, health checks | **Merchello Built-In MCP** (`/merchello/mcp`) |
+| Store currency & mode, multi-store discovery, markets & price lists, product/collection translations, bundles, tax & shipping rates, DataSync CSV imports, subscriptions/gift cards/draft orders, Config Sync export & dry-run diff, zero-secret payment provider handoff, health checks | **Merchello Built-In MCP** (`/merchello/mcp`) |
 
-Example `.cursor/mcp.json` pairing both servers:
+Example `.cursor/mcp.json` pairing both servers with lean tool filtering so neither server bloats your LLM context window:
 
 ```json
 {
@@ -78,11 +78,12 @@ Example `.cursor/mcp.json` pairing both servers:
       "env": {
         "UMBRACO_BASE_URL": "https://localhost:44300",
         "UMBRACO_CLIENT_ID": "umbraco-back-office-mcp",
-        "UMBRACO_CLIENT_SECRET": "your-umbraco-api-user-secret"
+        "UMBRACO_CLIENT_SECRET": "your-umbraco-api-user-secret",
+        "UMBRACO_INCLUDE_TOOL_COLLECTIONS": "document,document-type,data-type,media"
       }
     },
     "merchello": {
-      "url": "https://localhost:44300/merchello/mcp",
+      "url": "https://localhost:44300/merchello/mcp?modes=onboarding,catalog",
       "headers": {
         "Authorization": "Bearer mch_live_YOUR_MERCHELLO_KEY"
       }
@@ -90,6 +91,24 @@ Example `.cursor/mcp.json` pairing both servers:
   }
 }
 ```
+
+Example **VS Code / GitHub Copilot** (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "merchello": {
+      "type": "http",
+      "url": "https://localhost:44300/merchello/mcp?modes=onboarding,catalog",
+      "headers": {
+        "Authorization": "Bearer mch_live_YOUR_MERCHELLO_KEY"
+      }
+    }
+  }
+}
+```
+
+Swap `?modes=...` to match your current task (`onboarding`, `catalog`, `operations`, `marketing`, `localization`, `devops`, or `readonly`), or pass `X-Merchello-Store: <storeKey>` in multi-store installations.
 
 ### 4. Configure the Store and Import Products via Guarded AI Proposals
 

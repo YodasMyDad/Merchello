@@ -71,22 +71,24 @@ public class CheckoutPasswordResetController(
         if (rateLimiter != null)
         {
             var clientIp = HttpContext?.Connection.RemoteIpAddress?.ToString();
-            if (!string.IsNullOrWhiteSpace(clientIp))
+            if (string.IsNullOrWhiteSpace(clientIp))
             {
-                var rateLimit = rateLimiter.TryAcquire(
-                    $"checkout-reset-page:{clientIp}",
-                    MaxResetPageAttemptsPerMinute,
-                    TimeSpan.FromMinutes(1));
-                if (!rateLimit.IsAllowed)
+                clientIp = "unknown";
+            }
+
+            var rateLimit = rateLimiter.TryAcquire(
+                $"checkout-reset-page:{clientIp}",
+                MaxResetPageAttemptsPerMinute,
+                TimeSpan.FromMinutes(1));
+            if (!rateLimit.IsAllowed)
+            {
+                if (Response != null)
                 {
-                    if (Response != null)
-                    {
-                        Response.StatusCode = StatusCodes.Status429TooManyRequests;
-                    }
-                    viewModel.TokenValid = false;
-                    viewModel.ErrorMessage = "Too many attempts. Please try again later.";
-                    return View("Checkout/ResetPassword", viewModel);
+                    Response.StatusCode = StatusCodes.Status429TooManyRequests;
                 }
+                viewModel.TokenValid = false;
+                viewModel.ErrorMessage = "Too many attempts. Please try again later.";
+                return View("Checkout/ResetPassword", viewModel);
             }
         }
 

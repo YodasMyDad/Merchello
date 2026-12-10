@@ -114,7 +114,7 @@ await app.RunAsync();
     `AddMerchello()` ([Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) is idempotent and registers:
 
     - **Database & config:** `MerchelloDbContext` and 17 `IOptions<T>` types (18 bindings across `Merchello:*`, incl. `DataSync`, `Mcp`, `Authorization`).
-    - **Services, factories & plugins:** Application services, **50** singleton domain factories, `ExtensionManager` (**17** plugin interfaces), built-in MCP server (OAuth 2.1 + PKCE, scoped API keys, 63 tools, 7 resources, 8 prompts, guarded proposals), and SSRF-safe `HttpClient`s.
+    - **Services, factories & plugins:** Application services, **50** singleton domain factories, `ExtensionManager` (**17** plugin interfaces), built-in MCP server (OAuth 2.1 + PKCE, scoped API keys, 91 tools, 9 resources, 5 resource templates, 11 prompts, guarded proposals), and SSRF-safe `HttpClient`s.
     - **Startup & security handlers:** `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler` (enables Manual/Purchase Order), `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler` (idempotent 18-verb backfill), `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, and `LogStoreConfigurationDiagnosticsHandler`.
     - **Routing, host & jobs:** Optional `ProductContentFinder`/`CheckoutContentFinder`, `SectionAccessMerchello` + granular RBAC policies, 3 ASP.NET rate limiters (`downloads`, `ucp`, `mcp-oauth`), OpenAPI docs (`merchello`, `merchello-storefront`), SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and **24** hosted background jobs (see [Background Jobs](../background-jobs/background-jobs.md)).
 

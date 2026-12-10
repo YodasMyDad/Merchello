@@ -628,6 +628,8 @@ public class MultiCurrencyInvoiceTests : IClassFixture<ServiceTestFixture>
         var shippingAddress = CreateAddress("GB", "switch@example.com");
         basket.BillingAddress = billingAddress;
         basket.ShippingAddress = shippingAddress;
+        basket.Shipping = 10.00m;
+        basket.Total = basket.SubTotal + basket.Shipping;
 
         _fixture.DbContext.Baskets.Add(basket);
         await _fixture.DbContext.SaveChangesAsync();

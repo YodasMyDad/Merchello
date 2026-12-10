@@ -1,4 +1,6 @@
 using Merchello.Core.Data;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -15,7 +17,8 @@ public class ProductFilterService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ProductFilterGroupFactory productFilterGroupFactory,
     ProductFilterFactory productFilterFactory,
-    ILogger<ProductFilterService> logger) : IProductFilterService
+    ILogger<ProductFilterService> logger,
+    IMerchelloNotificationPublisher? notificationPublisher = null) : IProductFilterService
 {
     public async Task<List<ProductFilterGroup>> GetFilterGroups(CancellationToken cancellationToken = default)
     {
@@ -424,37 +427,63 @@ public class ProductFilterService(
     public async Task<CrudResult<bool>> AssignFiltersToProduct(Guid productId, List<Guid> filterIds, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        Guid? productRootId = null;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var product = await db.Products
-                .Include(p => p.Filters)
-                .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
-
-            if (product == null)
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage($"Product with ID {productId} not found");
-                return false;
+                var product = await db.Products
+                    .Include(p => p.Filters)
+                    .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
+
+                if (product == null)
+                {
+                    result.AddErrorMessage($"Product with ID {productId} not found");
+                    return false;
+                }
+
+                productRootId = product.ProductRootId;
+
+                // Get the filters to assign
+                var filtersToAssign = await db.ProductFilters
+                    .Where(f => filterIds.Contains(f.Id))
+                    .ToListAsync(cancellationToken);
+
+                // Clear existing and add new assignments
+                product.Filters.Clear();
+                foreach (var filter in filtersToAssign)
+                {
+                    product.Filters.Add(filter);
+                }
+
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                result.ResultObject = result.Success;
+                return result.Success;
+            });
+            scope.Complete();
+        }
+
+        if (result.Success && productRootId.HasValue && notificationPublisher != null)
+        {
+            ProductRoot? savedRoot;
+            using (var readScope = efCoreScopeProvider.CreateScope())
+            {
+                savedRoot = await readScope.ExecuteWithContextAsync(async db =>
+                    await db.RootProducts
+                        .AsNoTracking()
+                        .Include(pr => pr.Products)
+                        .FirstOrDefaultAsync(pr => pr.Id == productRootId.Value, cancellationToken));
+                readScope.Complete();
             }
 
-            // Get the filters to assign
-            var filtersToAssign = await db.ProductFilters
-                .Where(f => filterIds.Contains(f.Id))
-                .ToListAsync(cancellationToken);
-
-            // Clear existing and add new assignments
-            product.Filters.Clear();
-            foreach (var filter in filtersToAssign)
+            if (savedRoot != null)
             {
-                product.Filters.Add(filter);
+                await notificationPublisher.PublishAsync(
+                    new ProductSavedNotification(savedRoot),
+                    cancellationToken);
             }
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            result.ResultObject = true;
-            return true;
-        });
-        scope.Complete();
+        }
 
         return result;
     }

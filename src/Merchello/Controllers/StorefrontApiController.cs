@@ -3,6 +3,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Dtos;
@@ -27,7 +28,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
+using Umbraco.Cms.Core.Media;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PublishedCache;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
 
@@ -55,7 +60,10 @@ public class StorefrontApiController(
     IRateLimiter? rateLimiter = null,
     ICheckoutSessionService? checkoutSessionService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ControllerBase
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IPublishedMediaCache? mediaCache = null,
+    IMediaService? mediaService = null,
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -189,7 +197,9 @@ public class StorefrontApiController(
 
         if (!includeAvailability || basket == null || basket.LineItems.Count == 0)
         {
-            return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct)));
+            var dto = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct));
+            await PopulateLineItemImagesAsync(basket, dto, ct);
+            return Ok(dto);
         }
 
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
@@ -198,7 +208,55 @@ public class StorefrontApiController(
             regionCode,
             ct);
 
-        return Ok(storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct), availability));
+        var dtoWithAvailability = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct), availability);
+        await PopulateLineItemImagesAsync(basket, dtoWithAvailability, ct);
+        return Ok(dtoWithAvailability);
+    }
+
+    private async Task PopulateLineItemImagesAsync(
+        Core.Checkout.Models.Basket? basket,
+        StorefrontBasketDto dto,
+        CancellationToken ct)
+    {
+        if (basket == null || basket.LineItems.Count == 0 || dto.Items.Count == 0)
+        {
+            return;
+        }
+
+        var productIdByLineId = new Dictionary<Guid, Guid>();
+        foreach (var lineItem in basket.LineItems)
+        {
+            if (lineItem.Id != Guid.Empty && lineItem.ProductId is Guid productId && productId != Guid.Empty)
+            {
+                productIdByLineId.TryAdd(lineItem.Id, productId);
+            }
+        }
+
+        if (productIdByLineId.Count == 0)
+        {
+            return;
+        }
+
+        var imagesByProductId = await productService.GetProductImagesAsync(productIdByLineId.Values.Distinct(), ct);
+        if (imagesByProductId == null || imagesByProductId.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in dto.Items)
+        {
+            if (productIdByLineId.TryGetValue(item.Id, out var productId) &&
+                imagesByProductId.TryGetValue(productId, out var rawImage))
+            {
+                item.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                    rawImage,
+                    mediaCache,
+                    mediaService,
+                    mediaUrlGenerators,
+                    width: 240,
+                    height: 240);
+            }
+        }
     }
 
     /// <summary>
@@ -246,11 +304,24 @@ public class StorefrontApiController(
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
+        var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)
+            ?? basket?.Errors.FirstOrDefault();
+        if (basketError != null)
+        {
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                string.IsNullOrWhiteSpace(basketError.Message) ? "Failed to update quantity" : basketError.Message,
+                basket,
+                storeCurrencySymbol,
+                displayContext));
+        }
+
         var updateDto = storefrontDtoMapper.MapBasketOperationResult(
             true,
             "Quantity updated",
             basket,
-            await GetStoreCurrencySymbolAsync(ct),
+            storeCurrencySymbol,
             displayContext);
         if (HttpContext?.Items["merchello:LastBasketWarnings"] is List<string> updateWarnings && updateWarnings.Count > 0)
         {
@@ -280,11 +351,24 @@ public class StorefrontApiController(
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
+        var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == lineItemId)
+            ?? basket?.Errors.FirstOrDefault();
+        if (basketError != null)
+        {
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                string.IsNullOrWhiteSpace(basketError.Message) ? "Failed to remove item from basket" : basketError.Message,
+                basket,
+                storeCurrencySymbol,
+                displayContext));
+        }
+
         var removeDto = storefrontDtoMapper.MapBasketOperationResult(
             true,
             "Item removed",
             basket,
-            await GetStoreCurrencySymbolAsync(ct),
+            storeCurrencySymbol,
             displayContext);
         if (HttpContext?.Items["merchello:LastBasketWarnings"] is List<string> removeWarnings && removeWarnings.Count > 0)
         {
@@ -413,10 +497,13 @@ public class StorefrontApiController(
         var strings = checkoutLocalizationService != null
             ? await checkoutLocalizationService.GetLocalizedStringsAsync(effectiveCulture, ct)
             : new Dictionary<string, string>();
+        var isRtl = checkoutLocalizationService?.IsRightToLeft(effectiveCulture) ?? false;
 
         return Ok(new
         {
             culture = string.IsNullOrWhiteSpace(effectiveCulture) ? "en" : effectiveCulture,
+            direction = isRtl ? "rtl" : "ltr",
+            isRtl,
             strings
         });
     }
@@ -483,6 +570,43 @@ public class StorefrontApiController(
         if (!conversionResult.Success)
         {
             return BadRequest(new { message = conversionResult.Messages.FirstOrDefault()?.Message ?? "Currency change failed" });
+        }
+
+        // Refresh shipping country/region, Market pricing, tax basis, and totals even when currency is unchanged (e.g. FR -> DE)
+        var activeBasket = conversionResult.ResultObject ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (activeBasket != null)
+        {
+            var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
+            var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode) ? null : request.RegionCode.Trim();
+
+            activeBasket.ShippingAddress ??= new Address();
+            activeBasket.ShippingAddress.CountryCode = normalizedCountry;
+            activeBasket.ShippingAddress.CountyState ??= new CountyState();
+            activeBasket.ShippingAddress.CountyState.RegionCode = normalizedRegion;
+            activeBasket.CurrencySymbol = currency.CurrencySymbol;
+
+            await checkoutService.RefreshBasketMarketPricingAsync(
+                activeBasket,
+                normalizedCountry,
+                currency.CurrencyCode,
+                ct);
+
+            await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+            {
+                Basket = activeBasket,
+                CountryCode = normalizedCountry,
+                RegionCode = normalizedRegion
+            }, ct);
+
+            await checkoutDiscountService.RefreshPromotionalDiscountsAsync(
+                activeBasket,
+                normalizedCountry,
+                ct);
+
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters
+            {
+                Basket = activeBasket
+            }, ct);
         }
 
         return Ok(storefrontDtoMapper.MapSetCountryResult(country, currency));

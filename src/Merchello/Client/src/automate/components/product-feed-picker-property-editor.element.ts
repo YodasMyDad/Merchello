@@ -13,6 +13,7 @@ import type {
   UmbPropertyEditorUiElement,
 } from "@umbraco-cms/backoffice/property-editor";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { ProductFeedListItemDto } from "@product-feed/types/product-feed.types.js";
 import { automatePickerStyles } from "@automate/styles/automate-picker.styles.js";
 import {
@@ -46,13 +47,13 @@ export class MerchelloAutomateProductFeedPickerElement
   private _allowEmpty = false;
 
   @state()
-  private _emptyLabel = "Any product feed";
+  private _emptyLabel = "";
 
   #isConnected = false;
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
     this._allowEmpty = readBooleanConfig(config, "allowEmpty", false);
-    this._emptyLabel = readStringConfig(config, "emptyLabel", "Any product feed");
+    this._emptyLabel = readStringConfig(config, "emptyLabel", "");
   }
 
   override connectedCallback(): void {
@@ -78,7 +79,13 @@ export class MerchelloAutomateProductFeedPickerElement
     this._isLoading = false;
 
     if (error) {
-      this._errorMessage = error.message || "Unable to load Merchello product feeds.";
+      this._errorMessage =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloAutomate_unableToLoadProductFeeds",
+          "Unable to load Merchello product feeds.",
+        );
       return;
     }
 
@@ -101,7 +108,7 @@ export class MerchelloAutomateProductFeedPickerElement
       return html`
         <div class="picker-loading" role="status" aria-live="polite">
           <uui-loader-circle></uui-loader-circle>
-          <span>Loading product feeds...</span>
+          <span>${localizeTerm(this, "merchelloAutomate_loadingProductFeeds", "Loading product feeds...")}</span>
         </div>
       `;
     }
@@ -113,17 +120,18 @@ export class MerchelloAutomateProductFeedPickerElement
           <uui-button
             compact
             look="secondary"
-            label="Retry loading product feeds"
+            label=${localizeTerm(this, "merchelloAutomate_retryLoadingProductFeeds", "Retry loading product feeds")}
             @click=${() => void this.#loadFeeds()}
           >
-            Retry
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
     }
 
+    const disabledBadge = localizeTerm(this, "merchelloAutomate_disabledTag", "[Disabled]");
     const items = this._feeds.map((feed) => {
-      const status = feed.isEnabled ? "" : " [Disabled]";
+      const status = feed.isEnabled ? "" : ` ${disabledBadge}`;
       const channel = feed.channelLabel ? ` — ${feed.channelLabel}` : "";
       return {
         value: feed.id,
@@ -135,20 +143,26 @@ export class MerchelloAutomateProductFeedPickerElement
       items,
       currentValue: this.value,
       allowEmpty: this._allowEmpty,
-      emptyLabel: this._emptyLabel,
-      placeholderLabel: "Select a product feed...",
+      emptyLabel:
+        this._emptyLabel ||
+        localizeTerm(this, "merchelloAutomate_anyProductFeed", "Any product feed"),
+      placeholderLabel: localizeTerm(this, "merchelloAutomate_selectProductFeed", "Select a product feed..."),
     });
 
     return html`
       <div class="picker-container">
         <uui-select
-          label="Merchello product feed"
+          label=${localizeTerm(this, "merchelloAutomate_productFeedLabel", "Merchello product feed")}
           .options=${options}
           ?disabled=${this.readonly}
           @change=${this.#onSelectionChange}
         ></uui-select>
         ${this._feeds.length === 0
-          ? html`<p class="picker-hint">No Merchello product feeds configured yet.</p>`
+          ? html`<p class="picker-hint">${localizeTerm(
+              this,
+              "merchelloAutomate_noProductFeeds",
+              "No Merchello product feeds configured yet.",
+            )}</p>`
           : nothing}
       </div>
     `;

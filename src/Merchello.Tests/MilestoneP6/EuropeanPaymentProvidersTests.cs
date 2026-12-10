@@ -327,7 +327,8 @@ public class EuropeanPaymentProvidersTests
                     {
                         myReference = invoiceId.ToString("N"),
                         orderDetails = new { currency = "DKK", reference = invoiceId.ToString("N") },
-                        summary = new { reservedAmount = 19900, chargedAmount = 0, cancelledAmount = 0 }
+                        summary = new { reservedAmount = 19900, chargedAmount = 0, cancelledAmount = 0 },
+                        charges = new[] { new { chargeId = "chg_nets_1", amount = 19900 } }
                     }
                 });
             }
@@ -442,7 +443,7 @@ public class EuropeanPaymentProvidersTests
         var refundParsed = await provider.ProcessWebhookAsync(refundHookPayload, authHeaders);
         refundParsed.EventType.ShouldBe(WebhookEventType.RefundCompleted);
         refundParsed.TransactionId.ShouldBe("ref_nets_1");
-        refundParsed.OriginalTransactionId.ShouldBe("chg_nets_1");
+        refundParsed.OriginalTransactionId.ShouldBe("nets_pay_1");
 
         // 3. ProcessPaymentAsync recognizes summary.cancelledAmount
         var cancelledStatus = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
@@ -453,22 +454,22 @@ public class EuropeanPaymentProvidersTests
         });
         cancelledStatus.Status.ShouldBe(PaymentResultStatus.Cancelled);
 
-        // 4. Full capture (amount == null) fetches remaining reserved amount, sends orderItems + Idempotency-Key, replaces tx ID
+        // 4. Full capture (amount == null) fetches remaining reserved amount, sends orderItems + Idempotency-Key, preserves paymentId
         var fullCapture = await provider.CapturePaymentAsync("nets_pay_1", amount: null);
         fullCapture.Success.ShouldBeTrue();
-        fullCapture.TransactionId.ShouldBe("chg_nets_1");
+        fullCapture.TransactionId.ShouldBe("nets_pay_1");
         fullCapture.AmountCaptured.ShouldBe(199.00m);
-        fullCapture.ReplacePaymentTransactionId.ShouldBeTrue();
+        fullCapture.ReplacePaymentTransactionId.ShouldBeFalse();
         var captureReq = seenRequests.Last();
         captureReq.Body!.ShouldContain("\"orderItems\"");
         captureReq.Body!.ShouldContain("\"amount\":19900");
         captureReq.IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
 
-        // 5. Partial refund includes orderItems and caller's Idempotency-Key
+        // 5. Partial refund accepts paymentId (resolving chargeId from GET payment) and includes orderItems and caller's Idempotency-Key
         var refund = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "chg_nets_1",
+            TransactionId = "nets_pay_1",
             Amount = 50.00m,
             CurrencyCode = "DKK",
             IdempotencyKey = "idem-nets-ref-1"
@@ -477,6 +478,7 @@ public class EuropeanPaymentProvidersTests
         refund.RefundTransactionId.ShouldBe("ref_nets_1");
         refund.AmountRefunded.ShouldBe(50.00m);
         var refundReq = seenRequests.Last();
+        refundReq.Path.ShouldEndWith("/charges/chg_nets_1/refunds");
         refundReq.Body!.ShouldContain("\"orderItems\"");
         refundReq.Body!.ShouldContain("\"amount\":5000");
         refundReq.IdempotencyKey.ShouldBe("idem-nets-ref-1");
@@ -517,6 +519,7 @@ public class EuropeanPaymentProvidersTests
                 {
                     transactionId = "opayo_3ds_tx_1",
                     transactionType = "Payment",
+                    vendorTxCode = $"{invoiceId:N}-abc1234",
                     status = "Ok",
                     currency = "GBP",
                     amount = new { totalAmount = 2500 }
@@ -624,7 +627,7 @@ public class EuropeanPaymentProvidersTests
         session.JavaScriptSdkUrl.ShouldBe("https://assets.opayo.cloud/assets/js/opayo-1.2.40.js");
         session.SdkConfiguration.ShouldNotBeNull();
         session.SdkConfiguration!["merchantSessionKey"].ShouldBe("MSK-OPAYO-1");
-        session.SdkConfiguration["restHost"].ShouldBe("sandbox.opayo.eu.elavon.com");
+        session.SdkConfiguration["restHost"].ShouldBe("https://sandbox.opayo.eu.elavon.com/");
 
         // 2. ProcessPaymentAsync with PaymentMethodToken in Deferred mode posts POST /transactions and returns Authorized (NOT Completed)
         var deferredResult = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
@@ -1141,6 +1144,272 @@ public class EuropeanPaymentProvidersTests
         fullRefund.AmountRefunded.ShouldBe(75.00m);
         seenRequests.Last().Body!.ShouldContain("\"refunded_amount\":7500");
         seenRequests.Last().IdempotencyKey.ShouldBe("idem-klarna-ref-1");
+    }
+
+    [Fact]
+    public async Task Opayo_ThreeDsChallengeCompletion_EnforcesVendorTxCodeCurrencyAmount_AndRetriesUseUniqueVendorTxCode()
+    {
+        var invoiceId = Guid.NewGuid();
+        var otherInvoiceId = Guid.NewGuid();
+        var capturedVendorTxCodes = new List<string>();
+        var challengeMode = "mismatch_invoice";
+
+        var httpFactory = CreateMockHttpClientFactory((req, body) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/3d-secure-challenge", StringComparison.OrdinalIgnoreCase))
+            {
+                return challengeMode switch
+                {
+                    "mismatch_invoice" => JsonResponse(new
+                    {
+                        transactionId = "opayo_3ds_sec_1",
+                        transactionType = "Payment",
+                        vendorTxCode = $"{otherInvoiceId:N}-1111111",
+                        status = "Ok",
+                        currency = "GBP",
+                        amount = new { totalAmount = 2500 }
+                    }),
+                    "mismatch_currency" => JsonResponse(new
+                    {
+                        transactionId = "opayo_3ds_sec_1",
+                        transactionType = "Payment",
+                        vendorTxCode = $"{invoiceId:N}-1111111",
+                        status = "Ok",
+                        currency = "EUR",
+                        amount = new { totalAmount = 2500 }
+                    }),
+                    "missing_amount" => JsonResponse(new
+                    {
+                        transactionId = "opayo_3ds_sec_1",
+                        transactionType = "Payment",
+                        vendorTxCode = $"{invoiceId:N}-1111111",
+                        status = "Ok",
+                        currency = "GBP"
+                    }),
+                    _ => JsonResponse(new
+                    {
+                        transactionId = "opayo_3ds_sec_1",
+                        transactionType = "Payment",
+                        vendorTxCode = $"{invoiceId:N}-1111111",
+                        status = "Ok",
+                        currency = "GBP",
+                        amount = new { totalAmount = 2500 }
+                    })
+                };
+            }
+
+            if (body != null)
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("vendorTxCode", out var vtc))
+                {
+                    capturedVendorTxCodes.Add(vtc.GetString() ?? string.Empty);
+                }
+            }
+
+            return JsonResponse(new
+            {
+                transactionId = $"opayo_try_{capturedVendorTxCodes.Count}",
+                transactionType = "Payment",
+                status = "Ok",
+                currency = "GBP",
+                amount = new { totalAmount = 2500 }
+            });
+        });
+
+        using var provider = new OpayoPaymentProvider(NullLogger<OpayoPaymentProvider>.Instance, CreateCurrencyService(), httpFactory);
+        await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["vendorName"] = "testvendor",
+            ["integrationKey"] = "key1",
+            ["integrationPassword"] = "pass1"
+        }));
+
+        // Two payment attempts for the same invoice produce unique <=40 char vendorTxCodes prefixed by InvoiceId:N
+        for (var i = 0; i < 2; i++)
+        {
+            var res = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+            {
+                InvoiceId = invoiceId,
+                ProviderAlias = "opayo",
+                SessionId = "MSK-1",
+                PaymentMethodToken = $"card_{i}",
+                Amount = 25m,
+                CurrencyCode = "GBP"
+            });
+            res.Success.ShouldBeTrue();
+        }
+
+        capturedVendorTxCodes.Count.ShouldBe(2);
+        capturedVendorTxCodes[0].ShouldStartWith($"{invoiceId:N}-");
+        capturedVendorTxCodes[1].ShouldStartWith($"{invoiceId:N}-");
+        capturedVendorTxCodes[0].Length.ShouldBeLessThanOrEqualTo(40);
+        capturedVendorTxCodes[0].ShouldNotBe(capturedVendorTxCodes[1]);
+
+        // 3DS challenge rejects mismatched invoice vendorTxCode
+        challengeMode = "mismatch_invoice";
+        var wrongInv = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "opayo",
+            CurrencyCode = "GBP",
+            FormData = new Dictionary<string, string> { ["cRes"] = "cres_1", ["transactionId"] = "opayo_3ds_sec_1" }
+        });
+        wrongInv.Success.ShouldBeFalse();
+
+        // 3DS challenge rejects mismatched currency
+        challengeMode = "mismatch_currency";
+        var wrongCurr = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "opayo",
+            CurrencyCode = "GBP",
+            FormData = new Dictionary<string, string> { ["cRes"] = "cres_1", ["transactionId"] = "opayo_3ds_sec_1" }
+        });
+        wrongCurr.Success.ShouldBeFalse();
+
+        // 3DS challenge rejects missing gateway amount (fail-closed)
+        challengeMode = "missing_amount";
+        var missingAmt = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "opayo",
+            Amount = 25m,
+            CurrencyCode = "GBP",
+            FormData = new Dictionary<string, string> { ["cRes"] = "cres_1", ["transactionId"] = "opayo_3ds_sec_1" }
+        });
+        missingAmt.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Buckaroo_ManualCreditCardOmitsConflictingServices_AndCaptureCancelPushPopulatesOriginalTransactionId()
+    {
+        var invoiceId = Guid.NewGuid();
+        string? capturedCreditCardBody = null;
+        var httpFactory = CreateMockHttpClientFactory((_, body) =>
+        {
+            capturedCreditCardBody = body;
+            return JsonResponse(new
+            {
+                Key = "BRQ-CC-1",
+                Status = new { Code = new { Code = 190 } },
+                RequiredAction = new { RedirectURL = "https://testcheckout.buckaroo.nl/html/redirect/cc" }
+            });
+        });
+
+        using var provider = new BuckarooPaymentProvider(NullLogger<BuckarooPaymentProvider>.Instance, CreateCurrencyService(), httpFactory);
+        await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["websiteKey"] = "WEBKEY123",
+            ["secretKey"] = "SUPERSECRET",
+            ["captureMode"] = "manual"
+        }));
+
+        var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            MethodAlias = "creditcard",
+            Amount = 50.00m,
+            Currency = "EUR",
+            ReturnUrl = "https://shop.test/return",
+            CancelUrl = "https://shop.test/cancel"
+        });
+        session.Success.ShouldBeTrue();
+        capturedCreditCardBody.ShouldNotBeNull();
+        capturedCreditCardBody!.ShouldContain("\"ServicesSelectableByClient\":\"visa,mastercard,amex,maestro\"");
+        capturedCreditCardBody.ShouldNotContain("\"Services\":");
+
+        var capturePush = JsonSerializer.Serialize(new
+        {
+            Transaction = new
+            {
+                Key = "BRQ-CAP-99",
+                OriginalTransactionKey = "BRQ-AUTH-88",
+                Invoice = invoiceId.ToString("N"),
+                Currency = "EUR",
+                AmountDebit = 50.00m,
+                Status = new { Code = new { Code = 190 } },
+                Services = new[] { new { Name = "visa", Action = "Capture" } }
+            }
+        });
+        var captureRes = await provider.ProcessWebhookAsync(capturePush, new Dictionary<string, string>());
+        captureRes.Success.ShouldBeTrue();
+        captureRes.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        captureRes.IsAuthorizedOnly.ShouldBeFalse();
+        captureRes.TransactionId.ShouldBe("BRQ-CAP-99");
+        captureRes.OriginalTransactionId.ShouldBe("BRQ-AUTH-88");
+
+        var cancelAuthPush = JsonSerializer.Serialize(new
+        {
+            Transaction = new
+            {
+                Key = "BRQ-VOID-77",
+                OriginalTransactionKey = "BRQ-AUTH-88",
+                Invoice = invoiceId.ToString("N"),
+                Currency = "EUR",
+                AmountCredit = 50.00m,
+                Status = new { Code = new { Code = 190 } },
+                Services = new[] { new { Name = "visa", Action = "CancelAuthorize" } }
+            }
+        });
+        var cancelRes = await provider.ProcessWebhookAsync(cancelAuthPush, new Dictionary<string, string>());
+        cancelRes.Success.ShouldBeTrue();
+        cancelRes.EventType.ShouldBe(WebhookEventType.PaymentCancelled);
+        cancelRes.TransactionId.ShouldBe("BRQ-VOID-77");
+        cancelRes.OriginalTransactionId.ShouldBe("BRQ-AUTH-88");
+    }
+
+    [Fact]
+    public async Task Klarna_ProcessPaymentWithAuthorizationToken_ForwardsOrderLinesAndTaxAmount()
+    {
+        var invoiceId = Guid.NewGuid();
+        string? capturedOrderBody = null;
+        var httpFactory = CreateMockHttpClientFactory((_, body) =>
+        {
+            capturedOrderBody = body;
+            return JsonResponse(new { order_id = "klarna_tax_ord_1", fraud_status = "ACCEPTED" });
+        });
+
+        using var klarna = new KlarnaPaymentProvider(NullLogger<KlarnaPaymentProvider>.Instance, CreateCurrencyService(), httpFactory);
+        await klarna.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["username"] = "PK999",
+            ["password"] = "klarna-pass",
+            ["region"] = "EU",
+            ["autoCapture"] = "true"
+        }));
+
+        var result = await klarna.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "klarna",
+            AuthorizationToken = "auth_tok_tax",
+            Amount = 119.00m,
+            CurrencyCode = "EUR",
+            TaxAmount = 19.00m,
+            OrderLines =
+            [
+                new PaymentRequestLineItem
+                {
+                    Name = "Espresso Machine",
+                    Sku = "ESP-1",
+                    Quantity = 1,
+                    UnitPrice = 119.00m,
+                    TotalAmount = 119.00m,
+                    TaxAmount = 19.00m,
+                    TaxRate = 19m
+                }
+            ]
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Status.ShouldBe(PaymentResultStatus.Completed);
+        capturedOrderBody.ShouldNotBeNull();
+        capturedOrderBody!.ShouldContain("\"order_tax_amount\":1900");
+        capturedOrderBody.ShouldContain("\"tax_rate\":1900");
+        capturedOrderBody.ShouldContain("\"total_tax_amount\":1900");
+        capturedOrderBody.ShouldContain("\"reference\":\"ESP-1\"");
     }
 
     private static HttpResponseMessage JsonResponse(object body) =>

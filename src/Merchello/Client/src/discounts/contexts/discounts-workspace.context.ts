@@ -29,6 +29,7 @@ import type {
 } from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_DISCOUNTS_WORKSPACE_ALIAS = "Merchello.Discounts.Workspace";
 
@@ -108,7 +109,7 @@ export class MerchelloDiscountsWorkspaceContext
           this.#category = categoryParam ?? DiscountCategory.AmountOffProducts;
           const empty = this._createEmptyDiscount(this.#category);
           this.#discount.setValue(empty);
-          this.#name.setValue("New Discount");
+          this.#name.setValue(localizeTerm(this, "merchelloDiscounts_newDiscount", "New Discount"));
           this.#entityContext.setUnique(null);
           this.#unique.setValue("new");
         },
@@ -180,7 +181,13 @@ export class MerchelloDiscountsWorkspaceContext
   }
 
   getName(): string {
-    return this.#draftDiscount?.name || this.#discount.getValue()?.name || (this.#isNew ? "New Discount" : "Untitled Discount");
+    return (
+      this.#draftDiscount?.name ||
+      this.#discount.getValue()?.name ||
+      (this.#isNew
+        ? localizeTerm(this, "merchelloDiscounts_newDiscount", "New Discount")
+        : localizeTerm(this, "merchelloDiscounts_untitledDiscount", "Untitled Discount"))
+    );
   }
 
   hasActiveDiscount(): boolean {
@@ -194,7 +201,12 @@ export class MerchelloDiscountsWorkspaceContext
   syncDraft(discount?: DiscountDetailDto): void {
     this.#draftDiscount = discount ? { ...discount } : undefined;
     if (discount) {
-      this.#name.setValue(discount.name || (this.#isNew ? "New Discount" : "Untitled Discount"));
+      this.#name.setValue(
+        discount.name ||
+          (this.#isNew
+            ? localizeTerm(this, "merchelloDiscounts_newDiscount", "New Discount")
+            : localizeTerm(this, "merchelloDiscounts_untitledDiscount", "Untitled Discount")),
+      );
     }
   }
 
@@ -223,7 +235,7 @@ export class MerchelloDiscountsWorkspaceContext
       this.#discount.setValue(updated);
       this.#draftDiscount = updated;
       if (path === "name") {
-        this.#name.setValue(updated.name || "Untitled Discount");
+        this.#name.setValue(updated.name || localizeTerm(this, "merchelloDiscounts_untitledDiscount", "Untitled Discount"));
       }
       return { success: true };
     }
@@ -265,14 +277,14 @@ export class MerchelloDiscountsWorkspaceContext
 
     if (error || !data) {
       this.#discount.setValue(undefined);
-      this.#error.setValue(error?.message ?? "Discount not found.");
+      this.#error.setValue(error?.message ?? localizeTerm(this, "merchelloDiscounts_notFound", "Discount not found."));
       this.#isLoading.setValue(false);
       return;
     }
 
     this.#draftDiscount = undefined;
     this.#discount.setValue(data);
-    this.#name.setValue(data.name || "Untitled Discount");
+    this.#name.setValue(data.name || localizeTerm(this, "merchelloDiscounts_untitledDiscount", "Untitled Discount"));
     this.#category = data.category;
     this.#error.setValue(null);
     this.#isLoading.setValue(false);
@@ -287,7 +299,12 @@ export class MerchelloDiscountsWorkspaceContext
   updateDiscount(discount: DiscountDetailDto): void {
     this.#discount.setValue(discount);
     this.#draftDiscount = { ...discount };
-    this.#name.setValue(discount.name || (this.#isNew ? "New Discount" : "Untitled Discount"));
+    this.#name.setValue(
+      discount.name ||
+        (this.#isNew
+          ? localizeTerm(this, "merchelloDiscounts_newDiscount", "New Discount")
+          : localizeTerm(this, "merchelloDiscounts_untitledDiscount", "Untitled Discount")),
+    );
     if (discount.id && (this.#isNew || this.#discountId !== discount.id)) {
       this.#isNew = false;
       this.#isNewState.setValue(false);

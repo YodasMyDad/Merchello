@@ -20,6 +20,7 @@ import {
 } from "@notifications/types/notifications.types.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type NotificationQuickFilter = "all" | "cancelable" | "unhandled" | "shared-priority" | "external";
 
@@ -200,37 +201,152 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
     `;
   }
 
+  #localizePriorityCategory(category: string): string {
+    switch (category) {
+      case "Validation":
+        return localizeTerm(this, "merchelloNotifications_priorityValidation", "Validation");
+      case "Early Processing":
+        return localizeTerm(this, "merchelloNotifications_priorityEarly", "Early Processing");
+      case "Default":
+        return localizeTerm(this, "merchelloNotifications_priorityDefault", "Default");
+      case "Core Processing":
+        return localizeTerm(this, "merchelloNotifications_priorityCore", "Core Processing");
+      case "Business Rules":
+        return localizeTerm(this, "merchelloNotifications_priorityBusiness", "Business Rules");
+      case "Late / External":
+        return localizeTerm(this, "merchelloNotifications_priorityLate", "Late / External");
+      default:
+        return category;
+    }
+  }
+
+  #localizePriorityDescription(category: string, fallback: string): string {
+    switch (category) {
+      case "Validation":
+        return localizeTerm(
+          this,
+          "merchelloNotifications_priorityValidationDesc",
+          "Pre-checks and validation before processing",
+        );
+      case "Early Processing":
+        return localizeTerm(
+          this,
+          "merchelloNotifications_priorityEarlyDesc",
+          "Runs before default handlers",
+        );
+      case "Default":
+        return localizeTerm(
+          this,
+          "merchelloNotifications_priorityDefaultDesc",
+          "Standard priority for most handlers",
+        );
+      case "Core Processing":
+        return localizeTerm(
+          this,
+          "merchelloNotifications_priorityCoreDesc",
+          "Main business processing after defaults",
+        );
+      case "Business Rules":
+        return localizeTerm(
+          this,
+          "merchelloNotifications_priorityBusinessDesc",
+          "Domain rules, fulfilment, digital delivery",
+        );
+      case "Late / External":
+        return localizeTerm(
+          this,
+          "merchelloNotifications_priorityLateDesc",
+          "Emails, webhooks, external system sync",
+        );
+      default:
+        return fallback;
+    }
+  }
+
+  #formatNotificationCount(count: number): string {
+    return count === 1
+      ? localizeTerm(this, "merchelloNotifications_notificationCountSingular", "%0% notification", count)
+      : localizeTerm(this, "merchelloNotifications_notificationCountPlural", "%0% notifications", count);
+  }
+
+  #formatHandlerCount(count: number): string {
+    return count === 1
+      ? localizeTerm(this, "merchelloNotifications_handlerCountSingular", "%0% handler", count)
+      : localizeTerm(this, "merchelloNotifications_handlerCountPlural", "%0% handlers", count);
+  }
+
+  #formatMatchingDomainCount(count: number): string {
+    return count === 1
+      ? localizeTerm(
+          this,
+          "merchelloNotifications_matchingDomainCountSingular",
+          "%0% matching domain",
+          count,
+        )
+      : localizeTerm(
+          this,
+          "merchelloNotifications_matchingDomainCountPlural",
+          "%0% matching domains",
+          count,
+        );
+  }
+
   #renderLoading() {
     return html`
       <uui-box>
         <div class="loading-container">
           <uui-loader></uui-loader>
-          <p>Discovering notifications and handlers...</p>
+          <p>
+            ${localizeTerm(
+              this,
+              "merchelloNotifications_discoveringMessage",
+              "Discovering notifications and handlers...",
+            )}
+          </p>
         </div>
       </uui-box>
     `;
   }
 
   #renderLoadError() {
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
     return html`
-      <uui-box class="error-box" headline="Could not load notifications" role="alert">
+      <uui-box
+        class="error-box"
+        headline=${localizeTerm(
+          this,
+          "merchelloNotifications_couldNotLoadHeadline",
+          "Could not load notifications",
+        )}
+        role="alert">
         <div class="error-content">
           <p>${this._loadError}</p>
-          <uui-button look="secondary" label="Retry" @click=${this.#retryLoad}>Retry</uui-button>
+          <uui-button look="secondary" label=${retryLabel} @click=${this.#retryLoad}>
+            ${retryLabel}
+          </uui-button>
         </div>
       </uui-box>
     `;
   }
 
   #renderNoData() {
+    const refreshLabel = localizeTerm(this, "merchelloCommon_refresh", "Refresh");
     return html`
       <uui-box>
         <merchello-empty-state
           icon="icon-bell"
-          headline="No notifications discovered"
-          message="No notification metadata was returned for this environment.">
-          <uui-button slot="actions" look="secondary" label="Refresh" @click=${this.#retryLoad}>
-            Refresh
+          headline=${localizeTerm(
+            this,
+            "merchelloNotifications_noNotificationsDiscoveredHeadline",
+            "No notifications discovered",
+          )}
+          message=${localizeTerm(
+            this,
+            "merchelloNotifications_noNotificationsDiscoveredMessage",
+            "No notification metadata was returned for this environment.",
+          )}>
+          <uui-button slot="actions" look="secondary" label=${refreshLabel} @click=${this.#retryLoad}>
+            ${refreshLabel}
           </uui-button>
         </merchello-empty-state>
       </uui-box>
@@ -238,14 +354,27 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
   }
 
   #renderNoSearchResults() {
+    const clearSearchLabel = localizeTerm(
+      this,
+      "merchelloNotifications_clearSearch",
+      "Clear search",
+    );
     return html`
       <uui-box>
         <merchello-empty-state
           icon="icon-search"
-          headline="No matching notifications"
-          message="Try a different search term or clear the current filter.">
-          <uui-button slot="actions" look="secondary" label="Clear search" @click=${this.#clearSearch}>
-            Clear search
+          headline=${localizeTerm(
+            this,
+            "merchelloNotifications_noMatchingNotificationsHeadline",
+            "No matching notifications",
+          )}
+          message=${localizeTerm(
+            this,
+            "merchelloNotifications_noMatchingNotificationsMessage",
+            "Try a different search term or clear the current filter.",
+          )}>
+          <uui-button slot="actions" look="secondary" label=${clearSearchLabel} @click=${this.#clearSearch}>
+            ${clearSearchLabel}
           </uui-button>
         </merchello-empty-state>
       </uui-box>
@@ -274,19 +403,35 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
         <div class="summary-cards">
           <div class="stat-card">
             <div class="stat-value">${this._data.totalNotifications}</div>
-            <div class="stat-label">Notifications</div>
+            <div class="stat-label">
+              ${localizeTerm(this, "merchelloNotifications_statNotifications", "Notifications")}
+            </div>
           </div>
           <div class="stat-card">
             <div class="stat-value">${this._data.totalHandlers}</div>
-            <div class="stat-label">Handler registrations</div>
+            <div class="stat-label">
+              ${localizeTerm(
+                this,
+                "merchelloNotifications_statHandlerRegistrations",
+                "Handler registrations",
+              )}
+            </div>
           </div>
           <div class="stat-card">
             <div class="stat-value">${this._data.domains.length}</div>
-            <div class="stat-label">Domains</div>
+            <div class="stat-label">
+              ${localizeTerm(this, "merchelloNotifications_statDomains", "Domains")}
+            </div>
           </div>
           <div class="stat-card">
             <div class="stat-value">${totalUnhandled}</div>
-            <div class="stat-label">Unhandled notifications</div>
+            <div class="stat-label">
+              ${localizeTerm(
+                this,
+                "merchelloNotifications_statUnhandledNotifications",
+                "Unhandled notifications",
+              )}
+            </div>
           </div>
         </div>
       </uui-box>
@@ -296,14 +441,31 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
           <div class="filters-top">
             <div class="search-box">
               <uui-input
-                placeholder="Search notifications, handlers, assemblies, or priority (e.g. 2100)..."
+                placeholder=${localizeTerm(
+                  this,
+                  "merchelloNotifications_searchPlaceholder",
+                  "Search notifications, handlers, assemblies, or priority (e.g. 2100)...",
+                )}
                 @input=${this.#handleSearch}
                 .value=${this._searchTerm}
-                label="Search notifications and handlers">
+                label=${localizeTerm(
+                  this,
+                  "merchelloNotifications_searchLabel",
+                  "Search notifications and handlers",
+                )}>
                 <uui-icon name="icon-search" slot="prepend"></uui-icon>
                 ${this._searchTerm
                   ? html`
-                      <uui-button slot="append" compact look="secondary" label="Clear search" @click=${this.#clearSearch}>
+                      <uui-button
+                        slot="append"
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(
+                          this,
+                          "merchelloNotifications_clearSearch",
+                          "Clear search",
+                        )}
+                        @click=${this.#clearSearch}>
                         <uui-icon name="icon-wrong"></uui-icon>
                       </uui-button>
                     `
@@ -311,78 +473,149 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
               </uui-input>
             </div>
             <div class="control-buttons header-actions">
-              <uui-button look="secondary" label="Refresh notifications" @click=${this.#retryLoad}>
+              <uui-button
+                look="secondary"
+                label=${localizeTerm(
+                  this,
+                  "merchelloNotifications_refreshAria",
+                  "Refresh notifications",
+                )}
+                @click=${this.#retryLoad}>
                 <uui-icon name="icon-refresh"></uui-icon>
-                Refresh
+                ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
               </uui-button>
-              <uui-button look="secondary" label="Expand all domains" @click=${this.#expandAll}>
+              <uui-button
+                look="secondary"
+                label=${localizeTerm(
+                  this,
+                  "merchelloNotifications_expandAllAria",
+                  "Expand all domains",
+                )}
+                @click=${this.#expandAll}>
                 <uui-icon name="icon-navigation-down"></uui-icon>
-                Expand all
+                ${localizeTerm(this, "merchelloNotifications_expandAll", "Expand all")}
               </uui-button>
-              <uui-button look="secondary" label="Collapse all domains" @click=${this.#collapseAll}>
+              <uui-button
+                look="secondary"
+                label=${localizeTerm(
+                  this,
+                  "merchelloNotifications_collapseAllAria",
+                  "Collapse all domains",
+                )}
+                @click=${this.#collapseAll}>
                 <uui-icon name="icon-navigation-right"></uui-icon>
-                Collapse all
+                ${localizeTerm(this, "merchelloNotifications_collapseAll", "Collapse all")}
               </uui-button>
             </div>
           </div>
-          <div class="quick-filters" role="group" aria-label="Quick notification filters">
+          <div
+            class="quick-filters"
+            role="group"
+            aria-label=${localizeTerm(
+              this,
+              "merchelloNotifications_quickFiltersAria",
+              "Quick notification filters",
+            )}>
             <uui-button
               compact
               look=${this._quickFilter === "all" ? "primary" : "secondary"}
-              label="All notifications"
+              label=${localizeTerm(
+                this,
+                "merchelloNotifications_filterAllAria",
+                "All notifications",
+              )}
               @click=${() => this.#setQuickFilter("all")}>
-              All
+              ${localizeTerm(this, "merchelloCommon_all", "All")}
             </uui-button>
             <uui-button
               compact
               look=${this._quickFilter === "cancelable" ? "primary" : "secondary"}
-              label="Cancelable notifications"
+              label=${localizeTerm(
+                this,
+                "merchelloNotifications_filterCancellableAria",
+                "Cancellable notifications",
+              )}
               @click=${() => this.#setQuickFilter("cancelable")}>
-              Cancelable
+              ${localizeTerm(this, "merchelloNotifications_filterCancellable", "Cancellable")}
             </uui-button>
             <uui-button
               compact
               look=${this._quickFilter === "unhandled" ? "primary" : "secondary"}
-              label="Unhandled notifications"
+              label=${localizeTerm(
+                this,
+                "merchelloNotifications_filterUnhandledAria",
+                "Unhandled notifications",
+              )}
               @click=${() => this.#setQuickFilter("unhandled")}>
-              Unhandled
+              ${localizeTerm(this, "merchelloNotifications_filterUnhandled", "Unhandled")}
             </uui-button>
             <uui-button
               compact
               look=${this._quickFilter === "shared-priority" ? "primary" : "secondary"}
-              label="Shared priority handlers"
+              label=${localizeTerm(
+                this,
+                "merchelloNotifications_filterSharedPriorityAria",
+                "Shared priority handlers",
+              )}
               @click=${() => this.#setQuickFilter("shared-priority")}>
-              Shared priority
+              ${localizeTerm(
+                this,
+                "merchelloNotifications_filterSharedPriority",
+                "Shared priority",
+              )}
             </uui-button>
             <uui-button
               compact
               look=${this._quickFilter === "external" ? "primary" : "secondary"}
-              label="External assembly handlers"
+              label=${localizeTerm(
+                this,
+                "merchelloNotifications_filterExternalAria",
+                "External assembly handlers",
+              )}
               @click=${() => this.#setQuickFilter("external")}>
-              External assemblies
+              ${localizeTerm(
+                this,
+                "merchelloNotifications_filterExternal",
+                "External assemblies",
+              )}
             </uui-button>
           </div>
         </div>
         <p class="results-summary">
           ${hasActiveSearch
-            ? html`
-                Showing ${visibleNotifications} notification${visibleNotifications === 1 ? "" : "s"} and ${visibleHandlers} handler${visibleHandlers === 1 ? "" : "s"} in
-                ${filteredDomains.length} matching domain${filteredDomains.length === 1 ? "" : "s"}.
-              `
-            : html`
-                Showing ${this._data.totalNotifications} notification${this._data.totalNotifications === 1 ? "" : "s"} and ${this._data.totalHandlers} handler${this._data.totalHandlers === 1 ? "" : "s"}.
-              `}
+            ? localizeTerm(
+                this,
+                "merchelloNotifications_resultsSummaryFiltered",
+                "Showing %0% and %1% in %2%.",
+                this.#formatNotificationCount(visibleNotifications),
+                this.#formatHandlerCount(visibleHandlers),
+                this.#formatMatchingDomainCount(filteredDomains.length),
+              )
+            : localizeTerm(
+                this,
+                "merchelloNotifications_resultsSummaryAll",
+                "Showing %0% and %1%.",
+                this.#formatNotificationCount(this._data.totalNotifications),
+                this.#formatHandlerCount(this._data.totalHandlers),
+              )}
         </p>
       </uui-box>
 
-      <uui-box headline="Priority Legend">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloNotifications_priorityLegendHeadline",
+          "Priority Legend",
+        )}>
         <div class="priority-legend">
           ${PRIORITY_LEGEND.map(
             (item) => html`
               <div class="legend-item ${getPriorityCategoryClass(item.category)}">
                 <span class="legend-range">${item.range}</span>
-                <span class="legend-category">${item.category}</span>
-                <span class="legend-desc">${item.description}</span>
+                <span class="legend-category">${this.#localizePriorityCategory(item.category)}</span>
+                <span class="legend-desc">
+                  ${this.#localizePriorityDescription(item.category, item.description)}
+                </span>
               </div>
             `
           )}
@@ -414,13 +647,31 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
           @click=${() => this.#toggleDomain(domain.domain)}
           aria-expanded=${isExpanded ? "true" : "false"}
           aria-controls=${panelId}
-          aria-label=${isExpanded ? `Collapse ${domain.domain} domain` : `Expand ${domain.domain} domain`}>
+          aria-label=${isExpanded
+            ? localizeTerm(
+                this,
+                "merchelloNotifications_collapseDomainAria",
+                "Collapse %0% domain",
+                domain.domain,
+              )
+            : localizeTerm(
+                this,
+                "merchelloNotifications_expandDomainAria",
+                "Expand %0% domain",
+                domain.domain,
+              )}>
           <span class="domain-main">
             <uui-icon name=${isExpanded ? "icon-navigation-down" : "icon-navigation-right"}></uui-icon>
             <span class="domain-title-group">
               <span class="domain-name">${domain.domain}</span>
               <span class="domain-stats">
-                ${notifications.length} notification${notifications.length === 1 ? "" : "s"}, ${handlerCount} handler${handlerCount === 1 ? "" : "s"}
+                ${localizeTerm(
+                  this,
+                  "merchelloNotifications_domainStats",
+                  "%0%, %1%",
+                  this.#formatNotificationCount(notifications.length),
+                  this.#formatHandlerCount(handlerCount),
+                )}
               </span>
             </span>
           </span>
@@ -428,14 +679,24 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
             ${notificationsWithoutHandlers > 0
               ? html`
                   <span class="status-chip warning">
-                    ${notificationsWithoutHandlers} unhandled
+                    ${localizeTerm(
+                      this,
+                      "merchelloNotifications_unhandledCount",
+                      "%0% unhandled",
+                      notificationsWithoutHandlers,
+                    )}
                   </span>
                 `
               : nothing}
             ${duplicatePriorityHandlers > 0
               ? html`
                   <span class="status-chip neutral">
-                    ${duplicatePriorityHandlers} shared priorities
+                    ${localizeTerm(
+                      this,
+                      "merchelloNotifications_sharedPrioritiesCount",
+                      "%0% shared priorities",
+                      duplicatePriorityHandlers,
+                    )}
                   </span>
                 `
               : nothing}
@@ -459,10 +720,18 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
           <span class="notification-name" title=${notification.fullTypeName}>${notification.typeName}</span>
           <span class="notification-flags">
             ${notification.isCancelable
-              ? html`<span class="status-chip info">Cancelable</span>`
+              ? html`<span class="status-chip info">${localizeTerm(
+                  this,
+                  "merchelloNotifications_filterCancellable",
+                  "Cancellable",
+                )}</span>`
               : nothing}
             ${!notification.hasHandlers
-              ? html`<span class="status-chip warning">No handlers</span>`
+              ? html`<span class="status-chip warning">${localizeTerm(
+                  this,
+                  "merchelloNotifications_noHandlersChip",
+                  "No handlers",
+                )}</span>`
               : nothing}
           </span>
         </div>
@@ -470,7 +739,11 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
           ? this.#renderHandlers(notification.handlers)
           : html`
               <p class="no-handlers-text">
-                No handlers are currently registered for this notification.
+                ${localizeTerm(
+                  this,
+                  "merchelloNotifications_noHandlersText",
+                  "No handlers are currently registered for this notification.",
+                )}
               </p>
             `}
       </div>
@@ -490,16 +763,26 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
                   <span class="priority-badge ${getPriorityCategoryClass(handler.priorityCategory)}">
                     ${handler.priority}
                   </span>
-                  <span class="priority-category">${handler.priorityCategory}</span>
+                  <span class="priority-category">
+                    ${this.#localizePriorityCategory(handler.priorityCategory)}
+                  </span>
                 </div>
                 <div class="handler-meta">
                   ${handler.hasDuplicatePriority
                     ? html`
                         <span
                           class="status-chip warning"
-                          title="Multiple handlers share this priority. Execution order between those handlers is non-deterministic.">
+                          title=${localizeTerm(
+                            this,
+                            "merchelloNotifications_sharedPriorityTitle",
+                            "Multiple handlers share this priority. Execution order follows DI registration order; assign distinct priorities if ordering matters.",
+                          )}>
                           <uui-icon name="icon-alert"></uui-icon>
-                          Shared priority
+                          ${localizeTerm(
+                            this,
+                            "merchelloNotifications_filterSharedPriority",
+                            "Shared priority",
+                          )}
                         </span>
                       `
                     : nothing}
@@ -595,7 +878,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
       }
 
       .control-buttons uui-icon {
-        margin-right: var(--uui-size-space-1);
+        margin-inline-end: var(--uui-size-space-1);
       }
 
       .results-summary {
@@ -682,7 +965,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
         justify-content: space-between;
         gap: var(--uui-size-space-3);
         cursor: pointer;
-        text-align: left;
+        text-align: start;
       }
 
       .domain-toggle:focus-visible {
@@ -785,7 +1068,7 @@ export class MerchelloNotificationsListElement extends UmbLitElement {
       }
 
       .handler-item.duplicate-priority {
-        border-left: 3px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 3px solid var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .execution-order {

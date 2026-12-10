@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@collections/components/collections-workspace.element.js"),
     weight: 100,
     meta: {
-      label: "Collections",
+      label: "#merchello_collections",
       pathname: "collections",
       icon: "icon-tag",
     },

@@ -70,6 +70,7 @@ public class CaptureWidgetOrderDto
 
     /// <summary>
     /// Optional payment method metadata returned by the widget SDK (e.g. Shop Pay paymentMethodData).
+    /// Supports nested JSON objects/arrays emitted by wallet SDKs.
     /// </summary>
-    public Dictionary<string, string>? PaymentMethodData { get; set; }
+    public Dictionary<string, object?>? PaymentMethodData { get; set; }
 }

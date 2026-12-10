@@ -1,6 +1,7 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Reusable empty state component for lists and tables.
@@ -26,7 +27,7 @@ export class MerchelloEmptyStateElement extends UmbElementMixin(LitElement) {
    * Main headline text.
    */
   @property({ type: String })
-  headline = "No items found";
+  headline = "";
 
   /**
    * Optional description message.
@@ -35,10 +36,13 @@ export class MerchelloEmptyStateElement extends UmbElementMixin(LitElement) {
   message?: string;
 
   override render() {
+    const displayHeadline =
+      this.headline || localizeTerm(this, "merchelloShared_noItemsFound", "No items found");
+
     return html`
       <div class="empty-state">
         <uui-icon name=${this.icon}></uui-icon>
-        <h3>${this.headline}</h3>
+        <h3>${displayHeadline}</h3>
         ${this.message ? html`<p>${this.message}</p>` : nothing}
         <slot name="actions"></slot>
         <slot name="action"></slot>

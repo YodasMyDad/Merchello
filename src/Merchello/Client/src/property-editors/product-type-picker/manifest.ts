@@ -7,7 +7,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Product Type Picker",
     element: () => import("@property-editors/product-type-picker/property-editor-ui-product-type-picker.element.js"),
     meta: {
-      label: "Product Type Picker",
+      label: "#merchelloPropertyEditors_productTypePickerLabel",
       icon: "icon-tags",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
@@ -15,9 +15,8 @@ export const manifests: ManifestPropertyEditorUi[] = [
         properties: [
           {
             alias: "maxItems",
-            label: "Maximum items",
-            description:
-              "Maximum product types allowed (1 = single select, 0 = unlimited)",
+            label: "#merchelloPropertyEditors_maxItemsLabel",
+            description: "{#merchelloPropertyEditors_maxProductTypesDescription}",
             propertyEditorUiAlias: "Umb.PropertyEditorUi.Integer",
             config: [{ alias: "min", value: 0 }],
           },

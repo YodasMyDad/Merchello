@@ -66,7 +66,7 @@ public class TaxProviderManager(
 
                 var providerInstances = extensionManager.GetInstances<ITaxProvider>(
                         predicate: null,
-                        useCaching: true,
+                        useCaching: cacheKey == Guid.Empty,
                         serviceProvider: newScope.ServiceProvider)
                     .Where(p => p != null)
                     .Cast<ITaxProvider>()
@@ -150,12 +150,23 @@ public class TaxProviderManager(
             return active;
         }
 
-        var defaultProvider = providers
-            .OrderBy(p => !string.Equals(p.Metadata.Alias, "manual", StringComparison.OrdinalIgnoreCase))
-            .FirstOrDefault();
+        // Never overwrite an already-persisted active tax provider (for example, if it failed
+        // decryption or configuration during load) and never auto-activate a third-party provider.
+        if (await HasPersistedActiveProviderSettingAsync(cacheKey, cancellationToken))
+        {
+            logger.LogError(
+                "An active tax provider is configured in the database for store scope {StoreScope}, but could not be loaded (check DataProtection keys or provider configuration). Skipping default fallback to avoid overwriting persisted settings.",
+                cacheKey == Guid.Empty ? "global" : cacheKey.ToString());
+            return null;
+        }
+
+        var defaultProvider = providers.FirstOrDefault(p =>
+            string.Equals(p.Metadata.Alias, "manual", StringComparison.OrdinalIgnoreCase));
 
         if (defaultProvider == null)
         {
+            logger.LogWarning(
+                "No active tax provider is configured and the built-in 'manual' tax provider is unavailable. Skipping automatic activation of third-party tax providers.");
             return null;
         }
 
@@ -173,6 +184,28 @@ public class TaxProviderManager(
                ?? providers.FirstOrDefault(p => p.IsActive)
                ?? providers.FirstOrDefault(p =>
                    string.Equals(p.Metadata.Alias, defaultProvider.Metadata.Alias, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task<bool> HasPersistedActiveProviderSettingAsync(
+        Guid cacheKey,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var settings = await scope.ExecuteWithContextAsync(async db =>
+            await db.ProviderConfigurations
+                .OfType<TaxProviderSetting>()
+                .AsNoTracking()
+                .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        var effectiveSettings = settings
+            .Select(s => s.ProviderKey)
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(alias => ProviderStoreScopeHelper.SelectEffectiveSetting(settings, alias, cacheKey));
+
+        return effectiveSettings.Any(s => s is { IsEnabled: true });
     }
 
     public async Task<bool> SetActiveProviderAsync(

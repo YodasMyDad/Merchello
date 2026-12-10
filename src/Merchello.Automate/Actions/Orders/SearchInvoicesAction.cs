@@ -72,51 +72,54 @@ public sealed class SearchInvoicesAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
+        {
+            var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
 
-        var page = await invoiceService.QueryInvoices(
-            new InvoiceQueryParameters
+            var page = await invoiceService.QueryInvoices(
+                new InvoiceQueryParameters
+                {
+                    CurrentPage = 1,
+                    AmountPerPage = limit,
+                    NoTracking = true,
+                    Search = string.IsNullOrWhiteSpace(settings.Search) ? null : settings.Search.Trim(),
+                    CustomerId = customerId,
+                    PaymentStatusFilter = paymentFilter,
+                    FulfillmentStatusFilter = fulfillmentFilter,
+                    CancellationStatusFilter = cancellationFilter,
+                    SourceType = string.IsNullOrWhiteSpace(settings.SourceType) ? null : settings.SourceType.Trim(),
+                    DateFrom = dateFrom,
+                    DateTo = dateTo
+                },
+                cancellationToken);
+
+            var items = page.Items.Select(inv => new AutomateInvoiceSearchItem
             {
-                CurrentPage = 1,
-                AmountPerPage = limit,
-                NoTracking = true,
-                Search = string.IsNullOrWhiteSpace(settings.Search) ? null : settings.Search.Trim(),
-                CustomerId = customerId,
-                PaymentStatusFilter = paymentFilter,
-                FulfillmentStatusFilter = fulfillmentFilter,
-                CancellationStatusFilter = cancellationFilter,
-                SourceType = string.IsNullOrWhiteSpace(settings.SourceType) ? null : settings.SourceType.Trim(),
-                DateFrom = dateFrom,
-                DateTo = dateTo
-            },
-            cancellationToken);
+                InvoiceId = inv.Id,
+                InvoiceNumber = inv.InvoiceNumber,
+                CustomerId = inv.CustomerId != Guid.Empty ? inv.CustomerId : null,
+                CustomerEmail = inv.BillingAddress?.Email,
+                SourceType = inv.Source?.Type ?? Merchello.Core.Constants.InvoiceSources.Web,
+                Channel = inv.Channel,
+                Total = inv.Total,
+                CurrencyCode = inv.CurrencyCode,
+                TotalInStoreCurrency = inv.TotalInStoreCurrency ?? inv.Total,
+                StoreCurrencyCode = inv.StoreCurrencyCode ?? inv.CurrencyCode,
+                IsCancelled = inv.IsCancelled,
+                DueDateUtc = inv.DueDate,
+                DateCreatedUtc = inv.DateCreated,
+                OrderCount = inv.Orders?.Count ?? 0
+            }).ToList();
 
-        var items = page.Items.Select(inv => new AutomateInvoiceSearchItem
-        {
-            InvoiceId = inv.Id,
-            InvoiceNumber = inv.InvoiceNumber,
-            CustomerId = inv.CustomerId != Guid.Empty ? inv.CustomerId : null,
-            CustomerEmail = inv.BillingAddress?.Email,
-            SourceType = inv.Source?.Type ?? Merchello.Core.Constants.InvoiceSources.Web,
-            Channel = inv.Channel,
-            Total = inv.Total,
-            CurrencyCode = inv.CurrencyCode,
-            TotalInStoreCurrency = inv.TotalInStoreCurrency ?? inv.Total,
-            StoreCurrencyCode = inv.StoreCurrencyCode ?? inv.CurrencyCode,
-            IsCancelled = inv.IsCancelled,
-            DueDateUtc = inv.DueDate,
-            DateCreatedUtc = inv.DateCreated,
-            OrderCount = inv.Orders?.Count ?? 0
-        }).ToList();
-
-        context.LogInfo($"Found {page.TotalItems} matching invoice(s); returning {items.Count} (limit {limit}).");
-        return Success(new SearchInvoicesActionOutput
-        {
-            TotalCount = page.TotalItems,
-            ReturnedCount = items.Count,
-            HasMore = page.TotalItems > items.Count,
-            Invoices = items
-        });
+            context.LogInfo($"Found {page.TotalItems} matching invoice(s); returning {items.Count} (limit {limit}).");
+            return Success(new SearchInvoicesActionOutput
+            {
+                TotalCount = page.TotalItems,
+                ReturnedCount = items.Count,
+                HasMore = page.TotalItems > items.Count,
+                Invoices = items
+            });
+        }, cancellationToken, context);
     }
 
     private static bool TryParseOptionalDate(

@@ -40,51 +40,54 @@ public sealed class UpdateOrderStatusAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
-
-        var existing = await invoiceService.GetOrderWithDetailsAsync(orderId, cancellationToken);
-        if (existing is null)
+        return await RunInOrderStoreScopeAsync(scope.ServiceProvider, context, orderId, async () =>
         {
-            return FailValidation($"Order {orderId} was not found.");
-        }
+            var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
 
-        var previousStatus = existing.Status;
-        if (previousStatus == targetStatus)
-        {
-            context.LogInfo($"Order {orderId} is already in status '{targetStatus}'; skipped update.");
+            var existing = await invoiceService.GetOrderWithDetailsAsync(orderId, cancellationToken);
+            if (existing is null)
+            {
+                return FailValidation($"Order {orderId} was not found.");
+            }
+
+            var previousStatus = existing.Status;
+            if (previousStatus == targetStatus)
+            {
+                context.LogInfo($"Order {orderId} is already in status '{targetStatus}'; skipped update.");
+                return Success(new UpdateOrderStatusActionOutput
+                {
+                    OrderId = orderId,
+                    PreviousStatus = previousStatus.ToString(),
+                    NewStatus = targetStatus.ToString(),
+                    Changed = false
+                });
+            }
+
+            using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+            var result = await invoiceService.UpdateOrderStatusAsync(
+                new UpdateOrderStatusParameters
+                {
+                    OrderId = orderId,
+                    NewStatus = targetStatus,
+                    Reason = string.IsNullOrWhiteSpace(settings.Reason)
+                        ? $"Updated by {FormatActorName(context)}"
+                        : settings.Reason.Trim()
+                },
+                cancellationToken);
+
+            if (!result.Success)
+            {
+                return FailFromCrudResult(context, result, $"Failed to update status for order {orderId}.");
+            }
+
+            context.LogInfo($"Updated order {orderId} status from '{previousStatus}' to '{targetStatus}'.");
             return Success(new UpdateOrderStatusActionOutput
             {
                 OrderId = orderId,
                 PreviousStatus = previousStatus.ToString(),
                 NewStatus = targetStatus.ToString(),
-                Changed = false
+                Changed = true
             });
-        }
-
-        using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-        var result = await invoiceService.UpdateOrderStatusAsync(
-            new UpdateOrderStatusParameters
-            {
-                OrderId = orderId,
-                NewStatus = targetStatus,
-                Reason = string.IsNullOrWhiteSpace(settings.Reason)
-                    ? $"Updated by {FormatActorName(context)}"
-                    : settings.Reason.Trim()
-            },
-            cancellationToken);
-
-        if (!result.Success)
-        {
-            return FailFromCrudResult(context, result, $"Failed to update status for order {orderId}.");
-        }
-
-        context.LogInfo($"Updated order {orderId} status from '{previousStatus}' to '{targetStatus}'.");
-        return Success(new UpdateOrderStatusActionOutput
-        {
-            OrderId = orderId,
-            PreviousStatus = previousStatus.ToString(),
-            NewStatus = targetStatus.ToString(),
-            Changed = true
-        });
+        }, cancellationToken);
     }
 }

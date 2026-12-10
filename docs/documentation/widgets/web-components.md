@@ -1,0 +1,271 @@
+---
+title: Web Components Reference
+description: Copy-paste HTML reference for all 9 self-hosted Merchello storefront web components (<merchello-*>), script URLs, attributes, and Shadow DOM parts.
+---
+
+# Web Components Reference
+
+Merchello's drop-in web components are self-hosted, zero-CDN ES modules published at stable unhashed URLs so upgrades never break your `<script>` tags.
+
+## Loading Scripts
+
+Load **all 9 widgets in one tag** (custom-element registration is idempotent, so mixing `widgets.js` with individual widget scripts is safe):
+
+```html
+<script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
+```
+
+Or load **only the widgets you use**:
+
+| Tag | Individual Script URL |
+|-----|-----------------------|
+| `<merchello-mini-cart>` | `/App_Plugins/Merchello/js/storefront/mini-cart.js` |
+| `<merchello-add-to-cart>` | `/App_Plugins/Merchello/js/storefront/add-to-cart.js` |
+| `<merchello-country-switcher>` | `/App_Plugins/Merchello/js/storefront/country-switcher.js` |
+| `<merchello-product-search>` | `/App_Plugins/Merchello/js/storefront/product-search.js` |
+| `<merchello-product-grid>` | `/App_Plugins/Merchello/js/storefront/product-grid.js` |
+| `<merchello-upsells>` | `/App_Plugins/Merchello/js/storefront/upsells.js` |
+| `<merchello-product-availability>` | `/App_Plugins/Merchello/js/storefront/product-availability.js` |
+| `<merchello-gift-card-balance>` | `/App_Plugins/Merchello/js/storefront/gift-card-balance.js` |
+| `<merchello-account-portal>` | `/App_Plugins/Merchello/js/storefront/account-portal.js` |
+
+### Common Attributes (All Widgets)
+
+| Attribute | Default | Notes |
+|-----------|---------|-------|
+| `store-key` | Auto-resolved | Reads `store-key` → `window.merchelloStore.storeKey` → `<meta name="merchello-store">` → `?storeId=` and sends `X-Merchello-Store` on every request |
+| `credentials` | `"same-origin"` | Set `credentials="include"` for cross-origin headless SPAs (Next.js, Nuxt, Astro) |
+| `api-base` | Per-widget default | Override to point at a remote Merchello backend (for example `https://shop.example.com/api/merchello/storefront`) |
+
+!!! note "Boolean attributes"
+    All boolean attributes accept both HTML presence (`open-on-add`) and explicit strings (`open-cart="false"` / `show-trigger="false"`).
+
+---
+
+## `<merchello-mini-cart>`
+
+Header cart trigger button + slide-over drawer with thumbnails, variant/custom property details, live quantity controls, item removal, discount code form, optional free-shipping progress bar, and checkout/basket links.
+
+```html
+<merchello-mini-cart
+  trigger-label="Basket"
+  checkout-url="/checkout"
+  basket-url="/basket"
+  free-shipping-threshold="75"
+  open-on-add>
+</merchello-mini-cart>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `checkout-url` | Auto (`/checkout`) | Destination for the **Proceed to Checkout** CTA |
+| `basket-url` | Auto (optional) | Displays a **View Full Basket** link beneath checkout |
+| `show-trigger` | `true` | Set `show-trigger="false"` to open exclusively via `merchello:open-cart` or `el.open()` |
+| `trigger-label` | `"Cart"` | Trigger button text |
+| `open-on-add` | `false` | Automatically open the drawer on cart add actions (honors explicit `open-cart="false"` and ignores country/basket sync refreshes) |
+| `show-promo-code` | `true` | Show/hide the discount code form inside the drawer |
+| `free-shipping-threshold` | `0` | Display a free-shipping progress bar when `> 0` (configured in store currency and automatically scaled to the active display currency via `exchangeRate`) |
+
+**Methods:** `open()`, `close()`, `toggle()`, `refresh()`.  
+**CSS Parts:** `trigger`, `badge`, `backdrop`, `drawer`, `header`, `close-button`, `shipping-progress`, `body`, `items`, `item`, `promo-form`, `footer`, `checkout-button`, `basket-link`.
+
+---
+
+## `<merchello-add-to-cart>`
+
+One-tag buy button with optional quantity stepper, double-click guard, loading/added confirmation state, and automatic mini-cart sync.
+
+```html
+<merchello-add-to-cart
+  product-id="00000000-0000-0000-0000-000000000000"
+  show-quantity
+  label="Add to Bag"
+  open-cart="true">
+</merchello-add-to-cart>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `product-id` | *(required)* | Merchello variant `Product.Id` GUID |
+| `quantity` | `1` | Initial quantity |
+| `show-quantity` | `false` | Render an inline `− / qty / +` stepper next to the button |
+| `label` | `"Add to Cart"` | Idle button label |
+| `added-label` | `"Added!"` | Temporary confirmation label after adding |
+| `sold-out-label` | `"Out of Stock"` | Label when `disabled` is true |
+| `disabled` | `false` | Disables adding (for example out-of-stock variants) |
+| `open-cart` | `true` | Dispatches `merchello:open-cart` after adding |
+
+**Events:** Dispatches `merchello:added` (composed/bubbling) plus `merchello:cart-updated` and optionally `merchello:open-cart`.  
+**CSS Parts:** `container`, `quantity`, `button`, `error`.
+
+---
+
+## `<merchello-country-switcher>`
+
+Shipping country & currency selector backed by `/api/merchello/storefront/shipping/countries`. Selecting a country updates the storefront shipping country cookie, converts the active basket currency, and notifies other widgets (or reloads the page for SSR Razor storefronts).
+
+```html
+<!-- Dark utility bar (reloads SSR prices on change) -->
+<merchello-country-switcher appearance="dark" reload-on-change></merchello-country-switcher>
+
+<!-- Compact pill for mobile headers -->
+<merchello-country-switcher compact reload-on-change></merchello-country-switcher>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `reload-on-change` | `false` | Reload the page after changing country so server-rendered Razor prices refresh |
+| `compact` | `false` | Render compact code + symbol (e.g. `GB · £`) instead of full country name |
+| `appearance` | `"default"` | Visual preset: `"default"`, `"subtle"`, or `"dark"` |
+
+**CSS Parts:** `trigger`, `label`, `menu`, `option`.
+
+---
+
+## `<merchello-product-search>`
+
+Debounced live search input backed by `/api/merchello/storefront/catalog/search` and `/search/suggest`, with keyboard navigation (`ArrowDown`/`ArrowUp`/`Enter`/`Escape`), suggestion chips, product thumbnails, prices, and stock indicators.
+
+```html
+<merchello-product-search
+  placeholder="Search store..."
+  results-url="/search"
+  max-results="6">
+</merchello-product-search>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `api-base` | `"/api/merchello/storefront/catalog"` | Headless catalog API root |
+| `store-prefix` | Auto (`window.merchelloStore.pathPrefix`) | Prefix prepended to product slug URLs |
+| `placeholder` | `"Search products..."` | Input placeholder and accessible label |
+| `results-url` | `""` | Optional search results page (`?q=...` appended on Enter / View All) |
+| `max-results` | `6` | Maximum preview rows in the dropdown (1–24) |
+| `min-chars` | `2` | Minimum characters before querying |
+| `debounce-ms` | `220` | Input debounce delay in milliseconds |
+| `show-suggestions` | `true` | Show autocomplete suggestion chips above results |
+
+**CSS Parts:** `form`, `input`, `clear-button`, `dropdown`, `suggestions`, `results`, `item`, `empty`.
+
+---
+
+## `<merchello-product-grid>`
+
+Embeddable client-rendered product shelf backed by `/api/merchello/storefront/catalog/products` or `/collections/{slug}/products`. Automatically re-fetches when currency or shipping country changes.
+
+```html
+<merchello-product-grid
+  collection-slug="clothing"
+  page-size="4"
+  columns="4"
+  show-add-to-cart>
+</merchello-product-grid>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `collection-slug` | `""` | Filter to a collection by slug (or GUID) |
+| `collection-id` | `""` | Filter by collection GUID |
+| `product-type` | `""` | Filter by product type alias |
+| `query` | `""` | Optional keyword filter |
+| `sort-by` | `"name-asc"` | Catalog sort order (`name-asc`, `price-asc`, `price-desc`, etc.) |
+| `page-size` | `8` | Number of products to display (1–48) |
+| `columns` | `4` | Desktop grid columns (1–6) |
+| `in-stock-only` | `false` | Hide out-of-stock products |
+| `show-add-to-cart` | `true` | Render **Add to Cart** for single-variant products or **Select Options** for multi-variant products |
+| `open-cart-on-add` | `true` | Open mini-cart after quick-adding |
+
+**CSS Parts:** `grid`, `card`, `media`, `body`, `title`, `price`, `button`, `empty`.
+
+---
+
+## `<merchello-upsells>`
+
+Dynamic product-page or basket cross-sell strip powered by Merchello's Upsell Engine (`/api/merchello/storefront/upsells`), including deduplicated impression & click tracking, sanitized Backoffice `DisplayStyles`, and quick add-to-cart.
+
+```html
+<!-- Product page upsells -->
+<merchello-upsells product-id="00000000-0000-0000-0000-000000000000"></merchello-upsells>
+
+<!-- Basket page upsells -->
+<merchello-upsells location="basket"></merchello-upsells>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `product-id` | `""` | Variant ID for product-page upsells (switches endpoint to `/upsells/product/{id}`) |
+| `location` | `"basket"` | `"basket"`, `"product"`, or `"checkout"` when `product-id` is omitted |
+| `store-prefix` | Auto (`window.merchelloStore.pathPrefix`) | Prefix prepended to upsell product URLs on path-prefixed multi-store sites |
+| `show-add-to-cart` | `true` | Quick add button for single-variant upsells |
+| `open-cart-on-add` | `true` | Open mini-cart after adding |
+
+**CSS Parts:** `section`, `heading`, `message`, `grid`, `card`, `button`.
+
+---
+
+## `<merchello-product-availability>`
+
+Live stock and shipping-region availability pill (`/api/merchello/storefront/products/{id}/availability`). Automatically refreshes when the shopper changes country via `<merchello-country-switcher>`.
+
+```html
+<merchello-product-availability
+  product-id="00000000-0000-0000-0000-000000000000"
+  quantity="1">
+</merchello-product-availability>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `product-id` | *(required)* | Variant `Product.Id` GUID |
+| `quantity` | `1` | Requested quantity to verify stock against |
+| `show-stock-count` | `true` | Display exact stock count when Store Settings has `ShowStockLevels` enabled |
+
+**CSS Parts:** `badge`, `dot`, `text`.
+
+---
+
+## `<merchello-gift-card-balance>`
+
+Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merchello/checkout/gift-cards/check-balance`.
+
+```html
+<merchello-gift-card-balance
+  heading="Check Your Gift Card"
+  show-pin="true">
+</merchello-gift-card-balance>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `api-base` | `"/api/merchello/checkout/gift-cards"` | Gift card endpoint root |
+| `heading` | `"Check Gift Card Balance"` | Card heading text |
+| `show-pin` | `true` | Show the PIN input field |
+| `require-pin` | `false` | Make PIN entry mandatory before submitting |
+
+**CSS Parts:** `card`, `form`, `input`, `button`, `result`, `error`.
+
+---
+
+## `<merchello-account-portal>`
+
+Full Umbraco Member self-service portal backed by `/api/merchello/account/*`: Orders + 1-click Reorder, Subscriptions (pause/resume/cancel/billing portal), Address Book CRUD, Profile, Gift Cards, Digital Downloads, and Saved Payment Methods.
+
+```html
+<merchello-account-portal
+  login-url="/login"
+  checkout-url="/checkout">
+</merchello-account-portal>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `api-base` | `"/api/merchello/account"` | Account API root |
+| `login-url` | `"/login"` | Sign-in link shown when the API returns `401` |
+| `checkout-url` | Auto (`/checkout`) | Checkout link displayed after reordering |
+
+**CSS Parts:** `portal`, `header`, `tabs`, `tab`, `panel`, `banner`, `button`.
+
+## Related Guides
+
+- [Customizable Razor Widgets](razor-widgets.md) · [Styling &amp; Copy-Paste Recipes](recipes-and-styling.md)
+- [Storefront &amp; Catalog REST API](../api/storefront-api.md) · [Headless &amp; SPA Guide](../getting-started/headless-spa-guide.md)

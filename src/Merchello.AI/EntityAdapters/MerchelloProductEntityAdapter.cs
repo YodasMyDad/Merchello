@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Merchello.AI.Security;
 using Merchello.Core.Products.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.EntityAdapter;
@@ -47,7 +48,7 @@ public sealed class MerchelloProductEntityAdapter(IServiceScopeFactory serviceSc
     public override string FormatForLlm(AISerializedEntity entity)
     {
         var sb = new StringBuilder();
-        sb.AppendLine(MerchelloEntityFormatHelper.FormatEntity(entity, "Merchello Product", "options", "variants"));
+        sb.AppendLine(MerchelloEntityFormatHelper.FormatEntityCore(entity, "Merchello Product", "options", "variants"));
 
         if (entity.Data.ValueKind == JsonValueKind.Object)
         {
@@ -55,7 +56,7 @@ public sealed class MerchelloProductEntityAdapter(IServiceScopeFactory serviceSc
             AppendVariants(sb, entity.Data);
         }
 
-        return sb.ToString().TrimEnd();
+        return MerchelloAIOutputSanitizer.WrapMarkdown(sb.ToString().TrimEnd());
     }
 
     private static void AppendOptions(StringBuilder sb, JsonElement data)

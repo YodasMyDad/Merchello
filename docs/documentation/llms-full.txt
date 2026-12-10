@@ -1209,22 +1209,26 @@ Returns `CurrentUserPermissionsDto` (`isAdministrator`, `enforcementMode`, `perm
 - **Umbraco Automate workflows:** `Umbraco.Community.Merchello.Automate` enforces `Merchello.Section`, granular `Merchello.*` verbs, `AllowFinancialMutations`, and native store-currency `MerchelloRefundCap` limits against every Workspace Service Account (see [Umbraco Automate Overview](../automation/index.md)).
 
 ================================================================================
-TITLE: Drop-In Widgets & Account Portal
+TITLE: Account Portal & Checkout API
 SECTION: Storefront & Merchandising - Drop-In Storefront & Checkout
 URL: https://YodasMyDad.github.io/Merchello/storefront/drop-in-widgets/
 SOURCE: docs/documentation/storefront/drop-in-widgets.md
 ================================================================================
 
-# Drop-In Storefront Widgets &amp; Account Portal
+# Account Portal &amp; Drop-In Storefront Widgets
 
-Merchello ships **self-hosted, zero-CDN web components** at stable unhashed URLs—working across Umbraco Razor views, Next.js, Vue, Astro, or plain HTML without updating `<script>` tags after upgrades.
+Merchello ships **9 self-hosted, zero-CDN web components** at stable unhashed URLs under `/App_Plugins/Merchello/js/storefront/` **plus 12 customizable RCL Razor widgets** — working across Umbraco Razor views, Next.js, Vue, Astro, or plain HTML without updating `<script>` tags after upgrades.
+
+!!! tip "Full Widgets Documentation"
+    For the full catalog of Web Components (`<merchello-mini-cart>`, `<merchello-add-to-cart>`, `<merchello-country-switcher>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-product-availability>`, `<merchello-gift-card-balance>`, `<merchello-account-portal>`) and customizable Razor ViewComponents (`<merchello-storefront-head />`, `<merchello-price />`, `<merchello-product-card />`, `<merchello-products />`), see the dedicated **[Widgets Guide](../widgets/index.md)**.
 
 ```mermaid
 flowchart LR
-    MC["&lt;merchello-mini-cart&gt;\n/App_Plugins/Merchello/js/storefront/mini-cart.js"] --> BasketAPI["/api/merchello/storefront/basket/*"]
-    AP["&lt;merchello-account-portal&gt;\n/App_Plugins/Merchello/js/storefront/account-portal.js"] --> AccountAPI["/api/merchello/account/*\n(Umbraco Member Auth)"]
-    CHK["&lt;merchello-checkout&gt;\n/checkout"] --> CheckoutAPI["/api/merchello/checkout/*"]
-    BasketAPI --> StoreCtx["IStoreContext\n(Store, Market, Currency, Culture)"]
+    Head["&lt;merchello-storefront-head /&gt;<br/>/App_Plugins/Merchello/js/storefront/widgets.js"] --> WC["9 Web Components (&lt;merchello-*&gt;)"]
+    WC --> StoreAPI["/api/merchello/storefront/*<br/>&amp; /catalog/* &amp; /upsells/*"]
+    AP["&lt;merchello-account-portal&gt;<br/>/App_Plugins/Merchello/js/storefront/account-portal.js"] --> AccountAPI["/api/merchello/account/*<br/>(Umbraco Member Auth)"]
+    CHK["&lt;merchello-checkout&gt;<br/>/checkout"] --> CheckoutAPI["/api/merchello/checkout/*"]
+    StoreAPI --> StoreCtx["IStoreContext<br/>(Store, Market, Currency, Culture)"]
     AccountAPI --> StoreCtx
     CheckoutAPI --> StoreCtx
 ```
@@ -1233,38 +1237,39 @@ flowchart LR
 
 | Component | Script URL | Purpose |
 |-----------|------------|---------|
-| **`<merchello-mini-cart>`** | `/App_Plugins/Merchello/js/storefront/mini-cart.js` | Header cart badge + slide-over drawer with live quantity updates, removal, free-shipping progress, and checkout link |
+| **All-in-One Bundle** | `/App_Plugins/Merchello/js/storefront/widgets.js` | Registers all 9 storefront web components in one `<script type="module">` tag |
+| **`<merchello-mini-cart>`** | `/App_Plugins/Merchello/js/storefront/mini-cart.js` | Header cart badge + slide-over drawer with thumbnails, live quantity updates, promo codes, free-shipping progress, and checkout/basket links |
 | **`<merchello-account-portal>`** | `/App_Plugins/Merchello/js/storefront/account-portal.js` | Member-authenticated self-service portal: Orders + Reorder, Subscriptions (pause/resume/cancel/portal), Address Book CRUD, Profile, Saved Cards, Digital Downloads, Gift Card Balance |
+| **Additional Widgets** | `add-to-cart.js`, `country-switcher.js`, `product-search.js`, `product-grid.js`, `upsells.js`, `product-availability.js`, `gift-card-balance.js` | See [Web Components Reference](../widgets/web-components.md) |
 | **Built-In `/checkout`** | `/App_Plugins/Merchello/js/checkout/checkout-app.js` | Single-page checkout with `$0` free orders, split-tender gift cards, payment fees, mixed subscriptions, express wallets, and Razor slots |
 
-## Setup & Cross-Origin Configuration
+## Setup &amp; Cross-Origin Configuration
 
 1. Configure brand colors, fonts, logo, and checkout terms in **Merchello → Settings → Checkout**.
 2. Enable **Umbraco Member Login** for `<merchello-account-portal>`, digital downloads, and subscriptions.
-3. For cross-origin SPAs, configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on `<merchello-mini-cart>` and `<merchello-account-portal>`.
-4. Strings resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary keys with built-in English defaults) matching the active culture.
+3. For cross-origin SPAs, configure `Merchello:Cookies` (`SameSite`, `Domain`, `Path`) and CORS in `appsettings.json`, and pass `credentials="include"` on Merchello web components.
+4. Strings and text direction resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + built-in 100%-parity bundles for all **28 Umbraco v17 languages** with automatic RTL `dir="rtl"` for `ar`/`he`), or via an explicit `culture="..."` attribute on any widget.
 
 ## Drop-In Usage
 
 ```html
-<!-- Mini-Cart -->
-<script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
-<merchello-mini-cart api-base="/api/merchello/storefront" checkout-url="/checkout" credentials="same-origin"></merchello-mini-cart>
+<!-- Load all widgets in one tag (or individual *.js files) -->
+<script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
 
-<!-- Customer Account Portal -->
-<script type="module" src="/App_Plugins/Merchello/js/storefront/account-portal.js"></script>
+<merchello-mini-cart api-base="/api/merchello/storefront" checkout-url="/checkout" credentials="same-origin"></merchello-mini-cart>
 <merchello-account-portal api-base="/api/merchello/account" login-url="/login" checkout-url="/checkout" credentials="same-origin"></merchello-account-portal>
 ```
 
-Notify the mini-cart after custom Add-to-Bag calls:
+Notify widgets after custom Add-to-Bag calls:
 
 ```javascript
 window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
+window.dispatchEvent(new CustomEvent("merchello:open-cart"));
 ```
 
 ### Multi-Store Usage
 
-Both `<merchello-mini-cart>` and `<merchello-account-portal>` automatically read `<meta name="merchello-store">`, `window.merchelloStore.storeKey`, or `?storeId=` and send `X-Merchello-Store` on every API request. You can also pass `store-key` explicitly (useful when embedding across path-prefix or headless storefronts):
+All storefront web components automatically read `store-key`, `window.merchelloStore.storeKey`, `<meta name="merchello-store">`, or `?storeId=` and send `X-Merchello-Store` on every API request:
 
 ```html
 <merchello-mini-cart store-key="uk" checkout-url="/uk/checkout" credentials="include"></merchello-mini-cart>
@@ -1280,7 +1285,7 @@ All routes enforce authenticated Umbraco Member identity (`401` JSON when unauth
 - **Profile:** `GET /profile`, `PUT /profile`
 - **Orders:** `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder`
 - **Addresses:** `GET /addresses`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}`
-- **Downloads & Cards:** `GET /downloads`, `GET /payment-methods`
+- **Downloads &amp; Cards:** `GET /downloads`, `GET /payment-methods`
 - **Gift Cards:** `GET /gift-cards` *(anonymous checkout balance check: `POST /api/merchello/checkout/gift-cards/check-balance`)*
 - **Subscriptions:** `GET /subscriptions`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/portal`
 
@@ -2764,8 +2769,8 @@ flowchart LR
 - **Catalog Entities:** Product Roots (`RootName`, `RootUrl`, `PageTitle`, `MetaDescription`, `Description`, `ElementPropertyDataJson`), Product Options &amp; Option Values, Collections, and Filter Values.
 - **Shipping &amp; Fulfillment:** Shipping Option display names shown at checkout.
 - **Transactional Emails:** Localized email subjects and body templates automatically matched to `Invoice.Culture` or `Customer.PreferredCulture` (with clean fallback to the store default).
-- **Checkout &amp; Drop-In Widgets:** All labels, validation errors, and buttons resolve via `ICheckoutLocalizationService` (checking Umbraco Dictionary keys first, then built-in localized defaults).
-- **Backoffice UI:** Starter community Backoffice translation files ship for **English (`en`)**, **Danish (`da`)**, **German (`de`)**, **Dutch (`nl`)**, **French (`fr`)**, and **Spanish (`es`)**.
+- **Checkout &amp; Drop-In Widgets:** All Checkout Razor views, Lit checkout components, Razor storefront widgets (`Price`, `ProductCard`), and drop-in web components (`<merchello-mini-cart>`, `<merchello-account-portal>`, `<merchello-add-to-cart>`, `<merchello-country-switcher>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-product-availability>`, `<merchello-gift-card-balance>`) resolve copy via `ICheckoutLocalizationService` — checking Umbraco Dictionary `Merchello.*` entries first, then built-in 100%-parity bundles matching all **28 Umbraco v17 languages** (`ar`, `bs`, `cs`, `cy`, `da`, `de`, `en` [UK], `en-US`, `es`, `fr`, `he`, `hr`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh`, `zh-TW`), with automatic **RTL (`dir="rtl"`)** layout support for Arabic (`ar`) and Hebrew (`he`).
+- **Backoffice UI:** Follows Umbraco v17's native Backoffice language switcher automatically with complete, lazy-loaded translations for all **28 Umbraco v17 languages** (`en` UK canonical fallback + `en-US` regional delta + 26 full language packs). Backoffice dates, times, numbers, built-in status badges, and logical CSS properties adapt automatically to the user's Umbraco UI language and direction.
 
 ## Merchant Setup (Backoffice First)
 
@@ -2797,6 +2802,11 @@ GET /api/merchello/storefront/catalog/products?page=1&pageSize=24
 Accept-Language: de-DE
 X-Merchello-Store: eu
 ```
+
+### Overriding Storefront Copy via Umbraco Dictionary &amp; RTL
+
+1. **Umbraco Dictionary overrides:** Create a root dictionary item named `Merchello` under **Translation &gt; Dictionary** and add child keys matching Merchello's checkout/widget keys (for example `Merchello.checkout.payNow` or `Merchello.cart.checkout`). Any non-empty translation overrides the built-in 28-language bundle for that culture.
+2. **Storefront RTL (`ar`, `he`):** Checkout pages automatically render `<html lang="..." dir="rtl">`, `/api/merchello/storefront/localization` returns `direction: "rtl"` and `isRtl: true`, and all drop-in storefront web components apply `dir="rtl"` and logical CSS automatically (you can also pass an explicit `culture="ar-SA"` attribute on any widget).
 
 ================================================================================
 TITLE: Basket Service (C#)
@@ -3727,14 +3737,14 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 ### Amazon Pay
 **Alias:** `amazonpay` · Amazon Pay Checkout API v2 (`Amazon.Pay.API.SDK 2.8.0`)
 
-- **Config:** `publicKeyId`* (`SANDBOX-*`/`LIVE-*`, validated against Test Mode), `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`), `captureMode` (opt: `AuthorizeWithCapture` default or `Authorize`).
-- **Methods:** `amazonpay` (`Redirect`, `CheckoutMode.ProcessOrder` with `ChargeAmount` and `x-amz-pay-idempotency-key`). Allowlist `https://your-site.com/checkout/return`.
-- **Lifecycle &amp; Webhooks:** Supports full/partial gateway **Refunds** (`CreateRefund`), **Auth &amp; Capture** (`CaptureCharge`), **Void** (`CancelCharge`), and AWS SNS X.509 RSA-verified **IPN Webhooks** at `/umbraco/merchello/webhooks/payments/amazonpay` (`CHARGE` `CAPTURED`/`AUTHORIZED`/`DECLINED`/`CANCELED`, `REFUND` `REFUNDED`).
+- **Config:** `publicKeyId`* (`SANDBOX-*`/`LIVE-*`, validated against Test Mode), `privateKey`* (PEM), `storeId`*, `region`* (`NA`, `EU`, or `JP`), `captureMode` (opt: `AuthorizeWithCapture` default or `Authorize`), `snsTopicArn` (opt; restricts AWS SNS IPN notifications to a specific topic ARN).
+- **Methods:** `amazonpay` (`Redirect`, `CheckoutMode.ProcessOrder` with `ChargeAmount` and per-attempt `x-amz-pay-idempotency-key`). Allowlist `https://your-site.com/checkout/return`.
+- **Lifecycle &amp; Webhooks:** Supports full/partial gateway **Refunds** (`CreateRefund`), **Auth &amp; Capture** (`CaptureCharge`), **Void** (`CancelCharge`), and AWS SNS X.509 RSA-verified **IPN Webhooks** (enforcing `sns.*.amazonaws.com` certificate host, 15-minute `Timestamp` replay window, and optional `snsTopicArn`) at `/umbraco/merchello/webhooks/payments/amazonpay` (`CHARGE` `CAPTURED`/`AUTHORIZED`/`DECLINED`/`CANCELED`, `REFUND` `REFUNDED`).
 
 ### Shop Pay
 **Alias:** `shoppay` · Shopify Commerce Components (`2026-10`; `shop-pay-payment-request.js`, `shoppay-payment-adapter.js`)
 
-- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds &amp; refund webhook order resolution), `webhookSecret` (opt; `X-Shopify-Hmac-Sha256` + `X-Shopify-Shop-Domain`), `apiVersion` (default `2026-10`).
+- **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds &amp; refund webhook order resolution), `webhookSecret` (opt; verifies `X-Shopify-Hmac-Sha256` and requires matching `X-Shopify-Shop-Domain` whenever `shopDomain` is configured), `apiVersion` (default `2026-10`).
 - **Methods:** `shoppay` (`Widget`, non-express; handles async `PROCESSING` receipts via `/checkout/return` polling + `orders/paid` webhook).
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
 
@@ -3779,7 +3789,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 **Alias:** `opayo` · Opayo Pi API v1 (`sandbox.opayo.eu.elavon.com/api/v1/` / `live.opayo.eu.elavon.com/api/v1/`)
 
 - **Config:** `vendorName`*, `integrationKey`*, `integrationPassword`*, `captureMode` (opt: `Payment` default or `Deferred`).
-- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js`, `POST /api/v1/transactions`, and 3DSv2 challenge modal). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
+- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js` — fails closed if the Drop-in SDK cannot load to preserve PCI SAQ A — `POST /api/v1/transactions` with unique per-attempt `vendorTxCode`, and 3DSv2 challenge modal returning via `/api/merchello/checkout/opayo/3ds-return`; split-origin SPAs must set **Store Website URL** and `window.MerchelloPayment.apiBaseUrl`). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
 - **Webhooks:** Not required (Opayo Pi v1 uses synchronous transaction &amp; 3DSv2 completion).
 
 ### Kustom (Klarna Checkout)
@@ -4065,10 +4075,10 @@ When an external provider is active, `IsTaxEstimated = true` signals a temporary
 ## Tax Pipeline Flow
 
 1. `ProductRoot.TaxGroupId` is captured by `LineItemFactory` (with default `TaxRate`) on basket line items.
-2. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs and invokes [`ITaxOrchestrationService.CalculateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
-3. For `manual`, orchestration delegates to centralized `ITaxCalculationService`; for external providers (`avalara`, `stripe-tax`, `taxjar`), it invokes `provider.CalculateOrderTaxAsync()`.
-4. On success, authoritative line and shipping tax amounts apply; on external API failure, orchestration falls back to Manual estimates (`AllowEstimate = true`) or fails closed (`AllowEstimate = false`).
-5. Invoice creation locks tax amounts onto the invoice and order line items.
+2. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs (plus optional warehouse `OriginAddress`) and invokes [`ITaxOrchestrationService.CalculateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
+3. For `manual`, orchestration delegates to centralized `ITaxCalculationService`; for external providers (`avalara`, `stripe-tax`, `taxjar`), it forwards `OriginAddress` and invokes `provider.CalculateOrderTaxAsync()`.
+4. On success, authoritative line and shipping tax amounts apply (`IsTaxEstimated = false`); on external API failure, orchestration falls back to Manual estimates (`AllowEstimate = true`, `IsTaxEstimated = true`) or fails closed (`AllowEstimate = false`).
+5. Invoice creation locks tax amounts and provider transaction metadata onto the invoice and order line items. When opt-in transaction lifecycle sync is enabled (`commitTransactions` in Avalara, `recordTransactions` in Stripe Tax / TaxJar), `TaxTransactionLifecycleHandler` commits/records paid invoices, voids cancellations, and records refunds automatically.
 
 !!! warning "Orchestration boundary"
     Controllers must never call `ITaxProvider` directly — always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line types are sent to external tax providers (`Discount` lines are excluded).
@@ -4096,7 +4106,7 @@ SOURCE: docs/documentation/ai/mcp-server.md
 
 # Built-In MCP Server
 
-Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, negotiating MCP `2025-06-18` and `2025-03-26`) at `/merchello/mcp` with **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**. Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, or Claude Code directly to your store while keeping every write guarded by Umbraco Backoffice approval and ensuring **no provider secret ever touches an LLM**.
+Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, negotiating MCP `2025-11-25`, `2025-06-18`, and `2025-03-26` with `structuredContent` outputs and rich tool annotations) at `/merchello/mcp` with **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**. Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, VS Code Copilot, or Claude Code directly to your store while keeping every write guarded by Umbraco Backoffice approval and ensuring **no provider secret ever touches an LLM**.
 
 ## Quick Start & Connecting Clients
 
@@ -4105,62 +4115,106 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → AI & MCP → Scoped API Keys**):
    - **Claude Desktop (`claude_desktop_config.json`):** `{"mcpServers":{"merchello":{"command":"npx","args":["-y","mcp-remote","https://your-store.com/merchello/mcp"]}}}`
    - **Cursor (`.cursor/mcp.json`):** `{"mcpServers":{"merchello":{"url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
+   - **VS Code / GitHub Copilot (`.vscode/mcp.json`):** `{"servers":{"merchello":{"type":"http","url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **Claude Code CLI:** `claude mcp add --transport http merchello https://your-store.com/merchello/mcp --header "Authorization: Bearer mch_live_YOUR_SCOPED_KEY"`
 4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → AI & MCP → Public Base URL**.
+5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
 
 !!! info "Off by default with a host kill-switch"
     Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
 
+## Tool Filtering: Modes, Collections, Slices & Read-Only Mode
+
+To keep LLM context windows lean and avoid token bloat (inspired by Umbraco's `@umbraco-cms/mcp-dev` filtering model), every request to `/merchello/mcp` accepts optional **query parameters** or **`X-Merchello-Mcp-*` HTTP headers**. Filters are enforced identically on both `tools/list` and `tools/call` (calling a filtered-out tool returns `-32003 Forbidden`).
+
+| Query Param | HTTP Header | Example | Effect |
+| --- | --- | --- | --- |
+| `modes` | `X-Merchello-Mcp-Modes` | `?modes=catalog,localization` | Enable named workflow presets (`onboarding`, `catalog`, `operations`, `marketing`, `localization`, `devops`, `readonly`) |
+| `collections` | `X-Merchello-Mcp-Collections` | `?collections=orders,subscriptions,gift-cards` | Whitelist specific domain collections |
+| `excludeCollections` | `X-Merchello-Mcp-Exclude-Collections` | `?excludeCollections=datasync` | Exclude specific domain collections |
+| `slices` | `X-Merchello-Mcp-Slices` | `?slices=read,list,search` | Filter by interaction slice (`read`, `list`, `search`, `diagnostics`, `stage`) |
+| `excludeSlices` | `X-Merchello-Mcp-Exclude-Slices` | `?excludeSlices=stage` | Exclude specific interaction slices |
+| `readonly` | `X-Merchello-Mcp-Readonly` | `?readonly=true` | Strip all write-staging and outbound-mutating probe tools (`stage_*`, `test_payment_provider`, `simulate_payment_webhook`) for this connection, even when using a write-enabled credential |
+
+**Available Workflow Modes:**
+
+- `onboarding` — `setup`, `providers`, `stores`, `proposals`
+- `catalog` — `catalog`, `datasync`, `localization`, `markets`, `proposals`
+- `operations` — `orders`, `draft-orders`, `subscriptions`, `gift-cards`, `customers`, `proposals`
+- `marketing` — `discounts`, `markets`, `customers`, `analytics`, `proposals`
+- `localization` — `localization`, `catalog`, `markets`, `proposals`
+- `devops` — `setup`, `providers`, `stores`, `config-sync`, `proposals`
+- `readonly` — read, list, search, and safe diagnostic tools across all authorized collections (zero `stage_*` or outbound-mutating payment probe tools)
+
+Call `list_tool_collections` at any time (available in every mode and filter preset) to inspect active filters, modes, collections, slices, and authorized tool counts. Non-`initialize` requests supplying an unsupported `MCP-Protocol-Version` header receive `400 Bad Request`.
+
+## How Merchello MCP Compares to Umbraco MCP (`@umbraco-cms/mcp-dev`)
+
+| Dimension | Umbraco Developer MCP (`@umbraco-cms/mcp-dev`) | Merchello Built-In MCP (`/merchello/mcp`) |
+| --- | --- | --- |
+| **Domain Focus** | CMS schema & content: Document Types, Data Types, Templates, Media, Content Nodes, Dictionaries, Members | Ecommerce: Stores, Catalog, Bundles, Localization, Markets & Price Lists, DataSync Imports, Tax, Shipping, 17+ Payment/Search/3PL Providers, Orders, Draft Orders, Subscriptions, Gift Cards, Discounts, Upsells, Analytics, Config Sync |
+| **Runtime & Hosting** | Standalone Node.js 22+ `npx` stdio bridge (or Cloudflare Worker via `@umbraco-cms/mcp-hosted` + `Umbraco.Mcp.HostedAuth`) | Built directly into your ASP.NET Core / Umbraco app — zero Node.js sidecar or extra hosting required |
+| **Authentication** | Umbraco Backoffice API User OAuth2 Client Credentials | Native OAuth 2.1 + PKCE (`S256`) + RFC 7591 DCR (works directly in Claude.ai & ChatGPT) + Scoped API Keys (`mch_live_`), live-intersected with Umbraco User Group RBAC & multi-store access |
+| **Protocol & Output** | MCP tools with `readOnlyHint`, `structuredContent`, and Modes/Collections/Slices filtering | MCP `2025-11-25` / `2025-06-18` / `2025-03-26`, `structuredContent`, full tool `annotations`, Modes/Collections/Slices/Readonly filtering, **9** static resources, **5** RFC 6570 resource templates, and **11** guided workflow prompts |
+| **Write Safety Model** | Direct Management API execution governed by API User permissions (plus optional `readonly` / `dry-run` modes) | **10-layer Guarded Staging Engine:** zero destructive/money-moving/PII-export/secret tools; every mutation stages a diff-previewed Backoffice proposal or uncommitted DataSync session with typed confirmation, `SnapshotHash` concurrency, and zero-secret provider handoff |
+
+Use both servers side-by-side (see [Developer Setup with AI](./developer-setup-with-ai.md)) for full CMS + Commerce automation.
+
 ## Security Architecture (10 Write Guardrails)
 
-Every MCP call is authorized through the **live intersection** of the credential's granted `McpScopes` **and** the authorizing Umbraco user's current active status, `Merchello.Section` access, and granular `Merchello.*` user-group permissions (`IMerchelloPermissionEvaluator`). Revoking a permission or disconnecting an app takes effect immediately.
+Every MCP call is authorized through the **live intersection** of the credential's granted `McpScopes` **and** the authorizing Umbraco user's current active status, `Merchello.Section` access, store access, and granular `Merchello.*` user-group permissions (`IMerchelloPermissionEvaluator`). Revoking a permission or disconnecting an app takes effect immediately.
 
 1. **Zero direct destructive mutations:** Exposes only read + `stage_*` tools (plus uncommitted DataSync patching/auto-fix). Zero delete, refund, GDPR erase, RBAC edit, or `commit_datasync_session` tools.
 2. **Backoffice-only execution:** `POST /umbraco/api/v1/mcp/proposals/{id}/execute` requires an authenticated Umbraco Backoffice session (MCP OAuth tokens and API keys return `401`).
 3. **Structured before/after diff preview:** Every staged proposal records exact field-level diffs, warnings, and affected counts.
-4. **Typed human confirmation:** High-impact proposals require typing a non-autofocused phrase (`APPLY SETUP`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `RELEASE FULFILMENT`).
+4. **Typed human confirmation:** High-impact proposals require typing a non-autofocused phrase (`APPLY SETUP`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `CREATE DRAFT ORDER`, `ISSUE GIFT CARD`, `RELEASE FULFILMENT`).
 5. **Optimistic concurrency (`SnapshotHash`):** Entity state is hashed at staging and recomputed on execute; drift returns `409 proposal_stale`.
 6. **Atomic single-use execution (CAS):** `Pending → Executing` uses an atomic SQL `ExecuteUpdateAsync` compare-and-swap to prevent double-apply/replay.
 7. **Short proposal TTL:** Auto-expires after `Merchello:Mcp:ProposalTtlMinutes` (default `15` min).
-8. **Velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`), explicit variant GUID lists (max 100 per bulk update, no wildcards), and 500-row / 5 MB DataSync staging limits.
-9. **Zero-secret provider handoff:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs.
-10. **Prompt-injection isolation & full auditability:** User-controlled strings returned from tools/resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. All auth, tool, and proposal events are logged to `merchelloAuditTrailEntries`.
+8. **Per-store velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`), explicit variant GUID lists (max 100 per bulk update or price list proposal, no wildcards), and 500-row / 5 MB DataSync staging limits.
+9. **Zero-secret provider handoff & masked credentials:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs. Gift card codes are always masked (PINs omitted, and `search_gift_cards` never matches against codes or recipient emails to prevent substring code-extraction oracles) and draft order payment link tokens are never returned.
+10. **Prompt-injection isolation & full auditability:** User-controlled strings returned from tools, `structuredContent`, and resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. All auth, tool, and proposal events are logged to `merchelloAuditTrailEntries`.
 
 ## Scopes & Required Umbraco Permissions
 
 | Scope | Type | Required Permission | Capabilities |
 | --- | --- | --- | --- |
-| `mcp:read` | Read | `Merchello.Section` | Handshake, capabilities, tool/resource discovery |
-| `setup:read` / `setup:stage` | Read / Stage | `Settings.Read` / `Settings.Write` | Setup status, settings, tax, shipping, warehouses, suppliers, emails, webhooks, health checks; stage initial/patch setup |
-| `providers:read` / `providers:stage` | Read / Stage | `Settings.Read` or `Providers.Manage` / `Providers.Manage` | Inspect providers (masked secrets), checkout preview; stage zero-secret handoffs & safe test-mode payment/webhook diagnostics |
-| `catalog:read` / `catalog:stage` | Read / Stage | `Catalog.Read` / `Catalog.Write` | Products, stock alerts, types, collections, filters, feeds, DataSync runs; stage imports, patch/auto-fix uncommitted sessions, stage catalog/taxonomy edits |
+| `mcp:read` | Read | `Merchello.Section` | Handshake, capability/mode discovery (`list_tool_collections`), authorized proposal status tracking (`list_proposals`, `get_proposal`) |
+| `setup:read` / `setup:stage` | Read / Stage | `Settings.Read` / `Settings.Write` | Setup status, settings, multi-store discovery, markets, tax, shipping, warehouses, suppliers, custom order statuses, document templates, emails, webhooks, health checks, Config Sync export/diff; stage initial/patch setup & markets |
+| `providers:read` / `providers:stage` | Read / Stage | `Settings.Read` or `Providers.Manage` / `Providers.Manage` | Inspect payment, shipping, tax, fulfilment, exchange-rate, address-lookup, and search providers (masked secrets), checkout preview; stage zero-secret handoffs & safe test-mode payment/webhook diagnostics |
+| `catalog:read` / `catalog:stage` | Read / Stage | `Catalog.Read` / `Catalog.Write` | Products, bundles, stock alerts, types, collections, filters, feeds, languages & translations, price lists, DataSync runs; stage imports, patch/auto-fix uncommitted sessions, stage catalog/taxonomy/translation/bundle/price-list edits |
 | `discounts:read` / `discounts:stage` | Read / Stage | `Discounts.Read` / `Discounts.Write` | List or stage discounts and upsell rules |
-| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` / `Orders.Write` *(+ `Orders.Fulfil` for release)* | PII-minimized orders & abandoned checkouts; stage manual orders, notes, paid Supplier Direct releases |
+| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` / `Orders.Write` *(+ `Orders.Fulfil` for release)* | PII-minimized orders, abandoned checkouts, draft orders, subscriptions, and masked gift cards; stage manual orders, draft orders/quotes, gift card issuance, notes, paid Supplier Direct releases |
 | `customers:read` | Read | `Customers.Read` | PII-minimized customers and segments (no bulk exports) |
-| `analytics:read` | Read | `Reports.Read` | Dashboard KPIs and sales analytics |
+| `analytics:read` | Read | `Reports.Read` | Dashboard KPIs, sales analytics, and subscription MRR metrics |
 
-## Catalog: 63 Tools, 7 Resources & 8 Guided Prompts
+## Catalog: 91 Tools, 9 Resources, 5 Resource Templates & 11 Guided Prompts
 
-- **Read & Diagnostic Tools (43):**
-  - *Setup, Settings & Health:* `get_setup_status`, `get_store_settings`, `list_health_checks`, `run_health_check`, `get_health_check_details`, `get_countries_and_currencies`
-  - *Providers & Safe Diagnostics:* `list_available_providers`, `list_configured_providers`, `get_provider_configuration_fields`, `get_checkout_payment_preview`, `test_payment_provider`, `simulate_payment_webhook`
-  - *Catalog, Inventory & Feeds:* `search_products`, `get_product`, `get_stock_alerts`, `list_product_types`, `list_collections`, `list_filter_groups`, `list_product_feeds`
-  - *DataSync Inspection:* `get_datasync_overview`, `list_datasync_adapters`, `get_datasync_session`, `get_datasync_session_grid`, `list_datasync_runs`, `get_datasync_run_issues`
-  - *Tax, Warehouses, Suppliers & Shipping:* `list_tax_groups`, `list_shipping_tax_overrides`, `list_warehouses`, `list_suppliers`, `list_shipping_options`
-  - *Analytics, Orders, Customers & Marketing:* `get_sales_analytics`, `get_dashboard_stats`, `search_orders`, `get_order`, `get_abandoned_checkouts`, `search_customers`, `get_customer`, `list_customer_segments`, `list_discounts`, `list_upsells`, `list_email_configurations`, `list_email_topics_and_templates`, `list_webhooks`
-- **Guarded Write-Staging & DataSync Tools (20):**
-  - *Setup, Settings & Handoff:* `stage_store_setup`, `stage_update_store_settings`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup`, `stage_provider_handoff`, `stage_email_configuration`, `stage_discount`, `stage_upsell_rule`
-  - *DataSync Staging (Uncommitted):* `stage_product_import`, `patch_datasync_session`, `apply_datasync_autofix`
-  - *Catalog & Taxonomy:* `stage_create_product`, `stage_update_product`, `stage_bulk_catalog_update`, `stage_manage_collection`, `stage_manage_product_type`, `stage_manage_filter_group`
-  - *Operational Orders:* `stage_create_manual_order`, `stage_add_order_note`, `stage_release_supplier_fulfilment`
-- **Resources (`merchello://store/*`, 7):** `overview`, `setup-checklist`, `health-checks`, `providers`, `shipping-and-tax`, `catalog-summary`, `recent-proposals`
-- **Guided Prompts (8):** `setup_new_store` (onboarding interview), `import_catalog` (CSV/Shopify DataSync staging), `setup_payment_provider` (zero-secret handoff + safe test), `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`
+- **Read & Diagnostic Tools (65):**
+  - *Setup, Settings, Multi-Store, Config Sync & Health (12):* `get_setup_status`, `get_store_settings`, `list_stores`, `list_tool_collections`, `list_health_checks`, `run_health_check`, `get_health_check_details`, `get_countries_and_currencies`, `export_store_config`, `preview_store_config_diff`, `list_custom_order_statuses`, `list_document_templates`
+  - *Proposal Tracking (2):* `list_proposals`, `get_proposal`
+  - *Providers & Safe Diagnostics (6):* `list_available_providers`, `list_configured_providers`, `get_provider_configuration_fields`, `get_checkout_payment_preview`, `test_payment_provider`, `simulate_payment_webhook` *(includes `search` providers alongside payment, shipping, tax, fulfilment, exchange-rate, and address-lookup)*
+  - *Catalog, Bundles, Inventory, Feeds & Localization (11):* `search_products`, `get_product`, `get_product_bundle`, `get_stock_alerts`, `list_product_types`, `list_collections`, `list_filter_groups`, `list_product_feeds`, `list_languages`, `get_product_translations`, `get_collection_translation`
+  - *Markets & Fixed Price Lists (3):* `list_markets`, `list_price_lists`, `get_price_list`
+  - *DataSync Inspection (6):* `get_datasync_overview`, `list_datasync_adapters`, `get_datasync_session`, `get_datasync_session_grid`, `list_datasync_runs`, `get_datasync_run_issues`
+  - *Tax, Warehouses, Suppliers & Shipping (5):* `list_tax_groups`, `list_shipping_tax_overrides`, `list_warehouses`, `list_suppliers`, `list_shipping_options`
+  - *Orders, Draft Orders, Subscriptions & Gift Cards (9):* `search_orders`, `get_order`, `get_abandoned_checkouts`, `search_draft_orders`, `get_draft_order`, `search_subscriptions`, `get_subscription`, `search_gift_cards`, `get_gift_card`
+  - *Analytics, Customers, Marketing & Comms (11):* `get_sales_analytics`, `get_dashboard_stats`, `get_subscription_metrics`, `search_customers`, `get_customer`, `list_customer_segments`, `list_discounts`, `list_upsells`, `list_email_configurations`, `list_email_topics_and_templates`, `list_webhooks`
+- **Guarded Write-Staging & DataSync Tools (26):**
+  - *Setup, Settings, Markets & Handoff (9):* `stage_store_setup`, `stage_update_store_settings`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup`, `stage_manage_market`, `stage_provider_handoff`, `stage_email_configuration`, `stage_discount`, `stage_upsell_rule`
+  - *DataSync Staging (Uncommitted, 3):* `stage_product_import`, `patch_datasync_session`, `apply_datasync_autofix`
+  - *Catalog, Bundles, Translations, Price Lists & Taxonomy (9):* `stage_create_product`, `stage_update_product`, `stage_bulk_catalog_update`, `stage_product_bundle`, `stage_product_translation`, `stage_manage_price_list`, `stage_manage_collection`, `stage_manage_product_type`, `stage_manage_filter_group`
+  - *Operational Orders, Draft Orders & Gift Cards (5):* `stage_create_manual_order`, `stage_create_draft_order`, `stage_issue_gift_card`, `stage_add_order_note`, `stage_release_supplier_fulfilment`
+- **Static Resources (`merchello://store/*`, 9):** `overview`, `setup-checklist`, `health-checks`, `providers`, `shipping-and-tax`, `catalog-summary`, `recent-proposals`, `stores`, `markets-and-pricing`
+- **Dynamic Resource Templates (`resources/templates/list`, 5):** `merchello://products/{productRootId}`, `merchello://orders/{invoiceId}`, `merchello://customers/{customerId}`, `merchello://proposals/{proposalId}`, `merchello://datasync/sessions/{sessionId}`
+- **Guided Prompts (11):** `setup_new_store`, `import_catalog`, `setup_payment_provider`, `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`, `translate_catalog`, `setup_markets_and_pricing`, `audit_subscriptions_and_gift_cards`
 
 ## Troubleshooting
 
 - **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
 - **Toggles locked in Backoffice:** Check `Merchello:Mcp:AllowEnable` in `appsettings.json` (merchant-facing toggles like `Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes` live in Backoffice).
 - **`409 proposal_stale` on Apply:** Underlying entity changed since staging; stage a fresh proposal.
+- **Too many tools in your IDE context window:** Append `?modes=catalog` (or `?collections=orders,customers`, `?slices=read,list,search`, `?readonly=true`) to your `/merchello/mcp` URL.
 - **Coexistence with UCP:** MCP uses path-scoped `.well-known` routes (`/.well-known/oauth-protected-resource/merchello/mcp`, `/.well-known/oauth-authorization-server/merchello/oauth`), avoiding collision with UCP (`/.well-known/ucp`, `/.well-known/oauth-authorization-server`).
 
 ================================================================================
@@ -4181,7 +4235,7 @@ Merchello is designed to make both **code-first Umbraco development** and **live
 | **`llms.txt` & `llms-full.txt`** | Machine-readable index and full-text Merchello v2/v3 documentation at `/llms.txt` and `/llms-full.txt` on the docs site | Pre-install & coding: give any LLM authoritative Merchello APIs and invariants in one fetch |
 | **Merchello Agent Skill (`skills/merchello-umbraco-setup/`)** | Step-by-step installation, Razor storefront, headless SPA, and custom provider playbook + code templates | Coding inside Claude Code, Cursor, Antigravity, Codex, or Copilot |
 | **Umbraco Developer MCP (`@umbraco-cms/mcp-dev`)** | Official Umbraco CMS MCP server for creating Document Types, Data Types, Media, and Content pages | Scaffolding Umbraco CMS content models, home/category/basket pages, and media |
-| **Merchello Built-In MCP (`/merchello/mcp`)** | Built-in OAuth 2.1 commerce MCP server with 63 tools, 7 resources, and 8 guided prompts | Configuring store settings, tax, shipping, DataSync product imports, and zero-secret provider handoffs on the running store |
+| **Merchello Built-In MCP (`/merchello/mcp`)** | Built-in OAuth 2.1 commerce MCP server (`2025-11-25`) with 91 tools, 9 resources, 5 resource templates, 11 prompts, and Umbraco-style mode/collection/slice filtering | Configuring stores, tax, shipping, markets & price lists, multi-language translations, bundles, DataSync imports, draft orders, gift cards, subscriptions, Config Sync, and zero-secret provider handoffs |
 
 ## End-to-End Workflow: From `dotnet new umbraco` to Live Store
 
@@ -4233,9 +4287,9 @@ Running both MCP servers side-by-side gives your AI assistant clean separation o
 | Responsibility | MCP Server |
 | --- | --- |
 | Umbraco Document Types, Element Types (for custom product properties), Data Types, Media folders, Home/Category/Basket CMS nodes | **Umbraco Developer MCP** (`@umbraco-cms/mcp-dev`) |
-| Store currency & mode, tax groups & shipping tax, warehouses & shipping rates, product catalog & DataSync CSV imports, zero-secret payment provider handoff, health checks | **Merchello Built-In MCP** (`/merchello/mcp`) |
+| Store currency & mode, multi-store discovery, markets & price lists, product/collection translations, bundles, tax & shipping rates, DataSync CSV imports, subscriptions/gift cards/draft orders, Config Sync export & dry-run diff, zero-secret payment provider handoff, health checks | **Merchello Built-In MCP** (`/merchello/mcp`) |
 
-Example `.cursor/mcp.json` pairing both servers:
+Example `.cursor/mcp.json` pairing both servers with lean tool filtering so neither server bloats your LLM context window:
 
 ```json
 {
@@ -4246,11 +4300,12 @@ Example `.cursor/mcp.json` pairing both servers:
       "env": {
         "UMBRACO_BASE_URL": "https://localhost:44300",
         "UMBRACO_CLIENT_ID": "umbraco-back-office-mcp",
-        "UMBRACO_CLIENT_SECRET": "your-umbraco-api-user-secret"
+        "UMBRACO_CLIENT_SECRET": "your-umbraco-api-user-secret",
+        "UMBRACO_INCLUDE_TOOL_COLLECTIONS": "document,document-type,data-type,media"
       }
     },
     "merchello": {
-      "url": "https://localhost:44300/merchello/mcp",
+      "url": "https://localhost:44300/merchello/mcp?modes=onboarding,catalog",
       "headers": {
         "Authorization": "Bearer mch_live_YOUR_MERCHELLO_KEY"
       }
@@ -4258,6 +4313,24 @@ Example `.cursor/mcp.json` pairing both servers:
   }
 }
 ```
+
+Example **VS Code / GitHub Copilot** (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "merchello": {
+      "type": "http",
+      "url": "https://localhost:44300/merchello/mcp?modes=onboarding,catalog",
+      "headers": {
+        "Authorization": "Bearer mch_live_YOUR_MERCHELLO_KEY"
+      }
+    }
+  }
+}
+```
+
+Swap `?modes=...` to match your current task (`onboarding`, `catalog`, `operations`, `marketing`, `localization`, `devops`, or `readonly`), or pass `X-Merchello-Store: <storeKey>` in multi-store installations.
 
 ### 4. Configure the Store and Import Products via Guarded AI Proposals
 
@@ -4754,7 +4827,7 @@ All notifications inherit one of three base classes in [`Merchello.Core/Notifica
 
 ## Writing, Canceling, State Sharing & Registration
 
-Implement `INotificationAsyncHandler<T>`, decorate with `[NotificationHandlerPriority(N)]`, and catch/log locally. Notification handlers are **not** auto-discovered by [Extension Manager](../extending/extension-manager.md) — register explicitly via `IComposer` or `Program.cs` ([`MerchelloBuilderExtensions.Notifications.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Notifications.cs)):
+Implement `INotificationAsyncHandler<T>` (recommended for async/I/O work) or synchronous `INotificationHandler<T>`, decorate with `[NotificationHandlerPriority(N)]`, and catch/log locally. Notification handlers are **not** auto-discovered by [Extension Manager](../extending/extension-manager.md) — register explicitly via `IComposer` or `Program.cs` ([`MerchelloBuilderExtensions.Notifications.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Notifications.cs)):
 
 ```csharp
 // 1. Before-event validation (100-500) & mutation
@@ -4787,19 +4860,20 @@ public class MyNotificationComposer : IComposer
     {
         builder.AddNotificationAsyncHandler<ProductCreatingNotification, ValidateProductHandler>();
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, EnrichOrderHandler>();
+        // Synchronous handlers are also supported via AddNotificationHandler<TNotification, THandler>()
     }
 }
 ```
 
 ## Critical Rules & Common Mistakes
 
-!!! warning "Must Implement `INotificationAsyncHandler<T>` (Not `INotificationHandler<T>`)"
-    `MerchelloNotificationPublisher` resolves **only** `INotificationAsyncHandler<TNotification>`. Synchronous `INotificationHandler<T>` registrations compile without error but are **silently ignored**.
+!!! tip "Async (`INotificationAsyncHandler<T>`) & Synchronous (`INotificationHandler<T>`) Handlers"
+    `MerchelloNotificationPublisher` resolves **both** `INotificationAsyncHandler<TNotification>` (recommended for database, HTTP, or other async work) and synchronous `INotificationHandler<TNotification>`, executing them together in unified `[NotificationHandlerPriority]` order (preserving DI registration order when priorities tie). Both handler kinds appear in **Merchello > Notifications** and are checked by Roslyn analyzers `MERCH017` and `MERCH020`.
 
-- **DI scope:** Publisher creates a fresh `IServiceScope` per publish; constructor-inject `Scoped` services safely.
-- **Short-circuiting:** `PublishCancelableAsync` returns `true` immediately on the first `CancelOperation(reason)`; higher-numbered handlers do not run. Place validators at `100–500`.
-- **State lifetime:** `notification.State` is scoped to one notification instance — never copied from `*Saving` to `*Saved`.
-- **Fault tolerance (`MERCH017`):** Always wrap side-effect handlers in `try`/`catch` and log without rethrowing (publisher also isolates exceptions per handler; `MERCH017` flags missing `try`/`catch`).
+- **DI scope:** Publisher creates a fresh `AsyncServiceScope` (`CreateAsyncScope()`) per publish; constructor-inject `Scoped` services (including `IAsyncDisposable` services) safely.
+- **Short-circuiting & cancellation:** `PublishCancelableAsync` returns `true` immediately if `notification.Cancel` is already set or on the first `CancelOperation(reason)` (even if that handler subsequently throws); higher-numbered handlers do not run. Caller-requested `CancellationToken` cancellation propagates as `OperationCanceledException`. Place validators in the Validation tier (`100–500`, i.e., `<= 500`).
+- **State lifetime & built-in keys:** `notification.State` is scoped to a single notification instance across priority tiers — never copied from `*Saving` to `*Saved`. Built-in handlers use `State["UpsellSuggestions"]`, `State["EmailsQueued"]` / `State["LastEmailDeliveryId"]`, `State["WebhooksQueued"]` / `State["LastWebhookDeliveryId"]`, and `State["RecoveryHandled"]`.
+- **Fault tolerance (`MERCH017`):** Always wrap side-effect handlers in `try`/`catch` and log without rethrowing (publisher also isolates exceptions per handler; `MERCH017` flags missing `try`/`catch` on both async and sync handlers).
 - **Don't block checkout / avoid `*Saved` recursion / EF scope rules:** Offload slow HTTP calls to [Outbound Webhooks](../webhooks/webhooks-overview.md) or [Background Jobs](../background-jobs/background-jobs.md); guard re-saves in `*Saved` handlers; never call `BeginTransactionAsync()` inside `EFCoreScope` or parallelize DB calls with `Task.WhenAll` ([Umbraco EF Core Notes](../advanced/umbraco-ef-core.md)).
 
 ## Handler Priorities & Lifecycle Sequences
@@ -4810,14 +4884,15 @@ public class MyNotificationComposer : IComposer
 | ---: | --- | --- |
 | `100–500` | Validation / pre-mutation | Custom validators (`CancelOperation`) & entity enrichment |
 | `1000` | Core business logic | Default priority, startup handlers |
-| `1500` | Post-payment core | `AbandonedCheckoutConversionHandler` (completes/converts abandoned carts on `PaymentCreated` & PO `InvoiceSaved`), `DigitalProductPaymentHandler` (creates download links & auto-completes digital-only orders), `DraftOrderCheckoutCompletionHandler` (marks draft converted & revokes token) |
+| `1500` | Post-payment core | `AbandonedCheckoutConversionHandler` (completes/converts abandoned carts on `PaymentCreated`, `PaymentCaptured` & PO `InvoiceSaved`), `DigitalProductPaymentHandler` (creates download links & auto-completes digital-only orders on `PaymentCreated`/`PaymentCaptured`), `DraftOrderCheckoutCompletionHandler` (marks draft converted & revokes token) |
 | `1550` | Specialized fulfilment | `GiftCardPurchaseFulfilmentHandler` (idempotently issues/activates purchased `LineItemType.GiftCard` on Paid), `SubscriptionCheckoutHandler` (provisions recurring `Subscription` records) |
 | `1600` | Risk / disputes | `PaymentDisputeOrderHoldHandler` (puts unshipped orders `OnHold` on `PaymentDisputeOpened`) |
 | `1700` | Post-purchase upsells | `PaymentPostPurchaseHandler` (opens post-purchase hold window before 3PL `1800`) |
-| `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid orders), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
-| `1900` | Post-fulfilment / links | `FulfilmentAutoShipmentHandler` (creates `Preparing` shipment), `PaymentLinkLifecycleHandler` (deactivates links on cancel/paid) |
+| `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid orders on `PaymentCreated`/`PaymentCaptured`), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
+| `1850` | Tax transaction sync | `TaxTransactionLifecycleHandler` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s on `PaymentCreated`/`PaymentCaptured`/`InvoiceCancelled`/`PaymentRefunded`) |
+| `1900` | Post-fulfilment / links | `FulfilmentAutoShipmentHandler` (creates `Preparing` shipment), `PaymentLinkLifecycleHandler` (deactivates links on `InvoiceCancelled`/`PaymentCreated`/`PaymentCaptured`) |
 | `2000` | Audit & timeline | `InvoiceTimelineHandler`, `FulfilmentTimelineHandler` |
-| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `OrderCreatedNotification.State["UpsellSuggestions"]`) |
+| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `State["UpsellSuggestions"]` on `OrderCreated`, `InvoiceSaved`, `PaymentCreated`, `PaymentCaptured`) |
 | `2100` | Email dispatch | `EmailNotificationHandler` (**30** notifications across **34** email topics) |
 | `2150` | Search indexing | `SearchIndexNotificationHandler` (syncs active `ISearchProvider` on `ProductCreated`/`Saved`/`Deleted`) |
 | `2200` | Webhooks & analytics | `WebhookNotificationHandler` (**60** notifications across **56** webhook topics), `UpsellConversionHandler` |
@@ -4827,10 +4902,10 @@ public class MyNotificationComposer : IComposer
 
 ### Key Lifecycle Sequences
 
-- **Checkout:** `CheckoutAddressesChanging`/`Changed` → `OrderGroupingModifying`/`OrderGrouping` → `ShippingSelectionChanging`/`Changed` → `DiscountCodeApplying`/`Applied` → `InvoiceSaving` → `OrderCreating`
-- **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (handlers `1500` → `1550` → `1700` → `1800` → `1900` → `2000` → `2050` → `2100` → `2200` → `2250`) → deferred `InvoiceSaved` & `OrderCreated`
+- **Checkout:** `CheckoutAddressesChanging`/`Changed` → `OrderGroupingModifying`/`OrderGrouping` → `ShippingSelectionChanging`/`Changed` → `DiscountCodeApplying`/`Applied` → `InvoiceSaving` → `OrderCreating` → `OrderSaving`
+- **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (handlers `1500` → `1550` → `1700` → `1800` → `1850` → `1900` → `2000` → `2050` → `2100` → `2200` → `2250`) → deferred `InvoiceSaved` & `OrderCreated`
 - **Fulfilment & Shipping:** `FulfilmentSubmitting`/`Submitted` (`1900` → `2000` → `2200`) → `ShipmentCreating`/`Created` → `ShipmentStatusChanging`/`Changed` → `OrderStatusChanging`/`Changed` / `OrderCustomStatusChanging`/`Changed`
-- **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, cancels payment links, emails/webhooks)
+- **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`1850`/`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, voids external tax transactions, cancels payment links, emails/webhooks)
 
 ## Available Notifications (196 Domain Classes)
 
@@ -4850,7 +4925,7 @@ Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`
 | **Fulfilment, Digital & FX** | `FulfilmentSubmitting*`/`Submitted`, `FulfilmentSubmissionAttemptFailed`, `FulfilmentSubmissionFailed`, `FulfilmentInventoryUpdated`, `FulfilmentProductSynced`, `SupplierOrder`, `DigitalProductDelivered`, `ExchangeRatesRefreshed`, `ExchangeRateFetchFailed` |
 | **Protocols (UCP) & Cache** | `AgentAuthenticating*`/`Authenticated`, `ProtocolCartCreating*`/`Created`/`Updating*`/`Updated`/`Canceled`, `ProtocolSessionCreating*`/`Created`/`Updating*`/`Updated`/`Completing*`/`Completed`, `ProtocolWebhookSending*`/`Sent`, `MerchelloCacheRefresherNotification` |
 
-Browse all discovered notifications (including custom subclasses in host/plugin assemblies) and handlers live under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`) with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority search.
+Browse all discovered notifications (including custom subclasses in host/plugin assemblies and domains such as `ExchangeRates`) and both async & sync registered handlers live under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`) with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority search.
 
 ## Related Topics
 
@@ -5610,7 +5685,7 @@ await fetch('/api/merchello/checkout/shipping', {
 | `GET` | `/confirmation/{invoiceId}` | `OrderConfirmationDto` (display totals, `currencyDecimalPlaces`, inc-tax fields, shipping groups, instant digital `downloads`, `confirmationUpsells`). `Cache-Control: no-store`. Authorized via `Merchello.ConfirmationToken` **or** matching member (`403` if a different member is signed in, even with cookie). Deletes `MerchBasketId` only when matching `invoice.BasketId`. `200`/`403`/`404`. |
 | `GET` | `/express-methods`, `/express-config` | Enabled express methods (`ExpressCheckoutMethodDto[]`) / SDK init config (`ExpressCheckoutConfigDto`). |
 | `POST` | `/express/quote`, `/express`, `/express-payment-intent` | Quote shipping on wallet address change (`ExpressQuoteRequestDto` → `ExpressQuoteResponseDto`); process express checkout (`ExpressCheckoutResponseDto` incl. `hasPostPurchaseOffers`); create pre-confirmation intent (optional SPA `returnUrl`/`cancelUrl`). |
-| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/paypal/patch-order`, `/worldpay/apple-pay-validate` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, supports `idempotencyKey`, returns `hasPostPurchaseOffers`, `isPending`, `requiresAction`); server-side PayPal Express order amount/shipping patch; Worldpay Apple Pay mTLS merchant validation (allowlisted HTTPS Apple Pay hosts). |
+| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/paypal/patch-order`, `/worldpay/apple-pay-validate`, `/worldpay/3ds-return`, `/opayo/3ds-return` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, supports `idempotencyKey`, returns `hasPostPurchaseOffers`, `isPending`, `requiresAction`); session-bound server-side PayPal Express order amount/shipping patch; WorldPay Apple Pay mTLS merchant validation (allowlisted HTTPS Apple Pay hosts); 3DSv2 ACS iframe return relays for WorldPay and Opayo (`cres`). |
 | `POST` | `/log` | Batched client logs (`CheckoutLogBatchDto`: `level`, `message` ≤500 chars, `category`, `errorCode`, `checkoutStep`, `url`, `sessionId`, `timestamp`, `userAgent`). Always returns `204 No Content`. |
 
 ---

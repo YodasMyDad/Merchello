@@ -1409,6 +1409,113 @@ public class MolliePaymentProviderTests : IDisposable
         patchDoc.RootElement.GetProperty("archived").GetBoolean().ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task CreatePaymentLinkAsync_AppendsCompactInvoiceGuidToken_AndWebhookExtracts32HexGuid()
+    {
+        var invoiceId = Guid.NewGuid();
+        var linkDescription = string.Empty;
+
+        var handler = new StubHttpMessageHandler((req, body) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/v2/payment-links")
+            {
+                using var doc = JsonDocument.Parse(body!);
+                linkDescription = doc.RootElement.GetProperty("description").GetString() ?? string.Empty;
+                return JsonResponse(HttpStatusCode.Created, $$"""
+                    {
+                        "id": "pl_corr_1",
+                        "description": "{{linkDescription}}",
+                        "_links": {
+                            "paymentLink": { "href": "https://pay.mollie.com/link/pl_corr_1" }
+                        }
+                    }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v2/payments/tr_from_link_1")
+            {
+                return JsonResponse(HttpStatusCode.OK, $$"""
+                    {
+                        "id": "tr_from_link_1",
+                        "status": "paid",
+                        "amount": { "currency": "EUR", "value": "35.00" },
+                        "description": "{{linkDescription}}"
+                    }
+                    """);
+            }
+
+            return JsonResponse(HttpStatusCode.NotFound, "{}");
+        });
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var linkResult = await provider.CreatePaymentLinkAsync(new PaymentLinkRequest
+        {
+            InvoiceId = invoiceId,
+            Amount = 35.00m,
+            Currency = "EUR",
+            Description = "Invoice #4042"
+        });
+
+        linkResult.Success.ShouldBeTrue();
+        linkDescription.ShouldContain($"[{invoiceId:N}]");
+        linkDescription.Length.ShouldBeLessThanOrEqualTo(255);
+
+        var webhookResult = await provider.ProcessWebhookAsync("id=tr_from_link_1", new Dictionary<string, string>());
+        webhookResult.Success.ShouldBeTrue();
+        webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        webhookResult.InvoiceId.ShouldBe(invoiceId);
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_NextGenThinChargebackWebhook_FetchesChargebackResource()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v2/chargebacks")
+            {
+                return JsonResponse(HttpStatusCode.OK, """
+                    {
+                        "count": 1,
+                        "_embedded": {
+                            "chargebacks": [
+                                {
+                                    "id": "chb_thin_99",
+                                    "paymentId": "tr_orig_pay_99",
+                                    "amount": { "currency": "EUR", "value": "45.00" },
+                                    "reason": { "code": "AM04", "description": "Insufficient funds" }
+                                }
+                            ]
+                        }
+                    }
+                    """);
+            }
+
+            return JsonResponse(HttpStatusCode.NotFound, "{}");
+        });
+
+        var provider = await CreateConfiguredProviderAsync(handler);
+        var thinPayload = """
+            {
+                "id": "event_chb_thin_1",
+                "type": "chargeback.created",
+                "entityId": "chb_thin_99"
+            }
+            """;
+
+        var result = await provider.ProcessWebhookAsync(thinPayload, new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.DisputeOpened);
+        result.TransactionId.ShouldBe("chb_thin_99");
+        result.OriginalTransactionId.ShouldBe("tr_orig_pay_99");
+        result.Amount.ShouldBe(45.00m);
+        result.CurrencyCode.ShouldBe("EUR");
+        result.Reason.ShouldNotBeNull();
+        result.Reason!.ShouldContain("Insufficient funds");
+        handler.Requests.ShouldContain(r => r.Method == HttpMethod.Get && r.RequestUri!.AbsolutePath == "/v2/chargebacks");
+    }
+
     // =====================================================
     // Helpers
     // =====================================================

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Merchello.AI.Security;
 using Umbraco.AI.Core.EntityAdapter;
 using MerchelloCoreConstants = Merchello.Core.Constants;
 
@@ -19,7 +20,7 @@ public sealed class MerchelloOrderEntityAdapter : AIEntityAdapterBase
     public override string FormatForLlm(AISerializedEntity entity)
     {
         var sb = new StringBuilder();
-        sb.AppendLine(MerchelloEntityFormatHelper.FormatEntity(entity, "Merchello Order", "orders"));
+        sb.AppendLine(MerchelloEntityFormatHelper.FormatEntityCore(entity, "Merchello Order", "orders"));
 
         if (entity.Data.ValueKind == JsonValueKind.Object
             && entity.Data.TryGetProperty("orders", out var orders)
@@ -54,6 +55,6 @@ public sealed class MerchelloOrderEntityAdapter : AIEntityAdapterBase
             }
         }
 
-        return sb.ToString().TrimEnd();
+        return MerchelloAIOutputSanitizer.WrapMarkdown(sb.ToString().TrimEnd());
     }
 }

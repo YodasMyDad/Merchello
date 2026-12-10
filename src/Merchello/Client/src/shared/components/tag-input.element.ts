@@ -1,6 +1,7 @@
 import { html, css, nothing, LitElement } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property, state, query } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Tag input component with chip display and autocomplete
@@ -11,7 +12,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   @property({ type: Array }) tags: string[] = [];
   @property({ type: Array }) suggestions: string[] = [];
-  @property({ type: String }) placeholder = "Add tag...";
+  @property({ type: String }) placeholder = "";
 
   @state() private _inputValue = "";
   @state() private _filteredSuggestions: string[] = [];
@@ -147,6 +148,9 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   }
 
   override render() {
+    const effectivePlaceholder =
+      this.placeholder || localizeTerm(this, "merchelloShared_addTagPlaceholder", "Add tag...");
+
     return html`
       <div class="tag-input-container" @click=${() => this._inputElement?.focus()}>
         <div class="tags-wrapper">
@@ -157,7 +161,7 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
                 type="button"
                 class="tag-remove"
                 @click=${(e: Event) => { e.stopPropagation(); this._removeTag(tag); }}
-                aria-label="Remove ${tag}">
+                aria-label=${localizeTerm(this, "merchelloShared_removeNamedItem", "Remove %0%", tag)}>
                 <uui-icon name="icon-remove"></uui-icon>
               </button>
             </span>
@@ -166,7 +170,7 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
             id="tag-input"
             type="text"
             .value=${this._inputValue}
-            placeholder=${this.tags.length === 0 ? this.placeholder : ""}
+            placeholder=${this.tags.length === 0 ? effectivePlaceholder : ""}
             @input=${this._handleInputChange}
             @keydown=${this._handleKeyDown}
             @focus=${this._handleInputFocus}

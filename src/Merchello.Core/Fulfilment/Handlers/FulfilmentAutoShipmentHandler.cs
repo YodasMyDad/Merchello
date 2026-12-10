@@ -4,6 +4,8 @@ using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Notifications;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
@@ -24,7 +26,9 @@ public class FulfilmentAutoShipmentHandler(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IShipmentService shipmentService,
     IFulfilmentProviderManager providerManager,
-    ILogger<FulfilmentAutoShipmentHandler> logger)
+    ILogger<FulfilmentAutoShipmentHandler> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<FulfilmentSubmittedNotification>
 {
     public async Task HandleAsync(FulfilmentSubmittedNotification notification, CancellationToken ct)
@@ -34,6 +38,13 @@ public class FulfilmentAutoShipmentHandler(
 
         try
         {
+            // Bind IStoreContext to the order's owning store before resolving provider config or creating shipments
+            var resolvedScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                order.StoreId ?? order.Invoice?.StoreId,
+                multiStoreService,
+                ct);
+            using var orderStoreScope = storeContext.BeginResolvedStoreScope(resolvedScopeTarget);
+
             // Get provider metadata to check CreatesShipmentOnSubmission
             var registeredProvider = await providerManager.GetConfiguredProviderAsync(providerConfig.Id, ct);
             if (registeredProvider == null)

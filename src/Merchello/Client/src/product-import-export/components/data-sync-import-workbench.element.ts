@@ -29,12 +29,16 @@ import {
   type DataSyncSessionDto,
 } from "@product-import-export/types/data-sync.types.js";
 import {
+  canImportDataSyncEntity,
+  canRevertDataSyncEntity,
   computeMappingStats,
   formatFileSize,
   getEntityLabel,
   getNextMigrationEntity,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 type WorkbenchStep = 1 | 2 | 3 | 4 | 5;
 
@@ -149,7 +153,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     if (!this.#isConnected) return;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to load staged import session.";
+      this._errorMessage =
+        error?.message ?? localizeTerm(this, "merchelloImportExport_failedToLoadStagedSession", "Failed to load staged import session.");
       return;
     }
 
@@ -210,7 +215,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this._isUploading = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to upload and inspect CSV file.";
+      this._errorMessage =
+        error?.message ?? localizeTerm(this, "merchelloImportExport_failedToUploadCsv", "Failed to upload and inspect CSV file.");
       return;
     }
 
@@ -223,8 +229,15 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     await this._loadPresets(data.entityType);
     this._notify(
       "positive",
-      "File inspected",
-      `Detected ${data.entityTypeLabel} (${formatNumber(data.totalRows, 0)} rows · ${data.fileHealth.detectedEncoding}).`
+      localizeTerm(this, "merchelloImportExport_fileInspectedHeadline", "File inspected"),
+      localizeTerm(
+        this,
+        "merchelloImportExport_fileInspectedMessage",
+        "Detected %0% (%1% rows · %2%).",
+        getEntityLabel(data.entityType),
+        formatNumber(data.totalRows, 0),
+        data.fileHealth.detectedEncoding,
+      )
     );
   }
 
@@ -245,12 +258,17 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this._isUpdatingSession = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to apply auto-fix.";
+      this._errorMessage =
+        error?.message ?? localizeTerm(this, "merchelloImportExport_failedToApplyAutoFix", "Failed to apply auto-fix.");
       return;
     }
 
     this._session = data;
-    this._notify("positive", "Auto-fix applied", "File re-validated with updated data.");
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloImportExport_autoFixAppliedHeadline", "Auto-fix applied"),
+      localizeTerm(this, "merchelloImportExport_autoFixAppliedMessage", "File re-validated with updated data."),
+    );
     if (this._step === 3) {
       await this._loadGrid();
     }
@@ -271,7 +289,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this._isUpdatingSession = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to update session configuration.";
+      this._errorMessage =
+        error?.message ?? localizeTerm(this, "merchelloImportExport_failedToUpdateSession", "Failed to update session configuration.");
       return;
     }
 
@@ -327,12 +346,20 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     });
     if (!this.#isConnected) return;
     if (error || !data) {
-      this._notify("danger", "Save preset failed", error?.message ?? "Unable to save preset.");
+      this._notify(
+        "danger",
+        localizeTerm(this, "merchelloImportExport_savePresetFailedHeadline", "Save preset failed"),
+        error?.message ?? localizeTerm(this, "merchelloImportExport_unableToSavePreset", "Unable to save preset."),
+      );
       return;
     }
 
     this._presetName = "";
-    this._notify("positive", "Preset saved", `Saved mapping preset "${data.name}".`);
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloImportExport_presetSavedHeadline", "Preset saved"),
+      localizeTerm(this, "merchelloImportExport_presetSavedMessage", 'Saved mapping preset "%0%".', data.name),
+    );
     await this._loadPresets(this._session.entityType);
   }
 
@@ -344,7 +371,11 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       columnMappings: preset.columnMappings,
       options: preset.options ?? this._session.options,
     });
-    this._notify("positive", "Preset loaded", `Applied preset "${preset.name}".`);
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloImportExport_presetLoadedHeadline", "Preset loaded"),
+      localizeTerm(this, "merchelloImportExport_presetLoadedMessage", 'Applied preset "%0%".', preset.name),
+    );
   }
 
   private async _goToStep(targetStep: WorkbenchStep): Promise<void> {
@@ -383,13 +414,19 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this._isUpdatingSession = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to save cell edits.";
+      this._errorMessage = error?.message ?? localizeTerm(this, "merchelloImportExport_failedToSaveCellEdits", "Failed to save cell edits.");
       return;
     }
 
     this._session = data;
     this._pendingCellEdits = new Map();
-    this._notify("positive", "Edits applied", `Saved ${overrides.length} cell edit(s) and re-validated.`);
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloImportExport_editsAppliedHeadline", "Edits applied"),
+      overrides.length === 1
+        ? localizeTerm(this, "merchelloImportExport_editsAppliedSingular", "Saved %0% cell edit and re-validated.", overrides.length)
+        : localizeTerm(this, "merchelloImportExport_editsAppliedPlural", "Saved %0% cell edits and re-validated.", overrides.length),
+    );
     await this._loadGrid();
   }
 
@@ -403,7 +440,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this._isCommitting = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Could not start import run.";
+      this._errorMessage = error?.message ?? localizeTerm(this, "merchelloImportExport_couldNotStartImport", "Could not start import run.");
       return;
     }
 
@@ -430,19 +467,29 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
   }
 
+  #permissions = new MerchelloPermissionsController(this);
+
+  private _canImport(entityType: DataSyncEntityType): boolean {
+    return canImportDataSyncEntity(this.#permissions, entityType);
+  }
+
+  private _canRevert(entityType: DataSyncEntityType): boolean {
+    return canRevertDataSyncEntity(this.#permissions, entityType);
+  }
+
   private async _cancelActiveRun(): Promise<void> {
-    if (!this._activeRun) return;
+    if (!this._activeRun || !this._canImport(this._activeRun.entityType)) return;
     const { data, error } = await MerchelloApi.cancelDataSyncRun(this._activeRun.id);
     if (!this.#isConnected) return;
     if (error) {
-      this._notify("danger", "Cancel failed", error.message);
+      this._notify("danger", localizeTerm(this, "merchelloImportExport_cancelFailedHeadline", "Cancel failed"), error.message);
       return;
     }
     if (data) this._activeRun = data;
   }
 
   private async _revertActiveRun(): Promise<void> {
-    if (!this._activeRun) return;
+    if (!this._activeRun || !this._canRevert(this._activeRun.entityType)) return;
     this._isReverting = true;
     this._confirmRevert = false;
     const { data, error } = await MerchelloApi.revertDataSyncRun(this._activeRun.id);
@@ -450,12 +497,20 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this._isReverting = false;
 
     if (error || !data) {
-      this._notify("danger", "Revert failed", error?.message ?? "Unable to revert run.");
+      this._notify(
+        "danger",
+        localizeTerm(this, "merchelloImportExport_revertFailedHeadline", "Revert failed"),
+        error?.message ?? localizeTerm(this, "merchelloImportExport_unableToRevertRun", "Unable to revert run."),
+      );
       return;
     }
 
     this._activeRun = data;
-    this._notify("positive", "Run reverted", data.stageMessage ?? "Imported records were reverted.");
+    this._notify(
+      "positive",
+      localizeTerm(this, "merchelloImportExport_runRevertedHeadline", "Run reverted"),
+      data.stageMessage ?? localizeTerm(this, "merchelloImportExport_runRevertedShortMessage", "Imported records were reverted."),
+    );
   }
 
   private async _downloadArtifact(kind: "errors" | "redirects"): Promise<void> {
@@ -463,7 +518,11 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const { blob, fileName, error } = await MerchelloApi.downloadDataSyncArtifact(this._activeRun.id, kind);
     if (!this.#isConnected) return;
     if (error || !blob) {
-      this._notify("danger", "Download failed", error?.message ?? "Artifact unavailable.");
+      this._notify(
+        "danger",
+        localizeTerm(this, "merchelloImportExport_downloadFailedHeadline", "Download failed"),
+        error?.message ?? localizeTerm(this, "merchelloImportExport_artifactUnavailable", "Artifact unavailable."),
+      );
       return;
     }
     triggerBlobDownload(blob, fileName ?? `merchello-${kind}.csv`);
@@ -485,18 +544,34 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     this.#studioContext?.setActiveSession(null);
   }
 
+  private _getConfidenceLabel(confidence: string): string {
+    switch (confidence.toLowerCase()) {
+      case "exact":
+        return localizeTerm(this, "merchelloImportExport_confidenceExact", "exact");
+      case "suggested":
+        return localizeTerm(this, "merchelloImportExport_confidenceSuggested", "suggested");
+      case "manual":
+        return localizeTerm(this, "merchelloImportExport_confidenceManual", "manual");
+      default:
+        return confidence;
+    }
+  }
+
   override render() {
     const steps: Array<{ num: WorkbenchStep; label: string }> = [
-      { num: 1, label: "1. Upload & Hygiene" },
-      { num: 2, label: "2. Column Mapping" },
-      { num: 3, label: "3. Options & Repair" },
-      { num: 4, label: "4. Dry-Run Diff" },
-      { num: 5, label: "5. Run & Verify" },
+      { num: 1, label: localizeTerm(this, "merchelloImportExport_wbStep1", "1. Upload & Hygiene") },
+      { num: 2, label: localizeTerm(this, "merchelloImportExport_wbStep2", "2. Column Mapping") },
+      { num: 3, label: localizeTerm(this, "merchelloImportExport_wbStep3", "3. Options & Repair") },
+      { num: 4, label: localizeTerm(this, "merchelloImportExport_wbStep4", "4. Dry-Run Diff") },
+      { num: 5, label: localizeTerm(this, "merchelloImportExport_wbStep5", "5. Run & Verify") },
     ];
 
     return html`
       <div class="workbench-page">
-        <div class="stepper" role="navigation" aria-label="Import workflow steps">
+        <div
+          class="stepper"
+          role="navigation"
+          aria-label=${localizeTerm(this, "merchelloImportExport_workflowStepsAria", "Import workflow steps")}>
           ${steps.map((s) => {
             const unlocked = s.num === 1 || (this._session !== null && s.num <= 4) || (s.num === 5 && this._activeRun !== null);
             return html`
@@ -513,8 +588,12 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
             ? html`
                 <div class="stepper-right">
                   <span class="file-chip">${this._session.originalFileName}</span>
-                  <uui-button label="Start over with a new file" look="outline" compact @click=${() => this._startNewImport()}>
-                    New File
+                  <uui-button
+                    label=${localizeTerm(this, "merchelloImportExport_startOverNewFileAria", "Start over with a new file")}
+                    look="outline"
+                    compact
+                    @click=${() => this._startNewImport()}>
+                    ${localizeTerm(this, "merchelloImportExport_newFileButton", "New file")}
                   </uui-button>
                 </div>
               `
@@ -539,27 +618,43 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const health = session?.fileHealth;
 
     const entitySelectOptions = [
-      { name: "Products & Media", value: String(DataSyncEntityType.Products), selected: this._entityType === DataSyncEntityType.Products },
-      { name: "Warehouse Inventory", value: String(DataSyncEntityType.Inventory), selected: this._entityType === DataSyncEntityType.Inventory },
-      { name: "Customers & Addresses", value: String(DataSyncEntityType.Customers), selected: this._entityType === DataSyncEntityType.Customers },
-      { name: "Historical Orders", value: String(DataSyncEntityType.Orders), selected: this._entityType === DataSyncEntityType.Orders },
+      {
+        name: localizeTerm(this, "merchelloImportExport_stepProductsTitle", "Products & Media"),
+        value: String(DataSyncEntityType.Products),
+        selected: this._entityType === DataSyncEntityType.Products,
+      },
+      {
+        name: localizeTerm(this, "merchelloImportExport_stepInventoryTitle", "Warehouse Inventory"),
+        value: String(DataSyncEntityType.Inventory),
+        selected: this._entityType === DataSyncEntityType.Inventory,
+      },
+      {
+        name: localizeTerm(this, "merchelloImportExport_stepCustomersTitle", "Customers & Addresses"),
+        value: String(DataSyncEntityType.Customers),
+        selected: this._entityType === DataSyncEntityType.Customers,
+      },
+      {
+        name: localizeTerm(this, "merchelloImportExport_stepOrdersTitle", "Historical Orders"),
+        value: String(DataSyncEntityType.Orders),
+        selected: this._entityType === DataSyncEntityType.Orders,
+      },
     ];
 
     const adapterSelectOptions = [
-      { name: "Auto-detect (Recommended)", value: "", selected: this._adapterAlias === "" },
-      { name: "Shopify CSV (2025/2026 Native)", value: "shopify-csv", selected: this._adapterAlias === "shopify-csv" },
-      { name: "Merchello Extended CSV", value: "merchello-extended-csv", selected: this._adapterAlias === "merchello-extended-csv" },
-      { name: "Generic / Custom CSV", value: "generic-csv", selected: this._adapterAlias === "generic-csv" },
+      { name: localizeTerm(this, "merchelloImportExport_adapterAutoDetect", "Auto-detect (Recommended)"), value: "", selected: this._adapterAlias === "" },
+      { name: localizeTerm(this, "merchelloImportExport_adapterShopifyCsv", "Shopify CSV (2025/2026 Native)"), value: "shopify-csv", selected: this._adapterAlias === "shopify-csv" },
+      { name: localizeTerm(this, "merchelloImportExport_adapterMerchelloCsv", "Merchello Extended CSV"), value: "merchello-extended-csv", selected: this._adapterAlias === "merchello-extended-csv" },
+      { name: localizeTerm(this, "merchelloImportExport_adapterGenericCsv", "Generic / Custom CSV"), value: "generic-csv", selected: this._adapterAlias === "generic-csv" },
     ];
 
     return html`
-      <uui-box headline="Step 1: Upload CSV / TSV &amp; Pre-Flight File Health">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_step1Headline", "Step 1: Upload CSV / TSV & Pre-Flight File Health")}>
         <div class="upload-controls">
           <div class="control-group">
-            <uui-label for="wb-entity">Entity type</uui-label>
+            <uui-label for="wb-entity">${localizeTerm(this, "merchelloImportExport_entityTypeLabel", "Entity type")}</uui-label>
             <uui-select
               id="wb-entity"
-              label="Select import entity type"
+              label=${localizeTerm(this, "merchelloImportExport_selectEntityTypeAria", "Select import entity type")}
               .options=${entitySelectOptions}
               @change=${(e: Event) => {
                 const next = Number((e.target as HTMLSelectElement).value) as DataSyncEntityType;
@@ -572,10 +667,10 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           </div>
 
           <div class="control-group">
-            <uui-label for="wb-adapter">Source format</uui-label>
+            <uui-label for="wb-adapter">${localizeTerm(this, "merchelloImportExport_sourceFormatLabel", "Source format")}</uui-label>
             <uui-select
               id="wb-adapter"
-              label="Select source CSV adapter"
+              label=${localizeTerm(this, "merchelloImportExport_selectSourceAdapterAria", "Select source CSV adapter")}
               .options=${adapterSelectOptions}
               @change=${(e: Event) => {
                 const next = (e.target as HTMLSelectElement).value;
@@ -609,17 +704,30 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               input.value = "";
             }} />
           ${this._isUploading
-            ? html`<uui-loader></uui-loader><p>Analyzing encoding, delimiters, mojibake, and headers...</p>`
+            ? html`<uui-loader></uui-loader><p>
+                ${localizeTerm(
+                  this,
+                  "merchelloImportExport_analysingFileMessage",
+                  "Analysing encoding, delimiters, mojibake, and headers...",
+                )}
+              </p>`
             : html`
                 <uui-icon name="icon-page-up" class="drop-icon"></uui-icon>
-                <p><strong>Drag &amp; drop your CSV or TSV file here</strong></p>
-                <p class="muted">Supports Shopify 2025/2026 exports, Merchello Extended CSV, or any spreadsheet up to 50 MB.</p>
+                <p><strong>${localizeTerm(this, "merchelloImportExport_dropzoneTitle", "Drag & drop your CSV or TSV file here")}</strong></p>
+                <p class="muted">
+                  ${localizeTerm(
+                    this,
+                    "merchelloImportExport_dropzoneHint",
+                    "Supports Shopify 2025/2026 exports, Merchello Extended CSV, or any spreadsheet up to 50 MB.",
+                  )}
+                </p>
                 <uui-button
-                  label="Choose CSV file"
+                  label=${localizeTerm(this, "merchelloImportExport_chooseCsvFileAria", "Choose CSV file")}
                   look="primary"
                   color="positive"
+                  ?disabled=${!this._canImport(this._entityType)}
                   @click=${() => this._fileInput?.click()}>
-                  Choose File
+                  ${localizeTerm(this, "merchelloImportExport_chooseFileButton", "Choose file")}
                 </uui-button>
               `}
         </div>
@@ -627,30 +735,43 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
       ${session && health
         ? html`
-            <uui-box headline="File Health &amp; Encoding Inspector">
+            <uui-box headline=${localizeTerm(this, "merchelloImportExport_fileHealthHeadline", "File Health & Encoding Inspector")}>
               <div class="health-grid">
                 <div class="health-stat">
-                  <span>Encoding</span>
+                  <span>${localizeTerm(this, "merchelloImportExport_statEncoding", "Encoding")}</span>
                   <strong>${health.detectedEncoding}</strong>
                 </div>
                 <div class="health-stat">
-                  <span>Delimiter</span>
-                  <strong>${health.detectedDelimiter === "\\t" ? "Tab (TSV)" : `"${health.detectedDelimiter}"`}</strong>
+                  <span>${localizeTerm(this, "merchelloImportExport_statDelimiter", "Delimiter")}</span>
+                  <strong>
+                    ${health.detectedDelimiter === "\\t"
+                      ? localizeTerm(this, "merchelloImportExport_delimiterTab", "Tab (TSV)")
+                      : `"${health.detectedDelimiter}"`}
+                  </strong>
                 </div>
                 <div class="health-stat">
-                  <span>Rows / Records</span>
-                  <strong>${formatNumber(session.totalRows, 0)} rows · ${formatNumber(session.distinctEntityCount, 0)} ${session.entityTypeLabel.toLowerCase()}</strong>
+                  <span>${localizeTerm(this, "merchelloImportExport_statRowsRecords", "Rows / Records")}</span>
+                  <strong>
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_rowsEntitiesCount",
+                      "%0% rows · %1% %2%",
+                      formatNumber(session.totalRows, 0),
+                      formatNumber(session.distinctEntityCount, 0),
+                      getEntityLabel(session.entityType).toLowerCase(),
+                    )}
+                  </strong>
                 </div>
                 <div class="health-stat">
-                  <span>File Size</span>
+                  <span>${localizeTerm(this, "merchelloImportExport_statFileSize", "File Size")}</span>
                   <strong>${formatFileSize(session.fileSizeBytes)}</strong>
                 </div>
                 <div class="health-stat">
-                  <span>Mojibake Hits</span>
+                  <span>${localizeTerm(this, "merchelloImportExport_statMojibakeHits", "Mojibake Hits")}</span>
                   <strong class=${health.mojibakeHitCount > 0 ? "text-warn" : "text-ok"}>${formatNumber(health.mojibakeHitCount, 0)}</strong>
                 </div>
                 <div class="health-stat">
-                  <span>Shopify CDN HTML Images</span>
+                  <span>${localizeTerm(this, "merchelloImportExport_statShopifyCdnImages", "Shopify CDN HTML Images")}</span>
                   <strong>${formatNumber(health.embeddedShopifyCdnImageCount, 0)}</strong>
                 </div>
               </div>
@@ -666,7 +787,9 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                               <p class="muted">${s.description}</p>
                             </div>
                             ${s.applied
-                              ? html`<uui-tag color="positive" look="primary">Applied</uui-tag>`
+                              ? html`<uui-tag color="positive" look="primary">
+                                  ${localizeTerm(this, "merchelloImportExport_badgeApplied", "Applied")}
+                                </uui-tag>`
                               : html`
                                   <uui-button
                                     label=${s.title}
@@ -674,7 +797,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                                     compact
                                     ?disabled=${this._isUpdatingSession}
                                     @click=${() => this._applyAutoFix(s.code)}>
-                                    Fix (${formatNumber(s.affectedCount, 0)})
+                                    ${localizeTerm(this, "merchelloImportExport_fixCountButton", "Fix (%0%)", formatNumber(s.affectedCount, 0))}
                                   </uui-button>
                                 `}
                           </div>
@@ -682,16 +805,18 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                       )}
                     </div>
                   `
-                : html`<p class="ok-banner">No encoding, quote, or mojibake issues detected.</p>`}
+                : html`<p class="ok-banner">
+                    ${localizeTerm(this, "merchelloImportExport_noEncodingIssuesBanner", "No encoding, quote, or mojibake issues detected.")}
+                  </p>`}
 
               <div class="step-footer">
                 <div></div>
                 <uui-button
-                  label="Continue to column mapping"
+                  label=${localizeTerm(this, "merchelloImportExport_continueToMappingAria", "Continue to column mapping")}
                   look="primary"
                   color="positive"
                   @click=${() => this._goToStep(2)}>
-                  Continue to Column Mapping &rarr;
+                  ${localizeTerm(this, "merchelloImportExport_continueToMappingButton", "Continue to Column Mapping")} &rarr;
                 </uui-button>
               </div>
             </uui-box>
@@ -714,13 +839,20 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
 
     return html`
-      <uui-box headline="Step 2: Smart Column Mapping &amp; Presets">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_step2Headline", "Step 2: Smart Column Mapping & Presets")}>
         <div class="mapping-summary-bar">
           <div class="summary-pills">
-            <span class="chip">Mapped: <strong>${stats.mappedColumns}</strong> / ${stats.totalColumns}</span>
-            <span class="chip">Exact Matches: <strong>${stats.exactMatches}</strong></span>
+            <span class="chip">
+              ${localizeTerm(this, "merchelloImportExport_chipMappedPrefix", "Mapped:")}
+              <strong>${stats.mappedColumns}</strong> / ${stats.totalColumns}
+            </span>
+            <span class="chip">
+              ${localizeTerm(this, "merchelloImportExport_chipExactMatchesPrefix", "Exact Matches:")}
+              <strong>${stats.exactMatches}</strong>
+            </span>
             <span class="chip ${stats.missingRequiredLabels.length > 0 ? "chip-danger" : "chip-ok"}">
-              Required Fields: <strong>${stats.requiredMapped}</strong> / ${stats.requiredTotal}
+              ${localizeTerm(this, "merchelloImportExport_chipRequiredFieldsPrefix", "Required Fields:")}
+              <strong>${stats.requiredMapped}</strong> / ${stats.requiredTotal}
             </span>
           </div>
 
@@ -729,30 +861,30 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               ? html`
                   <select
                     class="native-select"
-                    aria-label="Load saved mapping preset"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_loadPresetAria", "Load saved mapping preset")}
                     @change=${(e: Event) => {
                       const val = (e.target as HTMLSelectElement).value;
                       if (val) this._applyPreset(val);
                     }}>
-                    <option value="">Load preset...</option>
+                    <option value="">${localizeTerm(this, "merchelloImportExport_loadPresetOption", "Load preset...")}</option>
                     ${this._presets.map((p) => html`<option value=${p.id}>${p.name}</option>`)}
                   </select>
                 `
               : nothing}
             <uui-input
-              label="New preset name"
-              placeholder="Preset name..."
+              label=${localizeTerm(this, "merchelloImportExport_newPresetNameAria", "New preset name")}
+              placeholder=${localizeTerm(this, "merchelloImportExport_presetNamePlaceholder", "Preset name...")}
               .value=${this._presetName}
               @input=${(e: Event) => {
                 this._presetName = (e.target as HTMLInputElement).value;
               }}>
             </uui-input>
             <uui-button
-              label="Save current mapping preset"
+              label=${localizeTerm(this, "merchelloImportExport_savePresetAria", "Save current mapping preset")}
               look="secondary"
               ?disabled=${!this._presetName.trim()}
               @click=${this._savePreset}>
-              Save Preset
+              ${localizeTerm(this, "merchelloImportExport_savePresetButton", "Save preset")}
             </uui-button>
           </div>
         </div>
@@ -760,7 +892,12 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         ${stats.missingRequiredLabels.length > 0
           ? html`
               <div class="alert-danger" role="alert">
-                Missing required field mapping(s): ${stats.missingRequiredLabels.join(", ")}
+                ${localizeTerm(
+                  this,
+                  "merchelloImportExport_missingRequiredMappings",
+                  "Missing required field mapping(s): %0%",
+                  stats.missingRequiredLabels.join(", "),
+                )}
               </div>
             `
           : nothing}
@@ -768,10 +905,10 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         <div class="table-wrap">
           <uui-table class="clean-table">
             <uui-table-head>
-              <uui-table-head-cell>CSV Column Header</uui-table-head-cell>
-              <uui-table-head-cell>Sample Values</uui-table-head-cell>
-              <uui-table-head-cell>Match</uui-table-head-cell>
-              <uui-table-head-cell>Merchello Target Field</uui-table-head-cell>
+              <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCsvHeader", "CSV Column Header")}</uui-table-head-cell>
+              <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSampleValues", "Sample Values")}</uui-table-head-cell>
+              <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnMatch", "Match")}</uui-table-head-cell>
+              <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnTargetField", "Merchello Target Field")}</uui-table-head-cell>
             </uui-table-head>
             ${session.columnMappings.map(
               (m) => html`
@@ -780,24 +917,28 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   <uui-table-cell>
                     <div class="sample-pills">
                       ${m.sampleValues.length === 0
-                        ? html`<span class="muted">(empty)</span>`
+                        ? html`<span class="muted">${localizeTerm(this, "merchelloImportExport_emptyValue", "(empty)")}</span>`
                         : m.sampleValues.map((sv) => html`<span class="sample-pill">${sv}</span>`)}
                     </div>
                   </uui-table-cell>
                   <uui-table-cell>
                     ${m.targetField
-                      ? html`<span class="status-badge ${m.confidence === "exact" ? "status-positive" : "status-info"}">${m.confidence}</span>`
-                      : html`<span class="status-badge status-default">ignored</span>`}
+                      ? html`<span class="status-badge ${m.confidence === "exact" ? "status-positive" : "status-info"}">
+                          ${this._getConfidenceLabel(m.confidence)}
+                        </span>`
+                      : html`<span class="status-badge status-default">
+                          ${localizeTerm(this, "merchelloImportExport_confidenceIgnored", "ignored")}
+                        </span>`}
                   </uui-table-cell>
                   <uui-table-cell>
                     <select
                       class="native-select"
-                      aria-label="Target field for ${m.sourceHeader}"
+                      aria-label=${localizeTerm(this, "merchelloImportExport_targetFieldForAria", "Target field for %0%", m.sourceHeader)}
                       .value=${m.targetField ?? ""}
                       ?disabled=${this._isUpdatingSession}
                       @change=${(e: Event) =>
                         this._handleMappingChange(m.sourceHeader, (e.target as HTMLSelectElement).value)}>
-                      <option value="">-- Ignore column --</option>
+                      <option value="">${localizeTerm(this, "merchelloImportExport_ignoreColumnOption", "-- Ignore column --")}</option>
                       ${Array.from(groups.entries()).map(
                         ([groupName, fields]) => html`
                           <optgroup label=${groupName}>
@@ -820,16 +961,19 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         </div>
 
         <div class="step-footer">
-          <uui-button label="Back to Upload" look="secondary" @click=${() => this._goToStep(1)}>
-            &larr; Back
+          <uui-button
+            label=${localizeTerm(this, "merchelloImportExport_backToUploadAria", "Back to Upload")}
+            look="secondary"
+            @click=${() => this._goToStep(1)}>
+            &larr; ${localizeTerm(this, "merchelloCommon_back", "Back")}
           </uui-button>
           <uui-button
-            label="Continue to Options &amp; Inline Repair"
+            label=${localizeTerm(this, "merchelloImportExport_continueToOptionsAria", "Continue to Options & Inline Repair")}
             look="primary"
             color="positive"
             ?disabled=${stats.missingRequiredLabels.length > 0 || this._isUpdatingSession}
             @click=${() => this._goToStep(3)}>
-            Continue to Options &amp; Repair &rarr;
+            ${localizeTerm(this, "merchelloImportExport_continueToOptionsButton", "Continue to Options & Repair")} &rarr;
           </uui-button>
         </div>
       </uui-box>
@@ -841,44 +985,72 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const session = this._session;
     const validation = session.validation;
 
+    const filterLabels: Record<"all" | "errors" | "warnings" | "valid", string> = {
+      all: localizeTerm(this, "merchelloCommon_all", "All"),
+      errors: localizeTerm(this, "merchelloImportExport_severityErrors", "Errors"),
+      warnings: localizeTerm(this, "merchelloImportExport_severityWarnings", "Warnings"),
+      valid: localizeTerm(this, "merchelloImportExport_filterValid", "Valid"),
+    };
+
     return html`
       ${this._renderEntityOptionsBox(session)}
 
-      <uui-box headline="Pre-Flight Issue Triage">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_issueTriageHeadline", "Pre-Flight Issue Triage")}>
         ${validation
           ? html`
               <div class="summary-pills">
                 <span class="chip ${validation.errorCount > 0 ? "chip-danger" : "chip-ok"}">
-                  Blocking Errors: <strong>${formatNumber(validation.errorCount, 0)}</strong>
+                  ${localizeTerm(this, "merchelloImportExport_chipBlockingErrorsPrefix", "Blocking Errors:")}
+                  <strong>${formatNumber(validation.errorCount, 0)}</strong>
                 </span>
-                <span class="chip">Warnings: <strong>${formatNumber(validation.warningCount, 0)}</strong></span>
-                <span class="chip">Info: <strong>${formatNumber(validation.infoCount, 0)}</strong></span>
-                <span class="chip">Valid Rows: <strong>${formatNumber(validation.validRowCount, 0)}</strong> / ${formatNumber(validation.totalRows, 0)}</span>
+                <span class="chip">
+                  ${localizeTerm(this, "merchelloImportExport_chipWarningsPrefix", "Warnings:")}
+                  <strong>${formatNumber(validation.warningCount, 0)}</strong>
+                </span>
+                <span class="chip">
+                  ${localizeTerm(this, "merchelloImportExport_chipInfoPrefix", "Info:")}
+                  <strong>${formatNumber(validation.infoCount, 0)}</strong>
+                </span>
+                <span class="chip">
+                  ${localizeTerm(this, "merchelloImportExport_chipValidRowsPrefix", "Valid Rows:")}
+                  <strong>${formatNumber(validation.validRowCount, 0)}</strong> / ${formatNumber(validation.totalRows, 0)}
+                </span>
               </div>
 
               ${validation.groups.length === 0
-                ? html`<p class="ok-banner">All rows passed validation with zero errors or warnings!</p>`
+                ? html`<p class="ok-banner">
+                    ${localizeTerm(this, "merchelloImportExport_allRowsPassedBanner", "All rows passed validation with zero errors or warnings!")}
+                  </p>`
                 : html`
                     <div class="issue-groups">
                       ${validation.groups.map(
                         (g) => html`
                           <div class="issue-group-row">
                             <div class="issue-group-info">
-                              <span class="status-badge status-${g.severityCssClass}">${g.severityLabel} (${formatNumber(g.count, 0)})</span>
+                              <span class="status-badge status-${g.severityCssClass}">
+                                ${localizeStatusLabel(this, g.severityLabel, g.severityCssClass)} (${formatNumber(g.count, 0)})
+                              </span>
                               <strong>${g.sampleMessage}</strong>
                               ${g.sampleRowNumbers.length > 0
-                                ? html`<span class="muted">Rows: ${g.sampleRowNumbers.join(", ")}${g.count > g.sampleRowNumbers.length ? "…" : ""}</span>`
+                                ? html`<span class="muted">
+                                    ${localizeTerm(
+                                      this,
+                                      "merchelloImportExport_rowsListPrefix",
+                                      "Rows: %0%",
+                                      `${g.sampleRowNumbers.join(", ")}${g.count > g.sampleRowNumbers.length ? "…" : ""}`,
+                                    )}
+                                  </span>`
                                 : nothing}
                             </div>
                             ${g.autoFixCode
                               ? html`
                                   <uui-button
-                                    label=${g.autoFixLabel || "Apply auto-fix"}
+                                    label=${g.autoFixLabel || localizeTerm(this, "merchelloImportExport_applyAutoFixAria", "Apply auto-fix")}
                                     look="primary"
                                     compact
                                     ?disabled=${this._isUpdatingSession}
                                     @click=${() => this._applyAutoFix(g.autoFixCode!)}>
-                                    ${g.autoFixLabel || "Auto-Fix"}
+                                    ${g.autoFixLabel || localizeTerm(this, "merchelloImportExport_autoFixButton", "Auto-fix")}
                                   </uui-button>
                                 `
                               : nothing}
@@ -891,13 +1063,13 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           : nothing}
       </uui-box>
 
-      <uui-box headline="Inline Spreadsheet Inspector &amp; Cell Repair">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_inlineInspectorHeadline", "Inline Spreadsheet Inspector & Cell Repair")}>
         <div class="grid-toolbar">
           <div class="filter-pills">
             ${(["all", "errors", "warnings", "valid"] as const).map(
               (f) => html`
                 <uui-button
-                  label="Filter grid by ${f}"
+                  label=${localizeTerm(this, "merchelloImportExport_filterGridByAria", "Filter grid by %0%", filterLabels[f])}
                   look=${this._gridFilter === f ? "primary" : "secondary"}
                   compact
                   @click=${() => {
@@ -905,7 +1077,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     this._gridPageNum = 1;
                     this._loadGrid();
                   }}>
-                  ${f.charAt(0).toUpperCase() + f.slice(1)}
+                  ${filterLabels[f]}
                 </uui-button>
               `
             )}
@@ -913,8 +1085,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
           <div class="grid-search-actions">
             <uui-input
-              label="Search rows"
-              placeholder="Search SKU, email, handle..."
+              label=${localizeTerm(this, "merchelloImportExport_searchRowsAria", "Search rows")}
+              placeholder=${localizeTerm(this, "merchelloImportExport_searchRowsPlaceholder", "Search SKU, email, handle...")}
               .value=${this._gridSearch}
               @input=${(e: Event) => {
                 this._gridSearch = (e.target as HTMLInputElement).value;
@@ -926,21 +1098,27 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 }
               }}>
             </uui-input>
-            <uui-button label="Search grid" look="secondary" compact @click=${() => {
-              this._gridPageNum = 1;
-              this._loadGrid();
-            }}>
-              Search
+            <uui-button
+              label=${localizeTerm(this, "merchelloImportExport_searchGridAria", "Search grid")}
+              look="secondary"
+              compact
+              @click=${() => {
+                this._gridPageNum = 1;
+                this._loadGrid();
+              }}>
+              ${localizeTerm(this, "merchelloCommon_search", "Search")}
             </uui-button>
             ${this._pendingCellEdits.size > 0
               ? html`
                   <uui-button
-                    label="Save cell edits and re-validate"
+                    label=${localizeTerm(this, "merchelloImportExport_saveCellEditsAria", "Save cell edits and re-validate")}
                     look="primary"
                     color="positive"
                     ?disabled=${this._isUpdatingSession}
                     @click=${this._savePendingCellEdits}>
-                    Save ${this._pendingCellEdits.size} Edit(s) &amp; Re-Validate
+                    ${this._pendingCellEdits.size === 1
+                      ? localizeTerm(this, "merchelloImportExport_saveEditsSingular", "Save %0% Edit & Re-Validate", this._pendingCellEdits.size)
+                      : localizeTerm(this, "merchelloImportExport_saveEditsPlural", "Save %0% Edits & Re-Validate", this._pendingCellEdits.size)}
                   </uui-button>
                 `
               : nothing}
@@ -948,15 +1126,20 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         </div>
 
         ${this._isLoadingGrid
-          ? html`<div class="state-box"><uui-loader></uui-loader><span>Loading spreadsheet rows...</span></div>`
+          ? html`<div class="state-box">
+              <uui-loader></uui-loader>
+              <span>${localizeTerm(this, "merchelloImportExport_loadingRows", "Loading spreadsheet rows...")}</span>
+            </div>`
           : !this._gridPage || this._gridPage.items.length === 0
-            ? html`<p class="muted">No rows match the current filter.</p>`
+            ? html`<p class="muted">
+                ${localizeTerm(this, "merchelloImportExport_noRowsMatchFilter", "No rows match the current filter.")}
+              </p>`
             : html`
                 <div class="table-wrap grid-scroll">
                   <table class="clean-table grid-table">
                     <thead>
                       <tr>
-                        <th class="sticky-col">Row</th>
+                        <th class="sticky-col">${localizeTerm(this, "merchelloImportExport_columnRow", "Row")}</th>
                         ${this._gridPage.columns.map((col) => html`<th>${col}</th>`)}
                       </tr>
                     </thead>
@@ -977,7 +1160,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                                 <td class="grid-cell ${hasErr ? "cell-err" : hasWarn ? "cell-warn" : ""}" title=${tooltip}>
                                   <input
                                     class="cell-input"
-                                    aria-label="Row ${row.rowNumber} ${col}"
+                                    aria-label=${localizeTerm(this, "merchelloImportExport_rowCellAria", "Row %0% %1%", row.rowNumber, col)}
                                     .value=${cellValue}
                                     @input=${(e: Event) =>
                                       this._handleCellInput(row.rowNumber, col, (e.target as HTMLInputElement).value)} />
@@ -995,7 +1178,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   ? html`
                       <div class="pager">
                         <uui-button
-                          label="Previous grid page"
+                          label=${localizeTerm(this, "merchelloImportExport_previousGridPageAria", "Previous grid page")}
                           look="secondary"
                           compact
                           ?disabled=${!this._gridPage.hasPreviousPage}
@@ -1003,11 +1186,20 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                             this._gridPageNum--;
                             this._loadGrid();
                           }}>
-                          Previous
+                          ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
                         </uui-button>
-                        <span>Page ${this._gridPage.page} of ${this._gridPage.totalPages} (${formatNumber(this._gridPage.totalItems, 0)} rows)</span>
+                        <span>
+                          ${localizeTerm(
+                            this,
+                            "merchelloImportExport_pageOfRows",
+                            "Page %0% of %1% (%2% rows)",
+                            this._gridPage.page,
+                            this._gridPage.totalPages,
+                            formatNumber(this._gridPage.totalItems, 0),
+                          )}
+                        </span>
                         <uui-button
-                          label="Next grid page"
+                          label=${localizeTerm(this, "merchelloImportExport_nextGridPageAria", "Next grid page")}
                           look="secondary"
                           compact
                           ?disabled=${!this._gridPage.hasNextPage}
@@ -1015,7 +1207,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                             this._gridPageNum++;
                             this._loadGrid();
                           }}>
-                          Next
+                          ${localizeTerm(this, "merchelloCommon_next", "Next")}
                         </uui-button>
                       </div>
                     `
@@ -1023,20 +1215,37 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               `}
 
         <div class="step-footer">
-          <uui-button label="Back to Column Mapping" look="secondary" @click=${() => this._goToStep(2)}>
-            &larr; Back to Mapping
+          <uui-button
+            label=${localizeTerm(this, "merchelloImportExport_backToMappingAria", "Back to Column Mapping")}
+            look="secondary"
+            @click=${() => this._goToStep(2)}>
+            &larr; ${localizeTerm(this, "merchelloImportExport_backToMappingButton", "Back to Mapping")}
           </uui-button>
           <div class="step-footer-right">
             ${this._pendingCellEdits.size > 0
-              ? html`<span class="pending-edits-note">Save ${this._pendingCellEdits.size} pending cell edit(s) before previewing diff</span>`
+              ? html`<span class="pending-edits-note">
+                  ${this._pendingCellEdits.size === 1
+                    ? localizeTerm(
+                        this,
+                        "merchelloImportExport_pendingEditsNoteSingular",
+                        "Save %0% pending cell edit before previewing diff",
+                        this._pendingCellEdits.size,
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloImportExport_pendingEditsNotePlural",
+                        "Save %0% pending cell edits before previewing diff",
+                        this._pendingCellEdits.size,
+                      )}
+                </span>`
               : nothing}
             <uui-button
-              label="Continue to Dry-Run Diff Preview"
+              label=${localizeTerm(this, "merchelloImportExport_continueToDryRunAria", "Continue to Dry-Run Diff Preview")}
               look="primary"
               color="positive"
               ?disabled=${this._isUpdatingSession || this._pendingCellEdits.size > 0}
               @click=${() => this._goToStep(4)}>
-              Preview Dry-Run Diff &rarr;
+              ${localizeTerm(this, "merchelloImportExport_previewDryRunButton", "Preview Dry-Run Diff")} &rarr;
             </uui-button>
           </div>
         </div>
@@ -1049,35 +1258,47 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const preview = session.dryRunPreview;
 
     return html`
-      <uui-box headline="Import Options (${session.entityTypeLabel})">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_importOptionsHeadline", "Import Options (%0%)", getEntityLabel(session.entityType))}>
         <div class="options-grid">
           <div class="control-group">
-            <uui-label for="opt-update-mode">Duplicate Handling / Update Mode</uui-label>
+            <uui-label for="opt-update-mode">
+              ${localizeTerm(this, "merchelloImportExport_updateModeLabel", "Duplicate Handling / Update Mode")}
+            </uui-label>
             <select
               id="opt-update-mode"
               class="native-select"
-              aria-label="Update mode"
+              aria-label=${localizeTerm(this, "merchelloImportExport_updateModeAria", "Update mode")}
               .value=${String(opts.updateMode)}
               @change=${(e: Event) =>
                 this._updateOption("updateMode", Number((e.target as HTMLSelectElement).value) as DataSyncUpdateMode)}>
-              <option value=${DataSyncUpdateMode.CreateAndUpdate}>Create new &amp; update existing</option>
-              <option value=${DataSyncUpdateMode.CreateOnly}>Create new only (skip existing)</option>
-              <option value=${DataSyncUpdateMode.PatchNonEmpty}>Patch non-empty fields only</option>
+              <option value=${DataSyncUpdateMode.CreateAndUpdate}>
+                ${localizeTerm(this, "merchelloImportExport_updateModeCreateAndUpdate", "Create new & update existing")}
+              </option>
+              <option value=${DataSyncUpdateMode.CreateOnly}>
+                ${localizeTerm(this, "merchelloImportExport_updateModeCreateOnly", "Create new only (skip existing)")}
+              </option>
+              <option value=${DataSyncUpdateMode.PatchNonEmpty}>
+                ${localizeTerm(this, "merchelloImportExport_updateModePatchNonEmpty", "Patch non-empty fields only")}
+              </option>
             </select>
           </div>
 
           ${session.entityType !== DataSyncEntityType.Customers && this._warehouses.length > 0
             ? html`
                 <div class="control-group">
-                  <uui-label for="opt-warehouse">Default Warehouse</uui-label>
+                  <uui-label for="opt-warehouse">
+                    ${localizeTerm(this, "merchelloImportExport_defaultWarehouseLabel", "Default Warehouse")}
+                  </uui-label>
                   <select
                     id="opt-warehouse"
                     class="native-select"
-                    aria-label="Default warehouse"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_defaultWarehouseLabel", "Default Warehouse")}
                     .value=${opts.defaultWarehouseId ?? ""}
                     @change=${(e: Event) =>
                       this._updateOption("defaultWarehouseId", (e.target as HTMLSelectElement).value || null)}>
-                    <option value="">Auto (First configured warehouse)</option>
+                    <option value="">
+                      ${localizeTerm(this, "merchelloImportExport_autoFirstWarehouseOption", "Auto (First configured warehouse)")}
+                    </option>
                     ${this._warehouses.map((w) => html`<option value=${w.id}>${w.name}</option>`)}
                   </select>
                 </div>
@@ -1087,28 +1308,36 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           ${session.entityType === DataSyncEntityType.Products
             ? html`
                 <div class="control-group">
-                  <uui-label for="opt-tax-mode">Product Prices in CSV</uui-label>
+                  <uui-label for="opt-tax-mode">
+                    ${localizeTerm(this, "merchelloImportExport_productPricesCsvLabel", "Product Prices in CSV")}
+                  </uui-label>
                   <select
                     id="opt-tax-mode"
                     class="native-select"
-                    aria-label="Product tax price mode"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_productTaxPriceModeAria", "Product tax price mode")}
                     .value=${String(opts.taxPriceMode)}
                     @change=${(e: Event) =>
                       this._updateOption("taxPriceMode", Number((e.target as HTMLSelectElement).value) as DataSyncTaxPriceMode)}>
-                    <option value=${DataSyncTaxPriceMode.NetExcludingTax}>NET (Excluding Tax — store as-is)</option>
-                    <option value=${DataSyncTaxPriceMode.GrossIncludingTax}>GROSS (Including Tax — convert to NET)</option>
+                    <option value=${DataSyncTaxPriceMode.NetExcludingTax}>
+                      ${localizeTerm(this, "merchelloImportExport_taxModeNet", "NET (Excluding Tax — store as-is)")}
+                    </option>
+                    <option value=${DataSyncTaxPriceMode.GrossIncludingTax}>
+                      ${localizeTerm(this, "merchelloImportExport_taxModeGross", "GROSS (Including Tax — convert to NET)")}
+                    </option>
                   </select>
                 </div>
 
                 ${opts.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax
                   ? html`
                       <div class="control-group">
-                        <uui-label for="opt-tax-rate">Source Tax Rate % (e.g. 20)</uui-label>
+                        <uui-label for="opt-tax-rate">
+                          ${localizeTerm(this, "merchelloImportExport_sourceTaxRateLabel", "Source Tax Rate % (e.g. 20)")}
+                        </uui-label>
                         <uui-input
                           id="opt-tax-rate"
                           type="number"
-                          label="Source tax rate percent"
-                          placeholder="Use Tax Group rate"
+                          label=${localizeTerm(this, "merchelloImportExport_sourceTaxRateAria", "Source tax rate percent")}
+                          placeholder=${localizeTerm(this, "merchelloImportExport_useTaxGroupRatePlaceholder", "Use Tax Group rate")}
                           .value=${opts.sourceTaxRatePercent !== null ? String(opts.sourceTaxRatePercent) : ""}
                           @change=${(e: Event) => {
                             const raw = (e.target as HTMLInputElement).value.trim();
@@ -1122,15 +1351,19 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 ${this._taxGroups.length > 0
                   ? html`
                       <div class="control-group">
-                        <uui-label for="opt-tax-group">Default Tax Group (Taxable Products)</uui-label>
+                        <uui-label for="opt-tax-group">
+                          ${localizeTerm(this, "merchelloImportExport_defaultTaxGroupLabel", "Default Tax Group (Taxable Products)")}
+                        </uui-label>
                         <select
                           id="opt-tax-group"
                           class="native-select"
-                          aria-label="Default tax group"
+                          aria-label=${localizeTerm(this, "merchelloImportExport_defaultTaxGroupAria", "Default tax group")}
                           .value=${opts.defaultTaxGroupId ?? ""}
                           @change=${(e: Event) =>
                             this._updateOption("defaultTaxGroupId", (e.target as HTMLSelectElement).value || null)}>
-                          <option value="">Auto (Store default tax group)</option>
+                          <option value="">
+                            ${localizeTerm(this, "merchelloImportExport_autoDefaultTaxGroupOption", "Auto (Store default tax group)")}
+                          </option>
                           ${this._taxGroups.map(
                             (tg) => html`<option value=${tg.id}>${tg.name} (${formatNumber(tg.taxPercentage, 1)}%)</option>`
                           )}
@@ -1140,26 +1373,34 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   : nothing}
 
                 <div class="control-group">
-                  <uui-label for="opt-url-mode">Product URL Preservation Strategy</uui-label>
+                  <uui-label for="opt-url-mode">
+                    ${localizeTerm(this, "merchelloImportExport_urlPreservationLabel", "Product URL Preservation Strategy")}
+                  </uui-label>
                   <select
                     id="opt-url-mode"
                     class="native-select"
-                    aria-label="Product URL preservation strategy"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_urlPreservationLabel", "Product URL Preservation Strategy")}
                     .value=${String(opts.urlMode)}
                     @change=${(e: Event) =>
                       this._updateOption("urlMode", Number((e.target as HTMLSelectElement).value) as DataSyncUrlMode)}>
-                    <option value=${DataSyncUrlMode.PreserveSourcePrefix}>Preserve /products/{handle} URLs (Recommended for SEO)</option>
-                    <option value=${DataSyncUrlMode.RootHandleWithRedirects}>Use /{handle} + Generate 301 Redirect Map CSV</option>
+                    <option value=${DataSyncUrlMode.PreserveSourcePrefix}>
+                      ${localizeTerm(this, "merchelloImportExport_urlModePreservePrefix", "Preserve /products/{handle} URLs (Recommended for SEO)")}
+                    </option>
+                    <option value=${DataSyncUrlMode.RootHandleWithRedirects}>
+                      ${localizeTerm(this, "merchelloImportExport_urlModeRootRedirects", "Use /{handle} + Generate 301 Redirect Map CSV")}
+                    </option>
                   </select>
                 </div>
 
                 ${opts.urlMode === DataSyncUrlMode.PreserveSourcePrefix
                   ? html`
                       <div class="control-group">
-                        <uui-label for="opt-url-prefix">URL Prefix</uui-label>
+                        <uui-label for="opt-url-prefix">
+                          ${localizeTerm(this, "merchelloImportExport_urlPrefixLabel", "URL Prefix")}
+                        </uui-label>
                         <uui-input
                           id="opt-url-prefix"
-                          label="Product URL prefix"
+                          label=${localizeTerm(this, "merchelloImportExport_urlPrefixAria", "Product URL prefix")}
                           .value=${opts.urlPrefix || "products"}
                           @change=${(e: Event) =>
                             this._updateOption("urlPrefix", (e.target as HTMLInputElement).value.trim() || "products")}>
@@ -1170,25 +1411,37 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
                 <div class="toggle-group">
                   <uui-toggle
-                    label="Download and re-host embedded Shopify CDN images in HTML descriptions"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_localiseBodyImagesAria",
+                      "Download and re-host embedded Shopify CDN images in HTML descriptions",
+                    )}
                     .checked=${opts.localizeBodyHtmlImages}
                     @change=${(e: Event) =>
                       this._updateOption("localizeBodyHtmlImages", (e.target as HTMLInputElement).checked)}>
-                    Localize Body (HTML) Shopify CDN Images
+                    ${localizeTerm(this, "merchelloImportExport_localiseBodyImagesLabel", "Localise Body (HTML) Shopify CDN Images")}
                   </uui-toggle>
                   <uui-toggle
-                    label="Normalize slugified option values like a-1 and white without changing URLs"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_normaliseOptionValuesAria",
+                      "Normalise slugified option values like a-1 and white without changing URLs",
+                    )}
                     .checked=${opts.normalizeOptionValues}
                     @change=${(e: Event) =>
                       this._updateOption("normalizeOptionValues", (e.target as HTMLInputElement).checked)}>
-                    Normalize Option Labels (e.g. a-1 &rarr; A1, white &rarr; White)
+                    ${localizeTerm(this, "merchelloImportExport_normaliseOptionValuesLabel", "Normalise Option Labels (e.g. a-1 -> A1, white -> White)")}
                   </uui-toggle>
                   <uui-toggle
-                    label="Continue importing products even if an external image fails to download"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_continueOnImageFailureAria",
+                      "Continue importing products even if an external image fails to download",
+                    )}
                     .checked=${opts.continueOnImageFailure}
                     @change=${(e: Event) =>
                       this._updateOption("continueOnImageFailure", (e.target as HTMLInputElement).checked)}>
-                    Continue on image download failure
+                    ${localizeTerm(this, "merchelloImportExport_continueOnImageFailureLabel", "Continue on image download failure")}
                   </uui-toggle>
                 </div>
               `
@@ -1197,16 +1450,22 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           ${session.entityType === DataSyncEntityType.Inventory
             ? html`
                 <div class="control-group">
-                  <uui-label for="opt-stock-src">Stock Quantity Source</uui-label>
+                  <uui-label for="opt-stock-src">
+                    ${localizeTerm(this, "merchelloImportExport_stockQuantitySourceLabel", "Stock Quantity Source")}
+                  </uui-label>
                   <select
                     id="opt-stock-src"
                     class="native-select"
-                    aria-label="Stock quantity source"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_stockQuantitySourceLabel", "Stock Quantity Source")}
                     .value=${String(opts.inventoryStockSource)}
                     @change=${(e: Event) =>
                       this._updateOption("inventoryStockSource", Number((e.target as HTMLSelectElement).value) as DataSyncInventoryStockSource)}>
-                    <option value=${DataSyncInventoryStockSource.Available}>Available (excludes open committed orders — Recommended)</option>
-                    <option value=${DataSyncInventoryStockSource.OnHand}>On Hand (physical total stock)</option>
+                    <option value=${DataSyncInventoryStockSource.Available}>
+                      ${localizeTerm(this, "merchelloImportExport_stockSourceAvailable", "Available (excludes open committed orders — Recommended)")}
+                    </option>
+                    <option value=${DataSyncInventoryStockSource.OnHand}>
+                      ${localizeTerm(this, "merchelloImportExport_stockSourceOnHand", "On Hand (physical total stock)")}
+                    </option>
                   </select>
                 </div>
               `
@@ -1215,17 +1474,25 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           ${session.entityType === DataSyncEntityType.Customers
             ? html`
                 <div class="control-group">
-                  <uui-label for="opt-missing-email">Blank Email Policy</uui-label>
+                  <uui-label for="opt-missing-email">
+                    ${localizeTerm(this, "merchelloImportExport_blankEmailPolicyLabel", "Blank Email Policy")}
+                  </uui-label>
                   <select
                     id="opt-missing-email"
                     class="native-select"
-                    aria-label="Blank email policy"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_blankEmailPolicyLabel", "Blank Email Policy")}
                     .value=${String(opts.missingEmailPolicy)}
                     @change=${(e: Event) =>
                       this._updateOption("missingEmailPolicy", Number((e.target as HTMLSelectElement).value) as DataSyncMissingEmailPolicy)}>
-                    <option value=${DataSyncMissingEmailPolicy.SynthesizePlaceholder}>Synthesize deterministic placeholder email (preserves orders)</option>
-                    <option value=${DataSyncMissingEmailPolicy.Skip}>Skip rows without email</option>
-                    <option value=${DataSyncMissingEmailPolicy.FlagForReview}>Block import until edited inline</option>
+                    <option value=${DataSyncMissingEmailPolicy.SynthesizePlaceholder}>
+                      ${localizeTerm(this, "merchelloImportExport_emailPolicySynthesise", "Synthesise deterministic placeholder email (preserves orders)")}
+                    </option>
+                    <option value=${DataSyncMissingEmailPolicy.Skip}>
+                      ${localizeTerm(this, "merchelloImportExport_emailPolicySkip", "Skip rows without email")}
+                    </option>
+                    <option value=${DataSyncMissingEmailPolicy.FlagForReview}>
+                      ${localizeTerm(this, "merchelloImportExport_emailPolicyBlock", "Block import until edited inline")}
+                    </option>
                   </select>
                 </div>
               `
@@ -1234,24 +1501,44 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           ${session.entityType === DataSyncEntityType.Orders
             ? html`
                 <div class="control-group">
-                  <uui-label for="opt-fx-mode">Payment &amp; FX Rounding Policy</uui-label>
+                  <uui-label for="opt-fx-mode">
+                    ${localizeTerm(this, "merchelloImportExport_paymentFxPolicyLabel", "Payment & FX Rounding Policy")}
+                  </uui-label>
                   <select
                     id="opt-fx-mode"
                     class="native-select"
-                    aria-label="Payment reconciliation mode"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_paymentReconciliationAria", "Payment reconciliation mode")}
                     .value=${String(opts.paymentReconciliationMode)}
                     @change=${(e: Event) =>
                       this._updateOption("paymentReconciliationMode", Number((e.target as HTMLSelectElement).value) as DataSyncPaymentReconciliationMode)}>
-                    <option value=${DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus}>Trust Shopify Financial Status (Recommended for FX drift)</option>
-                    <option value=${DataSyncPaymentReconciliationMode.StrictSourceAmounts}>Strict Source Amounts (exact Outstanding/Refund columns)</option>
+                    <option value=${DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus}>
+                      ${localizeTerm(
+                        this,
+                        "merchelloImportExport_paymentModeTrustSource",
+                        "Trust Shopify Financial Status (Recommended for FX drift)",
+                      )}
+                    </option>
+                    <option value=${DataSyncPaymentReconciliationMode.StrictSourceAmounts}>
+                      ${localizeTerm(
+                        this,
+                        "merchelloImportExport_paymentModeStrict",
+                        "Strict Source Amounts (exact Outstanding/Refund columns)",
+                      )}
+                    </option>
                   </select>
                 </div>
                 <div class="control-group">
-                  <uui-label for="opt-inv-prefix">Invoice Number Prefix Override (Optional)</uui-label>
+                  <uui-label for="opt-inv-prefix">
+                    ${localizeTerm(this, "merchelloImportExport_invoicePrefixOverrideLabel", "Invoice Number Prefix Override (Optional)")}
+                  </uui-label>
                   <uui-input
                     id="opt-inv-prefix"
-                    label="Invoice number prefix override"
-                    placeholder="Leave blank to preserve exact source numbers (e.g. JITS-1001)"
+                    label=${localizeTerm(this, "merchelloImportExport_invoicePrefixOverrideAria", "Invoice number prefix override")}
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloImportExport_invoicePrefixOverridePlaceholder",
+                      "Leave blank to preserve exact source numbers (e.g. JITS-1001)",
+                    )}
                     .value=${opts.invoiceNumberPrefixOverride ?? ""}
                     @change=${(e: Event) =>
                       this._updateOption("invoiceNumberPrefixOverride", (e.target as HTMLInputElement).value.trim() || null)}>
@@ -1259,11 +1546,15 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 </div>
                 <div class="toggle-group">
                   <uui-toggle
-                    label="Backfill line item cost of goods from matched catalog products"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_backfillCogsAria",
+                      "Backfill line item cost of goods from matched catalogue products",
+                    )}
                     .checked=${opts.backfillLineItemCostFromProduct}
                     @change=${(e: Event) =>
                       this._updateOption("backfillLineItemCostFromProduct", (e.target as HTMLInputElement).checked)}>
-                    Backfill COGS from linked catalog products
+                    ${localizeTerm(this, "merchelloImportExport_backfillCogsLabel", "Backfill COGS from linked catalogue products")}
                   </uui-toggle>
                 </div>
               `
@@ -1273,18 +1564,20 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         ${preview && preview.detectedLocations.length > 0 && this._warehouses.length > 0
           ? html`
               <div class="location-map">
-                <strong>Detected Source Locations &rarr; Merchello Warehouses</strong>
+                <strong>
+                  ${localizeTerm(this, "merchelloImportExport_detectedLocationsHeading", "Detected Source Locations -> Merchello Warehouses")}
+                </strong>
                 ${preview.detectedLocations.map(
                   (loc) => html`
                     <div class="location-row">
                       <span>${loc}</span>
                       <select
                         class="native-select"
-                        aria-label="Map location ${loc} to warehouse"
+                        aria-label=${localizeTerm(this, "merchelloImportExport_mapLocationAria", "Map location %0% to warehouse", loc)}
                         .value=${opts.locationWarehouseMap[loc] ?? ""}
                         @change=${(e: Event) =>
                           this._updateLocationWarehouse(loc, (e.target as HTMLSelectElement).value)}>
-                        <option value="">Use Default Warehouse</option>
+                        <option value="">${localizeTerm(this, "merchelloImportExport_useDefaultWarehouseOption", "Use Default Warehouse")}</option>
                         ${this._warehouses.map((w) => html`<option value=${w.id}>${w.name}</option>`)}
                       </select>
                     </div>
@@ -1305,11 +1598,23 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const hasBlockingErrors = (validation?.errorCount ?? 0) > 0;
 
     return html`
-      <uui-box headline="Step 4: Dry-Run Diff Preview (Zero Database Changes Yet)">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_step4Headline", "Step 4: Dry-Run Diff Preview (Zero Database Changes Yet)")}>
         ${hasBlockingErrors
           ? html`
               <div class="alert-danger" role="alert">
-                ${formatNumber(validation?.errorCount ?? 0, 0)} blocking validation error(s) must be resolved in Step 3 before starting the import.
+                ${(validation?.errorCount ?? 0) === 1
+                  ? localizeTerm(
+                      this,
+                      "merchelloImportExport_blockingErrorsBannerSingular",
+                      "%0% blocking validation error must be resolved in Step 3 before starting the import.",
+                      formatNumber(validation?.errorCount ?? 0, 0),
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloImportExport_blockingErrorsBannerPlural",
+                      "%0% blocking validation errors must be resolved in Step 3 before starting the import.",
+                      formatNumber(validation?.errorCount ?? 0, 0),
+                    )}
               </div>
             `
           : nothing}
@@ -1318,69 +1623,110 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           ? html`
               <div class="kpi-strip">
                 <div class="kpi-card">
-                  <span>Will Create</span>
+                  <span>${localizeTerm(this, "merchelloImportExport_kpiWillCreate", "Will Create")}</span>
                   <strong class="text-ok">${formatNumber(preview.willCreateCount, 0)}</strong>
                 </div>
                 <div class="kpi-card">
-                  <span>Will Update</span>
+                  <span>${localizeTerm(this, "merchelloImportExport_kpiWillUpdate", "Will Update")}</span>
                   <strong>${formatNumber(preview.willUpdateCount, 0)}</strong>
                 </div>
                 <div class="kpi-card">
-                  <span>Will Skip</span>
+                  <span>${localizeTerm(this, "merchelloImportExport_kpiWillSkip", "Will Skip")}</span>
                   <strong>${formatNumber(preview.willSkipCount, 0)}</strong>
                 </div>
                 ${preview.variantCount > 0
                   ? html`
                       <div class="kpi-card">
-                        <span>Variants / Media</span>
-                        <strong>${formatNumber(preview.variantCount, 0)} variants</strong>
-                        <span class="muted">${formatNumber(preview.imagesToDownloadCount, 0)} product imgs · ${formatNumber(preview.bodyHtmlImagesToLocalizeCount, 0)} HTML imgs</span>
+                        <span>${localizeTerm(this, "merchelloImportExport_kpiVariantsMedia", "Variants / Media")}</span>
+                        <strong>
+                          ${preview.variantCount === 1
+                            ? localizeTerm(this, "merchelloImportExport_countVariantSingular", "%0% variant", formatNumber(preview.variantCount, 0))
+                            : localizeTerm(this, "merchelloImportExport_countVariantPlural", "%0% variants", formatNumber(preview.variantCount, 0))}
+                        </strong>
+                        <span class="muted">
+                          ${localizeTerm(
+                            this,
+                            "merchelloImportExport_mediaCountsSummary",
+                            "%0% product imgs · %1% HTML imgs",
+                            formatNumber(preview.imagesToDownloadCount, 0),
+                            formatNumber(preview.bodyHtmlImagesToLocalizeCount, 0),
+                          )}
+                        </span>
                       </div>
                     `
                   : nothing}
                 ${preview.customerLinkRatePercent !== null
                   ? html`
                       <div class="kpi-card">
-                        <span>Customer Linkage</span>
+                        <span>${localizeTerm(this, "merchelloImportExport_kpiCustomerLinkage", "Customer Linkage")}</span>
                         <strong class="text-ok">${formatNumber(preview.customerLinkRatePercent, 1)}%</strong>
-                        <span class="muted">${formatNumber(preview.autoCreateCustomerCount, 0)} auto-create</span>
+                        <span class="muted">
+                          ${localizeTerm(this, "merchelloImportExport_autoCreateCount", "%0% auto-create", formatNumber(preview.autoCreateCustomerCount, 0))}
+                        </span>
                       </div>
                     `
                   : nothing}
                 ${preview.productLineItemLinkRatePercent !== null
                   ? html`
                       <div class="kpi-card">
-                        <span>Product Line Linkage</span>
+                        <span>${localizeTerm(this, "merchelloImportExport_kpiProductLineLinkage", "Product Line Linkage")}</span>
                         <strong class="text-ok">${formatNumber(preview.productLineItemLinkRatePercent, 1)}%</strong>
-                        <span class="muted">${formatNumber(preview.skuMatchedLineItemCount, 0)} SKU · ${formatNumber(preview.legacyTitleMatchedLineItemCount, 0)} title</span>
+                        <span class="muted">
+                          ${localizeTerm(
+                            this,
+                            "merchelloImportExport_lineItemMatchSummary",
+                            "%0% SKU · %1% title",
+                            formatNumber(preview.skuMatchedLineItemCount, 0),
+                            formatNumber(preview.legacyTitleMatchedLineItemCount, 0),
+                          )}
+                        </span>
                       </div>
                     `
                   : nothing}
               </div>
 
               ${preview.orderNumberRange
-                ? html`<p class="meta-line"><strong>Order Number Range:</strong> ${preview.orderNumberRange} · <strong>Detected Tax Mode:</strong> ${preview.detectedOrderTaxMode ?? "Auto"} · <strong>FX Drift Orders:</strong> ${formatNumber(preview.fxDriftOrderCount, 0)}</p>`
+                ? html`<p class="meta-line">
+                    <strong>${localizeTerm(this, "merchelloImportExport_orderRangePrefix", "Order Number Range:")}</strong>
+                    ${preview.orderNumberRange} ·
+                    <strong>${localizeTerm(this, "merchelloImportExport_detectedTaxModePrefix", "Detected Tax Mode:")}</strong>
+                    ${preview.detectedOrderTaxMode ?? localizeTerm(this, "merchelloImportExport_taxModeAuto", "Auto")} ·
+                    <strong>${localizeTerm(this, "merchelloImportExport_fxDriftOrdersPrefix", "FX Drift Orders:")}</strong>
+                    ${formatNumber(preview.fxDriftOrderCount, 0)}
+                  </p>`
                 : nothing}
 
               ${preview.openUnfulfilledPaidOrders.length > 0
                 ? html`
                     <div class="warn-banner">
-                      <strong>Open Paid Unfulfilled Orders (${preview.openUnfulfilledPaidOrders.length}):</strong>
-                      ${preview.openUnfulfilledPaidOrders.join(", ")} — These will import as <em>ReadyToFulfill</em> so you can ship them after cutover.
+                      <strong>
+                        ${localizeTerm(
+                          this,
+                          "merchelloImportExport_openUnfulfilledPaidOrdersHeading",
+                          "Open Paid Unfulfilled Orders (%0%):",
+                          preview.openUnfulfilledPaidOrders.length,
+                        )}
+                      </strong>
+                      ${localizeTerm(
+                        this,
+                        "merchelloImportExport_openUnfulfilledPaidOrdersMessage",
+                        "%0% — These will import as Ready to Fulfil so you can ship them after cutover.",
+                        preview.openUnfulfilledPaidOrders.join(", "),
+                      )}
                     </div>
                   `
                 : nothing}
 
               ${preview.sampleUrlPreviews.length > 0
                 ? html`
-                    <h4>Product URL Preservation Preview</h4>
+                    <h4>${localizeTerm(this, "merchelloImportExport_urlPreviewHeading", "Product URL Preservation Preview")}</h4>
                     <div class="table-wrap">
                       <uui-table class="clean-table">
                         <uui-table-head>
-                          <uui-table-head-cell>Handle</uui-table-head-cell>
-                          <uui-table-head-cell>Source Shopify URL</uui-table-head-cell>
-                          <uui-table-head-cell>Merchello URL</uui-table-head-cell>
-                          <uui-table-head-cell>SEO Redirect</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnHandle", "Handle")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSourceUrl", "Source Shopify URL")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnTargetUrl", "Merchello URL")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSeoRedirect", "SEO Redirect")}</uui-table-head-cell>
                         </uui-table-head>
                         ${preview.sampleUrlPreviews.map(
                           (u) => html`
@@ -1390,8 +1736,12 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                               <uui-table-cell><code>${u.targetUrl}</code></uui-table-cell>
                               <uui-table-cell>
                                 ${u.sourceUrl === u.targetUrl
-                                  ? html`<uui-tag color="positive" look="primary">Exact Match</uui-tag>`
-                                  : html`<span class="status-badge status-warning">301 CSV Generated</span>`}
+                                  ? html`<uui-tag color="positive" look="primary">
+                                      ${localizeTerm(this, "merchelloImportExport_badgeExactMatch", "Exact Match")}
+                                    </uui-tag>`
+                                  : html`<span class="status-badge status-warning">
+                                      ${localizeTerm(this, "merchelloImportExport_badge301Generated", "301 CSV Generated")}
+                                    </span>`}
                               </uui-table-cell>
                             </uui-table-row>
                           `
@@ -1403,14 +1753,14 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
               ${preview.samplePricePreviews.length > 0 && session.options.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax
                 ? html`
-                    <h4>Gross &rarr; Net Price Conversion Preview</h4>
+                    <h4>${localizeTerm(this, "merchelloImportExport_priceConversionHeading", "Gross -> Net Price Conversion Preview")}</h4>
                     <div class="table-wrap">
                       <uui-table class="clean-table">
                         <uui-table-head>
-                          <uui-table-head-cell>SKU</uui-table-head-cell>
-                          <uui-table-head-cell>CSV Price (Gross)</uui-table-head-cell>
-                          <uui-table-head-cell>Tax Rate</uui-table-head-cell>
-                          <uui-table-head-cell>Stored Merchello Price (NET)</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_sku", "SKU")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCsvPriceGross", "CSV Price (Gross)")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnTaxRate", "Tax Rate")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnStoredPriceNet", "Stored Merchello Price (NET)")}</uui-table-head-cell>
                         </uui-table-head>
                         ${preview.samplePricePreviews.map(
                           (p) => html`
@@ -1430,7 +1780,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               ${preview.historicalSafetyGuarantees.length > 0
                 ? html`
                     <div class="safety-box">
-                      <strong>Safety Guarantees Active for This Run</strong>
+                      <strong>${localizeTerm(this, "merchelloImportExport_safetyGuaranteesHeading", "Safety Guarantees Active for This Run")}</strong>
                       <ul>
                         ${preview.historicalSafetyGuarantees.map((g) => html`<li>${g}</li>`)}
                       </ul>
@@ -1441,16 +1791,21 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           : nothing}
 
         <div class="step-footer">
-          <uui-button label="Back to Options &amp; Repair" look="secondary" @click=${() => this._goToStep(3)}>
-            &larr; Back to Repair
+          <uui-button
+            label=${localizeTerm(this, "merchelloImportExport_backToRepairAria", "Back to Options & Repair")}
+            look="secondary"
+            @click=${() => this._goToStep(3)}>
+            &larr; ${localizeTerm(this, "merchelloImportExport_backToRepairButton", "Back to Repair")}
           </uui-button>
           <uui-button
-            label="Start Import Now"
+            label=${localizeTerm(this, "merchelloImportExport_startImportNowAria", "Start Import Now")}
             look="primary"
             color="positive"
-            ?disabled=${hasBlockingErrors || this._isCommitting}
+            ?disabled=${hasBlockingErrors || this._isCommitting || !this._canImport(session.entityType)}
             @click=${this._commitImport}>
-            ${this._isCommitting ? "Starting Import..." : `Commit & Import ${session.entityTypeLabel}`}
+            ${this._isCommitting
+              ? localizeTerm(this, "merchelloImportExport_startingImport", "Starting import...")
+              : localizeTerm(this, "merchelloImportExport_commitAndImportButton", "Commit & Import %0%", getEntityLabel(session.entityType))}
           </uui-button>
         </div>
       </uui-box>
@@ -1465,34 +1820,58 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const nextEntity = getNextMigrationEntity(run.entityType);
 
     return html`
-      <uui-box headline="Step 5: Live Import Execution &amp; Verification">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_step5Headline", "Step 5: Live Import Execution & Verification")}>
         <div class="live-head">
           <div>
-            <span class="status-badge status-${run.statusCssClass}">${run.statusLabel}</span>
-            <strong>${run.entityTypeLabel} Import</strong>
-            <p class="muted">${run.stageMessage || "Working..."}</p>
+            <span class="status-badge status-${run.statusCssClass}">
+              ${localizeStatusLabel(this, run.statusLabel, run.statusCssClass)}
+            </span>
+            <strong>
+              ${localizeTerm(this, "merchelloImportExport_entityImportTitle", "%0% Import", getEntityLabel(run.entityType))}
+            </strong>
+            <p class="muted">${run.stageMessage || localizeTerm(this, "merchelloImportExport_workingMessage", "Working...")}</p>
           </div>
           <div class="live-actions">
-            ${run.canCancel
-              ? html`<uui-button label="Cancel import" look="secondary" color="danger" @click=${this._cancelActiveRun}>Cancel Run</uui-button>`
+            ${run.canCancel && this._canImport(run.entityType)
+              ? html`<uui-button
+                  label=${localizeTerm(this, "merchelloImportExport_cancelImportAria", "Cancel import")}
+                  look="secondary"
+                  color="danger"
+                  @click=${this._cancelActiveRun}>
+                  ${localizeTerm(this, "merchelloImportExport_cancelRunButton", "Cancel run")}
+                </uui-button>`
               : nothing}
-            ${run.canRevert
+            ${run.canRevert && this._canRevert(run.entityType)
               ? this._confirmRevert
                 ? html`
-                    <uui-button label="Confirm revert run" look="primary" color="danger" ?disabled=${this._isReverting} @click=${this._revertActiveRun}>
-                      ${this._isReverting ? "Reverting..." : "Confirm Revert Run"}
+                    <uui-button
+                      label=${localizeTerm(this, "merchelloImportExport_confirmRevertRunAria", "Confirm revert run")}
+                      look="primary"
+                      color="danger"
+                      ?disabled=${this._isReverting}
+                      @click=${this._revertActiveRun}>
+                      ${this._isReverting
+                        ? localizeTerm(this, "merchelloImportExport_reverting", "Reverting...")
+                        : localizeTerm(this, "merchelloImportExport_confirmRevertRunButton", "Confirm revert run")}
                     </uui-button>
-                    <uui-button label="Keep imported data" look="secondary" @click=${() => {
-                      this._confirmRevert = false;
-                    }}>
-                      Cancel
+                    <uui-button
+                      label=${localizeTerm(this, "merchelloImportExport_keepImportedDataAria", "Keep imported data")}
+                      look="secondary"
+                      @click=${() => {
+                        this._confirmRevert = false;
+                      }}>
+                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                     </uui-button>
                   `
                 : html`
-                    <uui-button label="Revert run" look="outline" color="danger" @click=${() => {
-                      this._confirmRevert = true;
-                    }}>
-                      Revert Run
+                    <uui-button
+                      label=${localizeTerm(this, "merchelloImportExport_revertRun", "Revert run")}
+                      look="outline"
+                      color="danger"
+                      @click=${() => {
+                        this._confirmRevert = true;
+                      }}>
+                      ${localizeTerm(this, "merchelloImportExport_revertRun", "Revert run")}
                     </uui-button>
                   `
               : nothing}
@@ -1504,12 +1883,30 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         </div>
 
         <div class="kpi-strip">
-          <div class="kpi-card"><span>Processed</span><strong>${formatNumber(run.itemsProcessed, 0)} / ${formatNumber(run.totalItems, 0)}</strong></div>
-          <div class="kpi-card"><span>Created</span><strong class="text-ok">${formatNumber(run.itemsCreated, 0)}</strong></div>
-          <div class="kpi-card"><span>Updated</span><strong>${formatNumber(run.itemsUpdated, 0)}</strong></div>
-          <div class="kpi-card"><span>Skipped</span><strong>${formatNumber(run.itemsSkipped, 0)}</strong></div>
-          <div class="kpi-card"><span>Warnings</span><strong class=${run.warningCount > 0 ? "text-warn" : ""}>${formatNumber(run.warningCount, 0)}</strong></div>
-          <div class="kpi-card"><span>Errors</span><strong class=${run.errorCount > 0 ? "text-err" : ""}>${formatNumber(run.errorCount, 0)}</strong></div>
+          <div class="kpi-card">
+            <span>${localizeTerm(this, "merchelloImportExport_statProcessed", "Processed")}</span>
+            <strong>${formatNumber(run.itemsProcessed, 0)} / ${formatNumber(run.totalItems, 0)}</strong>
+          </div>
+          <div class="kpi-card">
+            <span>${localizeTerm(this, "merchelloCommon_created", "Created")}</span>
+            <strong class="text-ok">${formatNumber(run.itemsCreated, 0)}</strong>
+          </div>
+          <div class="kpi-card">
+            <span>${localizeTerm(this, "merchelloCommon_updated", "Updated")}</span>
+            <strong>${formatNumber(run.itemsUpdated, 0)}</strong>
+          </div>
+          <div class="kpi-card">
+            <span>${localizeTerm(this, "merchelloImportExport_statSkipped", "Skipped")}</span>
+            <strong>${formatNumber(run.itemsSkipped, 0)}</strong>
+          </div>
+          <div class="kpi-card">
+            <span>${localizeTerm(this, "merchelloImportExport_severityWarnings", "Warnings")}</span>
+            <strong class=${run.warningCount > 0 ? "text-warn" : ""}>${formatNumber(run.warningCount, 0)}</strong>
+          </div>
+          <div class="kpi-card">
+            <span>${localizeTerm(this, "merchelloImportExport_severityErrors", "Errors")}</span>
+            <strong class=${run.errorCount > 0 ? "text-err" : ""}>${formatNumber(run.errorCount, 0)}</strong>
+          </div>
         </div>
 
         ${run.errorMessage ? html`<div class="alert-danger" role="alert">${run.errorMessage}</div>` : nothing}
@@ -1519,34 +1916,47 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               <div class="post-run-actions">
                 ${run.hasRedirectMap
                   ? html`
-                      <uui-button label="Download 301 Redirect Map CSV" look="secondary" @click=${() => this._downloadArtifact("redirects")}>
-                        Download 301 Redirects CSV
+                      <uui-button
+                        label=${localizeTerm(this, "merchelloImportExport_downloadRedirectsAria", "Download 301 redirect map CSV")}
+                        look="secondary"
+                        @click=${() => this._downloadArtifact("redirects")}>
+                        ${localizeTerm(this, "merchelloImportExport_downloadRedirectsButton", "Download 301 Redirects CSV")}
                       </uui-button>
                     `
                   : nothing}
                 ${run.hasErrorReport
                   ? html`
-                      <uui-button label="Download Error Report CSV" look="secondary" @click=${() => this._downloadArtifact("errors")}>
-                        Download Error Report CSV
+                      <uui-button
+                        label=${localizeTerm(this, "merchelloImportExport_downloadErrorCsvAria", "Download error report CSV")}
+                        look="secondary"
+                        @click=${() => this._downloadArtifact("errors")}>
+                        ${localizeTerm(this, "merchelloImportExport_downloadErrorReportButton", "Download Error Report CSV")}
                       </uui-button>
                     `
                   : nothing}
-                <uui-button label="View Run History" look="secondary" @click=${() => this.#studioContext?.navigateToView("history")}>
-                  View Full History
+                <uui-button
+                  label=${localizeTerm(this, "merchelloImportExport_viewRunHistory", "View run history")}
+                  look="secondary"
+                  @click=${() => this.#studioContext?.navigateToView("history")}>
+                  ${localizeTerm(this, "merchelloImportExport_viewFullHistoryButton", "View full history")}
                 </uui-button>
                 ${nextEntity !== null
                   ? html`
                       <uui-button
-                        label="Continue to next migration step"
+                        label=${localizeTerm(this, "merchelloImportExport_continueNextMigrationStepAria", "Continue to next migration step")}
                         look="primary"
                         color="positive"
                         @click=${() => this._startNewImport(nextEntity)}>
-                        Next Step: Import ${getEntityLabel(nextEntity)} &rarr;
+                        ${localizeTerm(this, "merchelloImportExport_nextStepImportButton", "Next Step: Import %0%", getEntityLabel(nextEntity))} &rarr;
                       </uui-button>
                     `
                   : html`
-                      <uui-button label="Return to Migration Hub" look="primary" color="positive" @click=${() => this.#studioContext?.navigateToView("migration")}>
-                        Back to Store Migration Hub
+                      <uui-button
+                        label=${localizeTerm(this, "merchelloImportExport_returnToHubAria", "Return to Migration Hub")}
+                        look="primary"
+                        color="positive"
+                        @click=${() => this.#studioContext?.navigateToView("migration")}>
+                        ${localizeTerm(this, "merchelloImportExport_backToHubButton", "Back to Store Migration Hub")}
                       </uui-button>
                     `}
               </div>
@@ -1608,7 +2018,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
 
     .stepper-right {
-      margin-left: auto;
+      margin-inline-start: auto;
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-2);
@@ -1798,7 +2208,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     .clean-table th,
     .clean-table td {
       padding: 8px 10px;
-      text-align: left;
+      text-align: start;
       border-bottom: 1px solid var(--uui-color-border);
       vertical-align: middle;
     }
@@ -1865,12 +2275,12 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       padding: var(--uui-size-space-4);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
-      border-left: 4px solid var(--uui-color-positive);
+      border-inline-start: 4px solid var(--uui-color-positive);
     }
 
     .safety-box ul {
       margin: 8px 0 0 0;
-      padding-left: 1.25rem;
+      padding-inline-start: 1.25rem;
       line-height: 1.5;
       font-size: var(--uui-type-small-size);
     }
@@ -1879,7 +2289,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       padding: var(--uui-size-space-3);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface-alt);
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
       margin: var(--uui-size-space-3) 0 0 0;
     }
 
@@ -2007,7 +2417,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       left: 0;
       z-index: 2;
       background: var(--uui-color-surface);
-      border-right: 1px solid var(--uui-color-border);
+      border-inline-end: 1px solid var(--uui-color-border);
     }
 
     .step-footer {

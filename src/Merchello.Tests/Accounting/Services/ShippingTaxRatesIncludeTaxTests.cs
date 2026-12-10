@@ -4,36 +4,35 @@ using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Services.Interfaces;
-using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
-using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
-using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
-using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services;
+using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services;
 using Merchello.Core.Tax.Services.Interfaces;
-using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Core.Tax.Services.Models;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
@@ -44,9 +43,8 @@ using Xunit;
 namespace Merchello.Tests.Accounting.Services;
 
 /// <summary>
-/// Tests for the RatesIncludeTax flag on shipping providers.
-/// Verifies that shipping from providers with RatesIncludeTax = true
-/// is excluded from shipping tax calculation.
+/// Tests for the RatesIncludeTax flag on shipping providers and proportional shipping tax recalculation.
+/// Verifies exact TaxCalculationRequest.ShippingAmount, Invoice.Tax, and Invoice.Total persistence.
 /// </summary>
 [Collection("Integration Tests")]
 public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
@@ -59,31 +57,21 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         _fixture.ResetDatabase();
     }
 
-    /// <summary>
-    /// Creates an InvoiceService with custom shipping provider manager mock for testing
-    /// </summary>
-    private InvoiceService CreateInvoiceServiceWithCustomMocks(
+    private (InvoiceService Service, List<TaxCalculationRequest> CapturedRequests) CreateInvoiceServiceWithCustomMocks(
         Func<string, RegisteredShippingProvider?> providerLookup)
     {
         var scopeProvider = CreateScopeProvider();
         var shippingServiceMock = new Mock<IShippingService>();
 
-        // Configure shipping service to return shipping options with provider keys
         shippingServiceMock
             .Setup(x => x.GetShippingOptionByIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Guid id, CancellationToken ct) =>
+            .ReturnsAsync((Guid id, CancellationToken ct) => new ShippingOption
             {
-                // Return a shipping option with a provider key based on the ID
-                // This allows tests to control which provider is looked up
-                return new ShippingOption
-                {
-                    Id = id,
-                    Name = "Test Shipping",
-                    ProviderKey = id.ToString() // Use ID as provider key for lookup
-                };
+                Id = id,
+                Name = "Test Shipping",
+                ProviderKey = id.ToString()
             });
 
-        // Configure shipping provider manager with custom lookup
         var shippingProviderManagerMock = new Mock<IShippingProviderManager>();
         shippingProviderManagerMock
             .Setup(x => x.GetProviderAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
@@ -105,26 +93,27 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         var lineItemService = new LineItemService(currencyService, taxCalculationService, lineItemFactory);
         var discountService = new Mock<IDiscountService>().Object;
 
-        // Mock tax service to return tax rates
-        var taxServiceMock = new Mock<ITaxService>();
-        taxServiceMock.Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(10m); // 10% tax rate
-
-        // Mock tax provider manager to return a ManualTaxProvider that calculates shipping tax
+        var capturedRequests = new List<TaxCalculationRequest>();
         var taxProviderManagerMock = new Mock<ITaxProviderManager>();
-        var manualTaxProviderMock = CreateMockManualTaxProvider();
+        var externalTaxProvider = CreateMockCapturingTaxProvider(capturedRequests);
         taxProviderManagerMock
             .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(manualTaxProviderMock);
+            .ReturnsAsync(externalTaxProvider);
+        taxProviderManagerMock
+            .Setup(x => x.GetShippingTaxConfigurationAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(10m));
+
+        var taxOrchestrationService = new TaxOrchestrationService(
+            taxProviderManagerMock.Object,
+            NullLogger<TaxOrchestrationService>.Instance);
 
         var logger = new Mock<ILogger<InvoiceService>>().Object;
-
         var invoiceFactory = new InvoiceFactory(currencyService);
         var orderFactory = new OrderFactory();
         var shippingCostResolver = new ShippingCostResolver();
         var addressFactory = new AddressFactory();
 
-        return new InvoiceService(
+        var service = new InvoiceService(
             scopeProvider,
             shippingServiceMock.Object,
             shippingCostResolver,
@@ -145,51 +134,66 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
             lineItemFactory,
             addressFactory,
             settings,
-            logger);
+            logger,
+            taxOrchestrationService: taxOrchestrationService);
+
+        return (service, capturedRequests);
     }
 
-    /// <summary>
-    /// Creates a mock tax provider that returns shipping tax based on a 10% rate
-    /// </summary>
-    private RegisteredTaxProvider CreateMockManualTaxProvider()
+    private static RegisteredTaxProvider CreateMockCapturingTaxProvider(List<TaxCalculationRequest> capturedRequests)
     {
         var taxProviderMock = new Mock<ITaxProvider>();
         taxProviderMock
             .Setup(x => x.CalculateOrderTaxAsync(It.IsAny<TaxCalculationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((TaxCalculationRequest req, CancellationToken ct) =>
             {
-                // Calculate 10% shipping tax on the taxable shipping amount
-                var shippingTax = req.ShippingAmount * 0.10m;
+                capturedRequests.Add(req);
+                var lineResults = req.LineItems
+                    .Select(li =>
+                    {
+                        var lineTotal = li.Amount * li.Quantity;
+                        var lineTax = li.IsTaxable ? Math.Round(lineTotal * 0.10m, 2, MidpointRounding.AwayFromZero) : 0m;
+                        return new LineTaxResult
+                        {
+                            LineItemId = li.LineItemId,
+                            Sku = li.Sku,
+                            TaxRate = li.IsTaxable ? 10m : 0m,
+                            TaxAmount = lineTax,
+                            IsTaxable = li.IsTaxable
+                        };
+                    })
+                    .ToList();
+                var lineTaxTotal = lineResults.Sum(r => r.TaxAmount);
+                var shippingTax = Math.Round(req.ShippingAmount * 0.10m, 2, MidpointRounding.AwayFromZero);
+
                 return new TaxCalculationResult
                 {
                     Success = true,
-                    TotalTax = shippingTax,
-                    ShippingTax = shippingTax
+                    TotalTax = lineTaxTotal + shippingTax,
+                    ShippingTax = shippingTax,
+                    LineResults = lineResults
                 };
             });
 
         taxProviderMock.Setup(x => x.Metadata).Returns(new TaxProviderMetadata(
-            Alias: "manual-tax",
-            DisplayName: "Manual Tax Provider",
+            Alias: "capturing-tax",
+            DisplayName: "Capturing Tax Provider",
             Icon: null,
             Description: null,
-            SupportsRealTimeCalculation: false,
+            SupportsRealTimeCalculation: true,
             RequiresApiCredentials: false
         ));
 
         var setting = new TaxProviderSetting
         {
-            ProviderKey = "manual-tax",
+            ProviderKey = "capturing-tax",
             IsEnabled = true
         };
 
         return new RegisteredTaxProvider(taxProviderMock.Object, setting, configuration: null);
     }
 
-    /// <summary>
-    /// Creates a mock shipping provider with the specified RatesIncludeTax setting
-    /// </summary>
-    private RegisteredShippingProvider CreateMockShippingProvider(string key, bool ratesIncludeTax)
+    private static RegisteredShippingProvider CreateMockShippingProvider(string key, bool ratesIncludeTax)
     {
         var shippingProviderMock = new Mock<IShippingProvider>();
         shippingProviderMock.Setup(x => x.Metadata).Returns(new ShippingProviderMetadata
@@ -255,46 +259,53 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         return scopeProviderMock.Object;
     }
 
+    private async Task<Invoice> ReloadInvoiceAsync(Guid invoiceId)
+    {
+        _fixture.DbContext.ChangeTracker.Clear();
+        return await _fixture.DbContext.Invoices
+            .Include(i => i.Orders)!
+                .ThenInclude(o => o.LineItems)
+            .AsSplitQuery()
+            .SingleAsync(i => i.Id == invoiceId);
+    }
+
     #region RatesIncludeTax Tests
 
     [Fact]
     public async Task CalculateShippingTax_WhenProviderNotFound_TaxesFullShippingAmount()
     {
-        // Arrange - Provider lookup returns null (provider not found)
-        var invoiceService = CreateInvoiceServiceWithCustomMocks(
-            providerLookup: _ => null);
+        var (invoiceService, capturedRequests) = CreateInvoiceServiceWithCustomMocks(providerLookup: _ => null);
 
         var dataBuilder = _fixture.CreateDataBuilder();
         var invoice = dataBuilder.CreateInvoiceWithOrders(orderCount: 1, lineItemsPerOrder: 1, itemPrice: 100m);
 
-        // Set shipping cost and address (required for tax calculation)
         var order = invoice.Orders!.First();
         order.ShippingCost = 20m;
         order.ShippingOptionId = Guid.NewGuid();
+        var lineItem = order.LineItems!.First();
+        lineItem.IsTaxable = true;
+        lineItem.TaxRate = 10m;
         invoice.ShippingAddress = dataBuilder.CreateTestAddress(countryCode: "US");
-
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act - Update the order to trigger recalculation
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert - Provider not found, so full shipping should be taxed
-        // With 10% tax rate on $20 shipping = $2 shipping tax
-        result.ResultObject.ShouldBeTrue();
+        error.ShouldBeNull();
+        capturedRequests.Count.ShouldBe(1);
+        capturedRequests[0].ShippingAmount.ShouldBe(20m);
+        reloaded.SubTotal.ShouldBe(100m);
+        reloaded.Tax.ShouldBe(12m); // $10 item tax + $2 shipping tax (10% of $20)
+        reloaded.Total.ShouldBe(132m); // $100 + $20 + $12
     }
 
     [Fact]
     public async Task CalculateShippingTax_WhenRatesIncludeTaxIsFalse_TaxesFullShippingAmount()
     {
-        // Arrange - Provider has RatesIncludeTax = false (default)
         var shippingOptionId = Guid.NewGuid();
         var provider = CreateMockShippingProvider(shippingOptionId.ToString(), ratesIncludeTax: false);
 
-        var invoiceService = CreateInvoiceServiceWithCustomMocks(
+        var (invoiceService, capturedRequests) = CreateInvoiceServiceWithCustomMocks(
             providerLookup: key => key == shippingOptionId.ToString() ? provider : null);
 
         var dataBuilder = _fixture.CreateDataBuilder();
@@ -303,30 +314,30 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         var order = invoice.Orders!.First();
         order.ShippingCost = 20m;
         order.ShippingOptionId = shippingOptionId;
+        var lineItem = order.LineItems!.First();
+        lineItem.IsTaxable = true;
+        lineItem.TaxRate = 10m;
         invoice.ShippingAddress = dataBuilder.CreateTestAddress(countryCode: "US");
-
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert - RatesIncludeTax = false, so full shipping should be taxed
-        result.ResultObject.ShouldBeTrue();
-        // The actual tax amount verification would require checking the invoice totals
+        error.ShouldBeNull();
+        capturedRequests.Count.ShouldBe(1);
+        capturedRequests[0].ShippingAmount.ShouldBe(20m);
+        reloaded.SubTotal.ShouldBe(100m);
+        reloaded.Tax.ShouldBe(12m); // $10 item tax + $2 shipping tax
+        reloaded.Total.ShouldBe(132m);
     }
 
     [Fact]
     public async Task CalculateShippingTax_WhenRatesIncludeTaxIsTrue_ExcludesShippingFromTaxCalculation()
     {
-        // Arrange - Provider has RatesIncludeTax = true
         var shippingOptionId = Guid.NewGuid();
         var provider = CreateMockShippingProvider(shippingOptionId.ToString(), ratesIncludeTax: true);
 
-        var invoiceService = CreateInvoiceServiceWithCustomMocks(
+        var (invoiceService, capturedRequests) = CreateInvoiceServiceWithCustomMocks(
             providerLookup: key => key == shippingOptionId.ToString() ? provider : null);
 
         var dataBuilder = _fixture.CreateDataBuilder();
@@ -335,36 +346,32 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         var order = invoice.Orders!.First();
         order.ShippingCost = 20m;
         order.ShippingOptionId = shippingOptionId;
+        var lineItem = order.LineItems!.First();
+        lineItem.IsTaxable = true;
+        lineItem.TaxRate = 10m;
         invoice.ShippingAddress = dataBuilder.CreateTestAddress(countryCode: "US");
-
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert - RatesIncludeTax = true, so shipping should be excluded from tax
-        result.ResultObject.ShouldBeTrue();
-        // The shipping tax should be 0 because the provider rates already include tax
+        error.ShouldBeNull();
+        capturedRequests.Count.ShouldBe(1);
+        capturedRequests[0].ShippingAmount.ShouldBe(0m);
+        reloaded.SubTotal.ShouldBe(100m);
+        reloaded.Tax.ShouldBe(10m); // $10 item tax + $0 shipping tax (RatesIncludeTax = true)
+        reloaded.Total.ShouldBe(130m); // $100 + $20 + $10
     }
 
     [Fact]
     public async Task CalculateShippingTax_WithMixedProviders_OnlyTaxesTaxExclusiveShipping()
     {
-        // Arrange - Two orders with different providers
-        // Provider 1: RatesIncludeTax = false (shipping = $15)
-        // Provider 2: RatesIncludeTax = true (shipping = $25)
-        // Only $15 should be taxed
-
         var shippingOptionId1 = Guid.NewGuid();
         var shippingOptionId2 = Guid.NewGuid();
         var provider1 = CreateMockShippingProvider(shippingOptionId1.ToString(), ratesIncludeTax: false);
         var provider2 = CreateMockShippingProvider(shippingOptionId2.ToString(), ratesIncludeTax: true);
 
-        var invoiceService = CreateInvoiceServiceWithCustomMocks(
+        var (invoiceService, capturedRequests) = CreateInvoiceServiceWithCustomMocks(
             providerLookup: key =>
             {
                 if (key == shippingOptionId1.ToString()) return provider1;
@@ -385,40 +392,37 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         var order1 = dataBuilder.CreateOrder(invoice, warehouse1, shippingOption1);
         order1.ShippingCost = 15m;
         order1.ShippingOptionId = shippingOptionId1;
-        dataBuilder.CreateLineItem(order1, name: "Item 1", amount: 50m);
+        var li1 = dataBuilder.CreateLineItem(order1, name: "Item 1", amount: 50m, isTaxable: true, taxRate: 10m);
+        li1.TaxRate = 10m;
 
         var order2 = dataBuilder.CreateOrder(invoice, warehouse2, shippingOption2);
         order2.ShippingCost = 25m;
         order2.ShippingOptionId = shippingOptionId2;
-        dataBuilder.CreateLineItem(order2, name: "Item 2", amount: 50m);
+        var li2 = dataBuilder.CreateLineItem(order2, name: "Item 2", amount: 50m, isTaxable: true, taxRate: 10m);
+        li2.TaxRate = 10m;
 
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act - Update first order to trigger recalculation
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order1.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert
-        result.ResultObject.ShouldBeTrue();
-        // Expected: Only $15 shipping from order1 is taxed (provider1 has RatesIncludeTax = false)
-        // The $25 shipping from order2 is not taxed (provider2 has RatesIncludeTax = true)
-        // Total taxable shipping = $15
-        // Shipping tax = $15 * 10% = $1.50
+        error.ShouldBeNull();
+        capturedRequests.Count.ShouldBe(1);
+        capturedRequests[0].ShippingAmount.ShouldBe(15m); // Only $15 from provider1 (RatesIncludeTax = false)
+        reloaded.SubTotal.ShouldBe(100m);
+        reloaded.Tax.ShouldBe(11.50m); // $10 item tax + $1.50 shipping tax ($15 * 10%)
+        reloaded.Total.ShouldBe(151.50m); // $100 + $40 shipping + $11.50 tax
     }
 
     [Fact]
     public async Task CalculateShippingTax_WhenAllProvidersHaveRatesIncludeTax_ReturnsZeroShippingTax()
     {
-        // Arrange - Both providers have RatesIncludeTax = true
         var shippingOptionId1 = Guid.NewGuid();
         var shippingOptionId2 = Guid.NewGuid();
         var provider1 = CreateMockShippingProvider(shippingOptionId1.ToString(), ratesIncludeTax: true);
         var provider2 = CreateMockShippingProvider(shippingOptionId2.ToString(), ratesIncludeTax: true);
 
-        var invoiceService = CreateInvoiceServiceWithCustomMocks(
+        var (invoiceService, capturedRequests) = CreateInvoiceServiceWithCustomMocks(
             providerLookup: key =>
             {
                 if (key == shippingOptionId1.ToString()) return provider1;
@@ -439,64 +443,57 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         var order1 = dataBuilder.CreateOrder(invoice, warehouse1, shippingOption1);
         order1.ShippingCost = 15m;
         order1.ShippingOptionId = shippingOptionId1;
-        dataBuilder.CreateLineItem(order1, name: "Item 1", amount: 50m);
+        dataBuilder.CreateLineItem(order1, name: "Item 1", amount: 50m, isTaxable: true, taxRate: 10m);
 
         var order2 = dataBuilder.CreateOrder(invoice, warehouse2, shippingOption2);
         order2.ShippingCost = 25m;
         order2.ShippingOptionId = shippingOptionId2;
-        dataBuilder.CreateLineItem(order2, name: "Item 2", amount: 50m);
+        dataBuilder.CreateLineItem(order2, name: "Item 2", amount: 50m, isTaxable: true, taxRate: 10m);
 
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order1.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert
-        result.ResultObject.ShouldBeTrue();
-        // All providers have RatesIncludeTax = true, so shipping tax should be 0
+        error.ShouldBeNull();
+        capturedRequests.Count.ShouldBe(1);
+        capturedRequests[0].ShippingAmount.ShouldBe(0m);
+        reloaded.SubTotal.ShouldBe(100m);
+        reloaded.Tax.ShouldBe(10m); // $10 item tax + $0 shipping tax
+        reloaded.Total.ShouldBe(150m); // $100 + $40 shipping + $10 tax
     }
 
     [Fact]
     public async Task CalculateShippingTax_WhenNoShippingCost_ReturnsZeroShippingTax()
     {
-        // Arrange - Order has no shipping cost (e.g., digital product)
-        var invoiceService = CreateInvoiceServiceWithCustomMocks(
-            providerLookup: _ => null);
+        var (invoiceService, capturedRequests) = CreateInvoiceServiceWithCustomMocks(providerLookup: _ => null);
 
         var dataBuilder = _fixture.CreateDataBuilder();
         var invoice = dataBuilder.CreateInvoiceWithOrders(orderCount: 1, lineItemsPerOrder: 1, itemPrice: 100m);
 
         var order = invoice.Orders!.First();
-        order.ShippingCost = 0m; // No shipping
+        order.ShippingCost = 0m;
+        var lineItem = order.LineItems!.First();
+        lineItem.IsTaxable = true;
+        lineItem.TaxRate = 10m;
         invoice.ShippingAddress = dataBuilder.CreateTestAddress(countryCode: "US");
-
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert
-        result.ResultObject.ShouldBeTrue();
-        // No shipping cost = no shipping tax to calculate
+        error.ShouldBeNull();
+        capturedRequests.Count.ShouldBe(1);
+        capturedRequests[0].ShippingAmount.ShouldBe(0m);
+        reloaded.SubTotal.ShouldBe(100m);
+        reloaded.Tax.ShouldBe(10m);
+        reloaded.Total.ShouldBe(110m);
     }
 
     #endregion
 
     #region Proportional Shipping Tax Tests
 
-    /// <summary>
-    /// Creates an InvoiceService configured for proportional shipping tax (ShippingTaxRate = null).
-    /// This mode calculates shipping tax using the weighted average of line item tax rates.
-    /// Uses a shared DbContext to ensure changes persist across scope calls.
-    /// </summary>
     private InvoiceService CreateInvoiceServiceWithProportionalTaxMock(MerchelloDbContext sharedDbContext)
     {
         var scopeProvider = CreateScopeProviderWithSharedContext(sharedDbContext);
@@ -511,7 +508,6 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
                 ProviderKey = id.ToString()
             });
 
-        // Provider with RatesIncludeTax = false so shipping is taxed
         var shippingProviderManagerMock = new Mock<IShippingProviderManager>();
         var provider = CreateMockShippingProvider("test-provider", ratesIncludeTax: false);
         shippingProviderManagerMock
@@ -539,18 +535,12 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         var lineItemService = new LineItemService(currencyService, taxCalculationService, lineItemFactory);
         var discountService = new Mock<IDiscountService>().Object;
 
-        var taxServiceMock = new Mock<ITaxService>();
-        taxServiceMock.Setup(x => x.GetApplicableRateAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(20m); // Default 20% rate
-
-        // Configure tax provider manager for PROPORTIONAL shipping tax (returns null for rate)
         var taxProviderManagerMock = new Mock<ITaxProviderManager>();
         taxProviderManagerMock
             .Setup(x => x.GetShippingTaxConfigurationAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ShippingTaxConfigurationResult.Proportional());
 
         var logger = new Mock<ILogger<InvoiceService>>().Object;
-
         var invoiceFactory = new InvoiceFactory(currencyService);
         var orderFactory = new OrderFactory();
         var shippingCostResolver = new ShippingCostResolver();
@@ -580,11 +570,7 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
             logger);
     }
 
-    /// <summary>
-    /// Creates a scope provider that shares the same DbContext across all scope calls.
-    /// This ensures changes persist and are visible across multiple operations.
-    /// </summary>
-    private IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProviderWithSharedContext(MerchelloDbContext sharedDbContext)
+    private static IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProviderWithSharedContext(MerchelloDbContext sharedDbContext)
     {
         var scopeProviderMock = new Mock<IEFCoreScopeProvider<MerchelloDbContext>>();
         scopeProviderMock
@@ -633,10 +619,6 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task RecalculateInvoiceTotals_ProportionalShipping_ConfiguresProportionalTaxMode()
     {
-        // Arrange - Verify that when ShippingTaxRate = null (proportional mode),
-        // the service correctly processes orders with mixed tax rate items.
-        // NOTE: The actual proportional calculation (weighted average) is tested in
-        // TaxCalculationServiceTests.CalculateOrderTax_ProportionalShipping_* tests.
         var invoiceService = CreateInvoiceServiceWithProportionalTaxMock(_fixture.CreateDbContext());
         var dataBuilder = _fixture.CreateDataBuilder();
 
@@ -652,37 +634,30 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         order.ShippingCost = 10m;
         order.ShippingOptionId = Guid.NewGuid();
 
-        // Create line items with DIFFERENT tax rates (mixed-rate order)
-        var lineItem1 = dataBuilder.CreateLineItem(order, name: "Standard Rate Item", amount: 100m);
-        lineItem1.TaxRate = 20m; // 20% VAT
-        lineItem1.IsTaxable = true;
+        var lineItem1 = dataBuilder.CreateLineItem(order, name: "Standard Rate Item", amount: 100m, isTaxable: true, taxRate: 20m);
         lineItem1.Quantity = 1;
 
-        var lineItem2 = dataBuilder.CreateLineItem(order, name: "Reduced Rate Item", amount: 100m);
-        lineItem2.TaxRate = 5m; // 5% reduced VAT
-        lineItem2.IsTaxable = true;
+        var lineItem2 = dataBuilder.CreateLineItem(order, name: "Reduced Rate Item", amount: 100m, isTaxable: true, taxRate: 5m);
         lineItem2.Quantity = 1;
 
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act - Trigger order processing with proportional tax mode configured
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert - Verifies the proportional tax configuration flows through without error
-        // The tax provider manager mock is configured to return null for ShippingTaxRate
-        // (triggering proportional calculation mode)
-        result.ResultObject.ShouldBeTrue();
+        error.ShouldBeNull();
+        // Line tax = £100*20% (£20) + £100*5% (£5) = £25.00
+        // Weighted proportional rate = 25 / 200 = 12.5%; Shipping tax = £10 * 12.5% = £1.25
+        reloaded.SubTotal.ShouldBe(200m);
+        reloaded.Tax.ShouldBe(26.25m);
+        reloaded.Total.ShouldBe(236.25m); // £200 + £10 + £26.25
+        reloaded.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawRate).ShouldBeTrue();
+        Convert.ToDecimal(rawRate.UnwrapJsonElement()).ShouldBe(12.5m);
     }
 
     [Fact]
     public async Task RecalculateInvoiceTotals_ProportionalShipping_WithSingleTaxRate_ProcessesSuccessfully()
     {
-        // Arrange - Verify proportional mode works when all items have the same tax rate.
-        // NOTE: The actual calculation is tested in TaxCalculationServiceTests.
         var invoiceService = CreateInvoiceServiceWithProportionalTaxMock(_fixture.CreateDbContext());
         var dataBuilder = _fixture.CreateDataBuilder();
 
@@ -698,28 +673,24 @@ public class ShippingTaxRatesIncludeTaxTests : IClassFixture<ServiceTestFixture>
         order.ShippingCost = 10m;
         order.ShippingOptionId = Guid.NewGuid();
 
-        // Create line items with SAME tax rate
-        var lineItem1 = dataBuilder.CreateLineItem(order, name: "Item 1", amount: 100m);
-        lineItem1.TaxRate = 20m;
-        lineItem1.IsTaxable = true;
+        var lineItem1 = dataBuilder.CreateLineItem(order, name: "Item 1", amount: 100m, isTaxable: true, taxRate: 20m);
         lineItem1.Quantity = 1;
 
-        var lineItem2 = dataBuilder.CreateLineItem(order, name: "Item 2", amount: 50m);
-        lineItem2.TaxRate = 20m;
-        lineItem2.IsTaxable = true;
+        var lineItem2 = dataBuilder.CreateLineItem(order, name: "Item 2", amount: 50m, isTaxable: true, taxRate: 20m);
         lineItem2.Quantity = 1;
 
         await dataBuilder.SaveChangesAsync();
+        var reloaded = await ReloadInvoiceAsync(invoice.Id);
 
-        // Act
-        var result = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-        {
-            OrderId = order.Id,
-            NewStatus = OrderStatus.Processing
-        });
+        var error = await invoiceService.RecalculateInvoiceTotalsAsync(reloaded, reloaded.Orders!.ToList(), CancellationToken.None);
 
-        // Assert - Processing succeeds with proportional tax mode
-        result.ResultObject.ShouldBeTrue();
+        error.ShouldBeNull();
+        // Line tax = (£100 + £50) * 20% = £30.00; Proportional shipping tax = £10 * 20% = £2.00
+        reloaded.SubTotal.ShouldBe(150m);
+        reloaded.Tax.ShouldBe(32m);
+        reloaded.Total.ShouldBe(192m); // £150 + £10 + £32
+        reloaded.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawRate).ShouldBeTrue();
+        Convert.ToDecimal(rawRate.UnwrapJsonElement()).ShouldBe(20m);
     }
 
     #endregion

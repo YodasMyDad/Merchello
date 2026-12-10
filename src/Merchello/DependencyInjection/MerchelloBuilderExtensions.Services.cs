@@ -476,10 +476,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IUpgradeEnvironmentInspector, WebUpgradeEnvironmentInspector>();
         builder.Services.AddScoped<IUpgradeAssistantService, UpgradeAssistantService>();
         builder.Services.AddSingleton<ExtensionManager>();
-        builder.Services.AddScoped<IMerchelloNotificationPublisher, MerchelloNotificationPublisher>();
+        builder.Services.AddSingleton(new NotificationServiceDescriptors(builder.Services));
+        builder.Services.AddSingleton<IMerchelloNotificationPublisher, MerchelloNotificationPublisher>();
 
         // Developer Tools
-        builder.Services.AddScoped<INotificationDiscoveryService, NotificationDiscoveryService>();
+        builder.Services.AddSingleton<INotificationDiscoveryService, NotificationDiscoveryService>();
 
         // Protocols
         builder.Services.AddScoped<ICommerceProtocolManager, CommerceProtocolManager>();

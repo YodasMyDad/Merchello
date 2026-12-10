@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Warehouses.Models;
 
@@ -13,6 +14,8 @@ namespace Merchello.Core.ProductFeeds.Services;
 /// </summary>
 public static partial class ProductFeedValueHelpers
 {
+    internal const string ExplodedBundleStockStateKey = "exploded-bundle-stock";
+
     private const decimal KgToGrams = 1000m;
     private const decimal KgToPounds = 2.20462262185m;
     private const decimal KgToOunces = 35.2739619496m;
@@ -97,7 +100,15 @@ public static partial class ProductFeedValueHelpers
         Product product,
         ProductRoot root,
         string? countryCode,
-        bool scopeToTargetCountry)
+        bool scopeToTargetCountry) =>
+        ResolveAvailability(product, root, countryCode, scopeToTargetCountry, runContext: null);
+
+    public static string ResolveAvailability(
+        Product product,
+        ProductRoot root,
+        string? countryCode,
+        bool scopeToTargetCountry,
+        ProductFeedRunContext? runContext)
     {
         if (!product.CanPurchase || !product.AvailableForPurchase)
         {
@@ -107,6 +118,11 @@ public static partial class ProductFeedValueHelpers
         if (root.IsDigitalProduct)
         {
             return "in_stock";
+        }
+
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _))
+        {
+            return bundleHasUntracked || bundleTotalStock > 0 ? "in_stock" : "out_of_stock";
         }
 
         var relevantWarehouses = ResolveRelevantProductWarehouses(product, root, countryCode, scopeToTargetCountry);
@@ -140,7 +156,15 @@ public static partial class ProductFeedValueHelpers
         Product product,
         ProductRoot root,
         string? countryCode,
-        bool scopeToTargetCountry)
+        bool scopeToTargetCountry) =>
+        ResolveSellableStock(product, root, countryCode, scopeToTargetCountry, runContext: null);
+
+    public static int? ResolveSellableStock(
+        Product product,
+        ProductRoot root,
+        string? countryCode,
+        bool scopeToTargetCountry,
+        ProductFeedRunContext? runContext)
     {
         if (!product.CanPurchase || !product.AvailableForPurchase)
         {
@@ -150,6 +174,11 @@ public static partial class ProductFeedValueHelpers
         if (root.IsDigitalProduct)
         {
             return null;
+        }
+
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _))
+        {
+            return bundleHasUntracked ? null : bundleTotalStock;
         }
 
         var relevantWarehouses = ResolveRelevantProductWarehouses(product, root, countryCode, scopeToTargetCountry);
@@ -177,9 +206,18 @@ public static partial class ProductFeedValueHelpers
         ProductRoot root,
         string? countryCode,
         bool scopeToTargetCountry,
-        int defaultLowStockThreshold)
+        int defaultLowStockThreshold) =>
+        ResolveStockLevel(product, root, countryCode, scopeToTargetCountry, defaultLowStockThreshold, runContext: null);
+
+    public static string ResolveStockLevel(
+        Product product,
+        ProductRoot root,
+        string? countryCode,
+        bool scopeToTargetCountry,
+        int defaultLowStockThreshold,
+        ProductFeedRunContext? runContext)
     {
-        var availability = ResolveAvailability(product, root, countryCode, scopeToTargetCountry);
+        var availability = ResolveAvailability(product, root, countryCode, scopeToTargetCountry, runContext);
         if (availability != "in_stock")
         {
             return "out_of_stock";
@@ -188,6 +226,17 @@ public static partial class ProductFeedValueHelpers
         if (root.IsDigitalProduct)
         {
             return "in_stock";
+        }
+
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out _, out var maxWarehouseBundleStock))
+        {
+            if (bundleHasUntracked)
+            {
+                return "in_stock";
+            }
+
+            var bundleThreshold = Math.Max(1, defaultLowStockThreshold);
+            return maxWarehouseBundleStock > bundleThreshold ? "in_stock" : "low_stock";
         }
 
         var relevantWarehouses = ResolveRelevantProductWarehouses(product, root, countryCode, scopeToTargetCountry);
@@ -206,6 +255,83 @@ public static partial class ProductFeedValueHelpers
         });
 
         return anyHealthy ? "in_stock" : "low_stock";
+    }
+
+    private static bool TryResolveExplodedBundleStock(
+        Product product,
+        ProductRoot root,
+        string? countryCode,
+        bool scopeToTargetCountry,
+        ProductFeedRunContext? runContext,
+        out bool hasUntrackedWarehouse,
+        out int totalTrackedStock,
+        out int maxTrackedWarehouseStock)
+    {
+        hasUntrackedWarehouse = false;
+        totalTrackedStock = 0;
+        maxTrackedWarehouseStock = 0;
+
+        if (!product.IsBundle || product.BundleFulfilmentMode != BundleFulfilmentMode.ExplodeComponents)
+        {
+            return false;
+        }
+
+        var bundleStockMap = runContext?.GetState<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>>(
+            ExplodedBundleStockStateKey);
+        if (bundleStockMap == null || !bundleStockMap.TryGetValue(product.Id, out var perWarehouse))
+        {
+            return false;
+        }
+
+        HashSet<Guid>? eligibleWarehouseIds = null;
+        if (scopeToTargetCountry &&
+            !string.IsNullOrWhiteSpace(countryCode) &&
+            root.ProductRootWarehouses.Count > 0)
+        {
+            var matching = root.ProductRootWarehouses
+                .Where(prw => prw.Warehouse != null && prw.Warehouse.CanServeRegion(countryCode, null))
+                .Select(prw => prw.WarehouseId)
+                .ToHashSet();
+
+            if (matching.Count > 0)
+            {
+                eligibleWarehouseIds = matching;
+            }
+            else if (root.ProductRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
+            {
+                // All configured warehouses explicitly exclude this country
+                return true;
+            }
+        }
+
+        var entries = eligibleWarehouseIds != null
+            ? perWarehouse.Where(kvp => eligibleWarehouseIds.Contains(kvp.Key)).Select(kvp => kvp.Value).ToList()
+            : perWarehouse.Values.ToList();
+
+        if (entries.Count == 0)
+        {
+            return true;
+        }
+
+        foreach (var (availableStock, isTracked) in entries)
+        {
+            if (!isTracked)
+            {
+                hasUntrackedWarehouse = true;
+                return true;
+            }
+
+            if (availableStock > 0)
+            {
+                totalTrackedStock += availableStock;
+                if (availableStock > maxTrackedWarehouseStock)
+                {
+                    maxTrackedWarehouseStock = availableStock;
+                }
+            }
+        }
+
+        return true;
     }
 
     public static IReadOnlyList<ProductPackage> ResolvePackages(Product product, ProductRoot root) =>

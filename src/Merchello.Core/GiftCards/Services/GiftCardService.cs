@@ -1099,11 +1099,20 @@ public class GiftCardService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
-                query = query.Where(g =>
-                    g.Code.ToLower().Contains(term) ||
-                    (g.RecipientEmail != null && g.RecipientEmail.ToLower().Contains(term)) ||
-                    (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
-                    (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
+                if (parameters.ExcludeSensitiveCodeSearch)
+                {
+                    query = query.Where(g =>
+                        (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
+                        (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
+                }
+                else
+                {
+                    query = query.Where(g =>
+                        g.Code.ToLower().Contains(term) ||
+                        (g.RecipientEmail != null && g.RecipientEmail.ToLower().Contains(term)) ||
+                        (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
+                        (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
+                }
             }
 
             var totalCount = await query.CountAsync(cancellationToken);

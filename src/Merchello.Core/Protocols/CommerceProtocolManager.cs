@@ -1,7 +1,10 @@
+using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -21,6 +24,7 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     private readonly ICacheService _cacheService;
     private readonly ILogger<CommerceProtocolManager> _logger;
     private readonly ProtocolSettings? _protocolSettings;
+    private readonly IStoreContext? _storeContext;
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyList<ICommerceProtocolAdapter>? _cachedAdapters;
     private IServiceScope? _adapterScope;
@@ -34,13 +38,15 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
         IServiceScopeFactory serviceScopeFactory,
         ICacheService cacheService,
         ILogger<CommerceProtocolManager> logger,
-        IOptions<ProtocolSettings>? protocolSettings = null)
+        IOptions<ProtocolSettings>? protocolSettings = null,
+        IStoreContext? storeContext = null)
     {
         _extensionManager = extensionManager;
         _serviceScopeFactory = serviceScopeFactory;
         _cacheService = cacheService;
         _logger = logger;
         _protocolSettings = protocolSettings?.Value;
+        _storeContext = storeContext;
     }
 
     /// <summary>
@@ -49,11 +55,13 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     internal CommerceProtocolManager(
         IEnumerable<ICommerceProtocolAdapter> adapters,
         ICacheService cacheService,
-        ILogger<CommerceProtocolManager> logger)
+        ILogger<CommerceProtocolManager> logger,
+        IStoreContext? storeContext = null)
     {
         _extensionManager = null;
         _cacheService = cacheService;
         _logger = logger;
+        _storeContext = storeContext;
         _cachedAdapters = adapters.ToList();
     }
 
@@ -199,7 +207,11 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     {
         EnsureInitialized();
 
-        var cacheKey = $"{ProtocolCacheKeys.ManifestPrefix}{alias.ToLowerInvariant()}";
+        var normalizedAlias = alias.ToLowerInvariant();
+        var resolvedStoreId = _storeContext?.CurrentStoreId
+            ?? StoreContext.TryGetAmbientScopeFilter()?.StoreId
+            ?? Guid.Empty;
+        var cacheKey = StoreCacheKeyHelper.BuildKey(resolvedStoreId, "protocols:manifest", normalizedAlias);
         var cacheMinutes = _protocolSettings != null
             ? Math.Max(1, _protocolSettings.ManifestCacheDurationMinutes)
             : (int)ProtocolCacheDurations.ManifestCache.TotalMinutes;
@@ -218,7 +230,7 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
                 return await adapter.GenerateManifestAsync(token);
             },
             cacheDuration,
-            ["protocols", $"protocol:{alias}"],
+            ["protocols", $"protocol:{normalizedAlias}", StoreCacheKeyHelper.BuildStoreTag(resolvedStoreId)],
             ct);
     }
 

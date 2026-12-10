@@ -49,38 +49,41 @@ public sealed class SetOrderCustomStatusAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var customOrderStatusService = scope.ServiceProvider.GetRequiredService<ICustomOrderStatusService>();
+        return await RunInOrderStoreScopeAsync(scope.ServiceProvider, context, orderId, async () =>
+        {
+            var customOrderStatusService = scope.ServiceProvider.GetRequiredService<ICustomOrderStatusService>();
 
-        using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-        var result = await customOrderStatusService.AssignToOrderAsync(
-            new AssignCustomOrderStatusParameters
+            using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+            var result = await customOrderStatusService.AssignToOrderAsync(
+                new AssignCustomOrderStatusParameters
+                {
+                    OrderId = orderId,
+                    CustomOrderStatusId = targetStatusId,
+                    CustomOrderStatusAlias = targetAlias,
+                    Reason = string.IsNullOrWhiteSpace(settings.Reason)
+                        ? $"Updated by {FormatActorName(context)}"
+                        : settings.Reason.Trim(),
+                    SyncMappedOrderStatus = settings.SyncMappedOrderStatus
+                },
+                cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
             {
-                OrderId = orderId,
-                CustomOrderStatusId = targetStatusId,
-                CustomOrderStatusAlias = targetAlias,
-                Reason = string.IsNullOrWhiteSpace(settings.Reason)
-                    ? $"Updated by {FormatActorName(context)}"
-                    : settings.Reason.Trim(),
-                SyncMappedOrderStatus = settings.SyncMappedOrderStatus
-            },
-            cancellationToken);
+                return FailFromCrudResult(context, result, $"Failed to assign custom status for order {orderId}.");
+            }
 
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to assign custom status for order {orderId}.");
-        }
+            var updatedOrder = result.ResultObject;
+            context.LogInfo(
+                $"Assigned custom status '{updatedOrder.CustomOrderStatus?.Alias ?? "(none)"}' on order {orderId}.");
 
-        var updatedOrder = result.ResultObject;
-        context.LogInfo(
-            $"Assigned custom status '{updatedOrder.CustomOrderStatus?.Alias ?? "(none)"}' on order {orderId}.");
-
-        return Success(new SetOrderCustomStatusActionOutput
-        {
-            OrderId = updatedOrder.Id,
-            CoreOrderStatus = updatedOrder.Status.ToString(),
-            CustomOrderStatusId = updatedOrder.CustomOrderStatusId,
-            CustomOrderStatusAlias = updatedOrder.CustomOrderStatus?.Alias,
-            CustomOrderStatusName = updatedOrder.CustomOrderStatus?.Name
-        });
+            return Success(new SetOrderCustomStatusActionOutput
+            {
+                OrderId = updatedOrder.Id,
+                CoreOrderStatus = updatedOrder.Status.ToString(),
+                CustomOrderStatusId = updatedOrder.CustomOrderStatusId,
+                CustomOrderStatusAlias = updatedOrder.CustomOrderStatus?.Alias,
+                CustomOrderStatusName = updatedOrder.CustomOrderStatus?.Name
+            });
+        }, cancellationToken);
     }
 }

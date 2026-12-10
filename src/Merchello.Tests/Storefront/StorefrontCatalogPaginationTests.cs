@@ -192,4 +192,34 @@ public class StorefrontCatalogPaginationTests : IClassFixture<ServiceTestFixture
         types.Single(t => t.Id == shoesType.Id).ProductCount.ShouldBe(2);
         types.Single(t => t.Id == emptyType.Id).ProductCount.ShouldBe(0);
     }
+
+    [Fact]
+    public async Task SearchAsync_PopulatesAccurateVariantCountOnEveryHit()
+    {
+        var data = _fixture.CreateDataBuilder();
+        var warehouse = data.CreateWarehouse("Main Warehouse", "US");
+        var apparel = data.CreateProductType("Apparel", "apparel");
+
+        var teeRoot = data.CreateProductRoot("Classic Cotton Tee", productType: apparel);
+        var teeS = data.CreateProduct("Classic Cotton Tee - S", teeRoot, price: 25m);
+        var teeM = data.CreateProduct("Classic Cotton Tee - M", teeRoot, price: 25m);
+        var teeL = data.CreateProduct("Classic Cotton Tee - L", teeRoot, price: 27m);
+        data.CreateProductWarehouse(teeS, warehouse, stock: 5, trackStock: true);
+        data.CreateProductWarehouse(teeM, warehouse, stock: 5, trackStock: true);
+        data.CreateProductWarehouse(teeL, warehouse, stock: 5, trackStock: true);
+
+        await data.SaveChangesAsync();
+
+        var catalogService = _fixture.GetService<IStorefrontCatalogService>();
+        var result = await catalogService.SearchAsync(new CatalogQueryParameters
+        {
+            Query = "Cotton Tee",
+            Page = 1,
+            PageSize = 10
+        });
+
+        result.Items.Count.ShouldBe(1);
+        result.Items[0].Id.ShouldBe(teeRoot.Id);
+        result.Items[0].VariantCount.ShouldBe(3);
+    }
 }

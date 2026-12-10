@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
 using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
@@ -14,11 +15,12 @@ namespace Merchello.ArchitectureAnalyzers.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyzer
 {
-    // Notification types that are system-level (startup/migration) where throwing is appropriate
+    // Notification types that are system-level (startup/migration/cache) where throwing is appropriate
     private static readonly string[] SystemNotificationTypes =
     [
         "UmbracoApplicationStartedNotification",
-        "UmbracoApplicationStartingNotification"
+        "UmbracoApplicationStartingNotification",
+        "MerchelloCacheRefresherNotification"
     ];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
@@ -49,12 +51,16 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
             return;
         }
 
-        // Collect all implemented INotificationAsyncHandler<T> interfaces
-        var handlerInterfaces = classSymbol.AllInterfaces
+        // Collect all implemented INotificationAsyncHandler<T> and INotificationHandler<T> interfaces
+        var asyncHandlerInterfaces = classSymbol.AllInterfaces
             .Where(i => i.Name == "INotificationAsyncHandler" && i.IsGenericType && i.TypeArguments.Length == 1)
             .ToList();
 
-        if (handlerInterfaces.Count == 0)
+        var syncHandlerInterfaces = classSymbol.AllInterfaces
+            .Where(i => i.Name == "INotificationHandler" && i.IsGenericType && i.TypeArguments.Length == 1)
+            .ToList();
+
+        if (asyncHandlerInterfaces.Count == 0 && syncHandlerInterfaces.Count == 0)
         {
             return;
         }
@@ -62,33 +68,42 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
         var cancelableInterface = AnalyzerUtilities.GetType(
             context.Compilation,
             "Umbraco.Cms.Core.Notifications.ICancelableNotification");
+        var systemExceptionType = AnalyzerUtilities.GetType(
+            context.Compilation,
+            "System.Exception");
+        var operationCanceledExceptionType = AnalyzerUtilities.GetType(
+            context.Compilation,
+            "System.OperationCanceledException");
 
-        // Find all HandleAsync methods (a handler may implement multiple INotificationAsyncHandler<T>)
-        var handleAsyncMethods = classDecl.Members
+        // Find all HandleAsync / Handle methods (a handler may implement multiple notification interfaces)
+        var handleMethods = classDecl.Members
             .OfType<MethodDeclarationSyntax>()
-            .Where(m => m.Identifier.Text == "HandleAsync")
+            .Where(m => m.Identifier.Text is "HandleAsync" or "Handle")
             .ToList();
 
-        if (handleAsyncMethods.Count == 0)
+        if (handleMethods.Count == 0)
         {
             return;
         }
 
-        foreach (var handleAsyncMethod in handleAsyncMethods)
+        foreach (var handleMethod in handleMethods)
         {
-            if (handleAsyncMethod.Body is null && handleAsyncMethod.ExpressionBody is null)
+            if (handleMethod.Body is null && handleMethod.ExpressionBody is null)
             {
                 continue;
             }
 
-            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(handleAsyncMethod, context.CancellationToken);
+            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(handleMethod, context.CancellationToken);
             if (methodSymbol is null || methodSymbol.Parameters.Length == 0)
             {
                 continue;
             }
 
             var notificationType = methodSymbol.Parameters[0].Type;
-            var matchesImplementedInterface = handlerInterfaces.Any(i =>
+            var targetInterfaces = handleMethod.Identifier.Text == "HandleAsync"
+                ? asyncHandlerInterfaces
+                : syncHandlerInterfaces;
+            var matchesImplementedInterface = targetInterfaces.Any(i =>
                 SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], notificationType));
 
             if (!matchesImplementedInterface)
@@ -108,16 +123,26 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                 continue;
             }
 
-            var visited = new HashSet<MethodDeclarationSyntax> { handleAsyncMethod };
-            if (IsMethodFaultTolerant(handleAsyncMethod, classDecl, visited))
+            var visited = new HashSet<MethodDeclarationSyntax> { handleMethod };
+            if (IsMethodFaultTolerant(
+                    handleMethod,
+                    classSymbol,
+                    methodSymbol,
+                    context.SemanticModel,
+                    context.Compilation,
+                    systemExceptionType,
+                    operationCanceledExceptionType,
+                    visited,
+                    context.CancellationToken))
             {
                 continue;
             }
 
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.NotificationHandlerFaultTolerance,
-                handleAsyncMethod.Identifier.GetLocation(),
-                classSymbol.Name));
+                handleMethod.Identifier.GetLocation(),
+                classSymbol.Name,
+                handleMethod.Identifier.Text));
         }
     }
 
@@ -153,8 +178,14 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
 
     private static bool IsMethodFaultTolerant(
         MethodDeclarationSyntax method,
-        ClassDeclarationSyntax classDecl,
-        HashSet<MethodDeclarationSyntax> visitedMethods)
+        INamedTypeSymbol handlerClassSymbol,
+        IMethodSymbol? currentMethodSymbol,
+        SemanticModel? semanticModel,
+        Compilation compilation,
+        INamedTypeSymbol? systemExceptionType,
+        INamedTypeSymbol? operationCanceledExceptionType,
+        HashSet<MethodDeclarationSyntax> visitedMethods,
+        CancellationToken cancellationToken)
     {
         if (method.ExpressionBody is not null)
         {
@@ -164,7 +195,16 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                 return true;
             }
 
-            return IsFaultTolerantHelperExpression(expr, classDecl, method, visitedMethods);
+            return IsFaultTolerantHelperExpression(
+                expr,
+                handlerClassSymbol,
+                currentMethodSymbol,
+                semanticModel,
+                compilation,
+                systemExceptionType,
+                operationCanceledExceptionType,
+                visitedMethods,
+                cancellationToken);
         }
 
         if (method.Body is null)
@@ -173,7 +213,17 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
         }
 
         var containsFaultTolerance = false;
-        if (!AreAllStatementsFaultTolerant(method.Body.Statements, classDecl, method, visitedMethods, ref containsFaultTolerance))
+        if (!AreAllStatementsFaultTolerant(
+                method.Body.Statements,
+                handlerClassSymbol,
+                currentMethodSymbol,
+                semanticModel,
+                compilation,
+                systemExceptionType,
+                operationCanceledExceptionType,
+                visitedMethods,
+                cancellationToken,
+                ref containsFaultTolerance))
         {
             return false;
         }
@@ -190,14 +240,29 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
 
     private static bool AreAllStatementsFaultTolerant(
         SyntaxList<StatementSyntax> statements,
-        ClassDeclarationSyntax classDecl,
-        MethodDeclarationSyntax currentMethod,
+        INamedTypeSymbol handlerClassSymbol,
+        IMethodSymbol? currentMethodSymbol,
+        SemanticModel? semanticModel,
+        Compilation compilation,
+        INamedTypeSymbol? systemExceptionType,
+        INamedTypeSymbol? operationCanceledExceptionType,
         HashSet<MethodDeclarationSyntax> visitedMethods,
+        CancellationToken cancellationToken,
         ref bool containsFaultTolerance)
     {
         foreach (var statement in statements)
         {
-            if (!IsStatementFaultTolerant(statement, classDecl, currentMethod, visitedMethods, ref containsFaultTolerance))
+            if (!IsStatementFaultTolerant(
+                    statement,
+                    handlerClassSymbol,
+                    currentMethodSymbol,
+                    semanticModel,
+                    compilation,
+                    systemExceptionType,
+                    operationCanceledExceptionType,
+                    visitedMethods,
+                    cancellationToken,
+                    ref containsFaultTolerance))
             {
                 return false;
             }
@@ -208,15 +273,25 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
 
     private static bool IsStatementFaultTolerant(
         StatementSyntax statement,
-        ClassDeclarationSyntax classDecl,
-        MethodDeclarationSyntax currentMethod,
+        INamedTypeSymbol handlerClassSymbol,
+        IMethodSymbol? currentMethodSymbol,
+        SemanticModel? semanticModel,
+        Compilation compilation,
+        INamedTypeSymbol? systemExceptionType,
+        INamedTypeSymbol? operationCanceledExceptionType,
         HashSet<MethodDeclarationSyntax> visitedMethods,
+        CancellationToken cancellationToken,
         ref bool containsFaultTolerance)
     {
         switch (statement)
         {
             case TryStatementSyntax trySyntax:
-                if (trySyntax.Catches.Count > 0)
+                if (trySyntax.Catches.Any(c => IsFaultTolerantCatchClause(
+                        c,
+                        semanticModel,
+                        systemExceptionType,
+                        operationCanceledExceptionType,
+                        cancellationToken)))
                 {
                     containsFaultTolerance = true;
                     return true;
@@ -224,17 +299,27 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
 
                 return AreAllStatementsFaultTolerant(
                     trySyntax.Block.Statements,
-                    classDecl,
-                    currentMethod,
+                    handlerClassSymbol,
+                    currentMethodSymbol,
+                    semanticModel,
+                    compilation,
+                    systemExceptionType,
+                    operationCanceledExceptionType,
                     visitedMethods,
+                    cancellationToken,
                     ref containsFaultTolerance);
 
             case BlockSyntax blockSyntax:
                 return AreAllStatementsFaultTolerant(
                     blockSyntax.Statements,
-                    classDecl,
-                    currentMethod,
+                    handlerClassSymbol,
+                    currentMethodSymbol,
+                    semanticModel,
+                    compilation,
+                    systemExceptionType,
+                    operationCanceledExceptionType,
                     visitedMethods,
+                    cancellationToken,
                     ref containsFaultTolerance);
 
             case IfStatementSyntax ifSyntax:
@@ -243,15 +328,35 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                     return false;
                 }
 
-                if (!IsSimpleEarlyReturnBranch(ifSyntax.Statement)
-                    && !IsStatementFaultTolerant(ifSyntax.Statement, classDecl, currentMethod, visitedMethods, ref containsFaultTolerance))
+                if (!IsSimpleEarlyReturnBranch(ifSyntax.Statement, semanticModel, cancellationToken)
+                    && !IsStatementFaultTolerant(
+                        ifSyntax.Statement,
+                        handlerClassSymbol,
+                        currentMethodSymbol,
+                        semanticModel,
+                        compilation,
+                        systemExceptionType,
+                        operationCanceledExceptionType,
+                        visitedMethods,
+                        cancellationToken,
+                        ref containsFaultTolerance))
                 {
                     return false;
                 }
 
                 if (ifSyntax.Else is not null
-                    && !IsSimpleEarlyReturnBranch(ifSyntax.Else.Statement)
-                    && !IsStatementFaultTolerant(ifSyntax.Else.Statement, classDecl, currentMethod, visitedMethods, ref containsFaultTolerance))
+                    && !IsSimpleEarlyReturnBranch(ifSyntax.Else.Statement, semanticModel, cancellationToken)
+                    && !IsStatementFaultTolerant(
+                        ifSyntax.Else.Statement,
+                        handlerClassSymbol,
+                        currentMethodSymbol,
+                        semanticModel,
+                        compilation,
+                        systemExceptionType,
+                        operationCanceledExceptionType,
+                        visitedMethods,
+                        cancellationToken,
+                        ref containsFaultTolerance))
                 {
                     return false;
                 }
@@ -264,7 +369,8 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                     return false;
                 }
 
-                return !ContainsAwait(localDecl);
+                return !ContainsAwait(localDecl)
+                    && !ContainsUnguardedInvocation(localDecl, semanticModel, cancellationToken);
 
             case ReturnStatementSyntax returnSyntax:
                 if (returnSyntax.Expression is null || IsCompletedTaskExpression(returnSyntax.Expression))
@@ -272,22 +378,43 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                     return true;
                 }
 
-                if (IsFaultTolerantHelperExpression(returnSyntax.Expression, classDecl, currentMethod, visitedMethods))
+                if (IsFaultTolerantHelperExpression(
+                        returnSyntax.Expression,
+                        handlerClassSymbol,
+                        currentMethodSymbol,
+                        semanticModel,
+                        compilation,
+                        systemExceptionType,
+                        operationCanceledExceptionType,
+                        visitedMethods,
+                        cancellationToken))
                 {
                     containsFaultTolerance = true;
                     return true;
                 }
 
-                return !ContainsAwait(returnSyntax.Expression);
+                return !ContainsAwait(returnSyntax.Expression)
+                    && !ContainsUnguardedInvocation(returnSyntax.Expression, semanticModel, cancellationToken);
 
             case ExpressionStatementSyntax exprStmt:
-                if (IsFaultTolerantHelperExpression(exprStmt.Expression, classDecl, currentMethod, visitedMethods))
+                if (IsFaultTolerantHelperExpression(
+                        exprStmt.Expression,
+                        handlerClassSymbol,
+                        currentMethodSymbol,
+                        semanticModel,
+                        compilation,
+                        systemExceptionType,
+                        operationCanceledExceptionType,
+                        visitedMethods,
+                        cancellationToken))
                 {
                     containsFaultTolerance = true;
                     return true;
                 }
 
-                if (exprStmt.Expression is AssignmentExpressionSyntax && !ContainsAwait(exprStmt.Expression))
+                if (exprStmt.Expression is AssignmentExpressionSyntax
+                    && !ContainsAwait(exprStmt.Expression)
+                    && !ContainsUnguardedInvocation(exprStmt.Expression, semanticModel, cancellationToken))
                 {
                     return true;
                 }
@@ -302,7 +429,182 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
         }
     }
 
-    private static bool IsSimpleEarlyReturnBranch(StatementSyntax statement)
+    private static bool IsFaultTolerantCatchClause(
+        CatchClauseSyntax catchClause,
+        SemanticModel? semanticModel,
+        INamedTypeSymbol? systemExceptionType,
+        INamedTypeSymbol? operationCanceledExceptionType,
+        CancellationToken cancellationToken)
+    {
+        if (catchClause.Declaration is not null)
+        {
+            bool isSystemException;
+            if (semanticModel is not null)
+            {
+                var caughtType = semanticModel.GetTypeInfo(catchClause.Declaration.Type, cancellationToken).Type;
+                isSystemException = systemExceptionType is not null
+                    ? SymbolEqualityComparer.Default.Equals(caughtType, systemExceptionType)
+                    : caughtType?.ToDisplayString() == "System.Exception";
+            }
+            else
+            {
+                var typeText = catchClause.Declaration.Type.ToString().Trim();
+                isSystemException = typeText is "Exception" or "System.Exception" or "global::System.Exception";
+            }
+
+            if (!isSystemException)
+            {
+                return false;
+            }
+        }
+
+        if (catchClause.Filter is not null)
+        {
+            var catchVarName = catchClause.Declaration?.Identifier.Text;
+            if (!IsOperationCanceledOnlyExclusionFilter(
+                    catchClause.Filter.FilterExpression,
+                    catchVarName,
+                    semanticModel,
+                    operationCanceledExceptionType,
+                    cancellationToken))
+            {
+                return false;
+            }
+        }
+
+        return !ContainsUnconditionalThrow(catchClause.Block);
+    }
+
+    private static bool IsOperationCanceledOnlyExclusionFilter(
+        ExpressionSyntax filterExpression,
+        string? catchVarName,
+        SemanticModel? semanticModel,
+        INamedTypeSymbol? operationCanceledExceptionType,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(catchVarName))
+        {
+            return false;
+        }
+
+        var expr = UnwrapParentheses(filterExpression);
+
+        // Pattern: ex is not OperationCanceledException
+        if (expr is IsPatternExpressionSyntax isPattern
+            && UnwrapParentheses(isPattern.Expression) is IdentifierNameSyntax id
+            && id.Identifier.Text == catchVarName
+            && isPattern.Pattern is UnaryPatternSyntax unaryPattern
+            && unaryPattern.OperatorToken.IsKind(SyntaxKind.NotKeyword))
+        {
+            var excludedTypeSyntax = ExtractTypeFromPattern(unaryPattern.Pattern);
+            return IsOperationCanceledExceptionType(excludedTypeSyntax, semanticModel, operationCanceledExceptionType, cancellationToken);
+        }
+
+        // Pattern: !(ex is OperationCanceledException)
+        if (expr is PrefixUnaryExpressionSyntax prefixNot
+            && prefixNot.IsKind(SyntaxKind.LogicalNotExpression))
+        {
+            var inner = UnwrapParentheses(prefixNot.Operand);
+            if (inner is BinaryExpressionSyntax binaryIs
+                && binaryIs.IsKind(SyntaxKind.IsExpression)
+                && UnwrapParentheses(binaryIs.Left) is IdentifierNameSyntax binaryId
+                && binaryId.Identifier.Text == catchVarName
+                && binaryIs.Right is TypeSyntax rightType)
+            {
+                return IsOperationCanceledExceptionType(rightType, semanticModel, operationCanceledExceptionType, cancellationToken);
+            }
+
+            if (inner is IsPatternExpressionSyntax innerIsPattern
+                && UnwrapParentheses(innerIsPattern.Expression) is IdentifierNameSyntax innerId
+                && innerId.Identifier.Text == catchVarName)
+            {
+                var excludedTypeSyntax = ExtractTypeFromPattern(innerIsPattern.Pattern);
+                return IsOperationCanceledExceptionType(excludedTypeSyntax, semanticModel, operationCanceledExceptionType, cancellationToken);
+            }
+        }
+
+        return false;
+    }
+
+    private static TypeSyntax? ExtractTypeFromPattern(PatternSyntax pattern)
+    {
+        while (pattern is ParenthesizedPatternSyntax paren)
+        {
+            pattern = paren.Pattern;
+        }
+
+        return pattern switch
+        {
+            TypePatternSyntax typePattern => typePattern.Type,
+            DeclarationPatternSyntax declPattern => declPattern.Type,
+            ConstantPatternSyntax { Expression: TypeSyntax constantType } => constantType,
+            _ => null
+        };
+    }
+
+    private static bool IsOperationCanceledExceptionType(
+        TypeSyntax? typeSyntax,
+        SemanticModel? semanticModel,
+        INamedTypeSymbol? operationCanceledExceptionType,
+        CancellationToken cancellationToken)
+    {
+        if (typeSyntax is null)
+        {
+            return false;
+        }
+
+        if (semanticModel is null)
+        {
+            var typeText = typeSyntax.ToString().Trim();
+            return typeText is "OperationCanceledException"
+                or "System.OperationCanceledException"
+                or "global::System.OperationCanceledException";
+        }
+
+        var resolvedType = semanticModel.GetSymbolInfo(typeSyntax, cancellationToken).Symbol as ITypeSymbol
+            ?? semanticModel.GetTypeInfo(typeSyntax, cancellationToken).Type;
+        if (resolvedType is null)
+        {
+            return false;
+        }
+
+        return operationCanceledExceptionType is not null
+            ? SymbolEqualityComparer.Default.Equals(resolvedType, operationCanceledExceptionType)
+            : resolvedType.ToDisplayString() == "System.OperationCanceledException";
+    }
+
+    private static ExpressionSyntax UnwrapParentheses(ExpressionSyntax expression)
+    {
+        while (expression is ParenthesizedExpressionSyntax paren)
+        {
+            expression = paren.Expression;
+        }
+
+        return expression;
+    }
+
+    private static bool ContainsUnconditionalThrow(BlockSyntax block)
+    {
+        foreach (var statement in block.Statements)
+        {
+            if (statement is ThrowStatementSyntax)
+            {
+                return true;
+            }
+
+            if (statement is BlockSyntax nestedBlock && ContainsUnconditionalThrow(nestedBlock))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSimpleEarlyReturnBranch(
+        StatementSyntax statement,
+        SemanticModel? semanticModel,
+        CancellationToken cancellationToken)
     {
         if (statement is ReturnStatementSyntax ret)
         {
@@ -315,14 +617,16 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
             {
                 if (block.Statements[i] is LocalDeclarationStatementSyntax localDecl
                     && localDecl.UsingKeyword.IsKind(SyntaxKind.None)
-                    && !ContainsAwait(localDecl))
+                    && !ContainsAwait(localDecl)
+                    && !ContainsUnguardedInvocation(localDecl, semanticModel, cancellationToken))
                 {
                     continue;
                 }
 
                 if (block.Statements[i] is ExpressionStatementSyntax exprStmt
                     && exprStmt.Expression is AssignmentExpressionSyntax
-                    && !ContainsAwait(exprStmt.Expression))
+                    && !ContainsAwait(exprStmt.Expression)
+                    && !ContainsUnguardedInvocation(exprStmt.Expression, semanticModel, cancellationToken))
                 {
                     continue;
                 }
@@ -330,7 +634,7 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
                 return false;
             }
 
-            return IsSimpleEarlyReturnBranch(block.Statements[block.Statements.Count - 1]);
+            return IsSimpleEarlyReturnBranch(block.Statements[block.Statements.Count - 1], semanticModel, cancellationToken);
         }
 
         return false;
@@ -338,37 +642,62 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
 
     private static bool IsFaultTolerantHelperExpression(
         ExpressionSyntax expression,
-        ClassDeclarationSyntax classDecl,
-        MethodDeclarationSyntax currentMethod,
-        HashSet<MethodDeclarationSyntax> visitedMethods)
+        INamedTypeSymbol handlerClassSymbol,
+        IMethodSymbol? currentMethodSymbol,
+        SemanticModel? semanticModel,
+        Compilation compilation,
+        INamedTypeSymbol? systemExceptionType,
+        INamedTypeSymbol? operationCanceledExceptionType,
+        HashSet<MethodDeclarationSyntax> visitedMethods,
+        CancellationToken cancellationToken)
     {
+        if (semanticModel is null)
+        {
+            return false;
+        }
+
         var inner = expression is AwaitExpressionSyntax awaitExpr ? awaitExpr.Expression : expression;
         if (inner is not InvocationExpressionSyntax invocation)
         {
             return false;
         }
 
-        var methodName = invocation.Expression switch
-        {
-            IdentifierNameSyntax id => id.Identifier.Text,
-            MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } member => member.Name.Identifier.Text,
-            _ => null
-        };
-
-        if (methodName is null)
+        var symbolInfo = semanticModel.GetSymbolInfo(invocation, cancellationToken);
+        var targetMethodSymbol = symbolInfo.Symbol as IMethodSymbol
+            ?? symbolInfo.CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault();
+        if (targetMethodSymbol is null)
         {
             return false;
         }
 
-        var argCount = invocation.ArgumentList.Arguments.Count;
-        var candidateMethods = classDecl.Members
-            .OfType<MethodDeclarationSyntax>()
-            .Where(m => m.Identifier.Text == methodName && m != currentMethod)
-            .ToList();
+        var originalTarget = targetMethodSymbol.OriginalDefinition;
+        var resolvedTarget = originalTarget.PartialImplementationPart ?? originalTarget;
 
-        foreach (var targetMethod in candidateMethods)
+        if (currentMethodSymbol is not null
+            && SymbolEqualityComparer.Default.Equals(resolvedTarget, currentMethodSymbol.OriginalDefinition))
         {
-            if (targetMethod.ParameterList.Parameters.Count < argCount)
+            return false;
+        }
+
+        if (!IsSameOrBaseType(handlerClassSymbol, targetMethodSymbol.ContainingType))
+        {
+            return false;
+        }
+
+        var syntaxReferences = resolvedTarget.DeclaringSyntaxReferences;
+        if (syntaxReferences.IsDefaultOrEmpty)
+        {
+            syntaxReferences = targetMethodSymbol.DeclaringSyntaxReferences;
+        }
+
+        foreach (var syntaxRef in syntaxReferences)
+        {
+            if (syntaxRef.GetSyntax(cancellationToken) is not MethodDeclarationSyntax targetMethod)
+            {
+                continue;
+            }
+
+            if (targetMethod.Body is null && targetMethod.ExpressionBody is null)
             {
                 continue;
             }
@@ -380,7 +709,20 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
 
             try
             {
-                if (IsMethodFaultTolerant(targetMethod, classDecl, visitedMethods))
+                var targetSemanticModel = targetMethod.SyntaxTree == semanticModel.SyntaxTree
+                    ? semanticModel
+                    : null;
+
+                if (IsMethodFaultTolerant(
+                        targetMethod,
+                        handlerClassSymbol,
+                        resolvedTarget,
+                        targetSemanticModel,
+                        compilation,
+                        systemExceptionType,
+                        operationCanceledExceptionType,
+                        visitedMethods,
+                        cancellationToken))
                 {
                     return true;
                 }
@@ -389,6 +731,78 @@ public sealed class NotificationHandlerFaultToleranceAnalyzer : DiagnosticAnalyz
             {
                 visitedMethods.Remove(targetMethod);
             }
+        }
+
+        return false;
+    }
+
+    private static bool IsSameOrBaseType(INamedTypeSymbol derivedType, INamedTypeSymbol? candidateType)
+    {
+        if (candidateType is null)
+        {
+            return false;
+        }
+
+        var candidateOriginal = candidateType.OriginalDefinition;
+        var current = derivedType;
+        while (current is not null)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, candidateType)
+                || SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, candidateOriginal))
+            {
+                return true;
+            }
+
+            current = current.BaseType;
+        }
+
+        return false;
+    }
+
+    private static bool ContainsUnguardedInvocation(
+        SyntaxNode node,
+        SemanticModel? semanticModel,
+        CancellationToken cancellationToken)
+    {
+        foreach (var invocation in node.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
+        {
+            if (!IsSafeGuardInvocation(invocation, semanticModel, cancellationToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSafeGuardInvocation(
+        InvocationExpressionSyntax invocation,
+        SemanticModel? semanticModel,
+        CancellationToken cancellationToken)
+    {
+        if (semanticModel is null)
+        {
+            if (invocation.Expression is MemberAccessExpressionSyntax memberAccess)
+            {
+                var name = memberAccess.Name.Identifier.Text;
+                return name is "IsNullOrEmpty" or "IsNullOrWhiteSpace" or "Trim" or "TrimStart" or "TrimEnd"
+                    or "ToLowerInvariant" or "ToUpperInvariant";
+            }
+
+            return false;
+        }
+
+        var symbol = semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol as IMethodSymbol;
+        if (symbol is null)
+        {
+            return false;
+        }
+
+        if (symbol.ContainingType?.SpecialType == SpecialType.System_String)
+        {
+            return symbol.Name is "IsNullOrEmpty" or "IsNullOrWhiteSpace" or "Equals"
+                or "Trim" or "TrimStart" or "TrimEnd"
+                or "ToLowerInvariant" or "ToUpperInvariant";
         }
 
         return false;

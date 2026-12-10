@@ -189,4 +189,14 @@ public class ProcessPaymentRequest
     /// When set, PaymentMethodToken/Nonce is ignored.
     /// </summary>
     public Guid? SavedPaymentMethodId { get; init; }
+
+    /// <summary>
+    /// Optional total tax amount included in <see cref="Amount"/> (in invoice presentment currency).
+    /// </summary>
+    public decimal? TaxAmount { get; set; }
+
+    /// <summary>
+    /// Optional itemized order lines for gateways that require line-level payloads when authorizing/placing orders (e.g., Klarna).
+    /// </summary>
+    public IReadOnlyList<PaymentRequestLineItem>? OrderLines { get; set; }
 }

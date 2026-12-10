@@ -354,13 +354,14 @@ public class RevolutPaymentProvider(
             }
 
             var merchantReference = ResolveMerchantReference(order);
-            if (request.InvoiceId != Guid.Empty && !string.IsNullOrWhiteSpace(merchantReference))
+            if (request.InvoiceId != Guid.Empty)
             {
-                if (!Guid.TryParse(merchantReference.Trim(), out var orderInvoiceId) ||
+                if (string.IsNullOrWhiteSpace(merchantReference) ||
+                    !Guid.TryParse(merchantReference.Trim(), out var orderInvoiceId) ||
                     orderInvoiceId != request.InvoiceId)
                 {
                     logger.LogWarning(
-                        "Revolut order {OrderId} merchant reference '{MerchantReference}' does not match requested invoice {InvoiceId}.",
+                        "Revolut order {OrderId} merchant reference '{MerchantReference}' is missing or does not match requested invoice {InvoiceId}.",
                         orderId, merchantReference, request.InvoiceId);
                     return PaymentResult.Failed("Order does not match the requested invoice.");
                 }
@@ -513,7 +514,10 @@ public class RevolutPaymentProvider(
 
             var capturedId = !string.IsNullOrWhiteSpace(order?.Id) ? order.Id : transactionId;
             var resolvedCurrency = ResolveOrderCurrency(order, normalizedCurrency);
-            var capturedAmount = ResolveOrderAmount(order, resolvedCurrency, amount ?? 0m);
+            var capturedMinor = ResolveCapturedMinorAmount(order);
+            var capturedAmount = capturedMinor.HasValue && !string.IsNullOrWhiteSpace(resolvedCurrency)
+                ? FromMinorUnits(capturedMinor.Value, resolvedCurrency)
+                : amount ?? ResolveOrderAmount(order, resolvedCurrency, 0m);
 
             return PaymentCaptureResult.Successful(capturedId, capturedAmount);
         }
@@ -654,7 +658,9 @@ public class RevolutPaymentProvider(
                     currency ??= ResolveOrderCurrency(existingOrder, fallbackCurrency: null);
                     if (!refundAmount.HasValue && !string.IsNullOrWhiteSpace(currency))
                     {
-                        var orderMinorAmount = existingOrder.Amount ?? existingOrder.OrderAmount?.Value;
+                        var orderMinorAmount = ResolveCapturedMinorAmount(existingOrder)
+                            ?? existingOrder.Amount
+                            ?? existingOrder.OrderAmount?.Value;
                         if (orderMinorAmount is > 0)
                         {
                             refundAmount = FromMinorUnits(orderMinorAmount.Value, currency);
@@ -1153,7 +1159,9 @@ public class RevolutPaymentProvider(
                     }
 
                     currency = ResolveOrderCurrency(orderDetails, null);
-                    var rawMinorAmount = orderDetails.Amount ?? orderDetails.OrderAmount?.Value;
+                    var rawMinorAmount = upperEvent == "ORDER_COMPLETED"
+                        ? (ResolveCapturedMinorAmount(orderDetails) ?? orderDetails.Amount ?? orderDetails.OrderAmount?.Value)
+                        : (orderDetails.Amount ?? orderDetails.OrderAmount?.Value);
                     if (rawMinorAmount.HasValue && !string.IsNullOrWhiteSpace(currency))
                     {
                         amount = FromMinorUnits(rawMinorAmount.Value, currency);
@@ -1441,6 +1449,32 @@ public class RevolutPaymentProvider(
     {
         var raw = order?.Currency ?? order?.OrderAmount?.Currency ?? fallbackCurrency;
         return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim().ToUpperInvariant();
+    }
+
+    private static long? ResolveCapturedMinorAmount(RevolutOrderResponse? order)
+    {
+        if (order is null)
+        {
+            return null;
+        }
+
+        if (order.CapturedAmount is > 0)
+        {
+            return order.CapturedAmount.Value;
+        }
+
+        if (order.Payments is { Count: > 0 })
+        {
+            var summedCaptured = order.Payments
+                .Where(p => p.CapturedAmount is > 0)
+                .Sum(p => p.CapturedAmount!.Value);
+            if (summedCaptured > 0)
+            {
+                return summedCaptured;
+            }
+        }
+
+        return null;
     }
 
     private decimal ResolveOrderAmount(RevolutOrderResponse? order, string? currencyCode, decimal fallbackAmount)

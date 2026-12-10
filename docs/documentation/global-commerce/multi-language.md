@@ -25,8 +25,8 @@ flowchart LR
 - **Catalog Entities:** Product Roots (`RootName`, `RootUrl`, `PageTitle`, `MetaDescription`, `Description`, `ElementPropertyDataJson`), Product Options &amp; Option Values, Collections, and Filter Values.
 - **Shipping &amp; Fulfillment:** Shipping Option display names shown at checkout.
 - **Transactional Emails:** Localized email subjects and body templates automatically matched to `Invoice.Culture` or `Customer.PreferredCulture` (with clean fallback to the store default).
-- **Checkout &amp; Drop-In Widgets:** All labels, validation errors, and buttons resolve via `ICheckoutLocalizationService` (checking Umbraco Dictionary keys first, then built-in localized defaults).
-- **Backoffice UI:** Starter community Backoffice translation files ship for **English (`en`)**, **Danish (`da`)**, **German (`de`)**, **Dutch (`nl`)**, **French (`fr`)**, and **Spanish (`es`)**.
+- **Checkout &amp; Drop-In Widgets:** All Checkout Razor views, Lit checkout components, Razor storefront widgets (`Price`, `ProductCard`), and drop-in web components (`<merchello-mini-cart>`, `<merchello-account-portal>`, `<merchello-add-to-cart>`, `<merchello-country-switcher>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-product-availability>`, `<merchello-gift-card-balance>`) resolve copy via `ICheckoutLocalizationService` — checking Umbraco Dictionary `Merchello.*` entries first, then built-in 100%-parity bundles matching all **28 Umbraco v17 languages** (`ar`, `bs`, `cs`, `cy`, `da`, `de`, `en` [UK], `en-US`, `es`, `fr`, `he`, `hr`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh`, `zh-TW`), with automatic **RTL (`dir="rtl"`)** layout support for Arabic (`ar`) and Hebrew (`he`).
+- **Backoffice UI:** Follows Umbraco v17's native Backoffice language switcher automatically with complete, lazy-loaded translations for all **28 Umbraco v17 languages** (`en` UK canonical fallback + `en-US` regional delta + 26 full language packs). Backoffice dates, times, numbers, built-in status badges, and logical CSS properties adapt automatically to the user's Umbraco UI language and direction.
 
 ## Merchant Setup (Backoffice First)
 
@@ -58,6 +58,11 @@ GET /api/merchello/storefront/catalog/products?page=1&pageSize=24
 Accept-Language: de-DE
 X-Merchello-Store: eu
 ```
+
+### Overriding Storefront Copy via Umbraco Dictionary &amp; RTL
+
+1. **Umbraco Dictionary overrides:** Create a root dictionary item named `Merchello` under **Translation &gt; Dictionary** and add child keys matching Merchello's checkout/widget keys (for example `Merchello.checkout.payNow` or `Merchello.cart.checkout`). Any non-empty translation overrides the built-in 28-language bundle for that culture.
+2. **Storefront RTL (`ar`, `he`):** Checkout pages automatically render `<html lang="..." dir="rtl">`, `/api/merchello/storefront/localization` returns `direction: "rtl"` and `isRtl: true`, and all drop-in storefront web components apply `dir="rtl"` and logical CSS automatically (you can also pass an explicit `culture="ar-SA"` attribute on any widget).
 
 ## Related Guides
 

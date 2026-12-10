@@ -288,6 +288,12 @@ public class StoreConfigSyncService(
             }
         }
 
+        if (persist && storeContext is { IsAllStoresScope: true })
+        {
+            crud.AddErrorMessage("Cannot import store configuration while 'All Stores' is selected. Select a specific store first.");
+            return crud;
+        }
+
         var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
         Guid? syncedStoreId = null;
         ConfigSyncDiffResultDto diff;
@@ -317,6 +323,28 @@ public class StoreConfigSyncService(
                 var scopedStoreId = store?.Id;
                 var scopedStoreIsDefault = store?.IsDefault ?? true;
                 syncedStoreId = scopedStoreId;
+
+                if (store != null)
+                {
+                    var normalizedActiveKey = string.IsNullOrWhiteSpace(store.StoreKey) ? "default" : store.StoreKey.Trim();
+                    if (!string.IsNullOrWhiteSpace(snapshot.StoreKey) &&
+                        !string.Equals(snapshot.StoreKey.Trim(), normalizedActiveKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        crud.AddErrorMessage(
+                            $"Configuration snapshot targets store '{snapshot.StoreKey.Trim()}', which does not match active store '{normalizedActiveKey}'.");
+                        return report;
+                    }
+
+                    if (request.IncludeStoreSettings &&
+                        snapshot.StoreSettings != null &&
+                        !string.IsNullOrWhiteSpace(snapshot.StoreSettings.StoreKey) &&
+                        !string.Equals(snapshot.StoreSettings.StoreKey.Trim(), normalizedActiveKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        crud.AddErrorMessage(
+                            $"Store settings snapshot targets store '{snapshot.StoreSettings.StoreKey.Trim()}', which does not match active store '{normalizedActiveKey}'.");
+                        return report;
+                    }
+                }
 
                 // 1. Store settings
                 if (request.IncludeStoreSettings && snapshot.StoreSettings != null)
@@ -392,15 +420,30 @@ public class StoreConfigSyncService(
                             if (persist)
                             {
                                 var created = (taxGroupFactory ?? new TaxGroupFactory()).Create(tgDto.Name, tgDto.TaxPercentage);
-                                created.Id = tgDto.Id != Guid.Empty ? tgDto.Id : GuidExtensions.NewSequentialGuid;
-                                created.Rates = tgDto.Rates.Select(r => new TaxGroupRate
+                                created.Id = tgDto.Id != Guid.Empty && !await db.TaxGroups.AnyAsync(g => g.Id == tgDto.Id, ct)
+                                    ? tgDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
+                                var allocatedRateIds = new HashSet<Guid>();
+                                var createdRates = new List<TaxGroupRate>(tgDto.Rates.Count);
+                                foreach (var r in tgDto.Rates)
                                 {
-                                    Id = r.Id != Guid.Empty ? r.Id : GuidExtensions.NewSequentialGuid,
-                                    TaxGroupId = created.Id,
-                                    CountryCode = r.CountryCode.ToUpperInvariant(),
-                                    RegionCode = r.RegionCode,
-                                    TaxPercentage = r.TaxPercentage
-                                }).ToList();
+                                    var candidateRateId = r.Id != Guid.Empty &&
+                                                          allocatedRateIds.Add(r.Id) &&
+                                                          !await db.TaxGroupRates.AnyAsync(existingRate => existingRate.Id == r.Id, ct)
+                                        ? r.Id
+                                        : GuidExtensions.NewSequentialGuid;
+                                    allocatedRateIds.Add(candidateRateId);
+                                    createdRates.Add(new TaxGroupRate
+                                    {
+                                        Id = candidateRateId,
+                                        TaxGroupId = created.Id,
+                                        CountryCode = r.CountryCode.ToUpperInvariant(),
+                                        RegionCode = r.RegionCode,
+                                        TaxPercentage = r.TaxPercentage
+                                    });
+                                }
+
+                                created.Rates = createdRates;
                                 db.TaxGroups.Add(created);
                                 existingGroups.Add(created);
                             }

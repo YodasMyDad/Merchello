@@ -20,13 +20,13 @@ public sealed class NoDirectInventoryMutationAnalyzer : DiagnosticAnalyzer
 
     // Services that legitimately mutate stock: order-flow (InventoryService),
     // warehouse CRUD (WarehouseService), product CRUD (ProductService),
-    // and 3PL sync (FulfilmentSyncService).
-    private static readonly HashSet<string> AllowedContainingTypes = new(StringComparer.Ordinal)
+    // and 3PL sync (FulfilmentSyncService). Qualified by Merchello.Core namespace.
+    private static readonly HashSet<string> AllowedContainingFullNames = new(StringComparer.Ordinal)
     {
-        "InventoryService",
-        "WarehouseService",
-        "ProductService",
-        "FulfilmentSyncService"
+        "Merchello.Core.Products.Services.InventoryService",
+        "Merchello.Core.Warehouses.Services.WarehouseService",
+        "Merchello.Core.Products.Services.ProductService",
+        "Merchello.Core.Fulfilment.Services.FulfilmentSyncService"
     };
 
     // Owner types that are domain entities with real stock fields (mutations are guarded)
@@ -44,6 +44,9 @@ public sealed class NoDirectInventoryMutationAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterOperationAction(AnalyzeSimpleAssignment, OperationKind.SimpleAssignment);
         context.RegisterOperationAction(AnalyzeCompoundAssignment, OperationKind.CompoundAssignment);
+        context.RegisterOperationAction(AnalyzeIncrementOrDecrement, OperationKind.Increment);
+        context.RegisterOperationAction(AnalyzeIncrementOrDecrement, OperationKind.Decrement);
+        context.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation);
     }
 
     private static void AnalyzeSimpleAssignment(OperationAnalysisContext context)
@@ -53,7 +56,7 @@ public sealed class NoDirectInventoryMutationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        CheckTarget(context, assignment.Target);
+        CheckTarget(context, assignment.Target, assignment.Syntax.GetLocation());
     }
 
     private static void AnalyzeCompoundAssignment(OperationAnalysisContext context)
@@ -63,10 +66,44 @@ public sealed class NoDirectInventoryMutationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        CheckTarget(context, assignment.Target);
+        CheckTarget(context, assignment.Target, assignment.Syntax.GetLocation());
     }
 
-    private static void CheckTarget(OperationAnalysisContext context, IOperation target)
+    private static void AnalyzeIncrementOrDecrement(OperationAnalysisContext context)
+    {
+        if (context.Operation is not IIncrementOrDecrementOperation incDec)
+        {
+            return;
+        }
+
+        CheckTarget(context, incDec.Target, incDec.Syntax.GetLocation());
+    }
+
+    private static void AnalyzeInvocation(OperationAnalysisContext context)
+    {
+        if (context.Operation is not IInvocationOperation invocation)
+        {
+            return;
+        }
+
+        // Catch EF Core ExecuteUpdate / ExecuteUpdateAsync SetProperty(pw => pw.Stock, ...)
+        if (invocation.TargetMethod.Name != "SetProperty" || invocation.Arguments.Length == 0)
+        {
+            return;
+        }
+
+        var selectorArg = invocation.Arguments[0].Value;
+        foreach (var op in selectorArg.DescendantsAndSelf())
+        {
+            if (op is IPropertyReferenceOperation propRef)
+            {
+                CheckTarget(context, propRef, invocation.Syntax.GetLocation());
+                return;
+            }
+        }
+    }
+
+    private static void CheckTarget(OperationAnalysisContext context, IOperation target, Location reportLocation)
     {
         if (target is not IPropertyReferenceOperation propRef)
         {
@@ -91,7 +128,7 @@ public sealed class NoDirectInventoryMutationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (AllowedContainingTypes.Contains(containingType.Name))
+        if (IsAllowedContainingType(containingType))
         {
             return;
         }
@@ -103,7 +140,24 @@ public sealed class NoDirectInventoryMutationAnalyzer : DiagnosticAnalyzer
 
         context.ReportDiagnostic(Diagnostic.Create(
             DiagnosticDescriptors.NoDirectInventoryMutation,
-            context.Operation.Syntax.GetLocation(),
+            reportLocation,
             $"{ownerType.Name}.{propRef.Property.Name}"));
+    }
+
+    private static bool IsAllowedContainingType(INamedTypeSymbol containingType)
+    {
+        var current = containingType;
+        while (current is not null)
+        {
+            var fullName = current.ToDisplayString();
+            if (AllowedContainingFullNames.Contains(fullName))
+            {
+                return true;
+            }
+
+            current = current.ContainingType;
+        }
+
+        return false;
     }
 }

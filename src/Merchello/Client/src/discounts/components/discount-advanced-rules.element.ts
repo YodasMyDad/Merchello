@@ -7,6 +7,7 @@ import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import {
   DiscountMethod,
   DiscountRewardType,
@@ -219,12 +220,23 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     this._isGeneratingBulk = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Generation failed", message: error?.message ?? "Unknown error" },
+        data: {
+          headline: localizeTerm(this, "merchelloDiscounts_generationFailed", "Generation failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloDiscounts_unknownError", "Unknown error"),
+        },
       });
       return;
     }
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Bulk codes generated", message: `Added ${data.length} unique coupon codes.` },
+      data: {
+        headline: localizeTerm(this, "merchelloDiscounts_bulkCodesGenerated", "Bulk codes generated"),
+        message: localizeTerm(
+          this,
+          "merchelloDiscounts_bulkCodesGeneratedMessage",
+          "Added %0% unique coupon codes.",
+          data.length,
+        ),
+      },
     });
     this._emit({ isBulkCodePool: true });
     await this._loadBulkCodes();
@@ -235,9 +247,14 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     if (this.#modalManager) {
       const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Revoke Coupon Code",
-          content: `Revoke bulk coupon code "${code.code}"? Customers will no longer be able to redeem this code.`,
-          confirmLabel: "Revoke",
+          headline: localizeTerm(this, "merchelloDiscounts_revokeCodeHeadline", "Revoke Coupon Code"),
+          content: localizeTerm(
+            this,
+            "merchelloDiscounts_revokeCodeConfirm",
+            "Revoke bulk coupon code \"%0%\"? Customers will no longer be able to redeem this code.",
+            code.code,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloDiscounts_revoke", "Revoke"),
           color: "danger",
         },
       });
@@ -251,7 +268,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     if (!this.isConnected) return;
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to revoke code", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloDiscounts_revokeCodeFailed", "Failed to revoke code"), message: error.message },
       });
       return;
     }
@@ -266,7 +283,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
           <div class="sub-group">
             <div class="row">
               <label>
-                Nested Group Logic
+                ${localizeTerm(this, "merchelloDiscounts_nestedGroupLogic", "Nested Group Logic")}
                 <select
                   .value=${child.operator ?? DiscountRuleGroupOperator.All}
                   @change=${(e: Event) =>
@@ -274,20 +291,20 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                       operator: (e.target as HTMLSelectElement).value as DiscountRuleGroupOperator,
                     })}
                 >
-                  <option value=${DiscountRuleGroupOperator.All}>Match ALL rules</option>
-                  <option value=${DiscountRuleGroupOperator.Any}>Match ANY rule</option>
-                  <option value=${DiscountRuleGroupOperator.Funnel}>Sequential FUNNEL</option>
+                  <option value=${DiscountRuleGroupOperator.All}>${localizeTerm(this, "merchelloDiscounts_matchAllRules", "Match ALL rules")}</option>
+                  <option value=${DiscountRuleGroupOperator.Any}>${localizeTerm(this, "merchelloDiscounts_matchAnyRule", "Match ANY rule")}</option>
+                  <option value=${DiscountRuleGroupOperator.Funnel}>${localizeTerm(this, "merchelloDiscounts_sequentialFunnel", "Sequential FUNNEL")}</option>
                 </select>
               </label>
               <uui-checkbox
-                label="Negate group"
+                label=${localizeTerm(this, "merchelloDiscounts_negateGroup", "Negate group")}
                 .checked=${Boolean(child.negate)}
                 @change=${(e: Event) =>
                   this._updateRuleNode(childPath, { negate: (e.target as HTMLInputElement).checked })}
               ></uui-checkbox>
-              <uui-button look="secondary" compact label="+ Add Rule" @click=${() => this._addRuleLeaf(childPath)}></uui-button>
-              <uui-button look="secondary" compact label="+ Add Sub-Group" @click=${() => this._addSubGroup(childPath)}></uui-button>
-              <uui-button look="secondary" compact color="danger" label="Remove Group" @click=${() => this._removeRuleNode(childPath)}></uui-button>
+              <uui-button look="secondary" compact label=${localizeTerm(this, "merchelloDiscounts_addRule", "+ Add Rule")} @click=${() => this._addRuleLeaf(childPath)}></uui-button>
+              <uui-button look="secondary" compact label=${localizeTerm(this, "merchelloDiscounts_addSubGroup", "+ Add Sub-Group")} @click=${() => this._addSubGroup(childPath)}></uui-button>
+              <uui-button look="secondary" compact color="danger" label=${localizeTerm(this, "merchelloDiscounts_removeGroup", "Remove Group")} @click=${() => this._removeRuleNode(childPath)}></uui-button>
             </div>
             ${this._renderRuleChildren(child.children ?? [], childPath)}
           </div>
@@ -310,6 +327,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
           ${settingKeys.map(
             (key) => html`
               <uui-input
+                label=${key}
                 placeholder=${key}
                 .value=${child.settings?.[key] ?? ""}
                 @input=${(e: Event) =>
@@ -320,12 +338,12 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
             `,
           )}
           <uui-checkbox
-            label="Negate"
+            label=${localizeTerm(this, "merchelloDiscounts_negate", "Negate")}
             .checked=${Boolean(child.negate)}
             @change=${(e: Event) =>
               this._updateRuleNode(childPath, { negate: (e.target as HTMLInputElement).checked })}
           ></uui-checkbox>
-          <uui-button look="secondary" color="danger" label="Remove" @click=${() => this._removeRuleNode(childPath)}></uui-button>
+          <uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_remove", "Remove")} @click=${() => this._removeRuleNode(childPath)}></uui-button>
         </div>
       `;
     });
@@ -340,23 +358,23 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     return html`
       <div class="stack">
         <!-- Reward Target & Bulk Code Pool Toggle -->
-        <uui-box headline="Reward Target &amp; Pool Mode">
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_rewardTargetPoolMode", "Reward Target & Pool Mode")}>
           <div class="grid">
             <label>
-              Reward Type
+              ${localizeTerm(this, "merchelloDiscounts_rewardType", "Reward Type")}
               <select
                 .value=${this.discount.rewardType ?? DiscountRewardType.Standard}
                 @change=${(e: Event) =>
                   this._emit({ rewardType: (e.target as HTMLSelectElement).value as DiscountRewardType })}
               >
-                <option value=${DiscountRewardType.Standard}>Standard (Products / Order / Shipping)</option>
-                <option value=${DiscountRewardType.PaymentFee}>Payment Fee Waiver / Reduction</option>
+                <option value=${DiscountRewardType.Standard}>${localizeTerm(this, "merchelloDiscounts_rewardStandard", "Standard (Products / Order / Shipping)")}</option>
+                <option value=${DiscountRewardType.PaymentFee}>${localizeTerm(this, "merchelloDiscounts_rewardPaymentFee", "Payment Fee Waiver / Reduction")}</option>
               </select>
             </label>
             ${this.discount.method === DiscountMethod.Code
               ? html`
                   <uui-checkbox
-                    label="Use Bulk Coupon Code Pool (unique single-use codes)"
+                    label=${localizeTerm(this, "merchelloDiscounts_useBulkCodePool", "Use Bulk Coupon Code Pool (unique single-use codes)")}
                     .checked=${Boolean(this.discount.isBulkCodePool)}
                     @change=${(e: Event) => this._emit({ isBulkCodePool: (e.target as HTMLInputElement).checked })}
                   ></uui-checkbox>
@@ -366,10 +384,10 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
         </uui-box>
 
         <!-- Composable Rule Builder (ALL / ANY / FUNNEL) -->
-        <uui-box headline="Composable Rule Builder (ALL / ANY / FUNNEL)">
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_composableRuleBuilder", "Composable Rule Builder (ALL / ANY / FUNNEL)")}>
           <div class="row">
             <label>
-              Group Logic
+              ${localizeTerm(this, "merchelloDiscounts_groupLogic", "Group Logic")}
               <select
                 .value=${tree?.operator ?? DiscountRuleGroupOperator.All}
                 @change=${(e: Event) => {
@@ -379,66 +397,66 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                   });
                 }}
               >
-                <option value=${DiscountRuleGroupOperator.All}>Match ALL rules</option>
-                <option value=${DiscountRuleGroupOperator.Any}>Match ANY rule</option>
-                <option value=${DiscountRuleGroupOperator.Funnel}>Sequential FUNNEL (filter items step-by-step)</option>
+                <option value=${DiscountRuleGroupOperator.All}>${localizeTerm(this, "merchelloDiscounts_matchAllRules", "Match ALL rules")}</option>
+                <option value=${DiscountRuleGroupOperator.Any}>${localizeTerm(this, "merchelloDiscounts_matchAnyRule", "Match ANY rule")}</option>
+                <option value=${DiscountRuleGroupOperator.Funnel}>${localizeTerm(this, "merchelloDiscounts_sequentialFunnelDetailed", "Sequential FUNNEL (filter items step-by-step)")}</option>
               </select>
             </label>
-            <uui-button look="secondary" label="+ Add Rule" @click=${() => this._addRuleLeaf([])}></uui-button>
-            <uui-button look="secondary" label="+ Add Sub-Group" @click=${() => this._addSubGroup([])}></uui-button>
+            <uui-button look="secondary" label=${localizeTerm(this, "merchelloDiscounts_addRule", "+ Add Rule")} @click=${() => this._addRuleLeaf([])}></uui-button>
+            <uui-button look="secondary" label=${localizeTerm(this, "merchelloDiscounts_addSubGroup", "+ Add Sub-Group")} @click=${() => this._addSubGroup([])}></uui-button>
           </div>
 
           ${this._renderRuleChildren(tree?.children ?? [], [])}
         </uui-box>
 
         <!-- Tiered Volume / Spend Brackets -->
-        <uui-box headline="Tiered Spend / Volume Brackets">
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_tieredBrackets", "Tiered Spend / Volume Brackets")}>
           ${tiers.map(
             (tier, idx) => html`
               <div class="row">
-                <uui-input type="number" step="0.01" placeholder="Min threshold" .value=${String(tier.minThreshold)} @input=${(e: Event) => this._updateTier(idx, { minThreshold: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
-                <uui-input type="number" step="0.01" placeholder="Max (optional)" .value=${tier.maxThreshold != null ? String(tier.maxThreshold) : ""} @input=${(e: Event) => {
+                <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloDiscounts_minThreshold", "Min threshold")} placeholder=${localizeTerm(this, "merchelloDiscounts_minThreshold", "Min threshold")} .value=${String(tier.minThreshold)} @input=${(e: Event) => this._updateTier(idx, { minThreshold: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
+                <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloDiscounts_maxOptional", "Max (optional)")} placeholder=${localizeTerm(this, "merchelloDiscounts_maxOptional", "Max (optional)")} .value=${tier.maxThreshold != null ? String(tier.maxThreshold) : ""} @input=${(e: Event) => {
                   const v = (e.target as HTMLInputElement).value.trim();
                   this._updateTier(idx, { maxThreshold: v ? Number(v) : null });
                 }}></uui-input>
                 <select .value=${tier.valueType} @change=${(e: Event) => this._updateTier(idx, { valueType: (e.target as HTMLSelectElement).value as DiscountValueType })}>
                   <option value=${DiscountValueType.Percentage}>%</option>
-                  <option value=${DiscountValueType.FixedAmount}>Fixed</option>
+                  <option value=${DiscountValueType.FixedAmount}>${localizeTerm(this, "merchelloDiscounts_valueFixed", "Fixed")}</option>
                 </select>
-                <uui-input type="number" step="0.01" placeholder="Value" .value=${String(tier.value)} @input=${(e: Event) => this._updateTier(idx, { value: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
-                <uui-button look="secondary" color="danger" label="×" @click=${() => this._removeTier(idx)}></uui-button>
+                <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloCommon_value", "Value")} placeholder=${localizeTerm(this, "merchelloCommon_value", "Value")} .value=${String(tier.value)} @input=${(e: Event) => this._updateTier(idx, { value: Number((e.target as HTMLInputElement).value) || 0 })}></uui-input>
+                <uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloDiscounts_removeTier", "Remove tier")} @click=${() => this._removeTier(idx)}>×</uui-button>
               </div>
             `,
           )}
-          <uui-button look="secondary" label="+ Add Tier" @click=${() => this._addTier()}></uui-button>
+          <uui-button look="secondary" label=${localizeTerm(this, "merchelloDiscounts_addTier", "+ Add Tier")} @click=${() => this._addTier()}></uui-button>
         </uui-box>
 
         <!-- Per-Currency Fixed Amount Overrides -->
-        <uui-box headline="Per-Currency Fixed Discount Values">
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_perCurrencyValues", "Per-Currency Fixed Discount Values")}>
           ${currencyEntries.map(
             ([code, amount]) => html`
               <div class="row">
                 <strong>${code}</strong>: ${formatCurrency(amount, code)}
-                <uui-button look="secondary" color="danger" label="Remove" @click=${() => this._removeCurrencyValue(code)}></uui-button>
+                <uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloCommon_remove", "Remove")} @click=${() => this._removeCurrencyValue(code)}></uui-button>
               </div>
             `,
           )}
           <div class="row">
-            <uui-input placeholder="Currency (e.g. GBP)" .value=${this._newCurrencyCode} @input=${(e: Event) => (this._newCurrencyCode = (e.target as HTMLInputElement).value)}></uui-input>
-            <uui-input type="number" step="0.01" placeholder="Amount" .value=${this._newCurrencyValue} @input=${(e: Event) => (this._newCurrencyValue = (e.target as HTMLInputElement).value)}></uui-input>
-            <uui-button look="secondary" label="Add Currency" @click=${() => this._addCurrencyValue()}></uui-button>
+            <uui-input label=${localizeTerm(this, "merchelloDiscounts_currencyPlaceholder", "Currency (e.g. GBP)")} placeholder=${localizeTerm(this, "merchelloDiscounts_currencyPlaceholder", "Currency (e.g. GBP)")} .value=${this._newCurrencyCode} @input=${(e: Event) => (this._newCurrencyCode = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-input type="number" step="0.01" label=${localizeTerm(this, "merchelloCommon_amount", "Amount")} placeholder=${localizeTerm(this, "merchelloCommon_amount", "Amount")} .value=${this._newCurrencyValue} @input=${(e: Event) => (this._newCurrencyValue = (e.target as HTMLInputElement).value)}></uui-input>
+            <uui-button look="secondary" label=${localizeTerm(this, "merchelloDiscounts_addCurrency", "Add Currency")} @click=${() => this._addCurrencyValue()}></uui-button>
           </div>
         </uui-box>
 
         <!-- Bulk Coupon Pool Manager -->
         ${!this.isNew && this.discount.method === DiscountMethod.Code
           ? html`
-              <uui-box headline="Bulk Coupon Code Generator">
+              <uui-box headline=${localizeTerm(this, "merchelloDiscounts_bulkCouponGenerator", "Bulk Coupon Code Generator")}>
                 <div class="row">
-                  <uui-input type="number" min="1" max="5000" label="Count" .value=${this._bulkCount} @input=${(e: Event) => (this._bulkCount = (e.target as HTMLInputElement).value)}></uui-input>
-                  <uui-input placeholder="Prefix (e.g. VIP-)" .value=${this._bulkPrefix} @input=${(e: Event) => (this._bulkPrefix = (e.target as HTMLInputElement).value)}></uui-input>
-                  <uui-input placeholder="Batch name" .value=${this._bulkBatch} @input=${(e: Event) => (this._bulkBatch = (e.target as HTMLInputElement).value)}></uui-input>
-                  <uui-button look="primary" label="Generate Codes" ?disabled=${this._isGeneratingBulk} @click=${() => void this._generateBulkCodes()}></uui-button>
+                  <uui-input type="number" min="1" max="5000" label=${localizeTerm(this, "merchelloDiscounts_count", "Count")} .value=${this._bulkCount} @input=${(e: Event) => (this._bulkCount = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-input label=${localizeTerm(this, "merchelloDiscounts_prefixPlaceholder", "Prefix (e.g. VIP-)")} placeholder=${localizeTerm(this, "merchelloDiscounts_prefixPlaceholder", "Prefix (e.g. VIP-)")} .value=${this._bulkPrefix} @input=${(e: Event) => (this._bulkPrefix = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-input label=${localizeTerm(this, "merchelloDiscounts_batchNamePlaceholder", "Batch name")} placeholder=${localizeTerm(this, "merchelloDiscounts_batchNamePlaceholder", "Batch name")} .value=${this._bulkBatch} @input=${(e: Event) => (this._bulkBatch = (e.target as HTMLInputElement).value)}></uui-input>
+                  <uui-button look="primary" label=${localizeTerm(this, "merchelloDiscounts_generateCodes", "Generate Codes")} ?disabled=${this._isGeneratingBulk} @click=${() => void this._generateBulkCodes()}></uui-button>
                 </div>
                 ${this._isLoadingBulk
                   ? html`<uui-loader-bar></uui-loader-bar>`
@@ -446,10 +464,10 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                     ? html`
                         <uui-table>
                           <uui-table-head>
-                            <uui-table-head-cell>Code</uui-table-head-cell>
-                            <uui-table-head-cell>Batch</uui-table-head-cell>
-                            <uui-table-head-cell>Redemptions</uui-table-head-cell>
-                            <uui-table-head-cell>Status</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_code", "Code")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloDiscounts_batch", "Batch")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloDiscounts_redemptions", "Redemptions")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
                             <uui-table-head-cell></uui-table-head-cell>
                           </uui-table-head>
                           ${this._bulkCodes.map(
@@ -458,10 +476,16 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                                 <uui-table-cell><code>${c.code}</code></uui-table-cell>
                                 <uui-table-cell>${c.batchName || "—"}</uui-table-cell>
                                 <uui-table-cell>${c.redemptionCount} / ${c.maxRedemptions}</uui-table-cell>
-                                <uui-table-cell>${c.isRevoked ? "Revoked" : c.redemptionCount >= c.maxRedemptions ? "Redeemed" : "Available"}</uui-table-cell>
+                                <uui-table-cell>
+                                  ${c.isRevoked
+                                    ? localizeTerm(this, "merchelloDiscounts_bulkCodeRevoked", "Revoked")
+                                    : c.redemptionCount >= c.maxRedemptions
+                                      ? localizeTerm(this, "merchelloDiscounts_bulkCodeRedeemed", "Redeemed")
+                                      : localizeTerm(this, "merchelloDiscounts_bulkCodeAvailable", "Available")}
+                                </uui-table-cell>
                                 <uui-table-cell>
                                   ${!c.isRevoked
-                                    ? html`<uui-button look="secondary" color="danger" label="Revoke" @click=${() => void this._revokeBulkCode(c)}></uui-button>`
+                                    ? html`<uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloDiscounts_revoke", "Revoke")} @click=${() => void this._revokeBulkCode(c)}></uui-button>`
                                     : nothing}
                                 </uui-table-cell>
                               </uui-table-row>
@@ -469,7 +493,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                           )}
                         </uui-table>
                       `
-                    : html`<p class="empty">No bulk coupon codes generated yet.</p>`}
+                    : html`<p class="empty">${localizeTerm(this, "merchelloDiscounts_noBulkCodes", "No bulk coupon codes generated yet.")}</p>`}
               </uui-box>
             `
           : nothing}
@@ -485,7 +509,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
       select { padding: 6px 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface); color: var(--uui-color-text); }
       .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
       .rule-card { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); margin-top: 8px; }
-      .sub-group { padding: 12px; margin-top: 10px; margin-left: 14px; border-left: 3px solid var(--uui-color-interactive); background: var(--uui-color-surface-alt); border-radius: var(--uui-border-radius); }
+      .sub-group { padding: 12px; margin-top: 10px; margin-inline-start: 14px; border-inline-start: 3px solid var(--uui-color-interactive); background: var(--uui-color-surface-alt); border-radius: var(--uui-border-radius); }
       .empty { color: var(--uui-color-text-alt); }
     `,
   ];

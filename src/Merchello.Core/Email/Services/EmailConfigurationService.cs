@@ -52,6 +52,9 @@ public class EmailConfigurationService(
         EmailConfigurationQueryParameters parameters,
         CancellationToken ct = default)
     {
+        var page = Math.Max(1, parameters.Page);
+        var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
+
         List<string>? topicsInCategory = null;
         if (!string.IsNullOrWhiteSpace(parameters.Category))
         {
@@ -62,7 +65,7 @@ public class EmailConfigurationService(
 
             if (topicsInCategory.Count == 0)
             {
-                return new PaginatedList<EmailConfiguration>([], 0, parameters.Page, parameters.PageSize);
+                return new PaginatedList<EmailConfiguration>([], 0, page, pageSize);
             }
         }
 
@@ -116,11 +119,11 @@ public class EmailConfigurationService(
 
             // Apply pagination
             var items = await query
-                .Skip((parameters.Page - 1) * parameters.PageSize)
-                .Take(parameters.PageSize)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync(ct);
 
-            return new PaginatedList<EmailConfiguration>(items, totalCount, parameters.Page, parameters.PageSize);
+            return new PaginatedList<EmailConfiguration>(items, totalCount, page, pageSize);
         });
 
         scope.Complete();

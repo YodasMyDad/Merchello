@@ -3,6 +3,7 @@ import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { getPaginationRangeText, hasPreviousPage, hasNextPage } from "@shared/types/pagination.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Reusable pagination component for paginated lists.
@@ -60,6 +61,8 @@ export class MerchelloPaginationElement extends UmbElementMixin(LitElement) {
 
     const canGoPrevious = hasPreviousPage(this.state);
     const canGoNext = hasNextPage(this.state);
+    const previousPageLabel = localizeTerm(this, "merchelloShared_previousPage", "Previous page");
+    const nextPageLabel = localizeTerm(this, "merchelloShared_nextPage", "Next page");
 
     return html`
       <div class="pagination">
@@ -70,8 +73,8 @@ export class MerchelloPaginationElement extends UmbElementMixin(LitElement) {
             compact
             ?disabled=${!canGoPrevious || this.disabled}
             @click=${this._handlePrevious}
-            label="Previous page"
-            title="Previous page"
+            label=${previousPageLabel}
+            title=${previousPageLabel}
           >
             <uui-icon name="icon-navigation-left"></uui-icon>
           </uui-button>
@@ -81,8 +84,8 @@ export class MerchelloPaginationElement extends UmbElementMixin(LitElement) {
             compact
             ?disabled=${!canGoNext || this.disabled}
             @click=${this._handleNext}
-            label="Next page"
-            title="Next page"
+            label=${nextPageLabel}
+            title=${nextPageLabel}
           >
             <uui-icon name="icon-navigation-right"></uui-icon>
           </uui-button>

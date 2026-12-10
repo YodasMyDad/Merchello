@@ -9,6 +9,7 @@ import type {
   PaymentProviderConfigModalData,
   PaymentProviderConfigModalValue,
 } from "@payment-providers/modals/payment-provider-config-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-payment-provider-config-modal")
 export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElement<
@@ -48,7 +49,11 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
     const setting = this.data?.setting;
 
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       this._isLoading = false;
       return;
     }
@@ -122,7 +127,12 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
-        this._errorMessage = `${field.label} is required`;
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloProviders_fieldIsRequired",
+          "%0% is required",
+          field.label,
+        );
         this._isSaving = false;
         return;
       }
@@ -174,7 +184,14 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
     } catch (err) {
       // Prevent state updates if component was disconnected during async operation
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to save configuration";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(
+              this,
+              "merchelloProviders_failedToSaveConfiguration",
+              "Failed to save configuration",
+            );
       this._isSaving = false;
     }
   }
@@ -185,7 +202,11 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
 
   private _getSelectFieldOptions(field: PaymentProviderFieldDto, currentValue: string): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Select...", value: "", selected: !currentValue },
+      {
+        name: localizeTerm(this, "merchelloProviders_selectPlaceholder", "Select..."),
+        value: "",
+        selected: !currentValue,
+      },
       ...(field.options?.map(opt => ({
         name: opt.label,
         value: opt.value,
@@ -234,7 +255,13 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                placeholder=${hasSavedSecret
+                  ? localizeTerm(
+                      this,
+                      "merchelloProviders_leaveBlankKeepSecret",
+                      "Leave blank to keep existing secret",
+                    )
+                  : (field.placeholder ?? "")}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -242,7 +269,9 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
               <uui-button
                 compact
                 look="secondary"
-                label="${isVisible ? "Hide" : "Show"}"
+                label=${isVisible
+                  ? localizeTerm(this, "merchelloProviders_hide", "Hide")
+                  : localizeTerm(this, "merchelloProviders_show", "Show")}
                 ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
@@ -250,9 +279,21 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
               </uui-button>
             </div>
             ${hasSavedSecret && !value
-              ? html`<small class="sensitive-note">Saved securely — leave blank to keep existing value, or enter a new value to replace.</small>`
+              ? html`<small class="sensitive-note">
+                  ${localizeTerm(
+                    this,
+                    "merchelloProviders_savedSecurelyNote",
+                    "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+                  )}
+                </small>`
               : field.isSensitive && value
-                ? html`<small class="sensitive-note">New value will be encrypted when saved.</small>`
+                ? html`<small class="sensitive-note">
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_newValueEncryptedNote",
+                      "New value will be encrypted when saved.",
+                    )}
+                  </small>`
                 : nothing}
           </div>
         `;
@@ -321,15 +362,30 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
   override render() {
     const provider = this.data?.provider;
     const isEditing = !!this.data?.setting;
+    const providerName =
+      provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
+    const headline = isEditing
+      ? localizeTerm(this, "merchelloProviders_configureNamed", "Configure %0%", providerName)
+      : localizeTerm(this, "merchelloPayments_installNamed", "Install %0%", providerName);
+    const saveLabel = isEditing
+      ? localizeTerm(this, "merchelloCommon_save", "Save")
+      : localizeTerm(this, "merchelloPayments_installProvider", "Install Provider");
 
     return html`
-      <umb-body-layout headline="${isEditing ? "Configure" : "Install"} ${provider?.displayName ?? "Provider"}">
+      <umb-body-layout headline=${headline}>
         <div id="main">
           ${this._isLoading
             ? html`
                 <div class="loading">
                   <uui-loader></uui-loader>
-                  <span>Loading configuration...</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_loadingConfiguration",
+                      "Loading configuration...",
+                    )}
+                  </span>
                 </div>
               `
             : html`
@@ -343,13 +399,19 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
                   : nothing}
 
                 <div class="form-field">
-                  <label for="displayName">Display Name *</label>
+                  <label for="displayName">
+                    ${localizeTerm(this, "merchelloPayments_displayName", "Display Name")} *
+                  </label>
                   <p class="field-description">
-                    The name shown to customers during checkout.
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_displayNameDescription",
+                      "The name shown to customers during checkout.",
+                    )}
                   </p>
                   <uui-input
                     id="displayName"
-                    label="Display name"
+                    label=${localizeTerm(this, "merchelloPayments_displayName", "Display Name")}
                     .value=${this._displayName}
                     required
                     @input=${(e: Event) =>
@@ -360,31 +422,38 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
                 <div class="form-field checkbox-field">
                   <uui-checkbox
                     id="isEnabled"
-                    label="Show in checkout"
+                    label=${localizeTerm(this, "merchelloPayments_showInCheckout", "Show In Checkout")}
                     ?checked=${this._isEnabled}
                     @change=${(e: Event) =>
                       (this._isEnabled = (e.target as HTMLInputElement).checked)}
                   >
-                    Show In Checkout
+                    ${localizeTerm(this, "merchelloPayments_showInCheckout", "Show In Checkout")}
                   </uui-checkbox>
                   <p class="field-description">
-                    When checked, this payment method will be displayed as an option for customers during checkout.
-                    Uncheck to keep the provider installed but hidden from customers.
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_showInCheckoutDescription",
+                      "When checked, this payment method will be displayed as an option for customers during checkout. Uncheck to keep the provider installed but hidden from customers.",
+                    )}
                   </p>
                 </div>
 
                 <div class="form-field checkbox-field">
                   <uui-checkbox
                     id="isTestMode"
-                    label="Test mode"
+                    label=${localizeTerm(this, "merchelloPayments_testMode", "Test Mode")}
                     ?checked=${this._isTestMode}
                     @change=${(e: Event) =>
                       (this._isTestMode = (e.target as HTMLInputElement).checked)}
                   >
-                    Test Mode
+                    ${localizeTerm(this, "merchelloPayments_testMode", "Test Mode")}
                   </uui-checkbox>
                   <p class="field-description">
-                    When enabled, the provider operates in test/sandbox mode. Disable for live/production transactions.
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_testModeDescription",
+                      "When enabled, the provider operates in test/sandbox mode. Disable for live/production transactions.",
+                    )}
                   </p>
                 </div>
 
@@ -392,15 +461,27 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
                   <div class="form-field checkbox-field">
                     <uui-checkbox
                       id="isVaultingEnabled"
-                      label="Enable vaulting"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloPayments_enableVaulting",
+                        "Enable Payment Method Vaulting",
+                      )}
                       ?checked=${this._isVaultingEnabled}
                       @change=${(e: Event) =>
                         (this._isVaultingEnabled = (e.target as HTMLInputElement).checked)}
                     >
-                      Enable Payment Method Vaulting
+                      ${localizeTerm(
+                        this,
+                        "merchelloPayments_enableVaulting",
+                        "Enable Payment Method Vaulting",
+                      )}
                     </uui-checkbox>
                     <p class="field-description">
-                      Allow customers to save payment methods for future purchases. Only available when the provider supports vaulting.
+                      ${localizeTerm(
+                        this,
+                        "merchelloPayments_enableVaultingDescription",
+                        "Allow customers to save payment methods for future purchases. Only available when the provider supports vaulting.",
+                      )}
                     </p>
                   </div>
                 ` : nothing}
@@ -408,7 +489,13 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
                 ${this._fields.length > 0
                   ? html`
                       <hr />
-                      <h3>Provider Configuration</h3>
+                      <h3>
+                        ${localizeTerm(
+                          this,
+                          "merchelloPayments_providerConfiguration",
+                          "Provider Configuration",
+                        )}
+                      </h3>
                       ${this._fields.map((field) => this._renderField(field))}
                     `
                   : nothing}
@@ -417,22 +504,22 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
 
         <div slot="actions">
           <uui-button
-            label="Cancel"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Cancel
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
           <uui-button
-            label="${isEditing ? "Save" : "Install Provider"}"
+            label=${saveLabel}
             look="primary"
             color="positive"
             @click=${this._handleSave}
             ?disabled=${this._isLoading || this._isSaving}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${isEditing ? "Save" : "Install Provider"}
+            ${saveLabel}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -495,7 +582,7 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
     }
 
     .checkbox-field .field-description {
-      margin-left: var(--uui-size-space-5);
+      margin-inline-start: var(--uui-size-space-5);
     }
 
     .password-field-wrapper {

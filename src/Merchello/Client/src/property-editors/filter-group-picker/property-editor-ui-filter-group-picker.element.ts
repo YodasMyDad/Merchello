@@ -18,6 +18,7 @@ import type {
 } from "@umbraco-cms/backoffice/property-editor";
 import { MERCHELLO_FILTER_GROUP_PICKER_MODAL } from "@filters/modals/filter-group-picker-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { ProductFilterGroupDto } from "@filters/types/filters.types.js";
 
 interface SelectedFilterGroup {
@@ -184,7 +185,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
         // Filter group was deleted - keep the ID but mark as not found
         selection.push({
           id,
-          name: "Filter group not found",
+          name: localizeTerm(this, "merchelloSettings_pickerFilterGroupNotFound", "Filter group not found"),
           filterCount: 0,
           notFound: true,
         });
@@ -244,7 +245,10 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
       const group = this._allFilterGroups.find((g) => g.id === id);
       return {
         id,
-        name: result.selectedNames[index] ?? group?.name ?? "Unknown",
+        name:
+          result.selectedNames[index] ??
+          group?.name ??
+          localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
         filterCount: group?.filters?.length ?? 0,
         notFound: false,
       };
@@ -283,10 +287,12 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
       return html`
         <uui-button
           look="placeholder"
-          label="Select filter group"
+          label=${localizeTerm(this, "merchelloSettings_pickerSelectFilterGroupAria", "Select filter group")}
           @click=${this.#openPicker}
           ?disabled=${this.readonly || this._isLoading}>
-          ${this._isLoading ? "Loading..." : "Select a filter group..."}
+          ${this._isLoading
+            ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+            : localizeTerm(this, "merchelloSettings_pickerSelectFilterGroupPlaceholder", "Select a filter group...")}
         </uui-button>
       `;
     }
@@ -296,8 +302,8 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
         <div class="single-select-display not-found">
           <div class="filter-group-info">
             <uui-icon name="icon-alert"></uui-icon>
-            <span class="filter-group-name">${selected.name}</span>
-            <span class="filter-group-id">ID: ${selected.id}</span>
+            <span class="filter-group-name">${localizeTerm(this, "merchelloSettings_pickerFilterGroupNotFound", "Filter group not found")}</span>
+            <span class="filter-group-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", selected.id)}</span>
           </div>
           ${!this.readonly
             ? html`
@@ -305,14 +311,14 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
                   <uui-button
                     compact
                     look="secondary"
-                    label="Change"
+                    label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                     @click=${this.#openPicker}>
                     <uui-icon name="icon-edit"></uui-icon>
                   </uui-button>
                   <uui-button
                     compact
                     look="secondary"
-                    label="Clear"
+                    label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                     @click=${this.#onClear}>
                     <uui-icon name="icon-trash"></uui-icon>
                   </uui-button>
@@ -328,7 +334,9 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
         <div class="filter-group-info">
           <uui-icon name="icon-filter"></uui-icon>
           <span class="filter-group-name">${selected.name}</span>
-          <span class="filter-count">(${selected.filterCount} filters)</span>
+          <span class="filter-count">${selected.filterCount === 1
+            ? localizeTerm(this, "merchelloSettings_pickerFilterCountSingular", "(%0% filter)", String(selected.filterCount))
+            : localizeTerm(this, "merchelloSettings_pickerFilterCountPlural", "(%0% filters)", String(selected.filterCount))}</span>
         </div>
         ${!this.readonly
           ? html`
@@ -336,14 +344,14 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
                 <uui-button
                   compact
                   look="secondary"
-                  label="Change"
+                  label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                   @click=${this.#openPicker}>
                   <uui-icon name="icon-edit"></uui-icon>
                 </uui-button>
                 <uui-button
                   compact
                   look="secondary"
-                  label="Clear"
+                  label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                   @click=${this.#onClear}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -357,6 +365,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
   #renderMultiSelect(): unknown {
     const canAddMore =
       !this.readonly && this._selection.length < this._maxItems;
+    const addFilterGroupLabel = localizeTerm(this, "merchelloSettings_pickerAddFilterGroup", "Add filter group");
 
     return html`
       <div class="filter-group-list">
@@ -370,10 +379,12 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
         ? html`
             <uui-button
               look="placeholder"
-              label="Add filter group"
+              label=${addFilterGroupLabel}
               @click=${this.#openPicker}
               ?disabled=${this._isLoading}>
-              ${this._isLoading ? "Loading..." : "Add filter group"}
+              ${this._isLoading
+                ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+                : addFilterGroupLabel}
             </uui-button>
           `
         : nothing}
@@ -386,14 +397,14 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
         <div class="filter-group-item not-found" data-id=${item.id}>
           <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
           <uui-icon name="icon-alert"></uui-icon>
-          <span class="filter-group-name">${item.name}</span>
-          <span class="filter-group-id">ID: ${item.id}</span>
+          <span class="filter-group-name">${localizeTerm(this, "merchelloSettings_pickerFilterGroupNotFound", "Filter group not found")}</span>
+          <span class="filter-group-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", item.id)}</span>
           ${!this.readonly
             ? html`
                 <uui-button
                   compact
                   look="secondary"
-                  label="Remove"
+                  label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   @click=${() => this.#onRemove(item.id)}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -408,13 +419,15 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
         <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
         <uui-icon name="icon-filter"></uui-icon>
         <span class="filter-group-name">${item.name}</span>
-        <span class="filter-count">(${item.filterCount} filters)</span>
+        <span class="filter-count">${item.filterCount === 1
+          ? localizeTerm(this, "merchelloSettings_pickerFilterCountSingular", "(%0% filter)", String(item.filterCount))
+          : localizeTerm(this, "merchelloSettings_pickerFilterCountPlural", "(%0% filters)", String(item.filterCount))}</span>
         ${!this.readonly
           ? html`
               <uui-button
                 compact
                 look="secondary"
-                label="Remove"
+                label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                 @click=${() => this.#onRemove(item.id)}>
                 <uui-icon name="icon-trash"></uui-icon>
               </uui-button>

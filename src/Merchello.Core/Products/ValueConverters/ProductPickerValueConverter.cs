@@ -1,6 +1,7 @@
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.Models.PublishedContent;
@@ -34,7 +35,7 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
         => typeof(IEnumerable<Product>);
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
-        => PropertyCacheLevel.Element;
+        => PropertyCacheLevel.None;
 
     public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.None;
@@ -70,7 +71,7 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
 
         // Value converters are singletons, so create a scope to resolve scoped IProductService
         using var scope = serviceScopeFactory.CreateScope();
-        return LoadOrderedVariants(scope.ServiceProvider, ids);
+        return LoadOrderedVariants(scope.ServiceProvider, ids, preview);
     }
 
     public object? ConvertIntermediateToDeliveryApiObject(
@@ -88,7 +89,7 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
         }
 
         using var scope = serviceScopeFactory.CreateScope();
-        var variants = LoadOrderedVariants(scope.ServiceProvider, ids);
+        var variants = LoadOrderedVariants(scope.ServiceProvider, ids, preview);
         var mediaUrlResolver = scope.ServiceProvider.GetService<IMediaUrlResolver>();
 
         return variants.Select(variant => new DeliveryApiProductDto
@@ -111,27 +112,78 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
         }).ToList();
     }
 
-    private static List<Product> LoadOrderedVariants(IServiceProvider serviceProvider, List<Guid> ids)
+    private static List<Product> LoadOrderedVariants(IServiceProvider serviceProvider, List<Guid> ids, bool preview)
     {
         var productService = serviceProvider.GetRequiredService<IProductService>();
+        var storeContext = serviceProvider.GetService<IStoreContext>();
+        var multiStoreService = serviceProvider.GetService<IMerchelloMultiStoreService>();
+
+        // Capture ambient store context BEFORE ExecutionContext.SuppressFlow() clears AsyncLocal state
+        var capturedStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
+        var capturedStoreKey = storeContext?.CurrentStoreKey;
+        var capturedIsDefault = storeContext?.IsDefaultStore ?? true;
+        var capturedIsAllStores = storeContext?.IsAllStoresScope ?? false;
 
         // Fetch variants using batch method to avoid N+1 queries
         // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
         List<Product> variants;
+        HashSet<Guid>? allowedProductRootIds;
         using (System.Threading.ExecutionContext.SuppressFlow())
         {
-            variants = Task.Run(() => productService.GetVariantsByIds(ids)).GetAwaiter().GetResult();
+            (variants, allowedProductRootIds) = Task.Run(async () =>
+            {
+                using var restoredScope = capturedIsAllStores
+                    ? storeContext?.BeginAllStoresScope()
+                    : (capturedStoreId != Guid.Empty
+                        ? storeContext?.BeginScope(capturedStoreId, capturedStoreKey, capturedIsDefault)
+                        : null);
+
+                var loaded = await productService.GetVariantsByIds(ids);
+
+                HashSet<Guid>? allowed = null;
+                if (!preview && multiStoreService is not null && !capturedIsAllStores)
+                {
+                    var effectiveStoreId = capturedStoreId;
+                    if (effectiveStoreId == Guid.Empty)
+                    {
+                        var defaultStore = await multiStoreService.GetDefaultStoreAsync();
+                        effectiveStoreId = defaultStore?.Id ?? Guid.Empty;
+                    }
+
+                    if (effectiveStoreId != Guid.Empty)
+                    {
+                        allowed = await multiStoreService.GetAllowedProductRootIdsAsync(effectiveStoreId);
+                    }
+                }
+
+                return (loaded, allowed);
+            }).GetAwaiter().GetResult();
         }
 
-        // Preserve the original order from the stored value
+        // Preserve the original order from the stored value while omitting unpublished/expired/cross-store variants when !preview
         List<Product> orderedVariants = new(ids.Count);
         foreach (var id in ids)
         {
             var variant = variants.Find(v => v.Id == id);
-            if (variant != null)
+            if (variant == null)
             {
-                orderedVariants.Add(variant);
+                continue;
             }
+
+            if (!preview)
+            {
+                if (variant.ProductRoot is not null && !variant.ProductRoot.IsCurrentlyPublished())
+                {
+                    continue;
+                }
+
+                if (allowedProductRootIds is not null && !allowedProductRootIds.Contains(variant.ProductRootId))
+                {
+                    continue;
+                }
+            }
+
+            orderedVariants.Add(variant);
         }
 
         return orderedVariants;

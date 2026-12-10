@@ -3,6 +3,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -39,7 +40,8 @@ public class StorefrontContextService(
     IShippingProviderManager? shippingProviderManager = null,
     IProductBundleService? productBundleService = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IStoreContext? storeContext = null) : IStorefrontContextService
+    IStoreContext? storeContext = null,
+    IMarketService? marketService = null) : IStorefrontContextService
 {
     private const int CookieExpiryDays = 30;
     private const string ShippingLocationCacheKeyPrefix = "merchello:ShippingLocation";
@@ -781,6 +783,16 @@ public class StorefrontContextService(
             displayPricesIncTax = runtime.Merchello.DisplayPricesIncTax;
             catalogPricesIncludeTax = runtime.Merchello.PricesIncludeTax;
             shippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
+        }
+
+        if (marketService != null && !string.IsNullOrWhiteSpace(shippingLocation.CountryCode))
+        {
+            var activeMarket = await marketService.ResolveMarketForCountryAsync(shippingLocation.CountryCode, ct);
+            if (activeMarket != null)
+            {
+                catalogPricesIncludeTax = activeMarket.PricesIncludeTax ?? catalogPricesIncludeTax;
+                shippingPricesIncludeTax = activeMarket.ShippingPricesIncludeTax ?? shippingPricesIncludeTax;
+            }
         }
 
         var displayContext = new StorefrontDisplayContext(

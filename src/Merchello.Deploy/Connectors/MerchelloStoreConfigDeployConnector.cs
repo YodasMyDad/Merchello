@@ -97,7 +97,9 @@ public class MerchelloStoreConfigDeployConnector(
             return failed;
         }
 
-        var store = await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
+        var store = (artifact.StoreId != Guid.Empty
+                        ? await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
+                        : null)
                     ?? await multiStoreService.GetStoreByKeyAsync(artifact.StoreKey, ct);
         if (store == null)
         {
@@ -122,7 +124,9 @@ public class MerchelloStoreConfigDeployConnector(
         MerchelloStoreConfigArtifact artifact,
         CancellationToken ct)
     {
-        var store = await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
+        var store = (artifact.StoreId != Guid.Empty
+                        ? await multiStoreService.GetStoreByIdAsync(artifact.StoreId, ct)
+                        : null)
                     ?? await multiStoreService.GetStoreByKeyAsync(artifact.StoreKey, ct);
         if (store == null)
         {

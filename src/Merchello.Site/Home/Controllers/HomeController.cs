@@ -27,7 +27,8 @@ public class HomeController(
     IReportingService reportingService,
     IProductService productService,
     IProductCollectionService productCollectionService,
-    IStorefrontContextService storefrontContext)
+    IStorefrontContextService storefrontContext,
+    IDocumentUrlService documentUrlService)
     : BaseController(umbracoContextAccessor, databaseFactory, services, appCaches, profilingLogger,
         publishedUrlProvider)
 {
@@ -97,14 +98,20 @@ public class HomeController(
             {
                 var collection = node.Value<IEnumerable<ProductCollection>>("collection")?.FirstOrDefault();
                 var count = collection != null && countsById.TryGetValue(collection.Id, out var c) ? c : 0;
+                var url = node.Url();
+                var urlSegment = documentUrlService.GetUrlSegment(
+                        node.Key,
+                        System.Globalization.CultureInfo.CurrentUICulture.Name,
+                        isDraft: false)
+                    ?? url.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
                 return new HomeCategoryCard
                 {
                     Name = node.Name,
-                    Url = node.Url(),
+                    Url = url,
                     Description = node.Value<string>("metaDescription"),
                     ProductCount = count,
-                    ImageUrl = StarterProductImageCatalog.GetCategoryImagePath(node.UrlSegment, node.Name),
-                    AccentKey = node.UrlSegment
+                    ImageUrl = StarterProductImageCatalog.GetCategoryImagePath(urlSegment, node.Name),
+                    AccentKey = urlSegment
                 };
             })
             .ToList();

@@ -1,3 +1,5 @@
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+
 export type StoreModeNumericOrString = 0 | 1 | "Simple" | "Advanced" | "simple" | "advanced";
 
 export interface StoreSummaryDto {
@@ -130,7 +132,9 @@ export function isAdvancedStoreMode(mode: StoreModeNumericOrString | null | unde
 }
 
 export function formatStoreModeLabel(mode: StoreModeNumericOrString | null | undefined): string {
-  return isAdvancedStoreMode(mode) ? "Enterprise" : "Simple";
+  return isAdvancedStoreMode(mode)
+    ? (lookupLocalizedTerm("merchelloStores_modeEnterprise") ?? "Enterprise")
+    : (lookupLocalizedTerm("merchelloStores_modeSimple") ?? "Simple");
 }
 
 export function toNumericStoreMode(mode: StoreModeNumericOrString | null | undefined): 0 | 1 {

@@ -12,6 +12,7 @@ import { MERCHELLO_CUSTOMERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { CustomerSegmentDetailDto } from "@customers/types/segment.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_CUSTOMERS_WORKSPACE_ALIAS = "Merchello.Customers.Workspace";
 
@@ -68,7 +69,7 @@ export class MerchelloCustomersWorkspaceContext
           this.#loadError.setValue(undefined);
           const empty = this._createEmptySegment();
           this.#segment.setValue(empty);
-          this.#name.setValue("New Customer Segment");
+          this.#name.setValue(localizeTerm(undefined, "merchelloCustomers_newSegment", "New customer segment"));
           this.#entityContext.setUnique(null);
           this.#unique.setValue("new");
         },
@@ -131,7 +132,12 @@ export class MerchelloCustomersWorkspaceContext
   }
 
   getName(): string {
-    return this.#segment.getValue()?.name || (this.#isNew ? "New Customer Segment" : "Customer Segment");
+    return (
+      this.#segment.getValue()?.name ||
+      (this.#isNew
+        ? localizeTerm(undefined, "merchelloCustomers_newSegment", "New customer segment")
+        : localizeTerm(undefined, "merchelloCustomers_customerSegment", "Customer segment"))
+    );
   }
 
   hasActiveSegment(): boolean {
@@ -152,11 +158,15 @@ export class MerchelloCustomersWorkspaceContext
     this.#isLoading.setValue(false);
     if (error) {
       this.#segment.setValue(undefined);
-      this.#loadError.setValue(error.message || "Failed to load customer segment.");
+      this.#loadError.setValue(
+        error.message || localizeTerm(undefined, "merchelloCustomers_failedToLoadSegment", "Failed to load customer segment."),
+      );
       return;
     }
     this.#segment.setValue(data);
-    this.#name.setValue(data?.name || "Customer Segment");
+    this.#name.setValue(
+      data?.name || localizeTerm(undefined, "merchelloCustomers_customerSegment", "Customer segment"),
+    );
   }
 
   async reloadSegment(): Promise<void> {
@@ -167,7 +177,9 @@ export class MerchelloCustomersWorkspaceContext
 
   updateSegment(segment: CustomerSegmentDetailDto): void {
     this.#segment.setValue(segment);
-    this.#name.setValue(segment.name || "Customer Segment");
+    this.#name.setValue(
+      segment.name || localizeTerm(undefined, "merchelloCustomers_customerSegment", "Customer segment"),
+    );
     if (segment.id && (this.#isNew || this.#segmentId !== segment.id)) {
       this.#isNew = false;
       this.#setActiveIdentity(segment.id);

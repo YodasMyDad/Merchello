@@ -248,7 +248,13 @@ public class KlarnaPaymentProvider(
             var minorAmount = currencyService.ToMinorUnits(request.Amount, currency);
             var (country, locale) = ResolvePurchaseCountryAndLocale(currency, request.BillingCountryCode, request.Locale);
             var invoiceRef = request.InvoiceId.ToString("N");
-            var (orderLines, orderTaxMinor) = BuildOrderLinesAndTax(request, invoiceRef, currency, minorAmount);
+            var (orderLines, orderTaxMinor) = BuildOrderLinesAndTax(
+                request.OrderLines,
+                request.TaxAmount,
+                request.Description,
+                invoiceRef,
+                currency,
+                minorAmount);
             var cancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
 
             // Step 1: Create Klarna Payments v1 session
@@ -432,29 +438,24 @@ public class KlarnaPaymentProvider(
                     merchantUrls["notification"] = notificationUrl;
                 }
 
+                var (orderLines, orderTaxMinor) = BuildOrderLinesAndTax(
+                    request.OrderLines,
+                    request.TaxAmount,
+                    request.Description,
+                    invoiceRef,
+                    currency,
+                    minorAmount);
+
                 var orderPayload = new Dictionary<string, object?>
                 {
                     ["purchase_country"] = country,
                     ["purchase_currency"] = currency,
                     ["locale"] = locale,
                     ["order_amount"] = minorAmount,
-                    ["order_tax_amount"] = 0L,
+                    ["order_tax_amount"] = orderTaxMinor,
                     ["merchant_reference1"] = invoiceRef,
                     ["auto_capture"] = config.AutoCapture,
-                    ["order_lines"] = new[]
-                    {
-                        new
-                        {
-                            type = "physical",
-                            reference = invoiceRef,
-                            name = string.IsNullOrWhiteSpace(request.Description) ? $"Invoice {invoiceRef}" : request.Description.Trim(),
-                            quantity = 1,
-                            unit_price = minorAmount,
-                            tax_rate = 0,
-                            total_amount = minorAmount,
-                            total_tax_amount = 0L
-                        }
-                    }
+                    ["order_lines"] = orderLines
                 };
 
                 if (merchantUrls.Count > 0)
@@ -1095,18 +1096,20 @@ public class KlarnaPaymentProvider(
     }
 
     private (object[] OrderLines, long OrderTaxMinor) BuildOrderLinesAndTax(
-        PaymentRequest request,
+        IReadOnlyList<PaymentRequestLineItem>? requestOrderLines,
+        decimal? requestTaxAmount,
+        string? requestDescription,
         string invoiceRef,
         string currency,
         long totalMinorAmount)
     {
-        if (request.OrderLines is { Count: > 0 })
+        if (requestOrderLines is { Count: > 0 })
         {
-            var lines = new List<object>(request.OrderLines.Count);
+            var lines = new List<object>(requestOrderLines.Count);
             long sumAmount = 0;
             long sumTax = 0;
 
-            foreach (var line in request.OrderLines)
+            foreach (var line in requestOrderLines)
             {
                 var qty = Math.Max(1, line.Quantity);
                 var lineTotal = currencyService.ToMinorUnits(line.TotalAmount, currency);
@@ -1150,8 +1153,8 @@ public class KlarnaPaymentProvider(
             }
         }
 
-        var orderTaxMinor = request.TaxAmount.HasValue && request.TaxAmount.Value > 0m
-            ? Math.Min(totalMinorAmount, currencyService.ToMinorUnits(request.TaxAmount.Value, currency))
+        var orderTaxMinor = requestTaxAmount.HasValue && requestTaxAmount.Value > 0m
+            ? Math.Min(totalMinorAmount, currencyService.ToMinorUnits(requestTaxAmount.Value, currency))
             : 0L;
         var netMinor = totalMinorAmount - orderTaxMinor;
         var effectiveTaxRateBps = orderTaxMinor > 0 && netMinor > 0
@@ -1165,7 +1168,7 @@ public class KlarnaPaymentProvider(
                 {
                     type = "physical",
                     reference = invoiceRef,
-                    name = request.Description ?? $"Invoice {invoiceRef}",
+                    name = string.IsNullOrWhiteSpace(requestDescription) ? $"Invoice {invoiceRef}" : requestDescription.Trim(),
                     quantity = 1,
                     unit_price = totalMinorAmount,
                     tax_rate = effectiveTaxRateBps,
@@ -1242,7 +1245,7 @@ public class KlarnaPaymentProvider(
         CancellationToken ct)
     {
         var client = httpClientFactory?.CreateClient(HttpClientName) ?? FallbackHttpClient.Value;
-        var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", config.BasicAuth);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

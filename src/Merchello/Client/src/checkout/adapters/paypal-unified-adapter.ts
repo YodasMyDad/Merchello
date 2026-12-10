@@ -496,7 +496,7 @@ async function renderExpressButton(
         }
         const patched = await patchPayPalExpressOrder({
           orderId,
-          countryCode: lastShippingAddress?.countryCode || config.country || "US",
+          countryCode: lastShippingAddress?.countryCode || config.countryCode || config.country || "US",
           regionCode: lastShippingAddress?.state ?? null,
           postalCode: lastShippingAddress?.postalCode ?? null,
           townCity: lastShippingAddress?.city ?? null,

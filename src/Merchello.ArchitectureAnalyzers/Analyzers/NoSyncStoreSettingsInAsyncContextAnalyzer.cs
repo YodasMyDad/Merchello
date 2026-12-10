@@ -58,12 +58,12 @@ public sealed class NoSyncStoreSettingsInAsyncContextAnalyzer : DiagnosticAnalyz
 
     private static bool IsInsideAsyncContextOrEfScope(IInvocationOperation invocation, ISymbol containingSymbol)
     {
-        // Check ancestor lambdas, local functions, and ExecuteWithContextAsync invocations
+        // Check ancestor lambdas, local functions, and ExecuteWithContext[Async] invocations
         for (IOperation? current = invocation.Parent; current is not null; current = current.Parent)
         {
             if (current is IAnonymousFunctionOperation lambdaOperation)
             {
-                if (lambdaOperation.Symbol.IsAsync)
+                if (lambdaOperation.Symbol.IsAsync || AnalyzerUtilities.IsTaskLike(lambdaOperation.Symbol.ReturnType))
                 {
                     return true;
                 }
@@ -72,19 +72,21 @@ public sealed class NoSyncStoreSettingsInAsyncContextAnalyzer : DiagnosticAnalyz
                 if (argument?.Parent is IInvocationOperation enclosingInvocation)
                 {
                     var enclosingMethod = enclosingInvocation.TargetMethod.ReducedFrom ?? enclosingInvocation.TargetMethod;
-                    if (enclosingMethod.Name == "ExecuteWithContextAsync")
+                    if (enclosingMethod.Name is "ExecuteWithContextAsync" or "ExecuteWithContext")
                     {
                         return true;
                     }
                 }
             }
-            else if (current is ILocalFunctionOperation localFunction && localFunction.Symbol.IsAsync)
+            else if (current is ILocalFunctionOperation localFunction &&
+                     (localFunction.Symbol.IsAsync || AnalyzerUtilities.IsTaskLike(localFunction.Symbol.ReturnType)))
             {
                 return true;
             }
         }
 
-        return containingSymbol is IMethodSymbol methodSymbol && methodSymbol.IsAsync;
+        return containingSymbol is IMethodSymbol methodSymbol &&
+               (methodSymbol.IsAsync || AnalyzerUtilities.IsTaskLike(methodSymbol.ReturnType));
     }
 
     private static bool IsStoreSettingsServiceType(INamedTypeSymbol type)

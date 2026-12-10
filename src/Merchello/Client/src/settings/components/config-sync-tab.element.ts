@@ -12,6 +12,7 @@ import {
   type ConfigSyncDiffResultDto,
   type StoreConfigSnapshotDto,
 } from "@settings/types/config-sync.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Backoffice `Settings > Config Sync` tab (P6.1).
@@ -76,7 +77,13 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     this._isExporting = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to export store configuration.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloSettings_configSyncExportFailed",
+          "Failed to export store configuration.",
+        );
       return;
     }
 
@@ -96,8 +103,17 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Store Config Exported",
-        message: `Exported zero-secret snapshot for store "${data.storeKey}".`,
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_configSyncExportedHeadline",
+          "Store Config Exported",
+        ),
+        message: localizeTerm(
+          this,
+          "merchelloSettings_configSyncExportedMessage",
+          'Exported zero-secret snapshot for store "%0%".',
+          data.storeKey,
+        ),
       },
     });
   }
@@ -112,25 +128,49 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
       this._errorMessage = null;
       this._diff = null;
     } catch {
-      this._errorMessage = "Could not read selected JSON file.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloSettings_configSyncReadFileFailed",
+        "Could not read selected JSON file.",
+      );
     }
   }
 
   private _parseSnapshot(): StoreConfigSnapshotDto | null {
     if (!this._jsonText.trim()) {
-      this._errorMessage = "Paste or upload a Merchello store config JSON snapshot first.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloSettings_configSyncEmptyJsonError",
+        "Paste or upload a Merchello store config JSON snapshot first.",
+      );
       return null;
     }
 
     try {
       const parsed = JSON.parse(this._jsonText) as StoreConfigSnapshotDto;
       if (!parsed || typeof parsed !== "object" || !parsed.storeKey) {
-        this._errorMessage = "Invalid snapshot JSON: missing required 'storeKey' property.";
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSettings_configSyncMissingStoreKey",
+          "Invalid snapshot JSON: missing required 'storeKey' property.",
+        );
         return null;
       }
       return parsed;
     } catch (err) {
-      this._errorMessage = err instanceof Error ? `Invalid JSON: ${err.message}` : "Invalid JSON payload.";
+      this._errorMessage =
+        err instanceof Error
+          ? localizeTerm(
+              this,
+              "merchelloSettings_configSyncInvalidJsonDetail",
+              "Invalid JSON: %0%",
+              err.message,
+            )
+          : localizeTerm(
+              this,
+              "merchelloSettings_configSyncInvalidJson",
+              "Invalid JSON payload.",
+            );
       return null;
     }
   }
@@ -149,7 +189,13 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     this._isPreviewing = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to preview config sync diff.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloSettings_configSyncPreviewFailed",
+          "Failed to preview config sync diff.",
+        );
       return;
     }
 
@@ -158,7 +204,11 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
 
   private async _handleApplyImport(): Promise<void> {
     if (!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)) {
-      this._errorMessage = "Settings write permission is required to apply configuration imports.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloSettings_configSyncPermissionRequired",
+        "Settings write permission is required to apply configuration imports.",
+      );
       return;
     }
 
@@ -168,9 +218,22 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     if (this.#modalManager) {
       const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Apply Store Configuration Import",
-          content: `Apply configuration snapshot for store "${snapshot.storeKey}"? Matching settings, tax groups, markets, statuses, and templates will be upserted.`,
-          confirmLabel: "Apply Import",
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_configSyncApplyConfirmHeadline",
+            "Apply Store Configuration Import",
+          ),
+          content: localizeTerm(
+            this,
+            "merchelloSettings_configSyncApplyConfirmContent",
+            'Apply configuration snapshot for store "%0%"? Matching settings, tax groups, markets, statuses, and templates will be upserted.',
+            snapshot.storeKey,
+          ),
+          confirmLabel: localizeTerm(
+            this,
+            "merchelloSettings_configSyncApplyImport",
+            "Apply Import",
+          ),
           color: "positive",
         },
       });
@@ -191,48 +254,91 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     this._isImporting = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to apply store configuration import.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloSettings_configSyncApplyFailed",
+          "Failed to apply store configuration import.",
+        );
       return;
     }
 
     this._diff = data;
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Configuration Imported",
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_configSyncImportedHeadline",
+          "Configuration Imported",
+        ),
         message: formatDiffSummaryText(data),
       },
     });
+  }
+
+  private _localizeChangeType(changeType: string): string {
+    switch (changeType) {
+      case "Create":
+        return localizeTerm(this, "merchelloSettings_configSyncChangeCreate", "Create");
+      case "Update":
+        return localizeTerm(this, "merchelloSettings_configSyncChangeUpdate", "Update");
+      case "Unchanged":
+        return localizeTerm(this, "merchelloSettings_configSyncChangeUnchanged", "Unchanged");
+      default:
+        return changeType;
+    }
   }
 
   override render() {
     const canWrite = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
-      <uui-box headline="Environment Config Sync (JSON, uSync &amp; Umbraco Deploy)">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_configSyncHeadline",
+          "Environment Config Sync (JSON, uSync & Umbraco Deploy)",
+        )}>
         <p class="intro">
-          Export and import deterministic store configuration (Store settings, Tax Groups &amp; Rates, Markets,
-          Custom Order Statuses, Document Templates, Email Templates, and non-secret provider metadata) safely across
-          Dev, Staging, and Production. <strong>Customer PII, orders, invoices, and encrypted provider API secrets are never exported.</strong>
+          ${localizeTerm(
+            this,
+            "merchelloSettings_configSyncIntroBody",
+            "Export and import deterministic store configuration (Store settings, Tax Groups & Rates, Markets, Custom Order Statuses, Document Templates, Email Templates, and non-secret provider metadata) safely across Dev, Staging, and Production.",
+          )}
+          <strong>${localizeTerm(
+            this,
+            "merchelloSettings_configSyncIntroStrong",
+            "Customer PII, orders, invoices, and encrypted provider API secrets are never exported.",
+          )}</strong>
         </p>
 
         <div class="actions-bar">
           <uui-button
             look="primary"
-            label="Export JSON"
+            label=${localizeTerm(this, "merchelloSettings_configSyncExportJsonAria", "Export JSON")}
             .state=${this._isExporting ? "waiting" : undefined}
             ?disabled=${this._isExporting}
             @click=${() => this._handleExport(false)}>
-            Export Snapshot to Editor
+            ${localizeTerm(
+              this,
+              "merchelloSettings_configSyncExportToEditor",
+              "Export Snapshot to Editor",
+            )}
           </uui-button>
           <uui-button
             look="secondary"
-            label="Download JSON File"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_configSyncDownloadJsonAria",
+              "Download JSON File",
+            )}
             ?disabled=${this._isExporting}
             @click=${() => this._handleExport(true)}>
-            Download .json
+            ${localizeTerm(this, "merchelloSettings_configSyncDownloadJson", "Download .json")}
           </uui-button>
           <label class="file-upload-btn">
-            <span>Load .json File</span>
+            <span>${localizeTerm(this, "merchelloSettings_configSyncLoadJsonFile", "Load .json File")}</span>
             <input type="file" accept=".json,application/json" @change=${this._handleFileSelected} />
           </label>
         </div>
@@ -247,12 +353,22 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
           : nothing}
 
         <div class="editor-section">
-          <label class="field-label" for="config-sync-json">Store Configuration Snapshot JSON</label>
+          <label class="field-label" for="config-sync-json">
+            ${localizeTerm(
+              this,
+              "merchelloSettings_configSyncSnapshotLabel",
+              "Store Configuration Snapshot JSON",
+            )}
+          </label>
           <textarea
             id="config-sync-json"
             class="json-textarea"
             rows="12"
-            placeholder="Click 'Export Snapshot to Editor' or paste a store config JSON snapshot to preview a dry-run diff..."
+            placeholder=${localizeTerm(
+              this,
+              "merchelloSettings_configSyncSnapshotPlaceholder",
+              "Click 'Export Snapshot to Editor' or paste a store config JSON snapshot to preview a dry-run diff...",
+            )}
             .value=${this._jsonText}
             @input=${(e: Event) => {
               this._jsonText = (e.target as HTMLTextAreaElement).value;
@@ -262,25 +378,45 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
         <div class="actions-bar">
           <uui-button
             look="secondary"
-            label="Preview Dry-Run Diff"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_configSyncPreviewDiff",
+              "Preview Dry-Run Diff",
+            )}
             .state=${this._isPreviewing ? "waiting" : undefined}
             ?disabled=${this._isPreviewing || !this._jsonText.trim()}
             @click=${this._handlePreviewDiff}>
-            Preview Dry-Run Diff
+            ${localizeTerm(
+              this,
+              "merchelloSettings_configSyncPreviewDiff",
+              "Preview Dry-Run Diff",
+            )}
           </uui-button>
           ${canWrite
             ? html`
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Apply Import"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_configSyncApplyImport",
+                    "Apply Import",
+                  )}
                   .state=${this._isImporting ? "waiting" : undefined}
                   ?disabled=${this._isImporting || !this._jsonText.trim()}
                   @click=${this._handleApplyImport}>
-                  Apply Import
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_configSyncApplyImport",
+                    "Apply Import",
+                  )}
                 </uui-button>
               `
-            : html`<span class="muted">Settings Write permission is required to apply imports.</span>`}
+            : html`<span class="muted">${localizeTerm(
+                this,
+                "merchelloSettings_configSyncPermissionMuted",
+                "Settings Write permission is required to apply imports.",
+              )}</span>`}
         </div>
 
         ${this._diff
@@ -292,7 +428,7 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
                 ${this._diff.warnings && this._diff.warnings.length > 0
                   ? html`
                       <div class="warnings-banner" role="status">
-                        <strong>Warnings:</strong>
+                        <strong>${localizeTerm(this, "merchelloSettings_configSyncWarningsLabel", "Warnings:")}</strong>
                         <ul>
                           ${this._diff.warnings.map((w) => html`<li>${w}</li>`)}
                         </ul>
@@ -301,10 +437,10 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
                   : nothing}
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Type</uui-table-head-cell>
-                    <uui-table-head-cell>Item</uui-table-head-cell>
-                    <uui-table-head-cell>Action</uui-table-head-cell>
-                    <uui-table-head-cell>Summary</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColItem", "Item")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColAction", "Action")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColSummary", "Summary")}</uui-table-head-cell>
                   </uui-table-head>
                   ${this._diff.items.map(
                     (item) => html`
@@ -316,7 +452,7 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
                         </uui-table-cell>
                         <uui-table-cell>
                           <uui-tag color=${getDiffBadgeColor(item.changeType)} look="secondary">
-                            ${item.changeType}
+                            ${this._localizeChangeType(item.changeType)}
                           </uui-tag>
                         </uui-table-cell>
                         <uui-table-cell>${item.summary ?? "—"}</uui-table-cell>
@@ -406,7 +542,7 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     }
     .warnings-banner ul {
       margin: var(--uui-size-space-2) 0 0;
-      padding-left: 18px;
+      padding-inline-start: 18px;
     }
     .muted {
       color: var(--uui-color-text-alt);

@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@abandoned-checkouts/components/abandoned-checkouts-list.element.js"),
     weight: 100,
     meta: {
-      label: "Abandoned Checkouts",
+      label: "#merchello_abandonedCheckouts",
       pathname: "list",
       icon: "icon-shopping-basket-alt-2",
     },

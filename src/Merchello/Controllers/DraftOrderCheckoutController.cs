@@ -188,8 +188,8 @@ public class DraftOrderCheckoutController(
                 storeUnitPrice,
                 storeCost,
                 item.Quantity,
-                item.IsTaxable && !draft.TaxExempt,
-                draft.TaxExempt ? 0m : item.TaxRate);
+                item.IsTaxable,
+                item.TaxRate);
             li.ProductId = item.ProductId;
             li.LineItemType = item.LineItemType;
             li.TaxGroupId = item.TaxGroupId;

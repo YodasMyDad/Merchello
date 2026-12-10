@@ -35,6 +35,7 @@ import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-p
 import type { ProductPickerSelection, SelectedAddon } from "@shared/product-picker/product-picker.types.js";
 import { formatCurrency, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type UcpFlowMode = "adapter" | "strict";
 type UcpFlowTemplatePreset = "physical" | "digital" | "incomplete" | "multi-item";
@@ -161,7 +162,13 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
     const { data, error } = await MerchelloApi.getUcpFlowDiagnostics();
     if (error || !data) {
-      this._diagnosticsError = error?.message ?? this._t("merchello_ucpFlowTesterDiagnosticsLoadFailed", "Unable to load UCP flow diagnostics.");
+      this._diagnosticsError =
+        error?.message ??
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpDiagnosticsLoadFailed",
+          "Unable to load UCP flow diagnostics.",
+        );
       this._isLoadingDiagnostics = false;
       return;
     }
@@ -263,14 +270,6 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   private _readChecked(event: Event): boolean {
     const target = event.target as { checked?: boolean };
     return target.checked === true;
-  }
-
-  private _t(key: string, fallback: string): string {
-    const localize = (this as { localize?: { termOrDefault?: (termKey: string, defaultValue: string) => string } }).localize;
-    if (localize?.termOrDefault) {
-      return localize.termOrDefault(key, fallback);
-    }
-    return fallback;
   }
 
   private _isStrictModeBlocked(): boolean {
@@ -410,7 +409,14 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private async _executeCreateSessionStep(): Promise<void> {
     if (this._selectedProducts.length === 0) {
-      this._notify("warning", this._t("merchello_ucpFlowTesterSelectProductWarning", "Select at least one product before creating a session."));
+      this._notify(
+        "warning",
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpSelectProductWarning",
+          "Select at least one product before creating a session.",
+        ),
+      );
       return;
     }
 
@@ -435,7 +441,14 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private async _executeGetSessionStep(): Promise<void> {
     if (!this._sessionId) {
-      this._notify("warning", this._t("merchello_ucpFlowTesterCreateSessionFirstWarning", "Create a new session first."));
+      this._notify(
+        "warning",
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpCreateSessionFirstWarning",
+          "Create a new session first.",
+        ),
+      );
       return;
     }
 
@@ -450,7 +463,14 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private async _executeUpdateSessionStep(): Promise<void> {
     if (!this._sessionId) {
-      this._notify("warning", this._t("merchello_ucpFlowTesterCreateSessionFirstWarning", "Create a new session first."));
+      this._notify(
+        "warning",
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpCreateSessionFirstWarning",
+          "Create a new session first.",
+        ),
+      );
       return;
     }
 
@@ -473,12 +493,26 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private async _executeCompleteSessionStep(): Promise<void> {
     if (!this._sessionId) {
-      this._notify("warning", this._t("merchello_ucpFlowTesterCreateSessionFirstWarning", "Create a new session first."));
+      this._notify(
+        "warning",
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpCreateSessionFirstWarning",
+          "Create a new session first.",
+        ),
+      );
       return;
     }
 
     if (!this._dryRun && !this._realOrderConfirmed) {
-      this._notify("warning", this._t("merchello_ucpFlowTesterConfirmRealOrderWarning", "Confirm real order creation before running complete."));
+      this._notify(
+        "warning",
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpConfirmRealOrderWarning",
+          "Confirm real order creation before running complete.",
+        ),
+      );
       return;
     }
 
@@ -501,7 +535,14 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private async _executeGetOrderStep(): Promise<void> {
     if (!this._orderId) {
-      this._notify("warning", this._t("merchello_ucpFlowTesterNoOrderIdWarning", "No order ID is available yet."));
+      this._notify(
+        "warning",
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpNoOrderIdWarning",
+          "No order ID is available yet.",
+        ),
+      );
       return;
     }
 
@@ -516,7 +557,14 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private async _executeCancelSessionStep(): Promise<void> {
     if (!this._sessionId) {
-      this._notify("warning", this._t("merchello_ucpFlowTesterNoActiveSessionWarning", "No session is active."));
+      this._notify(
+        "warning",
+        localizeTerm(
+          this,
+          "merchelloSettings_ucpNoActiveSessionWarning",
+          "No session is active.",
+        ),
+      );
       return;
     }
 
@@ -541,13 +589,20 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     try {
       const { data, error } = await runner();
       if (error || !data) {
-        this._notify("danger", error?.message ?? this._t("merchello_ucpFlowTesterStepFailed", `Step ${stepName} failed.`));
+        this._notify(
+          "danger",
+          error?.message ??
+            localizeTerm(this, "merchelloSettings_ucpStepFailed", "Step %0% failed.", stepName),
+        );
         return;
       }
 
       this._applyStepResult(data);
     } catch (error) {
-      const message = error instanceof Error ? error.message : this._t("merchello_ucpFlowTesterStepFailed", `Step ${stepName} failed.`);
+      const message =
+        error instanceof Error
+          ? error.message
+          : localizeTerm(this, "merchelloSettings_ucpStepFailed", "Step %0% failed.", stepName);
       this._notify("danger", message);
     } finally {
       this._activeStep = null;
@@ -654,7 +709,9 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
             const firstTotal = this._asObject(totals[0]);
             return {
               id: this._asString(option.id) ?? "",
-              title: this._asString(option.title) ?? this._t("merchello_ucpFlowTesterOptionLabel", "Option"),
+              title:
+                this._asString(option.title) ??
+                localizeTerm(this, "merchelloSettings_ucpOptionFallback", "Option"),
               amount: this._asNumber(firstTotal?.amount),
               currency: this._asString(firstTotal?.currency) ?? responseCurrency,
             } satisfies UcpFlowFulfillmentOption;
@@ -880,7 +937,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   private _formatSnapshotBody(body: string | null | undefined): string {
     const normalized = body?.trim();
     if (!normalized) {
-      return this._t("merchello_ucpFlowTesterEmptySnapshot", "(empty)");
+      return localizeTerm(this, "merchelloSettings_ucpEmptySnapshot", "(empty)");
     }
 
     try {
@@ -893,16 +950,22 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   private async _copyText(value: string, label: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(value);
-      this._notify("positive", this._t("merchello_ucpFlowTesterCopied", `${label} copied.`));
+      this._notify(
+        "positive",
+        localizeTerm(this, "merchelloSettings_ucpValueCopied", "%0% copied.", label),
+      );
     } catch {
-      this._notify("warning", this._t("merchello_ucpFlowTesterClipboardFailed", "Clipboard write failed."));
+      this._notify(
+        "warning",
+        localizeTerm(this, "merchelloSettings_ucpClipboardFailed", "Clipboard write failed."),
+      );
     }
   }
 
   private _notify(color: "positive" | "warning" | "danger", message: string): void {
     this.#notificationContext?.peek(color, {
       data: {
-        headline: this._t("merchello_ucpFlowTesterHeadline", "UCP Flow Tester"),
+        headline: localizeTerm(this, "merchello_settingsUcpFlowTesterHeadline", "UCP Flow Tester"),
         message,
       },
     });
@@ -944,17 +1007,45 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private _getExecutionModeOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: this._t("merchello_ucpFlowTesterAdapterMode", "Adapter Mode"), value: "adapter", selected: this._modeRequested === "adapter" },
-      { name: this._t("merchello_ucpFlowTesterStrictHttpMode", "Strict HTTP Mode"), value: "strict", selected: this._modeRequested === "strict" },
+      {
+        name: localizeTerm(this, "merchelloSettings_ucpAdapterMode", "Adapter Mode"),
+        value: "adapter",
+        selected: this._modeRequested === "adapter",
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_ucpStrictHttpMode", "Strict HTTP Mode"),
+        value: "strict",
+        selected: this._modeRequested === "strict",
+      },
     ];
   }
 
   private _getTemplateOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: this._t("merchello_ucpFlowTesterTemplatePhysical", "Physical Product"), value: "physical", selected: this._templatePreset === "physical" },
-      { name: this._t("merchello_ucpFlowTesterTemplateDigital", "Digital Product"), value: "digital", selected: this._templatePreset === "digital" },
-      { name: this._t("merchello_ucpFlowTesterTemplateIncompleteBuyer", "Incomplete Buyer"), value: "incomplete", selected: this._templatePreset === "incomplete" },
-      { name: this._t("merchello_ucpFlowTesterTemplateMultiItem", "Multi-item"), value: "multi-item", selected: this._templatePreset === "multi-item" },
+      {
+        name: localizeTerm(this, "merchelloSettings_ucpTemplatePhysical", "Physical Product"),
+        value: "physical",
+        selected: this._templatePreset === "physical",
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_ucpTemplateDigital", "Digital Product"),
+        value: "digital",
+        selected: this._templatePreset === "digital",
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_ucpTemplateIncompleteBuyer",
+          "Incomplete Buyer",
+        ),
+        value: "incomplete",
+        selected: this._templatePreset === "incomplete",
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_ucpTemplateMultiItem", "Multi-item"),
+        value: "multi-item",
+        selected: this._templatePreset === "multi-item",
+      },
     ];
   }
 
@@ -975,7 +1066,11 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   private _getFulfillmentGroupOptions(group: UcpFlowFulfillmentGroup): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: this._t("merchello_ucpFlowTesterSelectOption", "Select option"), value: "", selected: !this._selectedFulfillmentOptionIds[group.id] },
+      {
+        name: localizeTerm(this, "merchelloSettings_ucpSelectOption", "Select option"),
+        value: "",
+        selected: !this._selectedFulfillmentOptionIds[group.id],
+      },
       ...group.options.map((option) => ({
         name: `${option.title}${option.amount != null ? ` (${this._formatMinorUnitsCurrency(option.amount, option.currency)})` : ""}`,
         value: option.id,
@@ -992,7 +1087,11 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
         <div class="diagnostics-bar">
           <div class="loading-row">
             <uui-loader></uui-loader>
-            <span>${this._t("merchello_ucpFlowTesterLoadingDiagnostics", "Loading diagnostics...")}</span>
+            <span>${localizeTerm(
+              this,
+              "merchelloSettings_ucpLoadingDiagnostics",
+              "Loading diagnostics...",
+            )}</span>
           </div>
         </div>
       `;
@@ -1002,8 +1101,11 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
       return html`
         <div class="diagnostics-bar diagnostics-bar--error">
           <span>${this._diagnosticsError}</span>
-          <uui-button look="secondary" .label=${this._t("general_retry", "Retry")} @click=${this._loadDiagnostics}>
-            ${this._t("general_retry", "Retry")}
+          <uui-button
+            look="secondary"
+            .label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+            @click=${this._loadDiagnostics}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
@@ -1014,23 +1116,66 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     const d = this._diagnostics;
     return html`
       <div class="diagnostics-bar">
-        <span class="diag-chip diag-chip--neutral">Protocol ${d.protocolVersion || "–"}</span>
+        <span class="diag-chip diag-chip--neutral">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpProtocolChip",
+            "Protocol %0%",
+            d.protocolVersion || "–",
+          )}
+        </span>
         <span class="diag-chip ${d.strictModeAvailable ? "diag-chip--positive" : "diag-chip--warning"}">
-          Strict: ${d.strictModeAvailable ? "Available" : "Blocked"}
+          ${d.strictModeAvailable
+            ? localizeTerm(this, "merchelloSettings_ucpStrictAvailable", "Strict: Available")
+            : localizeTerm(this, "merchelloSettings_ucpStrictBlocked", "Strict: Blocked")}
         </span>
         <span class="diag-chip ${d.requireHttps ? "diag-chip--positive" : "diag-chip--warning"}">
-          HTTPS: ${d.requireHttps ? "Required" : "Optional"}
+          ${d.requireHttps
+            ? localizeTerm(this, "merchelloSettings_ucpHttpsRequired", "HTTPS: Required")
+            : localizeTerm(this, "merchelloSettings_ucpHttpsOptional", "HTTPS: Optional")}
         </span>
-        <span class="diag-chip diag-chip--neutral">TLS ${d.minimumTlsVersion || "–"}</span>
-        <span class="diag-chip diag-chip--neutral">${d.capabilities.length} Capabilities</span>
-        <span class="diag-chip diag-chip--neutral">${d.extensions.length} Extensions</span>
-        ${d.publicBaseUrl ? html`<span class="diag-chip diag-chip--neutral diag-chip--url" title="${d.publicBaseUrl}">URL: ${d.publicBaseUrl}</span>` : nothing}
+        <span class="diag-chip diag-chip--neutral">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpTlsChip",
+            "TLS %0%",
+            d.minimumTlsVersion || "–",
+          )}
+        </span>
+        <span class="diag-chip diag-chip--neutral">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpCapabilitiesCount",
+            "%0% Capabilities",
+            d.capabilities.length,
+          )}
+        </span>
+        <span class="diag-chip diag-chip--neutral">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpExtensionsCount",
+            "%0% Extensions",
+            d.extensions.length,
+          )}
+        </span>
+        ${d.publicBaseUrl
+          ? html`<span class="diag-chip diag-chip--neutral diag-chip--url" title="${d.publicBaseUrl}">${localizeTerm(
+              this,
+              "merchelloSettings_ucpUrlChip",
+              "URL: %0%",
+              d.publicBaseUrl,
+            )}</span>`
+          : nothing}
         <uui-button
           compact
           look="secondary"
-          .label=${this._t("general_refresh", "Refresh Diagnostics")}
+          .label=${localizeTerm(
+            this,
+            "merchelloSettings_ucpRefreshDiagnostics",
+            "Refresh Diagnostics",
+          )}
           @click=${this._loadDiagnostics}>
-          Refresh
+          ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
         </uui-button>
       </div>
     `;
@@ -1045,10 +1190,30 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
     return html`
       <div class="setup-sidebar">
-        ${this._renderAccordion("scenario", "Scenario", nothing, this._renderScenarioSection())}
-        ${this._renderAccordion("products", "Products", productBadge, this._renderProductsSection())}
-        ${this._renderAccordion("buyer", "Buyer Info", nothing, this._renderBuyerInfoSection())}
-        ${this._renderAccordion("advanced", "Advanced", nothing, this._renderAdvancedSection())}
+        ${this._renderAccordion(
+          "scenario",
+          localizeTerm(this, "merchelloSettings_ucpSectionScenario", "Scenario"),
+          nothing,
+          this._renderScenarioSection(),
+        )}
+        ${this._renderAccordion(
+          "products",
+          localizeTerm(this, "merchello_products", "Products"),
+          productBadge,
+          this._renderProductsSection(),
+        )}
+        ${this._renderAccordion(
+          "buyer",
+          localizeTerm(this, "merchelloSettings_ucpSectionBuyerInfo", "Buyer Info"),
+          nothing,
+          this._renderBuyerInfoSection(),
+        )}
+        ${this._renderAccordion(
+          "advanced",
+          localizeTerm(this, "merchelloSettings_ucpSectionAdvanced", "Advanced"),
+          nothing,
+          this._renderAdvancedSection(),
+        )}
       </div>
     `;
   }
@@ -1068,62 +1233,98 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderScenarioSection(): unknown {
+    const executionModeLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpExecutionModeLabel",
+      "Execution Mode",
+    );
+    const templateLabel = localizeTerm(this, "merchelloSettings_ucpTemplateLabel", "Template");
+    const agentIdLabel = localizeTerm(this, "merchelloSettings_ucpAgentIdLabel", "Agent ID");
+
     return html`
       ${this._renderStrictBlockedBanner()}
       <div class="field-group">
-        <label class="field-label">Execution Mode</label>
+        <label class="field-label">${executionModeLabel}</label>
         <uui-select
-          .label=${"Execution Mode"}
+          .label=${executionModeLabel}
           .options=${this._getExecutionModeOptions()}
           @change=${this._handleModeChange}>
         </uui-select>
-        <span class="field-hint">Adapter executes the protocol adapter directly. Strict executes signed HTTP calls.</span>
+        <span class="field-hint">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpExecutionModeHint",
+            "Adapter executes the protocol adapter directly. Strict executes signed HTTP calls.",
+          )}
+        </span>
       </div>
       <div class="field-group">
-        <label class="field-label">Template</label>
+        <label class="field-label">${templateLabel}</label>
         <uui-select
-          .label=${"Template"}
+          .label=${templateLabel}
           .options=${this._getTemplateOptions()}
           @change=${this._handleTemplatePresetChange}>
         </uui-select>
-        <span class="field-hint">Guided setup presets for common UCP scenarios.</span>
+        <span class="field-hint">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpTemplateHint",
+            "Guided setup presets for common UCP scenarios.",
+          )}
+        </span>
       </div>
       <div class="field-group">
-        <label class="field-label">Agent ID</label>
+        <label class="field-label">${agentIdLabel}</label>
         <uui-input
-          .label=${"Agent ID"}
+          .label=${agentIdLabel}
           .value=${this._agentId}
           @input=${this._handleAgentIdChange}>
         </uui-input>
-        <span class="field-hint">Used to build the simulated test agent profile URL.</span>
+        <span class="field-hint">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpAgentIdHint",
+            "Used to build the simulated test agent profile URL.",
+          )}
+        </span>
       </div>
     `;
   }
 
   private _renderProductsSection(): unknown {
+    const pickProductsLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpPickProducts",
+      "Pick Products",
+    );
+
     return html`
       <uui-button
         look="primary"
         color="positive"
-        .label=${"Pick Products"}
+        .label=${pickProductsLabel}
         @click=${this._openProductPicker}>
-        Pick Products
+        ${pickProductsLabel}
       </uui-button>
       ${this._selectedProducts.length === 0
-        ? html`<div class="empty-note">No products selected yet.</div>`
+        ? html`<div class="empty-note">${localizeTerm(
+            this,
+            "merchelloSettings_ucpNoProductsSelected",
+            "No products selected yet.",
+          )}</div>`
         : html`
           <div class="product-list">
             ${this._selectedProducts.map((product) => html`
               <div class="product-row">
                 <div class="product-main">
                   <strong>${product.name}</strong>
-                  <span>${product.sku || "No SKU"} · ${formatCurrency(product.price)}</span>
+                  <span>${product.sku || localizeTerm(this, "merchelloSettings_ucpNoSku", "No SKU")} · ${formatCurrency(product.price)}</span>
                 </div>
                 <div class="product-qty">
                   <uui-input
                     type="number"
                     min="1"
-                    .label=${"Qty"}
+                    .label=${localizeTerm(this, "merchelloSettings_ucpQtyLabel", "Qty")}
                     .value=${String(product.quantity)}
                     @input=${(e: Event) => this._updateProductQuantity(product.key, e)}>
                   </uui-input>
@@ -1131,7 +1332,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
                 <uui-button
                   look="secondary"
                   color="danger"
-                  .label=${"Remove"}
+                  .label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   @click=${() => this._removeProduct(product.key)}>
                   ×
                 </uui-button>
@@ -1143,105 +1344,191 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderBuyerInfoSection(): unknown {
+    const givenNameLabel = localizeTerm(this, "merchelloSettings_ucpGivenNameLabel", "Given Name");
+    const familyNameLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpFamilyNameLabel",
+      "Family Name",
+    );
+    const emailLabel = localizeTerm(this, "merchelloCommon_email", "Email");
+    const phoneLabel = localizeTerm(this, "merchelloCommon_phone", "Phone");
+    const addressLine1Label = localizeTerm(
+      this,
+      "merchelloSettings_ucpAddressLine1Label",
+      "Address Line 1",
+    );
+    const addressLine2Label = localizeTerm(
+      this,
+      "merchelloSettings_ucpAddressLine2Label",
+      "Address Line 2",
+    );
+    const cityLabel = localizeTerm(this, "merchelloCommon_city", "Town / City");
+    const regionLabel = localizeTerm(this, "merchelloCommon_region", "County / State");
+    const postalCodeLabel = localizeTerm(this, "merchelloCommon_postcode", "Postcode");
+    const countryCodeLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpCountryCodeLabel",
+      "Country Code",
+    );
+
     return html`
       <div class="buyer-grid buyer-grid--2col">
         <div class="field-group">
-          <label class="field-label">Given Name</label>
-          <uui-input .label=${"Given Name"} .value=${this._buyerGivenName} @input=${this._handleBuyerGivenNameChange}></uui-input>
+          <label class="field-label">${givenNameLabel}</label>
+          <uui-input .label=${givenNameLabel} .value=${this._buyerGivenName} @input=${this._handleBuyerGivenNameChange}></uui-input>
         </div>
         <div class="field-group">
-          <label class="field-label">Family Name</label>
-          <uui-input .label=${"Family Name"} .value=${this._buyerFamilyName} @input=${this._handleBuyerFamilyNameChange}></uui-input>
+          <label class="field-label">${familyNameLabel}</label>
+          <uui-input .label=${familyNameLabel} .value=${this._buyerFamilyName} @input=${this._handleBuyerFamilyNameChange}></uui-input>
         </div>
       </div>
       <div class="buyer-grid buyer-grid--2col">
         <div class="field-group">
-          <label class="field-label">Email</label>
-          <uui-input type="email" .label=${"Email"} .value=${this._buyerEmail} @input=${this._handleBuyerEmailChange}></uui-input>
+          <label class="field-label">${emailLabel}</label>
+          <uui-input type="email" .label=${emailLabel} .value=${this._buyerEmail} @input=${this._handleBuyerEmailChange}></uui-input>
         </div>
         <div class="field-group">
-          <label class="field-label">Phone</label>
-          <uui-input type="tel" .label=${"Phone"} .value=${this._buyerPhone} @input=${this._handleBuyerPhoneChange}></uui-input>
+          <label class="field-label">${phoneLabel}</label>
+          <uui-input type="tel" .label=${phoneLabel} .value=${this._buyerPhone} @input=${this._handleBuyerPhoneChange}></uui-input>
         </div>
       </div>
       <div class="field-group">
-        <label class="field-label">Address Line 1</label>
-        <uui-input .label=${"Address Line 1"} .value=${this._buyerAddressLine1} @input=${this._handleBuyerAddressLine1Change}></uui-input>
+        <label class="field-label">${addressLine1Label}</label>
+        <uui-input .label=${addressLine1Label} .value=${this._buyerAddressLine1} @input=${this._handleBuyerAddressLine1Change}></uui-input>
       </div>
       <div class="field-group">
-        <label class="field-label">Address Line 2</label>
-        <uui-input .label=${"Address Line 2"} .value=${this._buyerAddressLine2} @input=${this._handleBuyerAddressLine2Change}></uui-input>
+        <label class="field-label">${addressLine2Label}</label>
+        <uui-input .label=${addressLine2Label} .value=${this._buyerAddressLine2} @input=${this._handleBuyerAddressLine2Change}></uui-input>
       </div>
       <div class="buyer-grid buyer-grid--3col">
         <div class="field-group">
-          <label class="field-label">City</label>
-          <uui-input .label=${"City"} .value=${this._buyerLocality} @input=${this._handleBuyerLocalityChange}></uui-input>
+          <label class="field-label">${cityLabel}</label>
+          <uui-input .label=${cityLabel} .value=${this._buyerLocality} @input=${this._handleBuyerLocalityChange}></uui-input>
         </div>
         <div class="field-group">
-          <label class="field-label">Region</label>
-          <uui-input .label=${"Region"} .value=${this._buyerAdministrativeArea} @input=${this._handleBuyerAdministrativeAreaChange}></uui-input>
+          <label class="field-label">${regionLabel}</label>
+          <uui-input .label=${regionLabel} .value=${this._buyerAdministrativeArea} @input=${this._handleBuyerAdministrativeAreaChange}></uui-input>
         </div>
         <div class="field-group">
-          <label class="field-label">Postal Code</label>
-          <uui-input .label=${"Postal Code"} .value=${this._buyerPostalCode} @input=${this._handleBuyerPostalCodeChange}></uui-input>
+          <label class="field-label">${postalCodeLabel}</label>
+          <uui-input .label=${postalCodeLabel} .value=${this._buyerPostalCode} @input=${this._handleBuyerPostalCodeChange}></uui-input>
         </div>
       </div>
       <div class="field-group field-group--short">
-        <label class="field-label">Country Code</label>
-        <uui-input maxlength="2" .label=${"Country Code"} .value=${this._buyerCountryCode} @input=${this._handleBuyerCountryCodeChange}></uui-input>
+        <label class="field-label">${countryCodeLabel}</label>
+        <uui-input maxlength="2" .label=${countryCodeLabel} .value=${this._buyerCountryCode} @input=${this._handleBuyerCountryCodeChange}></uui-input>
       </div>
     `;
   }
 
   private _renderAdvancedSection(): unknown {
+    const dryRunLabel = localizeTerm(this, "merchelloSettings_ucpDryRunLabel", "Dry Run");
+    const confirmRealOrderLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpConfirmRealOrderLabel",
+      "Confirm Real Order",
+    );
+    const paymentHandlerLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpPaymentHandlerLabel",
+      "Payment Handler",
+    );
+    const discountCodesLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpDiscountCodesLabel",
+      "Discount Codes",
+    );
+
     return html`
       <div class="toggle-row">
         <div class="toggle-info">
-          <span class="toggle-label">Dry Run</span>
-          <span class="field-hint">Returns a preview without creating a real order.</span>
+          <span class="toggle-label">${dryRunLabel}</span>
+          <span class="field-hint">
+            ${localizeTerm(
+              this,
+              "merchelloSettings_ucpDryRunHint",
+              "Returns a preview without creating a real order.",
+            )}
+          </span>
         </div>
-        <uui-toggle .label=${"Dry Run"} ?checked=${this._dryRun} @change=${this._handleDryRunChange}>
-          <uui-visually-hidden>Dry Run</uui-visually-hidden>
+        <uui-toggle .label=${dryRunLabel} ?checked=${this._dryRun} @change=${this._handleDryRunChange}>
+          <uui-visually-hidden>${dryRunLabel}</uui-visually-hidden>
         </uui-toggle>
       </div>
       <div class="toggle-row ${this._dryRun ? "toggle-row--disabled" : ""}">
         <div class="toggle-info">
-          <span class="toggle-label">Confirm Real Order</span>
-          <span class="field-hint">Required before completing with dry run disabled.</span>
+          <span class="toggle-label">${confirmRealOrderLabel}</span>
+          <span class="field-hint">
+            ${localizeTerm(
+              this,
+              "merchelloSettings_ucpConfirmRealOrderHint",
+              "Required before completing with dry run disabled.",
+            )}
+          </span>
         </div>
         <uui-toggle
-          .label=${"Confirm Real Order"}
+          .label=${confirmRealOrderLabel}
           ?disabled=${this._dryRun}
           ?checked=${this._realOrderConfirmed}
           @change=${this._handleRealOrderConfirmedChange}>
-          <uui-visually-hidden>Confirm Real Order</uui-visually-hidden>
+          <uui-visually-hidden>${confirmRealOrderLabel}</uui-visually-hidden>
         </uui-toggle>
       </div>
       <div class="field-group">
-        <label class="field-label">Payment Handler</label>
+        <label class="field-label">${paymentHandlerLabel}</label>
         ${this._availablePaymentHandlerIds.length > 0
-          ? html`<uui-select .label=${"Payment Handler"} .options=${this._getPaymentHandlerOptions()} @change=${this._handlePaymentHandlerIdChange}></uui-select>`
-          : html`<uui-input .label=${"Payment Handler"} .value=${this._paymentHandlerId} @input=${this._handlePaymentHandlerIdChange}></uui-input>`}
+          ? html`<uui-select .label=${paymentHandlerLabel} .options=${this._getPaymentHandlerOptions()} @change=${this._handlePaymentHandlerIdChange}></uui-select>`
+          : html`<uui-input .label=${paymentHandlerLabel} .value=${this._paymentHandlerId} @input=${this._handlePaymentHandlerIdChange}></uui-input>`}
       </div>
       <div class="field-group">
-        <label class="field-label">Payment Credential Token (Optional)</label>
+        <label class="field-label">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpPaymentTokenLabel",
+            "Payment Credential Token (Optional)",
+          )}
+        </label>
         <uui-input
-          .label=${"Payment Credential Token"}
+          .label=${localizeTerm(
+            this,
+            "merchelloSettings_ucpPaymentTokenAria",
+            "Payment Credential Token",
+          )}
           .value=${this._paymentToken}
           @input=${this._handlePaymentTokenChange}
-          placeholder="tok_test_... (leave blank for manual/offline handlers)">
+          placeholder=${localizeTerm(
+            this,
+            "merchelloSettings_ucpPaymentTokenPlaceholder",
+            "tok_test_... (leave blank for manual/offline handlers)",
+          )}>
         </uui-input>
-        <span class="field-hint">Sent inside payment.instruments[0].credential.token during completion.</span>
+        <span class="field-hint">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpPaymentTokenHint",
+            "Sent inside payment.instruments[0].credential.token during completion.",
+          )}
+        </span>
       </div>
       <div class="field-group">
-        <label class="field-label">Discount Codes</label>
+        <label class="field-label">${discountCodesLabel}</label>
         <uui-input
-          .label=${"Discount Codes"}
+          .label=${discountCodesLabel}
           .value=${this._discountCodesInput}
           @input=${this._handleDiscountCodesChange}
-          placeholder="code1, code2">
+          placeholder=${localizeTerm(
+            this,
+            "merchelloSettings_ucpDiscountCodesPlaceholder",
+            "code1, code2",
+          )}>
         </uui-input>
-        <span class="field-hint">Comma-separated promotional codes.</span>
+        <span class="field-hint">
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpDiscountCodesHint",
+            "Comma-separated promotional codes.",
+          )}
+        </span>
       </div>
     `;
   }
@@ -1249,12 +1536,13 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   // ─── Render: Flow Panel ───────────────────────────────────────────────────
 
   private _renderFlowPanel(): unknown {
+    const startNewRunLabel = localizeTerm(this, "merchelloSettings_ucpStartNewRun", "Start New Run");
     return html`
       <div class="flow-panel">
         ${this._renderSessionState()}
         <div class="flow-toolbar">
-          <uui-button look="secondary" .label=${"Start New Run"} @click=${this._startNewRun}>
-            Start New Run
+          <uui-button look="secondary" .label=${startNewRunLabel} @click=${this._startNewRun}>
+            ${startNewRunLabel}
           </uui-button>
         </div>
         ${this._renderStepTimeline()}
@@ -1275,19 +1563,37 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
         <div
           class="session-chip ${this._sessionId ? "session-chip--active" : ""}"
           title="${this._sessionId ?? ""}"
-          @click=${this._sessionId ? () => void this._copyText(this._sessionId!, "Session ID") : nothing}>
-          <span class="session-chip-label">Session</span>
+          @click=${this._sessionId
+            ? () =>
+                void this._copyText(
+                  this._sessionId!,
+                  localizeTerm(this, "merchelloSettings_ucpSessionIdCopyLabel", "Session ID"),
+                )
+            : nothing}>
+          <span class="session-chip-label">
+            ${localizeTerm(this, "merchelloSettings_ucpSessionChipLabel", "Session")}
+          </span>
           <span class="session-chip-value">${sessionDisplay}</span>
         </div>
         <div class="session-chip session-chip--status-${statusCss}">
-          <span class="session-chip-label">Status</span>
+          <span class="session-chip-label">
+            ${localizeTerm(this, "merchelloCommon_status", "Status")}
+          </span>
           <span class="session-chip-value">${this._sessionStatus || "–"}</span>
         </div>
         <div
           class="session-chip ${this._orderId ? "session-chip--active" : ""}"
           title="${this._orderId ?? ""}"
-          @click=${this._orderId ? () => void this._copyText(this._orderId!, "Order ID") : nothing}>
-          <span class="session-chip-label">Order</span>
+          @click=${this._orderId
+            ? () =>
+                void this._copyText(
+                  this._orderId!,
+                  localizeTerm(this, "merchelloSettings_ucpOrderIdCopyLabel", "Order ID"),
+                )
+            : nothing}>
+          <span class="session-chip-label">
+            ${localizeTerm(this, "merchelloSettings_ucpCapabilityOrderLabel", "Order")}
+          </span>
           <span class="session-chip-value">${orderDisplay}</span>
         </div>
       </div>
@@ -1298,13 +1604,87 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     const completeDisabled = !this._sessionId || (!this._dryRun && !this._realOrderConfirmed);
 
     const steps: UcpStepDefinition[] = [
-      { key: "manifest",         label: "Manifest",         desc: "Fetch the manifest to verify protocol configuration and capabilities",  disabled: false,                               action: () => this._executeManifestStep() },
-      { key: "create_session",   label: "Create Session",   desc: "Initialize a checkout session with the selected products and buyer info", disabled: this._selectedProducts.length === 0, action: () => this._executeCreateSessionStep() },
-      { key: "get_session",      label: "Get Session",      desc: "Retrieve the current session state and available shipping options",       disabled: !this._sessionId,                    action: () => this._executeGetSessionStep() },
-      { key: "update_session",   label: "Update Session",   desc: "Apply a shipping selection and confirm buyer information",                disabled: !this._sessionId,                    action: () => this._executeUpdateSessionStep() },
-      { key: "complete_session", label: "Complete Session", desc: "Process payment and finalize the order",                                 disabled: completeDisabled,                    action: () => this._executeCompleteSessionStep() },
-      { key: "get_order",        label: "Get Order",        desc: "Retrieve the created order details after successful completion",          disabled: !this._orderId,                      action: () => this._executeGetOrderStep() },
-      { key: "cancel_session",   label: "Cancel Session",   desc: "Cancel the current session without placing an order",                    disabled: !this._sessionId,                    action: () => this._executeCancelSessionStep() },
+      {
+        key: "manifest",
+        label: localizeTerm(this, "merchelloSettings_ucpStepManifestLabel", "Manifest"),
+        desc: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepManifestDesc",
+          "Fetch the manifest to verify protocol configuration and capabilities",
+        ),
+        disabled: false,
+        action: () => this._executeManifestStep(),
+      },
+      {
+        key: "create_session",
+        label: localizeTerm(this, "merchelloSettings_ucpStepCreateSessionLabel", "Create Session"),
+        desc: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepCreateSessionDesc",
+          "Initialise a checkout session with the selected products and buyer info",
+        ),
+        disabled: this._selectedProducts.length === 0,
+        action: () => this._executeCreateSessionStep(),
+      },
+      {
+        key: "get_session",
+        label: localizeTerm(this, "merchelloSettings_ucpStepGetSessionLabel", "Get Session"),
+        desc: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepGetSessionDesc",
+          "Retrieve the current session state and available shipping options",
+        ),
+        disabled: !this._sessionId,
+        action: () => this._executeGetSessionStep(),
+      },
+      {
+        key: "update_session",
+        label: localizeTerm(this, "merchelloSettings_ucpStepUpdateSessionLabel", "Update Session"),
+        desc: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepUpdateSessionDesc",
+          "Apply a shipping selection and confirm buyer information",
+        ),
+        disabled: !this._sessionId,
+        action: () => this._executeUpdateSessionStep(),
+      },
+      {
+        key: "complete_session",
+        label: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepCompleteSessionLabel",
+          "Complete Session",
+        ),
+        desc: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepCompleteSessionDesc",
+          "Process payment and finalise the order",
+        ),
+        disabled: completeDisabled,
+        action: () => this._executeCompleteSessionStep(),
+      },
+      {
+        key: "get_order",
+        label: localizeTerm(this, "merchelloSettings_ucpStepGetOrderLabel", "Get Order"),
+        desc: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepGetOrderDesc",
+          "Retrieve the created order details after successful completion",
+        ),
+        disabled: !this._orderId,
+        action: () => this._executeGetOrderStep(),
+      },
+      {
+        key: "cancel_session",
+        label: localizeTerm(this, "merchelloSettings_ucpStepCancelSessionLabel", "Cancel Session"),
+        desc: localizeTerm(
+          this,
+          "merchelloSettings_ucpStepCancelSessionDesc",
+          "Cancel the current session without placing an order",
+        ),
+        disabled: !this._sessionId,
+        action: () => this._executeCancelSessionStep(),
+      },
     ];
 
     return html`
@@ -1348,7 +1728,9 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
               .label=${step.label}
               ?disabled=${step.disabled || !!this._activeStep}
               @click=${() => void step.action()}>
-              ${status === "running" ? "Running…" : "Run"}
+              ${status === "running"
+                ? localizeTerm(this, "merchelloCommon_running", "Running...")
+                : localizeTerm(this, "merchelloCommon_run", "Run")}
             </uui-button>
           </div>
         </div>
@@ -1381,7 +1763,11 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   private _renderInlineTranscript(stepKey: string): unknown {
     const entry = this._getStepTranscript(stepKey);
     if (!entry) {
-      return html`<div class="transcript-inline"><div class="empty-note">No data for this step yet.</div></div>`;
+      return html`<div class="transcript-inline"><div class="empty-note">${localizeTerm(
+        this,
+        "merchelloSettings_ucpNoStepData",
+        "No data for this step yet.",
+      )}</div></div>`;
     }
 
     const requestBody = this._formatSnapshotBody(entry.request?.body);
@@ -1389,38 +1775,67 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     const requestHeaderJson = JSON.stringify(entry.request?.headers ?? {}, null, 2);
     const responseHeaderJson = JSON.stringify(entry.response?.headers ?? {}, null, 2);
     const modeLabel = `${entry.modeRequested} → ${entry.modeExecuted}`;
+    const requestHeading = localizeTerm(this, "merchelloSettings_ucpRequestHeading", "Request");
+    const responseHeading = localizeTerm(this, "merchelloSettings_ucpResponseHeading", "Response");
+    const copyRequestLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpCopyRequest",
+      "Copy Request",
+    );
+    const copyResponseLabel = localizeTerm(
+      this,
+      "merchelloSettings_ucpCopyResponse",
+      "Copy Response",
+    );
 
     return html`
       <div class="transcript-inline" @click=${(e: Event) => e.stopPropagation()}>
         <div class="transcript-meta">
-          <span class="badge ${entry.success ? "positive" : "danger"}">${entry.success ? "Success" : "Failed"}</span>
+          <span class="badge ${entry.success ? "positive" : "danger"}">
+            ${entry.success
+              ? localizeTerm(this, "merchelloStatus_success", "Success")
+              : localizeTerm(this, "merchelloStatus_failed", "Failed")}
+          </span>
           <span class="badge neutral">${modeLabel}</span>
-          ${entry.fallbackApplied ? html`<span class="badge warning">Fallback</span>` : nothing}
-          <span class="badge neutral">HTTP ${entry.response?.statusCode ?? "–"}</span>
+          ${entry.fallbackApplied
+            ? html`<span class="badge warning">${localizeTerm(
+                this,
+                "merchelloSettings_ucpFallbackBadge",
+                "Fallback",
+              )}</span>`
+            : nothing}
+          <span class="badge neutral">
+            ${localizeTerm(
+              this,
+              "merchelloSettings_ucpHttpStatus",
+              "HTTP %0%",
+              entry.response?.statusCode ?? "–",
+            )}
+          </span>
         </div>
         ${entry.fallbackReason ? html`<div class="fallback-reason">${entry.fallbackReason}</div>` : nothing}
         <div class="transcript-copy-row">
           <uui-button
             look="secondary"
-            .label=${"Copy Request"}
-            @click=${() => void this._copyText(`Headers:\n${requestHeaderJson}\n\nBody:\n${requestBody}`, "Request")}>
-            Copy Request
+            .label=${copyRequestLabel}
+            @click=${() => void this._copyText(`Headers:\n${requestHeaderJson}\n\nBody:\n${requestBody}`, requestHeading)}>
+            ${copyRequestLabel}
           </uui-button>
           <uui-button
             look="secondary"
-            .label=${"Copy Response"}
-            @click=${() => void this._copyText(`Headers:\n${responseHeaderJson}\n\nBody:\n${responseBody}`, "Response")}>
-            Copy Response
+            .label=${copyResponseLabel}
+            @click=${() => void this._copyText(`Headers:\n${responseHeaderJson}\n\nBody:\n${responseBody}`, responseHeading)}>
+            ${copyResponseLabel}
           </uui-button>
         </div>
         <div class="transcript-grid">
           <div>
-            <div class="transcript-col-header">Request</div>
+            <div class="transcript-col-header">${requestHeading}</div>
             <div class="code-block">${requestHeaderJson}</div>
             <div class="code-block">${requestBody}</div>
           </div>
           <div>
-            <div class="transcript-col-header">Response</div>
+            <div class="transcript-col-header">${responseHeading}</div>
             <div class="code-block">${responseHeaderJson}</div>
             <div class="code-block">${responseBody}</div>
           </div>
@@ -1437,15 +1852,36 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     return html`
       <div class="warning-banner">
         <div>
-          <strong>${this._t("merchello_ucpFlowTesterStrictBlockedTitle", "Strict mode is blocked.")}</strong>
-          <div>${this._diagnostics?.strictModeBlockReason || this._t("merchello_ucpFlowTesterStrictUnavailable", "Strict mode is unavailable in this runtime.")}</div>
+          <strong>
+            ${localizeTerm(
+              this,
+              "merchelloSettings_ucpStrictBlockedTitle",
+              "Strict mode is blocked.",
+            )}
+          </strong>
+          <div>
+            ${this._diagnostics?.strictModeBlockReason ||
+              localizeTerm(
+                this,
+                "merchelloSettings_ucpStrictUnavailable",
+                "Strict mode is unavailable in this runtime.",
+              )}
+          </div>
         </div>
         <uui-button
           look="primary"
           color="positive"
-          .label=${this._t("merchello_ucpFlowTesterSwitchToAdapter", "Switch to adapter mode")}
+          .label=${localizeTerm(
+            this,
+            "merchelloSettings_ucpSwitchToAdapterAria",
+            "Switch to adapter mode",
+          )}
           @click=${this._switchToAdapterMode}>
-          ${this._t("merchello_ucpFlowTesterSwitchToAdapterButton", "Switch to Adapter")}
+          ${localizeTerm(
+            this,
+            "merchelloSettings_ucpSwitchToAdapterButton",
+            "Switch to Adapter",
+          )}
         </uui-button>
       </div>
     `;
@@ -1830,7 +2266,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
     .step-card {
       border: 1px solid var(--uui-color-divider);
-      border-left: 3px solid var(--uui-color-divider);
+      border-inline-start: 3px solid var(--uui-color-divider);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       transition: border-color 0.15s ease, background 0.15s ease;
@@ -1841,12 +2277,12 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }
 
     .step-card--running {
-      border-left-color: var(--uui-color-focus, #1a73e8);
+      border-inline-start-color: var(--uui-color-focus, #1a73e8);
       background: color-mix(in srgb, var(--uui-color-focus, #1a73e8) 4%, var(--uui-color-surface));
     }
 
     .step-card--success {
-      border-left-color: var(--uui-color-positive-standalone);
+      border-inline-start-color: var(--uui-color-positive-standalone);
       background: color-mix(in srgb, var(--uui-color-positive-standalone) 4%, var(--uui-color-surface));
     }
 
@@ -1855,7 +2291,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
     }
 
     .step-card--error {
-      border-left-color: var(--uui-color-danger-standalone);
+      border-inline-start-color: var(--uui-color-danger-standalone);
       background: color-mix(in srgb, var(--uui-color-danger-standalone) 4%, var(--uui-color-surface));
     }
 

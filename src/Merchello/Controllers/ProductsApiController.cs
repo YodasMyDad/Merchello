@@ -726,6 +726,8 @@ public class ProductsApiController(
         CancellationToken ct = default)
     {
         if (productBundleService == null) return NotFound();
+        var lookup = (await productService.GetVariantLookupsAsync([productId], ct)).FirstOrDefault();
+        if (lookup is not { Found: true }) return NotFound();
         var config = await productBundleService.GetBundleConfigAsync(productId, warehouseId, ct);
         return config == null ? NotFound() : Ok(config);
     }
@@ -733,6 +735,7 @@ public class ProductsApiController(
     [HttpPut("products/{productId:guid}/bundle-components")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductBundleConfigDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SaveBundleConfig(
         Guid productId,
@@ -740,6 +743,8 @@ public class ProductsApiController(
         CancellationToken ct = default)
     {
         if (productBundleService == null) return BadRequest("Bundle service is unavailable.");
+        var lookup = (await productService.GetVariantLookupsAsync([productId], ct)).FirstOrDefault();
+        if (lookup is not { Found: true }) return NotFound();
         var result = await productBundleService.SaveBundleConfigAsync(productId, dto, ct);
         if (CrudError(result) is { } err) return err;
         return Ok(result.ResultObject);

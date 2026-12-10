@@ -13,6 +13,7 @@ import type { SupplierPickerModalData, SupplierPickerModalValue } from "@supplie
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { SupplierListItemDto } from "@suppliers/types/suppliers.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-supplier-picker-modal")
 export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
@@ -86,9 +87,9 @@ export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
 
   private get _tableColumns(): Array<UmbTableColumn> {
     return [
-      { name: "Supplier", alias: "supplierName" },
-      { name: "Code", alias: "supplierCode", width: "180px" },
-      { name: "Warehouses", alias: "warehouseCount", width: "130px", align: "right" },
+      { name: localizeTerm(this, "merchelloSuppliers_supplier", "Supplier"), alias: "supplierName" },
+      { name: localizeTerm(this, "merchelloCommon_code", "Code"), alias: "supplierCode", width: "180px" },
+      { name: localizeTerm(this, "merchello_warehouses", "Warehouses"), alias: "warehouseCount", width: "130px", align: "right" },
     ];
   }
 
@@ -178,19 +179,22 @@ export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
         <div class="error-banner" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" label="Retry loading suppliers" @click=${() => this._loadSuppliers()}>
-            Retry
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloSuppliers_retryLoadingSuppliers", "Retry loading suppliers")}
+            @click=${() => this._loadSuppliers()}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
     }
 
     if (this._suppliers.length === 0) {
-      return html`<p class="empty-state">No suppliers available.</p>`;
+      return html`<p class="empty-state">${localizeTerm(this, "merchelloSuppliers_noSuppliersAvailable", "No suppliers available.")}</p>`;
     }
 
     if (this._filteredSuppliers.length === 0) {
-      return html`<p class="empty-state">No suppliers match your search.</p>`;
+      return html`<p class="empty-state">${localizeTerm(this, "merchelloSuppliers_noSuppliersMatchSearch", "No suppliers match your search.")}</p>`;
     }
 
     return html`
@@ -207,16 +211,18 @@ export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
 
   override render() {
     const selectedCount = this._selectedIds.length;
-    const submitLabel = this._isMultiSelect ? `Add Selected (${selectedCount})` : "Add Supplier";
+    const submitLabel = this._isMultiSelect
+      ? localizeTerm(this, "merchelloSuppliers_addSelectedCount", "Add Selected (%0%)", selectedCount)
+      : localizeTerm(this, "merchelloSuppliers_addSupplier", "Add Supplier");
 
     return html`
-      <umb-body-layout headline="Select Suppliers">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloSuppliers_selectSuppliers", "Select Suppliers")}>
         <div id="main">
           <div class="toolbar">
             <uui-input
               type="search"
-              label="Search suppliers"
-              placeholder="Search by supplier name or code"
+              label=${localizeTerm(this, "merchelloSuppliers_searchSuppliers", "Search suppliers")}
+              placeholder=${localizeTerm(this, "merchelloSuppliers_searchSuppliersPlaceholder", "Search by supplier name or code")}
               .value=${this._searchTerm}
               @input=${this._handleSearchInput}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -226,7 +232,7 @@ export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear supplier search"
+                      label=${localizeTerm(this, "merchelloSuppliers_clearSupplierSearch", "Clear supplier search")}
                       @click=${this._handleSearchClear}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
@@ -237,8 +243,12 @@ export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
           <div class="results-container">${this._renderContent()}</div>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"
@@ -272,7 +282,7 @@ export class MerchelloSupplierPickerModalElement extends UmbModalBaseElement<
     }
 
     .toolbar uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
     }
 
     .results-container {

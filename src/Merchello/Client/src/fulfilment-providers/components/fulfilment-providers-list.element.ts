@@ -19,6 +19,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const SUPPLIER_DIRECT_PROVIDER_KEY = "supplier-direct";
 
@@ -88,7 +89,10 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
       this._configuredProviders = configuredResult.data ?? [];
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load providers";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloFulfilment_failedToLoadProviders", "Failed to load providers");
     }
 
     this._isLoading = false;
@@ -121,15 +125,20 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Success",
-        message: `${provider.displayName} ${provider.isEnabled ? "disabled" : "enabled"}`,
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: provider.isEnabled
+          ? localizeTerm(this, "merchelloFulfilment_providerDisabled", "%0% disabled", provider.displayName)
+          : localizeTerm(this, "merchelloFulfilment_providerEnabled", "%0% enabled", provider.displayName),
       },
     });
 
@@ -141,9 +150,14 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Remove Fulfilment Provider",
-        content: `Remove ${provider.displayName} from fulfilment providers. This action cannot be undone.`,
-        confirmLabel: "Remove",
+        headline: localizeTerm(this, "merchelloFulfilment_removeProviderHeadline", "Remove Fulfilment Provider"),
+        content: localizeTerm(
+          this,
+          "merchelloFulfilment_removeProviderConfirm",
+          "Remove %0% from fulfilment providers. This action cannot be undone.",
+          provider.displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_remove", "Remove"),
         color: "danger",
       },
     });
@@ -161,13 +175,19 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: `${provider.displayName} removed` },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloFulfilment_providerRemoved", "%0% removed", provider.displayName),
+      },
     });
 
     await this._loadProviders();
@@ -185,11 +205,17 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
     try {
       await navigator.clipboard.writeText(value);
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Copied", message: "Webhook URL copied to clipboard." },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_copied", "Copied"),
+          message: localizeTerm(this, "merchelloFulfilment_webhookUrlCopied", "Webhook URL copied to clipboard."),
+        },
       });
     } catch {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Copy Failed", message: "Unable to copy webhook URL." },
+        data: {
+          headline: localizeTerm(this, "merchelloFulfilment_copyFailedHeadline", "Copy Failed"),
+          message: localizeTerm(this, "merchelloFulfilment_copyWebhookUrlFailed", "Unable to copy webhook URL."),
+        },
       });
     }
   }
@@ -226,35 +252,37 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
                   <uui-toggle
                     .checked=${provider.isEnabled}
                     @change=${() => this._toggleProvider(provider)}
-                    label="${provider.isEnabled ? 'Enabled' : 'Disabled'}"
+                    label=${provider.isEnabled
+                      ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                      : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
                   ></uui-toggle>
                   ${showGenericTestButton
                     ? html`
                         <uui-button
                           look="secondary"
-                          label="Test ${provider.displayName}"
-                          title="Test this provider connection"
+                          label=${localizeTerm(this, "merchelloFulfilment_testNamedProvider", "Test %0%", provider.displayName)}
+                          title=${localizeTerm(this, "merchelloFulfilment_testProviderTooltip", "Test this provider connection")}
                           @click=${() => this._openTestModal(provider)}
                         >
                           <uui-icon name="icon-lab"></uui-icon>
-                          Test
+                          ${localizeTerm(this, "merchelloCommon_test", "Test")}
                         </uui-button>
                       `
                     : nothing}
                   <uui-button
                     look="secondary"
-                    label="Configure ${provider.displayName}"
-                    title="Configure this provider"
+                    label=${localizeTerm(this, "merchelloFulfilment_configureNamedProvider", "Configure %0%", provider.displayName)}
+                    title=${localizeTerm(this, "merchelloFulfilment_configureProviderTooltip", "Configure this provider")}
                     @click=${() => availableProvider && this._openConfigModal(availableProvider, provider)}
                   >
                     <uui-icon name="icon-settings"></uui-icon>
-                    Configure
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                   </uui-button>
                   <uui-button
                     look="secondary"
                     color="danger"
-                    label="Remove ${provider.displayName}"
-                    title="Remove this provider"
+                    label=${localizeTerm(this, "merchelloFulfilment_removeNamedProvider", "Remove %0%", provider.displayName)}
+                    title=${localizeTerm(this, "merchelloFulfilment_removeProviderTooltip", "Remove this provider")}
                     @click=${() => this._deleteProvider(provider)}
                   >
                     <uui-icon name="icon-trash"></uui-icon>
@@ -269,16 +297,16 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
         ${supportsWebhooks
           ? html`
               <div class="webhook-url-section">
-                <span class="webhook-url-label">Webhook URL</span>
+                <span class="webhook-url-label">${localizeTerm(this, "merchelloFulfilment_webhookUrl", "Webhook URL")}</span>
                 <div class="webhook-url-row">
-                  <uui-input readonly .value=${webhookUrl} label="Webhook URL"></uui-input>
+                  <uui-input readonly .value=${webhookUrl} label=${localizeTerm(this, "merchelloFulfilment_webhookUrl", "Webhook URL")}></uui-input>
                   <uui-button
                     look="secondary"
                     compact
-                    label="Copy webhook URL"
+                    label=${localizeTerm(this, "merchelloFulfilment_copyWebhookUrl", "Copy webhook URL")}
                     @click=${() => this._copyToClipboard(webhookUrl)}
                   >
-                    Copy
+                    ${localizeTerm(this, "merchelloCommon_copy", "Copy")}
                   </uui-button>
                 </div>
               </div>
@@ -306,10 +334,10 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Install ${provider.displayName}"
+                  label=${localizeTerm(this, "merchelloFulfilment_installNamedProvider", "Install %0%", provider.displayName)}
                   @click=${() => this._openConfigModal(provider)}
                 >
-                  Install
+                  ${localizeTerm(this, "merchelloFulfilment_install", "Install")}
                 </uui-button>
               `
             : nothing}
@@ -328,7 +356,7 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
           <div class="content layout-container">
             <div class="loading">
               <uui-loader></uui-loader>
-              <span>Loading fulfilment providers...</span>
+              <span>${localizeTerm(this, "merchelloFulfilment_loadingProviders", "Loading fulfilment providers...")}</span>
             </div>
           </div>
         </umb-body-layout>
@@ -343,8 +371,11 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="secondary" label="Retry" @click=${this._loadProviders}>
-                  Retry
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${this._loadProviders}>
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
                 </uui-button>
               </div>
             </uui-box>
@@ -358,26 +389,33 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
     return html`
       <umb-body-layout header-fit-height main-no-padding>
       <div class="content layout-container">
-      <uui-box headline="Configured Fulfilment Providers">
+      <uui-box headline=${localizeTerm(this, "merchelloFulfilment_configuredProviders", "Configured Fulfilment Providers")}>
         <p class="section-description">
-          These fulfilment providers are installed and configured. Toggle the switch to enable or disable a provider.
+          ${localizeTerm(
+            this,
+            "merchelloFulfilment_configuredProvidersDescription",
+            "These fulfilment providers are installed and configured. Toggle the switch to enable or disable a provider.",
+          )}
         </p>
         <div class="providers-list">
           ${this._configuredProviders.length === 0
-            ? html`<p class="no-items">No fulfilment providers configured yet.</p>`
+            ? html`<p class="no-items">${localizeTerm(this, "merchelloFulfilment_noConfiguredProviders", "No fulfilment providers configured yet.")}</p>`
             : this._configuredProviders.map((provider) =>
                 this._renderConfiguredProvider(provider)
               )}
         </div>
       </uui-box>
 
-      <uui-box headline="Available Fulfilment Providers">
+      <uui-box headline=${localizeTerm(this, "merchelloFulfilment_availableProviders", "Available Fulfilment Providers")}>
         <p class="section-description">
-          These fulfilment providers are available but not yet configured.
-          Click "Install" to configure and add a provider.
+          ${localizeTerm(
+            this,
+            "merchelloFulfilment_availableProvidersDescription",
+            'These fulfilment providers are available but not yet configured. Click "Install" to configure and add a provider.',
+          )}
         </p>
         ${unconfiguredProviders.length === 0
-          ? html`<p class="no-items">All available providers have been configured.</p>`
+          ? html`<p class="no-items">${localizeTerm(this, "merchelloFulfilment_allProvidersConfigured", "All available providers have been configured.")}</p>`
           : html`
               <div class="providers-list">
                 ${unconfiguredProviders.map((provider) =>
@@ -444,12 +482,12 @@ export class MerchelloFulfilmentProvidersListElement extends UmbElementMixin(Lit
     }
 
     .provider-card.configured.enabled {
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
     }
 
     .provider-card.configured.disabled,
     .provider-card.available {
-      border-left: 3px solid var(--uui-color-border-emphasis);
+      border-inline-start: 3px solid var(--uui-color-border-emphasis);
     }
 
     .provider-header {

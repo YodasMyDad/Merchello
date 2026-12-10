@@ -49,68 +49,71 @@ public sealed class UpdateCustomerFlagsAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
-
-        var existing = await customerService.GetByIdAsync(customerId, cancellationToken);
-        if (existing is null || existing.IsAnonymized)
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, storeIdOrKey: null, async () =>
         {
-            return FailValidation($"Customer {customerId} was not found or has been GDPR anonymized.");
-        }
+            var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
 
-        var noteToAppend = settings.AppendNote?.Trim();
-        var flagChanged = isFlagged.HasValue && isFlagged.Value != existing.IsFlagged;
-        var marketingChanged = acceptsMarketing.HasValue && acceptsMarketing.Value != existing.AcceptsMarketing;
-        var taxChanged = taxExempt.HasValue && taxExempt.Value != existing.TaxExempt;
-        var hasNote = !string.IsNullOrWhiteSpace(noteToAppend);
+            var existing = await customerService.GetByIdAsync(customerId, cancellationToken);
+            if (existing is null || existing.IsAnonymized)
+            {
+                return FailValidation($"Customer {customerId} was not found or has been GDPR anonymized.");
+            }
 
-        if (!flagChanged && !marketingChanged && !taxChanged && !hasNote)
-        {
-            context.LogInfo($"Customer {customerId} already matches requested flags; skipped update.");
+            var noteToAppend = settings.AppendNote?.Trim();
+            var flagChanged = isFlagged.HasValue && isFlagged.Value != existing.IsFlagged;
+            var marketingChanged = acceptsMarketing.HasValue && acceptsMarketing.Value != existing.AcceptsMarketing;
+            var taxChanged = taxExempt.HasValue && taxExempt.Value != existing.TaxExempt;
+            var hasNote = !string.IsNullOrWhiteSpace(noteToAppend);
+
+            if (!flagChanged && !marketingChanged && !taxChanged && !hasNote)
+            {
+                context.LogInfo($"Customer {customerId} already matches requested flags; skipped update.");
+                return Success(new UpdateCustomerFlagsActionOutput
+                {
+                    CustomerId = customerId,
+                    IsFlagged = existing.IsFlagged,
+                    AcceptsMarketing = existing.AcceptsMarketing,
+                    TaxExempt = existing.TaxExempt,
+                    Changed = false
+                });
+            }
+
+            string? combinedNotes = null;
+            if (hasNote)
+            {
+                var stamp = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC - {FormatActorName(context)}] {noteToAppend}";
+                combinedNotes = string.IsNullOrWhiteSpace(existing.Notes)
+                    ? stamp
+                    : $"{existing.Notes}{Environment.NewLine}{stamp}";
+            }
+
+            using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+            var result = await customerService.UpdateAsync(
+                new UpdateCustomerParameters
+                {
+                    Id = customerId,
+                    IsFlagged = isFlagged,
+                    AcceptsMarketing = acceptsMarketing,
+                    TaxExempt = taxExempt,
+                    Notes = combinedNotes
+                },
+                cancellationToken);
+
+            if (!result.Success || result.ResultObject is null)
+            {
+                return FailFromCrudResult(context, result, $"Failed to update customer {customerId}.");
+            }
+
+            var updated = result.ResultObject;
+            context.LogInfo($"Updated customer {customerId} (flagged={updated.IsFlagged}, marketing={updated.AcceptsMarketing}, taxExempt={updated.TaxExempt}).");
             return Success(new UpdateCustomerFlagsActionOutput
             {
-                CustomerId = customerId,
-                IsFlagged = existing.IsFlagged,
-                AcceptsMarketing = existing.AcceptsMarketing,
-                TaxExempt = existing.TaxExempt,
-                Changed = false
+                CustomerId = updated.Id,
+                IsFlagged = updated.IsFlagged,
+                AcceptsMarketing = updated.AcceptsMarketing,
+                TaxExempt = updated.TaxExempt,
+                Changed = true
             });
-        }
-
-        string? combinedNotes = null;
-        if (hasNote)
-        {
-            var stamp = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC - {FormatActorName(context)}] {noteToAppend}";
-            combinedNotes = string.IsNullOrWhiteSpace(existing.Notes)
-                ? stamp
-                : $"{existing.Notes}{Environment.NewLine}{stamp}";
-        }
-
-        using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-        var result = await customerService.UpdateAsync(
-            new UpdateCustomerParameters
-            {
-                Id = customerId,
-                IsFlagged = isFlagged,
-                AcceptsMarketing = acceptsMarketing,
-                TaxExempt = taxExempt,
-                Notes = combinedNotes
-            },
-            cancellationToken);
-
-        if (!result.Success || result.ResultObject is null)
-        {
-            return FailFromCrudResult(context, result, $"Failed to update customer {customerId}.");
-        }
-
-        var updated = result.ResultObject;
-        context.LogInfo($"Updated customer {customerId} (flagged={updated.IsFlagged}, marketing={updated.AcceptsMarketing}, taxExempt={updated.TaxExempt}).");
-        return Success(new UpdateCustomerFlagsActionOutput
-        {
-            CustomerId = updated.Id,
-            IsFlagged = updated.IsFlagged,
-            AcceptsMarketing = updated.AcceptsMarketing,
-            TaxExempt = updated.TaxExempt,
-            Changed = true
-        });
+        }, cancellationToken, context);
     }
 }

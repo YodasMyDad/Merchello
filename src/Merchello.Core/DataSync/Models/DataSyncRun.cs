@@ -5,6 +5,7 @@ namespace Merchello.Core.DataSync.Models;
 public class DataSyncRun
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
     public Guid? SessionId { get; set; }
     public DataSyncDirection Direction { get; set; }
     public DataSyncEntityType EntityType { get; set; }

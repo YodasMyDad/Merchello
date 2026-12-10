@@ -105,6 +105,17 @@ public class CheckoutSession
     public List<AppliedGiftCardSessionItem> AppliedGiftCards { get; set; } = [];
 
     /// <summary>
+    /// Active express checkout provider order ID created for this checkout session (e.g., PayPal Express order ID).
+    /// Used to bind server-side order patch mutations to the caller's own session.
+    /// </summary>
+    public string? ActiveExpressOrderId { get; set; }
+
+    /// <summary>
+    /// Payment provider alias associated with <see cref="ActiveExpressOrderId"/> (e.g., "paypal").
+    /// </summary>
+    public string? ActiveExpressOrderProvider { get; set; }
+
+    /// <summary>
     /// Sums applied gift card amounts in the session, optionally excluding a specific card ID.
     /// </summary>
     public decimal GetAppliedGiftCardsTotal(Guid? excludeGiftCardId = null) =>

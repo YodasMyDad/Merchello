@@ -3,6 +3,7 @@ using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Security;
@@ -18,7 +19,9 @@ public class DataSyncValidator(
     ITaxService taxService,
     ICurrencyService currencyService,
     IMerchelloStoreSettingsService storeSettingsService,
-    IOptions<DataSyncSettings> options) : IDataSyncValidator
+    IOptions<DataSyncSettings> options,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncValidator
 {
     private readonly DataSyncSettings _settings = options.Value;
 
@@ -306,14 +309,23 @@ public class DataSyncValidator(
         List<DataSyncIssueDto> issues,
         CancellationToken cancellationToken)
     {
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
         HashSet<string> existingSkus;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             existingSkus = await scope.ExecuteWithContextAsync(async db =>
             {
-                var skus = await db.Products
+                var query = db.Products
                     .AsNoTracking()
-                    .Where(p => p.Sku != null && p.Sku != "")
+                    .Where(p => p.Sku != null && p.Sku != "");
+                if (allowedProductRootIds != null)
+                {
+                    query = allowedProductRootIds.Count == 0
+                        ? query.Where(_ => false)
+                        : query.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
+                }
+
+                var skus = await query
                     .Select(p => p.Sku!)
                     .ToListAsync(cancellationToken);
                 return new HashSet<string>(skus, StringComparer.OrdinalIgnoreCase);
@@ -532,6 +544,7 @@ public class DataSyncValidator(
                 ? taxGroups.FirstOrDefault(t => t.Id == importOptions.DefaultTaxGroupId.Value)?.TaxPercentage ?? 0m
                 : taxGroups.FirstOrDefault()?.TaxPercentage ?? 0m);
 
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
         HashSet<string> existingUrls;
         HashSet<string> existingHandles;
         HashSet<string> existingTypes;
@@ -541,7 +554,15 @@ public class DataSyncValidator(
         {
             (existingUrls, existingHandles, existingTypes, existingCollections) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var roots = await db.RootProducts.AsNoTracking().Select(r => new { r.RootUrl, r.ExtendedData }).ToListAsync(cancellationToken);
+                var rootQuery = db.RootProducts.AsNoTracking();
+                if (allowedProductRootIds != null)
+                {
+                    rootQuery = allowedProductRootIds.Count == 0
+                        ? rootQuery.Where(_ => false)
+                        : rootQuery.Where(r => allowedProductRootIds.Contains(r.Id));
+                }
+
+                var roots = await rootQuery.Select(r => new { r.RootUrl, r.ExtendedData }).ToListAsync(cancellationToken);
                 var urls = new HashSet<string>(roots.Where(r => !string.IsNullOrWhiteSpace(r.RootUrl)).Select(r => r.RootUrl!), StringComparer.OrdinalIgnoreCase);
                 var handles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var r in roots)
@@ -668,14 +689,23 @@ public class DataSyncValidator(
         CancellationToken cancellationToken)
     {
         var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Inventory };
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
         HashSet<string> existingSkus;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             existingSkus = await scope.ExecuteWithContextAsync(async db =>
             {
-                var skus = await db.Products.AsNoTracking()
-                    .Where(p => p.Sku != null && p.Sku != "")
+                var query = db.Products.AsNoTracking()
+                    .Where(p => p.Sku != null && p.Sku != "");
+                if (allowedProductRootIds != null)
+                {
+                    query = allowedProductRootIds.Count == 0
+                        ? query.Where(_ => false)
+                        : query.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
+                }
+
+                var skus = await query
                     .Select(p => p.Sku!)
                     .ToListAsync(cancellationToken);
                 return new HashSet<string>(skus, StringComparer.OrdinalIgnoreCase);
@@ -773,6 +803,7 @@ public class DataSyncValidator(
         CancellationToken cancellationToken)
     {
         var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Orders };
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
 
         HashSet<string> existingInvoices;
         HashSet<string> existingCustomerEmails;
@@ -784,15 +815,26 @@ public class DataSyncValidator(
             (existingInvoices, existingCustomerEmails, existingSkus, catalogTitleLookup) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var invoices = new HashSet<string>(
-                    await db.Invoices.AsNoTracking().Select(i => i.InvoiceNumber).ToListAsync(cancellationToken),
+                    await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Select(i => i.InvoiceNumber)
+                        .ToListAsync(cancellationToken),
                     StringComparer.OrdinalIgnoreCase);
 
                 var emails = new HashSet<string>(
                     await db.Customers.AsNoTracking().Select(c => c.Email).ToListAsync(cancellationToken),
                     StringComparer.OrdinalIgnoreCase);
 
-                var products = await db.Products.AsNoTracking()
-                    .Include(p => p.ProductRoot)
+                var productQuery = db.Products.AsNoTracking().Include(p => p.ProductRoot).AsQueryable();
+                if (allowedProductRootIds != null)
+                {
+                    productQuery = allowedProductRootIds.Count == 0
+                        ? productQuery.Where(_ => false)
+                        : productQuery.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
+                }
+
+                var products = await productQuery
                     .Select(p => new { p.Id, p.Sku, p.Name, RootName = p.ProductRoot.RootName })
                     .ToListAsync(cancellationToken);
 
@@ -1135,4 +1177,17 @@ public class DataSyncValidator(
             DataSyncAutoFixCodes.LocalizeBodyHtmlImages => "Localize HTML images",
             _ => null
         };
+
+    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken cancellationToken)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+    }
 }

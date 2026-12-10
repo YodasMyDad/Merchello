@@ -7,6 +7,7 @@ import {
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 import type { DateRange, DateRangePreset, ComparePreset, CompareState, DateRangeChangeDetail } from "@analytics/types/analytics.types.js";
 
 @customElement("merchello-analytics-header")
@@ -58,14 +59,15 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   }
 
   private _formatDateRange(): string {
+    const locale = getActiveBackofficeLocale(this);
     const options: Intl.DateTimeFormatOptions = {
       month: "short",
       day: "numeric",
       year: "numeric",
     };
 
-    const start = this.dateRange.startDate.toLocaleDateString(undefined, options);
-    const end = this.dateRange.endDate.toLocaleDateString(undefined, options);
+    const start = this.dateRange.startDate.toLocaleDateString(locale, options);
+    const end = this.dateRange.endDate.toLocaleDateString(locale, options);
 
     if (this._isSameDay(this.dateRange.startDate, this.dateRange.endDate)) {
       return start;
@@ -77,6 +79,7 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   private _formatComparisonDateRange(): string {
     if (!this._compareEnabled) return "";
 
+    const locale = getActiveBackofficeLocale(this);
     const options: Intl.DateTimeFormatOptions = {
       month: "short",
       day: "numeric",
@@ -91,7 +94,13 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       compEnd.setDate(compEnd.getDate() - 1);
       const compStart = new Date(compEnd);
       compStart.setDate(compStart.getDate() - periodDays + 1);
-      return `vs ${compStart.toLocaleDateString(undefined, options)} – ${compEnd.toLocaleDateString(undefined, options)}`;
+      return localizeTerm(
+        this,
+        "merchelloAnalytics_compareVsRange",
+        "vs %0% – %1%",
+        compStart.toLocaleDateString(locale, options),
+        compEnd.toLocaleDateString(locale, options)
+      );
     }
 
     if (this._comparePreset === "previousYear") {
@@ -99,13 +108,25 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       compStart.setFullYear(compStart.getFullYear() - 1);
       const compEnd = new Date(this.dateRange.endDate);
       compEnd.setFullYear(compEnd.getFullYear() - 1);
-      return `vs ${compStart.toLocaleDateString(undefined, options)} – ${compEnd.toLocaleDateString(undefined, options)}`;
+      return localizeTerm(
+        this,
+        "merchelloAnalytics_compareVsRange",
+        "vs %0% – %1%",
+        compStart.toLocaleDateString(locale, options),
+        compEnd.toLocaleDateString(locale, options)
+      );
     }
 
     if (this._comparePreset === "custom" && this._compareCustomStartDate && this._compareCustomEndDate) {
       const compStart = this._parseLocalDate(this._compareCustomStartDate);
       const compEnd = this._parseLocalDate(this._compareCustomEndDate);
-      return `vs ${compStart.toLocaleDateString(undefined, options)} – ${compEnd.toLocaleDateString(undefined, options)}`;
+      return localizeTerm(
+        this,
+        "merchelloAnalytics_compareVsRange",
+        "vs %0% – %1%",
+        compStart.toLocaleDateString(locale, options),
+        compEnd.toLocaleDateString(locale, options)
+      );
     }
 
     return "";
@@ -191,7 +212,11 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
         this._customDateError = null;
         this._emitDateRangeChange(startDate, endDate, "custom");
       } else {
-        this._customDateError = "Start date must be before or equal to end date.";
+        this._customDateError = localizeTerm(
+          this,
+          "merchelloAnalytics_startBeforeEndError",
+          "Start date must be before or equal to end date."
+        );
       }
     }
   }
@@ -249,7 +274,11 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
         this._compareCustomDateError = null;
         this._emitCurrentState();
       } else {
-        this._compareCustomDateError = "Comparison start date must be before or equal to end date.";
+        this._compareCustomDateError = localizeTerm(
+          this,
+          "merchelloAnalytics_compareStartBeforeEndError",
+          "Comparison start date must be before or equal to end date."
+        );
       }
     }
   }
@@ -302,6 +331,16 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
   override render() {
     const comparisonLabel = this._formatComparisonDateRange();
+    const todayLabel = localizeTerm(this, "merchelloAnalytics_today", "Today");
+    const last7DaysLabel = localizeTerm(this, "merchelloAnalytics_last7Days", "Last 7 days");
+    const last30DaysLabel = localizeTerm(this, "merchelloAnalytics_last30Days", "Last 30 days");
+    const thisMonthLabel = localizeTerm(this, "merchelloAnalytics_thisMonth", "This month");
+    const lastMonthLabel = localizeTerm(this, "merchelloAnalytics_lastMonth", "Last month");
+    const customLabel = localizeTerm(this, "merchelloAnalytics_custom", "Custom");
+    const compareLabel = localizeTerm(this, "merchelloAnalytics_compare", "Compare");
+    const previousPeriodLabel = localizeTerm(this, "merchelloAnalytics_previousPeriod", "Previous period");
+    const previousYearLabel = localizeTerm(this, "merchelloAnalytics_previousYear", "Previous year");
+    const toLabel = localizeTerm(this, "merchelloAnalytics_dateRangeTo", "to");
 
     return html`
       <div class="header">
@@ -311,43 +350,43 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
               look=${this._activePreset === "today" ? "primary" : "secondary"}
               compact
               @click=${() => this._handlePresetClick("today")}
-              label="Today">
-              Today
+              label=${todayLabel}>
+              ${todayLabel}
             </uui-button>
             <uui-button
               look=${this._activePreset === "last7days" ? "primary" : "secondary"}
               compact
               @click=${() => this._handlePresetClick("last7days")}
-              label="Last 7 days">
-              Last 7 days
+              label=${last7DaysLabel}>
+              ${last7DaysLabel}
             </uui-button>
             <uui-button
               look=${this._activePreset === "last30days" ? "primary" : "secondary"}
               compact
               @click=${() => this._handlePresetClick("last30days")}
-              label="Last 30 days">
-              Last 30 days
+              label=${last30DaysLabel}>
+              ${last30DaysLabel}
             </uui-button>
             <uui-button
               look=${this._activePreset === "thisMonth" ? "primary" : "secondary"}
               compact
               @click=${() => this._handlePresetClick("thisMonth")}
-              label="This month">
-              This month
+              label=${thisMonthLabel}>
+              ${thisMonthLabel}
             </uui-button>
             <uui-button
               look=${this._activePreset === "lastMonth" ? "primary" : "secondary"}
               compact
               @click=${() => this._handlePresetClick("lastMonth")}
-              label="Last month">
-              Last month
+              label=${lastMonthLabel}>
+              ${lastMonthLabel}
             </uui-button>
             <uui-button
               look=${this._activePreset === "custom" ? "primary" : "secondary"}
               compact
               @click=${() => this._handlePresetClick("custom")}
-              label="Custom">
-              Custom
+              label=${customLabel}>
+              ${customLabel}
             </uui-button>
           </div>
 
@@ -358,14 +397,14 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                     type="date"
                     .value=${this._customStartDate || this._formatDateForInput(this.dateRange.startDate)}
                     @change=${this._handleCustomStartChange}
-                    label="Start date">
+                    label=${localizeTerm(this, "merchelloAnalytics_startDate", "Start date")}>
                   </uui-input>
-                  <span class="date-separator">to</span>
+                  <span class="date-separator">${toLabel}</span>
                   <uui-input
                     type="date"
                     .value=${this._customEndDate || this._formatDateForInput(this.dateRange.endDate)}
                     @change=${this._handleCustomEndChange}
-                    label="End date">
+                    label=${localizeTerm(this, "merchelloAnalytics_endDate", "End date")}>
                   </uui-input>
                   ${this._customDateError
                     ? html`<span class="date-error" role="alert">${this._customDateError}</span>`
@@ -385,8 +424,8 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
             class="compare-toggle"
             .checked=${this._compareEnabled}
             @change=${this._handleCompareToggle}
-            label="Compare">
-            Compare
+            label=${compareLabel}>
+            ${compareLabel}
           </uui-toggle>
 
           ${this._compareEnabled
@@ -396,22 +435,22 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                     look=${this._comparePreset === "previous" ? "primary" : "secondary"}
                     compact
                     @click=${() => this._handleComparePreset("previous")}
-                    label="Previous period">
-                    Previous period
+                    label=${previousPeriodLabel}>
+                    ${previousPeriodLabel}
                   </uui-button>
                   <uui-button
                     look=${this._comparePreset === "previousYear" ? "primary" : "secondary"}
                     compact
                     @click=${() => this._handleComparePreset("previousYear")}
-                    label="Previous year">
-                    Previous year
+                    label=${previousYearLabel}>
+                    ${previousYearLabel}
                   </uui-button>
                   <uui-button
                     look=${this._comparePreset === "custom" ? "primary" : "secondary"}
                     compact
                     @click=${() => this._handleComparePreset("custom")}
-                    label="Custom">
-                    Custom
+                    label=${customLabel}>
+                    ${customLabel}
                   </uui-button>
 
                   ${this._showCompareCustomPicker
@@ -421,14 +460,14 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                             type="date"
                             .value=${this._compareCustomStartDate}
                             @change=${this._handleCompareCustomStartChange}
-                            label="Compare start date">
+                            label=${localizeTerm(this, "merchelloAnalytics_compareStartDate", "Compare start date")}>
                           </uui-input>
-                          <span class="date-separator">to</span>
+                          <span class="date-separator">${toLabel}</span>
                           <uui-input
                             type="date"
                             .value=${this._compareCustomEndDate}
                             @change=${this._handleCompareCustomEndChange}
-                            label="Compare end date">
+                            label=${localizeTerm(this, "merchelloAnalytics_compareEndDate", "Compare end date")}>
                           </uui-input>
                           ${this._compareCustomDateError
                             ? html`<span class="date-error" role="alert">${this._compareCustomDateError}</span>`

@@ -54,7 +54,7 @@ export interface NotificationHandlerInfoDto {
   assemblyName: string | null;
   /** The handler priority from NotificationHandlerPriorityAttribute (default: 1000). Lower values execute first. */
   priority: number;
-  /** Human-readable priority category (Validation, Early, Default, Processing, Business Logic, External Sync). */
+  /** Human-readable priority category (Validation, Early Processing, Default, Core Processing, Business Rules, Late / External). */
   priorityCategory: string;
   /** The 1-based execution order within the notification's handler chain. */
   executionOrder: number;
@@ -99,8 +99,8 @@ export function getPriorityCategoryClass(category: string): string {
  * Priority legend items for the UI.
  */
 export const PRIORITY_LEGEND = [
-  { category: "Validation", range: "<500", description: "Pre-checks and validation before processing" },
-  { category: "Early Processing", range: "500-999", description: "Runs before default handlers" },
+  { category: "Validation", range: "<= 500", description: "Pre-checks and validation before processing" },
+  { category: "Early Processing", range: "501-999", description: "Runs before default handlers" },
   { category: "Default", range: "1000", description: "Standard priority for most handlers" },
   { category: "Core Processing", range: "1001-1499", description: "Main business processing after defaults" },
   { category: "Business Rules", range: "1500-1999", description: "Domain rules, fulfilment, digital delivery" },

@@ -1051,4 +1051,14 @@ describe("Payment & Express Adapters", () => {
 
     stripeCardElementsAdapter.teardown?.();
   });
+
+  it("Stripe Express registers only non-redirect wallets (no dead amazonpay/paypal/klarna aliases)", () => {
+    expect(window.MerchelloExpressAdapters?.["stripe"]).toBe(stripeExpressAdapter);
+    expect(window.MerchelloExpressAdapters?.["stripe:applepay"]).toBe(stripeExpressAdapter);
+    expect(window.MerchelloExpressAdapters?.["stripe:googlepay"]).toBe(stripeExpressAdapter);
+    expect(window.MerchelloExpressAdapters?.["stripe:link"]).toBe(stripeExpressAdapter);
+    expect(window.MerchelloExpressAdapters?.["stripe:amazonpay"]).toBeUndefined();
+    expect(window.MerchelloExpressAdapters?.["stripe:paypal"]).toBeUndefined();
+    expect(window.MerchelloExpressAdapters?.["stripe:klarna"]).toBeUndefined();
+  });
 });

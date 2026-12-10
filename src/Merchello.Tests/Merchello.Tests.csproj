@@ -27,13 +27,15 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Reference Include="Merchello.ArchitectureAnalyzers">
-      <HintPath>..\Merchello.ArchitectureAnalyzers\bin\$(Configuration)\netstandard2.0\Merchello.ArchitectureAnalyzers.dll</HintPath>
-    </Reference>
+    <ProjectReference Include="..\Merchello.ArchitectureAnalyzers\Merchello.ArchitectureAnalyzers.csproj"
+                      SetTargetFramework="TargetFramework=netstandard2.0"
+                      GlobalPropertiesToRemove="TargetFramework;TargetFrameworks" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
+    <ProjectReference Include="..\Merchello.Core.Sqlite\Merchello.Core.Sqlite.csproj" />
+    <ProjectReference Include="..\Merchello.Core.SqlServer\Merchello.Core.SqlServer.csproj" />
     <ProjectReference Include="..\Merchello\Merchello.csproj" />
     <ProjectReference Include="..\Merchello.AI\Merchello.AI.csproj" />
     <ProjectReference Include="..\Merchello.Automate\Merchello.Automate.csproj" />

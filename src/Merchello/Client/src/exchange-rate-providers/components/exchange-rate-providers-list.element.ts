@@ -15,6 +15,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-exchange-rate-providers-list")
 export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(LitElement) {
@@ -85,7 +86,10 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
       this._snapshot = snapshotResult.data ?? null;
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load providers";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloProviders_failedToLoadProviders", "Failed to load providers");
     }
 
     this._isLoading = false;
@@ -100,15 +104,23 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Success",
-        message: `${provider.displayName} is now the active exchange rate provider`,
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(
+          this,
+          "merchelloExchangeRates_providerNowActive",
+          "%0% is now the active exchange rate provider",
+          provider.displayName,
+        ),
       },
     });
 
@@ -126,13 +138,23 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: "Exchange rates refreshed" },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(
+          this,
+          "merchelloExchangeRates_ratesRefreshed",
+          "Exchange rates refreshed",
+        ),
+      },
     });
 
     await this._loadData();
@@ -163,9 +185,9 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
   }
 
   private _formatDate(dateString?: string): string {
-    if (!dateString) return "Never";
+    if (!dateString) return localizeTerm(this, "merchelloCommon_never", "Never");
     const date = new Date(dateString);
-    return date.toLocaleString();
+    return date.toLocaleString(getActiveBackofficeLocale(this));
   }
 
   private _getActiveProvider(): ExchangeRateProviderDto | undefined {
@@ -176,20 +198,34 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     const activeProvider = this._getActiveProvider();
     const rateCount = this._snapshot?.rates ? Object.keys(this._snapshot.rates).length : 0;
     const lastUpdated = this._formatDate(this._snapshot?.lastFetchedAt ?? this._snapshot?.timestampUtc);
+    const currencyUnit =
+      rateCount === 1
+        ? localizeTerm(this, "merchelloExchangeRates_currencyUnitSingular", "currency")
+        : localizeTerm(this, "merchelloExchangeRates_currencyUnitPlural", "currencies");
 
     return html`
-      <uui-box headline="Exchange Rate Status">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloExchangeRates_statusHeadline",
+          "Exchange Rate Status",
+        )}
+      >
         ${this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage)
           ? html`
               <uui-button
                 slot="header-actions"
                 look="secondary"
-                label="Refresh Now"
+                label=${localizeTerm(this, "merchelloExchangeRates_refreshNow", "Refresh Now")}
                 ?disabled=${this._isRefreshing || !activeProvider}
                 @click=${this._refreshRates}
               >
                 ${this._isRefreshing ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name="icon-sync"></uui-icon>`}
-                <span>${this._isRefreshing ? "Refreshing..." : "Refresh Now"}</span>
+                <span>
+                  ${this._isRefreshing
+                    ? localizeTerm(this, "merchelloExchangeRates_refreshing", "Refreshing...")
+                    : localizeTerm(this, "merchelloExchangeRates_refreshNow", "Refresh Now")}
+                </span>
               </uui-button>
             `
           : nothing}
@@ -200,8 +236,13 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
               <uui-icon name="icon-server-alt"></uui-icon>
             </div>
             <div class="status-card-content">
-              <span class="status-card-label">Active Provider</span>
-              <span class="status-card-value">${activeProvider?.displayName ?? "None configured"}</span>
+              <span class="status-card-label">
+                ${localizeTerm(this, "merchelloProviders_activeProvider", "Active Provider")}
+              </span>
+              <span class="status-card-value">
+                ${activeProvider?.displayName ??
+                localizeTerm(this, "merchelloProviders_noneConfigured", "None configured")}
+              </span>
             </div>
           </div>
 
@@ -210,7 +251,9 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
               <uui-icon name="icon-coins-dollar-alt"></uui-icon>
             </div>
             <div class="status-card-content">
-              <span class="status-card-label">Base Currency</span>
+              <span class="status-card-label">
+                ${localizeTerm(this, "merchelloExchangeRates_baseCurrency", "Base Currency")}
+              </span>
               <span class="status-card-value">${this._snapshot?.baseCurrency ?? this._storeCurrency}</span>
             </div>
           </div>
@@ -220,8 +263,10 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
               <uui-icon name="icon-axis-rotation"></uui-icon>
             </div>
             <div class="status-card-content">
-              <span class="status-card-label">Available Rates</span>
-              <span class="status-card-value">${rateCount} <span class="status-card-unit">currencies</span></span>
+              <span class="status-card-label">
+                ${localizeTerm(this, "merchelloExchangeRates_availableRates", "Available Rates")}
+              </span>
+              <span class="status-card-value">${rateCount} <span class="status-card-unit">${currencyUnit}</span></span>
             </div>
           </div>
 
@@ -230,7 +275,9 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
               <uui-icon name="icon-time"></uui-icon>
             </div>
             <div class="status-card-content">
-              <span class="status-card-label">Last Updated</span>
+              <span class="status-card-label">
+                ${localizeTerm(this, "merchelloExchangeRates_lastUpdated", "Last Updated")}
+              </span>
               <span class="status-card-value small">${lastUpdated}</span>
             </div>
           </div>
@@ -251,19 +298,45 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
       .filter(([code]) => !filter || code.toUpperCase().includes(filter))
       .sort(([a], [b]) => a.localeCompare(b));
     const visibleEntries = this._showAllRates || filter ? entries : entries.slice(0, 12);
+    const toggleRatesLabel = this._showAllRates
+      ? localizeTerm(this, "merchelloExchangeRates_showFewerRates", "Show fewer rates")
+      : localizeTerm(
+          this,
+          "merchelloExchangeRates_showAllRates",
+          "Show all %0% rates",
+          entries.length,
+        );
 
     return html`
-      <uui-box headline="Cached Exchange Rates">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloExchangeRates_cachedRatesHeadline",
+          "Cached Exchange Rates",
+        )}
+      >
         <div class="rates-toolbar">
           <p class="section-description rates-description">
-            Rates are relative to store base currency <strong>${baseCurrency}</strong>
-            (display multiplies by store&rarr;target; invoicing locks target&rarr;store).
+            ${localizeTerm(
+              this,
+              "merchelloExchangeRates_cachedRatesDescription",
+              "Rates are relative to store base currency %0% (display multiplies by store→target; invoicing locks target→store).",
+              baseCurrency,
+            )}
           </p>
           <uui-input
             class="rates-filter-input"
             type="search"
-            label="Filter currencies"
-            placeholder="Filter (e.g. EUR, GBP)..."
+            label=${localizeTerm(
+              this,
+              "merchelloExchangeRates_filterCurrencies",
+              "Filter currencies",
+            )}
+            placeholder=${localizeTerm(
+              this,
+              "merchelloExchangeRates_filterPlaceholder",
+              "Filter (e.g. EUR, GBP)...",
+            )}
             .value=${this._ratesFilter}
             @input=${(e: Event) => {
               this._ratesFilter = (e.target as HTMLInputElement).value;
@@ -274,13 +347,35 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
         </div>
 
         ${entries.length === 0
-          ? html`<p class="section-description">No cached rates match "${this._ratesFilter}".</p>`
+          ? html`<p class="section-description">
+              ${localizeTerm(
+                this,
+                "merchelloExchangeRates_noCachedRatesMatch",
+                'No cached rates match "%0%".',
+                this._ratesFilter,
+              )}
+            </p>`
           : html`
               <uui-table class="rates-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Currency</uui-table-head-cell>
-                  <uui-table-head-cell>1 ${baseCurrency} = (Display)</uui-table-head-cell>
-                  <uui-table-head-cell>1 Target = (Invoice Lock)</uui-table-head-cell>
+                  <uui-table-head-cell>
+                    ${localizeTerm(this, "merchelloCommon_currency", "Currency")}
+                  </uui-table-head-cell>
+                  <uui-table-head-cell>
+                    ${localizeTerm(
+                      this,
+                      "merchelloExchangeRates_colDisplayRate",
+                      "1 %0% = (Display)",
+                      baseCurrency,
+                    )}
+                  </uui-table-head-cell>
+                  <uui-table-head-cell>
+                    ${localizeTerm(
+                      this,
+                      "merchelloExchangeRates_colInvoiceLock",
+                      "1 Target = (Invoice Lock)",
+                    )}
+                  </uui-table-head-cell>
                 </uui-table-head>
                 ${visibleEntries.map(
                   ([code, rate]) => html`
@@ -298,12 +393,12 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
                       <uui-button
                         look="secondary"
                         compact
-                        label=${this._showAllRates ? "Show fewer rates" : `Show all ${entries.length} rates`}
+                        label=${toggleRatesLabel}
                         @click=${() => {
                           this._showAllRates = !this._showAllRates;
                         }}
                       >
-                        ${this._showAllRates ? "Show fewer rates" : `Show all ${entries.length} rates`}
+                        ${toggleRatesLabel}
                       </uui-button>
                     </div>
                   `
@@ -336,15 +431,18 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
           <div class="provider-actions">
             ${provider.isActive
-              ? html`<span class="active-badge"><uui-icon name="icon-check"></uui-icon> Active</span>`
+              ? html`<span class="active-badge">
+                  <uui-icon name="icon-check"></uui-icon>
+                  ${localizeTerm(this, "merchelloCommon_active", "Active")}
+                </span>`
               : canManage
                 ? html`
                     <uui-button
                       look="secondary"
-                      label="Set Active"
+                      label=${localizeTerm(this, "merchelloProviders_setActive", "Set Active")}
                       @click=${() => this._activateProvider(provider)}
                     >
-                      Set Active
+                      ${localizeTerm(this, "merchelloProviders_setActive", "Set Active")}
                     </uui-button>
                   `
                 : nothing}
@@ -352,21 +450,39 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Test ${provider.displayName}"
-                    title="Test this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_testNamed",
+                      "Test %0%",
+                      provider.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_testThisProvider",
+                      "Test this provider",
+                    )}
                     @click=${() => this._openTestModal(provider)}
                   >
                     <uui-icon name="icon-lab"></uui-icon>
-                    Test
+                    ${localizeTerm(this, "merchelloCommon_test", "Test")}
                   </uui-button>
                   <uui-button
                     look="secondary"
-                    label="Configure ${provider.displayName}"
-                    title="Configure this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureNamed",
+                      "Configure %0%",
+                      provider.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureThisProvider",
+                      "Configure this provider",
+                    )}
                     @click=${() => this._openConfigModal(provider)}
                   >
                     <uui-icon name="icon-settings"></uui-icon>
-                    Configure
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                   </uui-button>
                 `
               : nothing}
@@ -384,7 +500,13 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
           <div class="content layout-container">
             <div class="loading">
               <uui-loader></uui-loader>
-              <span>Loading exchange rate providers...</span>
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloExchangeRates_loadingProviders",
+                  "Loading exchange rate providers...",
+                )}
+              </span>
             </div>
           </div>
         </umb-body-layout>
@@ -399,8 +521,12 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="secondary" label="Retry" @click=${this._loadData}>
-                  Retry
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${this._loadData}
+                >
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
                 </uui-button>
               </div>
             </uui-box>
@@ -416,17 +542,34 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
 
           ${this._renderRatesSnapshotBox()}
 
-          <uui-box headline="Available Providers">
+          <uui-box
+            headline=${localizeTerm(this, "merchelloProviders_availableProviders", "Available Providers")}
+          >
             <p class="section-description">
-              Select which exchange rate provider to use for currency conversions.
-              Only one provider can be active at a time.
+              ${localizeTerm(
+                this,
+                "merchelloExchangeRates_availableProvidersDescription",
+                "Select which exchange rate provider to use for currency conversions. Only one provider can be active at a time.",
+              )}
             </p>
             ${this._providers.length === 0
               ? html`
                   <div class="empty-state">
                     <uui-icon name="icon-globe"></uui-icon>
-                    <p>No exchange rate providers discovered.</p>
-                    <p class="empty-hint">Exchange rate providers are discovered automatically from installed packages.</p>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloExchangeRates_noProvidersDiscovered",
+                        "No exchange rate providers discovered.",
+                      )}
+                    </p>
+                    <p class="empty-hint">
+                      ${localizeTerm(
+                        this,
+                        "merchelloExchangeRates_noProvidersHint",
+                        "Exchange rate providers are discovered automatically from installed packages.",
+                      )}
+                    </p>
                   </div>
                 `
               : html`
@@ -470,7 +613,7 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     /* Status Box */
     uui-box uui-button[slot="header-actions"] uui-icon,
     uui-box uui-button[slot="header-actions"] uui-loader-circle {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     .status-grid {
@@ -594,7 +737,7 @@ export class MerchelloExchangeRateProvidersListElement extends UmbElementMixin(L
     }
 
     .provider-card.active {
-      border-left: 4px solid var(--uui-color-positive);
+      border-inline-start: 4px solid var(--uui-color-positive);
       background: var(--uui-color-surface);
     }
 

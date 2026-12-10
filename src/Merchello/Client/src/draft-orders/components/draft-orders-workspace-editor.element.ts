@@ -1,10 +1,11 @@
 import { html, css, customElement } from "@umbraco-cms/backoffice/external/lit";
 import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-draft-orders-workspace-editor")
 export class MerchelloDraftOrdersWorkspaceEditorElement extends UmbLitElement {
   override render() {
-    return html`<umb-workspace-editor headline="Draft Orders &amp; Quotes" .enforceNoFooter=${true}></umb-workspace-editor>`;
+    return html`<umb-workspace-editor headline=${localizeTerm(this, "merchelloDraftOrders_headline", "Draft Orders & Quotes")} .enforceNoFooter=${true}></umb-workspace-editor>`;
   }
 
   static override readonly styles = [

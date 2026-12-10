@@ -6,4 +6,6 @@ namespace Merchello.Core.Payments.Providers.Mollie.Models;
 internal sealed class MolliePaymentListEmbedded
 {
     public List<MolliePaymentResponse>? Payments { get; set; }
+
+    public List<MolliePaymentResponse>? Chargebacks { get; set; }
 }

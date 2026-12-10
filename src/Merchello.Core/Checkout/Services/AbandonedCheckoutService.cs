@@ -760,7 +760,9 @@ public class AbandonedCheckoutService(
         using var scope = efCoreScopeProvider.CreateScope();
         var (token, invalidReason) = await scope.ExecuteWithContextAsync(async db =>
         {
-            var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
+            var record = await db.AbandonedCheckouts
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                .FirstOrDefaultAsync(ac => ac.Id == id, ct);
             if (record == null)
             {
                 return ((string?)null, (string?)null);
@@ -805,6 +807,80 @@ public class AbandonedCheckoutService(
         }
 
         return BuildRecoveryLink(token, abandonedSettings, storeSettings);
+    }
+
+    public async Task<CrudResult<Basket>> ValidateRecoveryTokenAsync(string token, CancellationToken ct = default)
+    {
+        var result = new CrudResult<Basket>();
+
+        Basket? basket;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            basket = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var abandoned = await db.AbandonedCheckouts
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                    .FirstOrDefaultAsync(ac => ac.RecoveryToken == token, ct);
+
+                if (abandoned == null)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Invalid recovery link",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return null;
+                }
+
+                if (abandoned.RecoveryTokenExpiresUtc < DateTime.UtcNow ||
+                    abandoned.Status == AbandonedCheckoutStatus.Expired)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "This recovery link has expired",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return null;
+                }
+
+                if (abandoned.Status == AbandonedCheckoutStatus.Converted)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "This checkout has already been completed",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return null;
+                }
+
+                var existingBasket = abandoned.BasketId.HasValue
+                    ? await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == abandoned.BasketId.Value, ct)
+                    : null;
+
+                if (existingBasket == null)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "The basket for this checkout no longer exists",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return null;
+                }
+
+                // Apply address/currency snapshots in-memory only (read-only preview — no DB mutation or status flip)
+                RestoreAddressAndCurrencySnapshots(abandoned, existingBasket);
+                return existingBasket;
+            });
+            scope.Complete();
+        }
+
+        if (basket != null)
+        {
+            result.ResultObject = basket;
+        }
+
+        return result;
     }
 
     public async Task<CrudResult<Basket>> RestoreBasketFromRecoveryAsync(string token, CancellationToken ct = default)

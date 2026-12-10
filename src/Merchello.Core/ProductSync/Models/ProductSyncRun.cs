@@ -5,6 +5,7 @@ namespace Merchello.Core.ProductSync.Models;
 public class ProductSyncRun
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
     public ProductSyncDirection Direction { get; set; }
     public ProductSyncProfile Profile { get; set; }
     public ProductSyncRunStatus Status { get; set; } = ProductSyncRunStatus.Queued;

@@ -15,6 +15,9 @@ public class ProtocolSessionDbMapping : IEntityTypeConfiguration<ProtocolSession
 
         builder.HasKey(x => x.Id);
 
+        builder.Property(x => x.StoreId)
+            .IsRequired(false);
+
         builder.Property(x => x.Protocol)
             .IsRequired()
             .HasMaxLength(32);
@@ -41,6 +44,9 @@ public class ProtocolSessionDbMapping : IEntityTypeConfiguration<ProtocolSession
             .IsRequired()
             .HasMaxLength(36)
             .IsConcurrencyToken();
+
+        builder.HasIndex(x => x.StoreId)
+            .HasDatabaseName("IX_merchelloProtocolSessions_StoreId");
 
         builder.HasIndex(x => x.AgentId)
             .HasDatabaseName("IX_merchelloProtocolSessions_AgentId");

@@ -10,7 +10,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
         "@property-editors/google-shopping-category-picker/property-editor-ui-google-shopping-category-picker.element.js"
       ),
     meta: {
-      label: "Google Shopping Category Picker",
+      label: "#merchelloPropertyEditors_googleShoppingCategoryPickerLabel",
       icon: "icon-shopping-basket-alt-2",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",

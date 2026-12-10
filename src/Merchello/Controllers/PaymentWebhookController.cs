@@ -290,15 +290,63 @@ public class PaymentWebhookController(
         switch (result.EventType)
         {
             case WebhookEventType.PaymentCompleted:
-                if (result.InvoiceId.HasValue && !string.IsNullOrEmpty(result.TransactionId) && result.Amount.HasValue)
+                if (!string.IsNullOrEmpty(result.TransactionId) &&
+                    result.Amount.HasValue &&
+                    (result.InvoiceId.HasValue || !string.IsNullOrWhiteSpace(result.OriginalTransactionId)))
                 {
                     var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
                         result.TransactionId,
                         cancellationToken);
+                    var matchedViaOriginalTransactionId = false;
+
+                    // Correlate capture webhooks (e.g., PayPal PAYMENT.CAPTURE.COMPLETED, Buckaroo Capture push)
+                    // whose capture TransactionId differs from the stored authorization TransactionId.
+                    if (existingPayment == null && !string.IsNullOrWhiteSpace(result.OriginalTransactionId))
+                    {
+                        var candidate = await paymentService.GetPaymentByTransactionIdAsync(
+                            result.OriginalTransactionId,
+                            cancellationToken);
+                        if (candidate != null &&
+                            candidate.PaymentType == PaymentType.Payment &&
+                            (!result.InvoiceId.HasValue || candidate.InvoiceId == result.InvoiceId.Value) &&
+                            (string.IsNullOrWhiteSpace(candidate.PaymentProviderAlias) ||
+                             string.Equals(candidate.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            existingPayment = candidate;
+                            matchedViaOriginalTransactionId = true;
+                        }
+                    }
+
+                    // WorldPay checkout stores HAL linkData in Payment.TransactionId while webhooks carry paymentId.
+                    // Reconcile against the existing WorldPay payment on the invoice instead of inserting a duplicate row.
+                    if (existingPayment == null &&
+                        result.InvoiceId.HasValue &&
+                        string.Equals(providerAlias, "worldpay", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var worldPayPayments = (await paymentService.GetPaymentsForInvoiceAsync(
+                            result.InvoiceId.Value,
+                            cancellationToken))
+                            .Where(p => p.PaymentType == PaymentType.Payment &&
+                                        p.PaymentSuccess &&
+                                        string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+
+                        existingPayment = worldPayPayments.FirstOrDefault(p => p.CaptureStatus == PaymentCaptureStatus.Authorized)
+                            ?? worldPayPayments.FirstOrDefault();
+                    }
 
                     // Verify store isolation on store-scoped webhooks across both new and existing payments
-                    var targetInvoiceId = existingPayment?.InvoiceId ?? result.InvoiceId.Value;
-                    if (!await IsInvoiceInActiveStoreAsync(targetInvoiceId, cancellationToken))
+                    var targetInvoiceId = existingPayment?.InvoiceId ?? result.InvoiceId;
+                    if (!targetInvoiceId.HasValue)
+                    {
+                        logger.LogWarning(
+                            "Ignoring {Provider} PaymentCompleted webhook for TransactionId={TransactionId}: no invoice could be resolved.",
+                            providerAlias,
+                            result.TransactionId);
+                        break;
+                    }
+
+                    if (!await IsInvoiceInActiveStoreAsync(targetInvoiceId.Value, cancellationToken))
                     {
                         return null;
                     }
@@ -320,9 +368,10 @@ public class PaymentWebhookController(
                         var paymentResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
-                                InvoiceId = result.InvoiceId.Value,
+                                InvoiceId = targetInvoiceId.Value,
                                 ProviderAlias = providerAlias,
                                 TransactionId = result.TransactionId,
+                                OriginalTransactionId = result.OriginalTransactionId,
                                 WebhookEventId = webhookEventId,
                                 Amount = result.Amount.Value,
                                 CurrencyCode = result.CurrencyCode,
@@ -343,11 +392,11 @@ public class PaymentWebhookController(
                         if (paymentResult.Success && paymentResult.ResultObject != null)
                         {
                             // Publish deferred invoice/order notifications now that payment is confirmed
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(result.InvoiceId.Value, postSettlementCt);
+                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(targetInvoiceId.Value, postSettlementCt);
 
                             logger.LogInformation(
                                 "Payment recorded from webhook: InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}, CaptureStatus={CaptureStatus}, RiskScore={RiskScore}",
-                                result.InvoiceId,
+                                targetInvoiceId.Value,
                                 result.Amount,
                                 result.TransactionId,
                                 captureStatus,
@@ -358,7 +407,7 @@ public class PaymentWebhookController(
                             var errorMessage = paymentResult.Messages.FirstOrDefault()?.Message ?? "Failed to record payment.";
                             logger.LogError(
                                 "RecordPaymentAsync failed for InvoiceId={InvoiceId}, TransactionId={TransactionId}: {Error}",
-                                result.InvoiceId,
+                                targetInvoiceId.Value,
                                 result.TransactionId,
                                 errorMessage);
                             return errorMessage;
@@ -375,7 +424,12 @@ public class PaymentWebhookController(
                             {
                                 InvoiceId = existingPayment.InvoiceId,
                                 ProviderAlias = providerAlias,
-                                TransactionId = result.TransactionId,
+                                TransactionId = matchedViaOriginalTransactionId
+                                    ? result.TransactionId
+                                    : (existingPayment.TransactionId ?? result.TransactionId),
+                                OriginalTransactionId = matchedViaOriginalTransactionId
+                                    ? existingPayment.TransactionId
+                                    : null,
                                 Amount = result.Amount.Value,
                                 CurrencyCode = result.CurrencyCode,
                                 SettlementCurrencyCode = result.SettlementCurrency,
@@ -421,17 +475,21 @@ public class PaymentWebhookController(
             case WebhookEventType.PaymentFailed:
             case WebhookEventType.PaymentCancelled:
                 {
-                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.TransactionId, cancellationToken))
+                    var isCancelled = result.EventType == WebhookEventType.PaymentCancelled;
+                    var targetTransactionId = isCancelled
+                        ? (result.OriginalTransactionId ?? result.TransactionId)
+                        : result.TransactionId;
+
+                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, targetTransactionId, cancellationToken))
                     {
                         return null;
                     }
 
-                    var isCancelled = result.EventType == WebhookEventType.PaymentCancelled;
                     var failureResult = await paymentService.RecordPaymentFailureAsync(
                         new RecordPaymentFailureParameters
                         {
                             ProviderAlias = providerAlias,
-                            TransactionId = result.TransactionId,
+                            TransactionId = targetTransactionId,
                             InvoiceId = result.InvoiceId,
                             IsCancelled = isCancelled,
                             Amount = result.Amount,
@@ -447,7 +505,7 @@ public class PaymentWebhookController(
                         logger.LogError(
                             "RecordPaymentFailureAsync failed for Provider={Provider}, TransactionId={TransactionId}: {Error}",
                             providerAlias,
-                            result.TransactionId,
+                            targetTransactionId,
                             errorMessage);
                         return errorMessage;
                     }
@@ -456,7 +514,7 @@ public class PaymentWebhookController(
                         "Reconciled {EventType} webhook: InvoiceId={InvoiceId}, TransactionId={TransactionId}",
                         result.EventType,
                         result.InvoiceId,
-                        result.TransactionId);
+                        targetTransactionId);
                 }
                 break;
 

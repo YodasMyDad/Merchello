@@ -12,7 +12,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Warehouse Picker",
     element: () => import("@automate/components/warehouse-picker-property-editor.element.js"),
     meta: {
-      label: "Merchello Warehouse Picker",
+      label: "#merchelloPropertyEditors_warehousePickerLabel",
       icon: "icon-box",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
@@ -24,7 +24,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Customer Segment Picker",
     element: () => import("@automate/components/customer-segment-picker-property-editor.element.js"),
     meta: {
-      label: "Merchello Customer Segment Picker",
+      label: "#merchelloPropertyEditors_customerSegmentPickerLabel",
       icon: "icon-users",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
@@ -36,7 +36,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Product Feed Picker",
     element: () => import("@automate/components/product-feed-picker-property-editor.element.js"),
     meta: {
-      label: "Merchello Product Feed Picker",
+      label: "#merchelloPropertyEditors_productFeedPickerLabel",
       icon: "icon-rss",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
@@ -48,7 +48,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Server-Side Action Picker",
     element: () => import("@automate/components/server-side-action-picker-property-editor.element.js"),
     meta: {
-      label: "Merchello Server-Side Action Picker",
+      label: "#merchelloPropertyEditors_serverSideActionPickerLabel",
       icon: "icon-flash",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
@@ -60,7 +60,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Store Picker",
     element: () => import("@automate/components/store-picker-property-editor.element.js"),
     meta: {
-      label: "Merchello Store Picker",
+      label: "#merchelloPropertyEditors_storePickerLabel",
       icon: "icon-globe-alt",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",

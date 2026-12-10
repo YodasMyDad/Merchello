@@ -14,6 +14,7 @@ import {
   type ProductSyncRunDto,
   type ProductSyncRunQueryParams,
 } from "@product-import-export/types/product-import-export.types.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-product-sync-runs-list")
 export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElement) {
@@ -99,7 +100,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     if (!this.#isConnected || requestId !== this.#reloadRequestId) return;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Unable to load run history.";
+      this._errorMessage = error?.message ?? localizeTerm(this, "merchelloImportExport_unableToLoadRunHistory", "Unable to load run history.");
       this._isLoading = false;
       this._isRefreshing = false;
       return;
@@ -164,8 +165,8 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
 
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Unable to load issues",
-          message: error?.message ?? "Issue details are unavailable for this run.",
+          headline: localizeTerm(this, "merchelloImportExport_unableToLoadIssuesHeadline", "Unable to load issues"),
+          message: error?.message ?? localizeTerm(this, "merchelloImportExport_issueDetailsUnavailable", "Issue details are unavailable for this run."),
         },
       });
       return;
@@ -187,8 +188,8 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     if (error || !blob) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Download failed",
-          message: error?.message ?? "Unable to download export file.",
+          headline: localizeTerm(this, "merchelloImportExport_downloadFailedHeadline", "Download failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloImportExport_unableToDownloadExportFile", "Unable to download export file."),
         },
       });
       return;
@@ -206,11 +207,15 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
   }
 
   private _getDirectionLabel(direction: ProductSyncDirection): string {
-    return direction === ProductSyncDirection.Import ? "Import" : "Export";
+    return direction === ProductSyncDirection.Import
+      ? localizeTerm(this, "merchelloCommon_import", "Import")
+      : localizeTerm(this, "merchelloCommon_export", "Export");
   }
 
   private _getProfileLabel(profile: number): string {
-    return profile === 0 ? "Shopify Strict" : "Merchello Extended";
+    return profile === 0
+      ? localizeTerm(this, "merchelloImportExport_profileShopifyStrict", "Shopify Strict")
+      : localizeTerm(this, "merchelloImportExport_profileMerchelloExtended", "Merchello Extended");
   }
 
   private _getStatusColor(statusCssClass: string): "default" | "warning" | "positive" | "danger" {
@@ -234,14 +239,14 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
 
   private _getSeverityLabel(severity: ProductSyncIssueSeverity): string {
     if (severity === ProductSyncIssueSeverity.Error) {
-      return "Error";
+      return localizeTerm(this, "merchelloStatus_error", "Error");
     }
 
     if (severity === ProductSyncIssueSeverity.Warning) {
-      return "Warning";
+      return localizeTerm(this, "merchelloStatus_warning", "Warning");
     }
 
-    return "Info";
+    return localizeTerm(this, "merchelloImportExport_severityInfo", "Info");
   }
 
   private _renderIssues(runId: string): unknown {
@@ -251,17 +256,19 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
 
     const issues = this._issuesByRun[runId] ?? [];
     if (issues.length === 0) {
-      return html`<p class="issues-empty">No issues were recorded for this run.</p>`;
+      return html`<p class="issues-empty">
+        ${localizeTerm(this, "merchelloImportExport_noIssuesRecorded", "No issues were recorded for this run.")}
+      </p>`;
     }
 
     return html`
       <div class="issues-table-wrap">
         <uui-table>
           <uui-table-head>
-            <uui-table-head-cell>Severity</uui-table-head-cell>
-            <uui-table-head-cell>Row</uui-table-head-cell>
-            <uui-table-head-cell>Field</uui-table-head-cell>
-            <uui-table-head-cell>Message</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSeverity", "Severity")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnRow", "Row")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnField", "Field")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnMessage", "Message")}</uui-table-head-cell>
           </uui-table-head>
           ${issues.map(
             (issue) => {
@@ -296,13 +303,13 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
       <div class="table-wrap">
         <uui-table>
           <uui-table-head>
-            <uui-table-head-cell>Requested By</uui-table-head-cell>
-            <uui-table-head-cell>Direction</uui-table-head-cell>
-            <uui-table-head-cell>Status</uui-table-head-cell>
-            <uui-table-head-cell>Counters</uui-table-head-cell>
-            <uui-table-head-cell>Started</uui-table-head-cell>
-            <uui-table-head-cell>Completed</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnRequestedBy", "Requested By")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnDirection", "Direction")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCounters", "Counters")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnStarted", "Started")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCompleted", "Completed")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._runs.map((run) => {
             const isExpanded = this._expandedRunId === run.id;
@@ -315,7 +322,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
               <uui-table-row class=${isExpanded ? "expanded-row" : ""}>
                 <uui-table-cell>
                   <div class="stack">
-                    <strong>${run.requestedByUserName ?? "Unknown"}</strong>
+                    <strong>${run.requestedByUserName ?? localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</strong>
                     <span class="muted">${formatDateTime(run.dateCreatedUtc)}</span>
                   </div>
                 </uui-table-cell>
@@ -330,7 +337,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                     <uui-tag
                       class=${statusColor === "warning" ? "warning-tag" : ""}
                       color=${statusColor}>
-                      ${run.statusLabel}
+                      ${localizeStatusLabel(this, run.statusLabel, run.statusCssClass)}
                     </uui-tag>
                     ${run.errorMessage
                       ? html`<span class="run-error-inline" title=${run.errorMessage}>${run.errorMessage}</span>`
@@ -339,9 +346,18 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                 </uui-table-cell>
                 <uui-table-cell>
                   <div class="stack">
-                    <span>${run.itemsSucceeded}/${run.itemsProcessed} succeeded</span>
+                    <span>
+                      ${localizeTerm(this, "merchelloImportExport_succeededRatio", "%0%/%1% succeeded", run.itemsSucceeded, run.itemsProcessed)}
+                    </span>
                     <span class="muted">
-                      ${run.itemsFailed} failed, ${run.warningCount} ${run.warningCount === 1 ? "warning" : "warnings"}, ${run.errorCount} ${run.errorCount === 1 ? "error" : "errors"}
+                      ${localizeTerm(
+                        this,
+                        "merchelloImportExport_failedWarningsErrorsCounts",
+                        "%0% failed, %1% warnings, %2% errors",
+                        run.itemsFailed,
+                        run.warningCount,
+                        run.errorCount,
+                      )}
                     </span>
                   </div>
                 </uui-table-cell>
@@ -352,8 +368,12 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                     <uui-button
                       compact
                       look="secondary"
-                      label=${isExpanded ? "Hide Issues" : "View Issues"}
-                      title=${isExpanded ? "Hide Issues" : "View Issues"}
+                      label=${isExpanded
+                        ? localizeTerm(this, "merchelloImportExport_hideIssues", "Hide issues")
+                        : localizeTerm(this, "merchelloImportExport_viewIssues", "View issues")}
+                      title=${isExpanded
+                        ? localizeTerm(this, "merchelloImportExport_hideIssues", "Hide issues")
+                        : localizeTerm(this, "merchelloImportExport_viewIssues", "View issues")}
                       @click=${() => this._toggleRunDetails(run.id)}>
                       <uui-icon name=${isExpanded ? "icon-navigation-up" : "icon-navigation-down"}></uui-icon>
                     </uui-button>
@@ -362,8 +382,8 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                           <uui-button
                             compact
                             look="secondary"
-                            label="Download"
-                            title="Download export CSV"
+                            label=${localizeTerm(this, "merchelloCommon_download", "Download")}
+                            title=${localizeTerm(this, "merchelloImportExport_downloadExportCsvAria", "Download export CSV")}
                             ?disabled=${isDownloading}
                             @click=${() => this._downloadExport(run)}>
                             <uui-icon name=${isDownloading ? "icon-hourglass" : "icon-download"}></uui-icon>
@@ -383,16 +403,22 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
             <div class="expanded-issues-panel">
               <div class="expanded-issues-header">
                 <strong>
-                  Issues — ${this._getDirectionLabel(expandedRun.direction)} (${formatDateTime(expandedRun.dateCreatedUtc)})
+                  ${localizeTerm(
+                    this,
+                    "merchelloImportExport_issuesPanelHeading",
+                    "Issues — %0% (%1%)",
+                    this._getDirectionLabel(expandedRun.direction),
+                    formatDateTime(expandedRun.dateCreatedUtc),
+                  )}
                 </strong>
                 <uui-button
                   compact
                   look="secondary"
-                  label="Close issues"
+                  label=${localizeTerm(this, "merchelloImportExport_closeIssuesAria", "Close issues")}
                   @click=${() => {
                     this._expandedRunId = null;
                   }}>
-                  Close
+                  ${localizeTerm(this, "merchelloCommon_close", "Close")}
                 </uui-button>
               </div>
               ${this._renderIssues(expandedRun.id)}
@@ -410,28 +436,32 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     return html`
       <div class="pagination">
         <span class="muted">
-          Showing ${(this._page - 1) * this._pageSize + 1}
-          -
-          ${Math.min(this._page * this._pageSize, this._totalItems)}
-          of ${this._totalItems}
+          ${localizeTerm(
+            this,
+            "merchelloCommon_showingRange",
+            "Showing %0%–%1% of %2%",
+            (this._page - 1) * this._pageSize + 1,
+            Math.min(this._page * this._pageSize, this._totalItems),
+            this._totalItems,
+          )}
         </span>
         <div class="actions">
           <uui-button
             compact
             look="secondary"
-            label="Previous page"
+            label=${localizeTerm(this, "merchelloImportExport_previousPageAria", "Previous page")}
             ?disabled=${this._page <= 1}
             @click=${() => this._handlePageChange(this._page - 1)}>
-            Previous
+            ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
           </uui-button>
-          <span>Page ${this._page} of ${this._totalPages}</span>
+          <span>${localizeTerm(this, "merchelloCommon_pageOf", "Page %0% of %1%", this._page, this._totalPages)}</span>
           <uui-button
             compact
             look="secondary"
-            label="Next page"
+            label=${localizeTerm(this, "merchelloImportExport_nextPageAria", "Next page")}
             ?disabled=${this._page >= this._totalPages}
             @click=${() => this._handlePageChange(this._page + 1)}>
-            Next
+            ${localizeTerm(this, "merchelloCommon_next", "Next")}
           </uui-button>
         </div>
       </div>
@@ -440,14 +470,14 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
 
   override render() {
     return html`
-      <uui-box headline="Run History">
+      <uui-box headline=${localizeTerm(this, "merchello_runHistory", "Run History")}>
         <div class="toolbar">
           <uui-select
-            label="Direction"
+            label=${localizeTerm(this, "merchelloImportExport_columnDirection", "Direction")}
             .options=${[
-              { name: "All Directions", value: "", selected: this._directionFilter === "" },
-              { name: "Imports", value: String(ProductSyncDirection.Import), selected: this._directionFilter === String(ProductSyncDirection.Import) },
-              { name: "Exports", value: String(ProductSyncDirection.Export), selected: this._directionFilter === String(ProductSyncDirection.Export) },
+              { name: localizeTerm(this, "merchelloImportExport_allDirections", "All Directions"), value: "", selected: this._directionFilter === "" },
+              { name: localizeTerm(this, "merchelloImportExport_importsOption", "Imports"), value: String(ProductSyncDirection.Import), selected: this._directionFilter === String(ProductSyncDirection.Import) },
+              { name: localizeTerm(this, "merchelloImportExport_exportsOption", "Exports"), value: String(ProductSyncDirection.Export), selected: this._directionFilter === String(ProductSyncDirection.Export) },
             ]}
             @change=${(event: Event) => {
               this._directionFilter = (event.target as HTMLSelectElement).value;
@@ -456,13 +486,13 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
           </uui-select>
 
           <uui-select
-            label="Status"
+            label=${localizeTerm(this, "merchelloCommon_status", "Status")}
             .options=${[
-              { name: "All Statuses", value: "", selected: this._statusFilter === "" },
-              { name: "Queued", value: String(ProductSyncRunStatus.Queued), selected: this._statusFilter === String(ProductSyncRunStatus.Queued) },
-              { name: "Running", value: String(ProductSyncRunStatus.Running), selected: this._statusFilter === String(ProductSyncRunStatus.Running) },
-              { name: "Completed", value: String(ProductSyncRunStatus.Completed), selected: this._statusFilter === String(ProductSyncRunStatus.Completed) },
-              { name: "Failed", value: String(ProductSyncRunStatus.Failed), selected: this._statusFilter === String(ProductSyncRunStatus.Failed) },
+              { name: localizeTerm(this, "merchelloImportExport_allStatuses", "All Statuses"), value: "", selected: this._statusFilter === "" },
+              { name: localizeTerm(this, "merchelloStatus_queued", "Queued"), value: String(ProductSyncRunStatus.Queued), selected: this._statusFilter === String(ProductSyncRunStatus.Queued) },
+              { name: localizeTerm(this, "merchelloStatus_running", "Running"), value: String(ProductSyncRunStatus.Running), selected: this._statusFilter === String(ProductSyncRunStatus.Running) },
+              { name: localizeTerm(this, "merchelloStatus_completed", "Completed"), value: String(ProductSyncRunStatus.Completed), selected: this._statusFilter === String(ProductSyncRunStatus.Completed) },
+              { name: localizeTerm(this, "merchelloStatus_failed", "Failed"), value: String(ProductSyncRunStatus.Failed), selected: this._statusFilter === String(ProductSyncRunStatus.Failed) },
             ]}
             @change=${(event: Event) => {
               this._statusFilter = (event.target as HTMLSelectElement).value;
@@ -472,11 +502,11 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
 
           <uui-button
             look="secondary"
-            label="Refresh run history"
+            label=${localizeTerm(this, "merchelloImportExport_refreshRunHistoryAria", "Refresh run history")}
             @click=${() => this.reload()}
             ?disabled=${this._isRefreshing}>
             <uui-icon name=${this._isRefreshing ? "icon-hourglass" : "icon-refresh"}></uui-icon>
-            Refresh
+            ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
           </uui-button>
         </div>
 
@@ -490,7 +520,9 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
                 </div>
               `
             : this._runs.length === 0
-              ? html`<p class="empty">No import/export runs found for the selected filters.</p>`
+              ? html`<p class="empty">
+                  ${localizeTerm(this, "merchelloImportExport_noRunsForFilters", "No import/export runs found for the selected filters.")}
+                </p>`
               : html`${this._renderTable()}${this._renderPagination()}`}
       </uui-box>
     `;
@@ -510,7 +542,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     }
 
     .toolbar uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .warning-tag {
@@ -562,7 +594,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
     }
 
     .actions-header {
-      text-align: right;
+      text-align: end;
     }
 
     .actions {

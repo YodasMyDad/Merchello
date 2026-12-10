@@ -564,7 +564,7 @@ public sealed class UpgradeAssistantService(
 
         if (providersEncrypted > 0)
         {
-            paymentProviderManager.RefreshCache();
+            await paymentProviderManager.RefreshCacheAsync(CancellationToken.None);
             shippingProviderManager.ClearCache();
             fulfilmentProviderManager.ClearCache();
         }

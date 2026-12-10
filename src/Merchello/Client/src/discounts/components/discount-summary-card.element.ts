@@ -9,10 +9,16 @@ import {
   DiscountRequirementType,
   DiscountValueType,
   DISCOUNT_CATEGORIES,
+  getDiscountCategoryLabel,
 } from "@discounts/types/discount.types.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, subscribeStoreSettings } from "@api/store-settings.js";
+import {
+  getActiveBackofficeLocale,
+  localizeStatusLabel,
+  localizeTerm,
+} from "@localization/utils/localize.js";
 
 function normalizeUtcIsoString(isoString: string): string {
   const trimmed = isoString.trim();
@@ -54,44 +60,76 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
     if (!this.discount) return "";
 
     if (this.discount.category === DiscountCategory.FreeShipping) {
-      return "Free shipping";
+      return localizeTerm(this, "merchelloDiscounts_categoryFreeShipping", "Free shipping");
     }
 
     if (this.discount.category === DiscountCategory.BuyXGetY && this.discount.buyXGetYConfig) {
       const cfg = this.discount.buyXGetYConfig;
       const buyText =
         cfg.buyTriggerType === BuyXTriggerType.MinimumPurchaseAmount
-          ? `Spend ${formatCurrency(cfg.buyTriggerValue ?? 0, this._currencyCode, this._currencySymbol)}`
-          : `Buy ${formatNumber(cfg.buyTriggerValue ?? 1, 0)}`;
+          ? localizeTerm(
+              this,
+              "merchelloDiscounts_summarySpend",
+              "Spend %0%",
+              formatCurrency(cfg.buyTriggerValue ?? 0, this._currencyCode, this._currencySymbol),
+            )
+          : localizeTerm(
+              this,
+              "merchelloDiscounts_summaryBuy",
+              "Buy %0%",
+              formatNumber(cfg.buyTriggerValue ?? 1, 0),
+            );
       const getReward =
         cfg.getValueType === DiscountValueType.Free
-          ? "free"
+          ? localizeTerm(this, "merchelloDiscounts_summaryFreeLower", "free")
           : cfg.getValueType === DiscountValueType.Percentage
-            ? `${formatNumber(cfg.getValue ?? 0, 2)}% off`
-            : `${formatCurrency(cfg.getValue ?? 0, this._currencyCode, this._currencySymbol)} off`;
-      return `${buyText}, get ${formatNumber(cfg.getQuantity ?? 1, 0)} ${getReward}`;
+            ? localizeTerm(this, "merchelloDiscounts_summaryAmountOff", "%0% off", `${formatNumber(cfg.getValue ?? 0, 2)}%`)
+            : localizeTerm(
+                this,
+                "merchelloDiscounts_summaryAmountOff",
+                "%0% off",
+                formatCurrency(cfg.getValue ?? 0, this._currencyCode, this._currencySymbol),
+              );
+      return localizeTerm(
+        this,
+        "merchelloDiscounts_summaryBuyGet",
+        "%0%, get %1% %2%",
+        buyText,
+        formatNumber(cfg.getQuantity ?? 1, 0),
+        getReward,
+      );
     }
 
     if (this.discount.valueType === DiscountValueType.Free) {
-      return "Free (100% off)";
+      return localizeTerm(this, "merchelloDiscounts_summaryFreeFull", "Free (100% off)");
     }
 
     if (this.discount.valueType === DiscountValueType.Percentage) {
-      return `${formatNumber(this.discount.value ?? 0, 2)}% off`;
+      return localizeTerm(
+        this,
+        "merchelloDiscounts_summaryAmountOff",
+        "%0% off",
+        `${formatNumber(this.discount.value ?? 0, 2)}%`,
+      );
     }
 
     if (this.discount.valueType === DiscountValueType.FixedAmount) {
-      return `${formatCurrency(this.discount.value ?? 0, this._currencyCode, this._currencySymbol)} off`;
+      return localizeTerm(
+        this,
+        "merchelloDiscounts_summaryAmountOff",
+        "%0% off",
+        formatCurrency(this.discount.value ?? 0, this._currencyCode, this._currencySymbol),
+      );
     }
 
     return this.discount.formattedValue;
   }
 
   private _formatDate(isoString: string | null | undefined): string {
-    if (!isoString) return "Not set";
+    if (!isoString) return localizeTerm(this, "merchelloDiscounts_notSet", "Not set");
     const date = new Date(normalizeUtcIsoString(isoString));
-    if (Number.isNaN(date.getTime())) return "Not set";
-    return date.toLocaleDateString(undefined, {
+    if (Number.isNaN(date.getTime())) return localizeTerm(this, "merchelloDiscounts_notSet", "Not set");
+    return date.toLocaleDateString(getActiveBackofficeLocale(this), {
       year: "numeric",
       month: "short",
       day: "numeric",
@@ -118,7 +156,7 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
     if (!this.discount) return nothing;
 
     const categoryInfo = this._getCategoryInfo(this.discount.category);
-    const statusLabel = this.discount.statusLabel;
+    const statusLabel = localizeStatusLabel(this, this.discount.statusLabel, this.discount.statusColor);
     const statusColor = this.discount.statusColor;
     const hasMinRequirement =
       this.discount.requirementType !== DiscountRequirementType.None &&
@@ -131,7 +169,7 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
         <div class="card-header">
           <div class="category-badge">
             <uui-icon name=${categoryInfo?.icon ?? "icon-tag"}></uui-icon>
-            <span>${categoryInfo?.label ?? "Discount"}</span>
+            <span>${getDiscountCategoryLabel(this, this.discount.category, localizeTerm(this, "merchelloCommon_discount", "Discount"))}</span>
           </div>
           ${!this.isNew
             ? html`<span class="badge ${statusColor}">${statusLabel}</span>`
@@ -144,13 +182,13 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
             ? html`
                 <div class="code-display">
                   <uui-icon name="icon-barcode"></uui-icon>
-                  <span class="code-value">${this.discount.code || "No code set"}</span>
+                  <span class="code-value">${this.discount.code || localizeTerm(this, "merchelloDiscounts_noCodeSet", "No code set")}</span>
                 </div>
               `
             : html`
                 <div class="automatic-badge">
                   <uui-icon name="icon-flash"></uui-icon>
-                  <span>Automatic discount</span>
+                  <span>${localizeTerm(this, "merchelloDiscounts_methodAutomatic", "Automatic discount")}</span>
                 </div>
               `}
         </div>
@@ -159,30 +197,59 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
 
         <!-- Summary Details -->
         <div class="summary-list">
-          ${this._renderSummaryItem("Value", this._formatValue(), "icon-coin")}
+          ${this._renderSummaryItem(localizeTerm(this, "merchelloCommon_value", "Value"), this._formatValue(), "icon-coin")}
 
           ${hasMinRequirement
             ? this._renderSummaryItem(
-                "Minimum",
+                localizeTerm(this, "merchelloDiscounts_minimum", "Minimum"),
                 this.discount.requirementType === DiscountRequirementType.MinimumPurchaseAmount
-                  ? `${formatCurrency(this.discount.requirementValue ?? 0, this._currencyCode, this._currencySymbol)} purchase`
-                  : `${formatNumber(this.discount.requirementValue ?? 0, 0)} ${(this.discount.requirementValue ?? 0) === 1 ? "item" : "items"}`,
+                  ? localizeTerm(
+                      this,
+                      "merchelloDiscounts_minimumPurchaseSummary",
+                      "%0% purchase",
+                      formatCurrency(this.discount.requirementValue ?? 0, this._currencyCode, this._currencySymbol),
+                    )
+                  : (this.discount.requirementValue ?? 0) === 1
+                    ? localizeTerm(
+                        this,
+                        "merchelloCommon_itemCountSingular",
+                        "%0% item",
+                        formatNumber(this.discount.requirementValue ?? 0, 0),
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloCommon_itemCountPlural",
+                        "%0% items",
+                        formatNumber(this.discount.requirementValue ?? 0, 0),
+                      ),
                 "icon-shopping-basket"
               )
             : nothing}
 
           ${this._renderSummaryItem(
-            "Usage",
+            localizeTerm(this, "merchelloDiscounts_usage", "Usage"),
             this.discount.totalUsageLimit
               ? `${formatNumber(this.discount.currentUsageCount, 0)} / ${formatNumber(this.discount.totalUsageLimit, 0)}`
-              : `${formatNumber(this.discount.currentUsageCount, 0)} ${this.discount.currentUsageCount === 1 ? "use" : "uses"}`,
+              : this.discount.currentUsageCount === 1
+                ? localizeTerm(
+                    this,
+                    "merchelloDiscounts_usageCountSingular",
+                    "%0% use",
+                    formatNumber(this.discount.currentUsageCount, 0),
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloDiscounts_usageCountPlural",
+                    "%0% uses",
+                    formatNumber(this.discount.currentUsageCount, 0),
+                  ),
             "icon-users"
           )}
 
-          ${this._renderSummaryItem("Starts", this._formatDate(this.discount.startsAt), "icon-calendar")}
+          ${this._renderSummaryItem(localizeTerm(this, "merchelloDiscounts_starts", "Starts"), this._formatDate(this.discount.startsAt), "icon-calendar")}
 
           ${this.discount.endsAt
-            ? this._renderSummaryItem("Ends", this._formatDate(this.discount.endsAt), "icon-calendar")
+            ? this._renderSummaryItem(localizeTerm(this, "merchelloDiscounts_ends", "Ends"), this._formatDate(this.discount.endsAt), "icon-calendar")
             : nothing}
         </div>
 
@@ -190,21 +257,21 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
 
         <!-- Combinations -->
         <div class="combinations-section">
-          <span class="section-label">Combinations</span>
+          <span class="section-label">${localizeTerm(this, "merchelloDiscounts_combinations", "Combinations")}</span>
           <div class="combinations-chips">
             ${this.discount.canCombineWithProductDiscounts
-              ? html`<span class="combo-chip"><uui-icon name="icon-tags"></uui-icon> Product</span>`
+              ? html`<span class="combo-chip"><uui-icon name="icon-tags"></uui-icon> ${localizeTerm(this, "merchelloDiscounts_combinationProduct", "Product")}</span>`
               : nothing}
             ${this.discount.canCombineWithOrderDiscounts
-              ? html`<span class="combo-chip"><uui-icon name="icon-receipt-dollar"></uui-icon> Order</span>`
+              ? html`<span class="combo-chip"><uui-icon name="icon-receipt-dollar"></uui-icon> ${localizeTerm(this, "merchelloDiscounts_combinationOrder", "Order")}</span>`
               : nothing}
             ${this.discount.canCombineWithShippingDiscounts
-              ? html`<span class="combo-chip"><uui-icon name="icon-truck"></uui-icon> Shipping</span>`
+              ? html`<span class="combo-chip"><uui-icon name="icon-truck"></uui-icon> ${localizeTerm(this, "merchelloCommon_shipping", "Shipping")}</span>`
               : nothing}
             ${!this.discount.canCombineWithProductDiscounts &&
             !this.discount.canCombineWithOrderDiscounts &&
             !this.discount.canCombineWithShippingDiscounts
-              ? html`<span class="no-combinations">Cannot combine with other discounts</span>`
+              ? html`<span class="no-combinations">${localizeTerm(this, "merchelloDiscounts_cannotCombine", "Cannot combine with other discounts")}</span>`
               : nothing}
           </div>
         </div>

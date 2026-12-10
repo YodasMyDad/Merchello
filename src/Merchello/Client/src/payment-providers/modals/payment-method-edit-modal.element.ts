@@ -18,6 +18,7 @@ import type {
 } from "@payment-providers/modals/payment-method-edit-modal.token.js";
 import { getBrandIconSvg } from "@payment-providers/utils/brand-icons.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-payment-method-edit-modal")
 export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
@@ -178,7 +179,11 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
       this._feeType !== PaymentFeeType.None &&
       (parsedFeeAmount == null || !Number.isFinite(parsedFeeAmount) || parsedFeeAmount <= 0)
     ) {
-      this._errorMessage = "Enter a fee amount greater than 0, or set Fee Type to None.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloPayments_feeAmountValidation",
+        "Enter a fee amount greater than 0, or set Fee Type to None.",
+      );
       this._isSaving = false;
       return;
     }
@@ -240,7 +245,14 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Saved", message: "Payment method settings updated" },
+      data: {
+        headline: localizeTerm(this, "merchelloProviders_saved", "Saved"),
+        message: localizeTerm(
+          this,
+          "merchelloPayments_methodSettingsUpdated",
+          "Payment method settings updated",
+        ),
+      },
     });
 
     this.value = { isChanged: true };
@@ -254,7 +266,12 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
 
   private _getPreviewDisplayName(): string {
     const method = this.data?.method;
-    return this._displayNameOverride || method?.defaultDisplayName || method?.displayName || "Payment Method";
+    return (
+      this._displayNameOverride ||
+      method?.defaultDisplayName ||
+      method?.displayName ||
+      localizeTerm(this, "merchelloPayments_paymentMethodFallback", "Payment Method")
+    );
   }
 
   private _renderPreview(): unknown {
@@ -281,7 +298,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     }
 
     return html`
-      <uui-box headline="Checkout Preview">
+      <uui-box headline=${localizeTerm(this, "merchelloPayments_checkoutPreview", "Checkout Preview")}>
         <div class="checkout-preview">
           <div
             class="preview-method"
@@ -295,7 +312,13 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
             <span class="preview-method-name">${this._getPreviewDisplayName()}</span>
             <span class="preview-radio"></span>
           </div>
-          <p class="preview-hint">Shows how this method appears at checkout</p>
+          <p class="preview-hint">
+            ${localizeTerm(
+              this,
+              "merchelloPayments_previewHint",
+              "Shows how this method appears at checkout",
+            )}
+          </p>
         </div>
       </uui-box>
     `;
@@ -306,25 +329,34 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     const mediaValue = this._iconMediaKey
       ? [{ key: this._iconMediaKey, mediaKey: this._iconMediaKey }]
       : [];
+    const defaultLabel =
+      method?.defaultDisplayName ??
+      localizeTerm(this, "merchelloPayments_defaultLower", "default");
 
     return html`
-      <uui-box headline="Display">
+      <uui-box headline=${localizeTerm(this, "merchelloPayments_displaySection", "Display")}>
         <div class="form-section">
           <div class="form-row">
-            <label>Display Name</label>
+            <label>${localizeTerm(this, "merchelloPayments_displayName", "Display Name")}</label>
             <uui-input
-              label="Display name"
+              label=${localizeTerm(this, "merchelloPayments_displayName", "Display Name")}
               .value=${this._displayNameOverride}
-              placeholder="${method?.defaultDisplayName ?? 'Enter display name'}"
+              placeholder=${method?.defaultDisplayName ??
+              localizeTerm(this, "merchelloPayments_enterDisplayName", "Enter display name")}
               @input=${this._handleDisplayNameChange}
             ></uui-input>
             <span class="hint">
-              Leave empty to use: "${method?.defaultDisplayName ?? 'default'}"
+              ${localizeTerm(
+                this,
+                "merchelloPayments_leaveEmptyToUse",
+                'Leave empty to use: "%0%"',
+                defaultLabel,
+              )}
             </span>
           </div>
 
           <div class="form-row">
-            <label>Custom Icon</label>
+            <label>${localizeTerm(this, "merchelloPayments_customIcon", "Custom Icon")}</label>
             <umb-input-rich-media
               .value=${mediaValue}
               .max=${1}
@@ -334,16 +366,31 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
             ${this._iconMediaKey
               ? html`
                   <uui-button
-                    label="Remove icon"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloPayments_removeCustomIcon",
+                      "Remove custom icon",
+                    )}
                     look="placeholder"
                     compact
                     @click=${this._clearIcon}
                   >
-                    <uui-icon name="icon-trash"></uui-icon> Remove custom icon
+                    <uui-icon name="icon-trash"></uui-icon>
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_removeCustomIcon",
+                      "Remove custom icon",
+                    )}
                   </uui-button>
                 `
               : nothing}
-            <span class="hint">64x64px recommended. PNG or uploaded SVG.</span>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloPayments_customIconHint",
+                "64x64px recommended. PNG or uploaded SVG.",
+              )}
+            </span>
           </div>
         </div>
       </uui-box>
@@ -353,12 +400,33 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
   private _renderFeeSection(): unknown {
     const currencySymbol = getCurrencySymbol();
     const feeTypeOptions = [
-      { name: "None (no fee)", value: String(PaymentFeeType.None), selected: this._feeType === PaymentFeeType.None },
-      { name: `Fixed Amount (${currencySymbol})`, value: String(PaymentFeeType.FixedAmount), selected: this._feeType === PaymentFeeType.FixedAmount },
-      { name: "Percentage (%)", value: String(PaymentFeeType.Percentage), selected: this._feeType === PaymentFeeType.Percentage },
+      {
+        name: localizeTerm(this, "merchelloPayments_feeTypeNone", "None (no fee)"),
+        value: String(PaymentFeeType.None),
+        selected: this._feeType === PaymentFeeType.None,
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloPayments_feeTypeFixed",
+          "Fixed Amount (%0%)",
+          currencySymbol,
+        ),
+        value: String(PaymentFeeType.FixedAmount),
+        selected: this._feeType === PaymentFeeType.FixedAmount,
+      },
+      {
+        name: localizeTerm(this, "merchelloPayments_feeTypePercentage", "Percentage (%)"),
+        value: String(PaymentFeeType.Percentage),
+        selected: this._feeType === PaymentFeeType.Percentage,
+      },
     ];
     const taxGroupOptions = [
-      { name: "Not taxed (0%)", value: "", selected: !this._feeTaxGroupId },
+      {
+        name: localizeTerm(this, "merchelloPayments_notTaxed", "Not taxed (0%)"),
+        value: "",
+        selected: !this._feeTaxGroupId,
+      },
       ...this._taxGroups.map((tg) => ({
         name: `${tg.name} (${tg.taxPercentage}%)`,
         value: tg.id,
@@ -367,19 +435,29 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     ];
 
     return html`
-      <uui-box headline="Payment Method Fee / Surcharge">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloPayments_feeSectionHeadline",
+          "Payment Method Fee / Surcharge",
+        )}
+      >
         <div class="form-section">
           <div class="form-row">
-            <label>Fee Type</label>
+            <label>${localizeTerm(this, "merchelloPayments_feeType", "Fee Type")}</label>
             <uui-select
-              label="Fee type"
+              label=${localizeTerm(this, "merchelloPayments_feeType", "Fee Type")}
               .options=${feeTypeOptions}
               @change=${(e: Event) => {
                 this._feeType = Number((e.target as HTMLSelectElement).value) as PaymentFeeType;
               }}
             ></uui-select>
             <span class="hint">
-              Note: Consumer card surcharges are restricted in the UK &amp; EU under PSD2. Use only where legally permitted (e.g., B2B, COD, bank transfer, or invoice handling fees).
+              ${localizeTerm(
+                this,
+                "merchelloPayments_feeLegalNote",
+                "Note: Consumer card surcharges are restricted in the UK & EU under PSD2. Use only where legally permitted (e.g., B2B, COD, bank transfer, or invoice handling fees).",
+              )}
             </span>
           </div>
 
@@ -387,10 +465,21 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="form-row">
                   <label>
-                    ${this._feeType === PaymentFeeType.Percentage ? "Fee Percentage (%)" : `Fee Amount (${currencySymbol})`}
+                    ${this._feeType === PaymentFeeType.Percentage
+                      ? localizeTerm(
+                          this,
+                          "merchelloPayments_feePercentageLabel",
+                          "Fee Percentage (%)",
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloPayments_feeAmountLabel",
+                          "Fee Amount (%0%)",
+                          currencySymbol,
+                        )}
                   </label>
                   <uui-input
-                    label="Fee amount"
+                    label=${localizeTerm(this, "merchelloPayments_feeAmountAria", "Fee amount")}
                     type="number"
                     step="0.01"
                     min="0"
@@ -403,28 +492,46 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
                 </div>
 
                 <div class="form-row">
-                  <label>Fee Tax Group</label>
+                  <label>${localizeTerm(this, "merchelloPayments_feeTaxGroup", "Fee Tax Group")}</label>
                   <uui-select
-                    label="Fee tax group"
+                    label=${localizeTerm(this, "merchelloPayments_feeTaxGroup", "Fee Tax Group")}
                     .options=${taxGroupOptions}
                     @change=${(e: Event) => {
                       this._feeTaxGroupId = (e.target as HTMLSelectElement).value;
                     }}
                   ></uui-select>
-                  <span class="hint">Optional tax group applied to the payment fee line item.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_feeTaxGroupHint",
+                      "Optional tax group applied to the payment fee line item.",
+                    )}
+                  </span>
                 </div>
 
                 <div class="form-row">
-                  <label>Fee Accounting SKU</label>
+                  <label>
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_feeAccountingSku",
+                      "Fee Accounting SKU",
+                    )}
+                  </label>
                   <uui-input
-                    label="Fee SKU"
+                    label=${localizeTerm(this, "merchelloPayments_feeSkuAria", "Fee SKU")}
                     .value=${this._feeSku}
                     placeholder="PAYFEE-COD"
                     @input=${(e: Event) => {
                       this._feeSku = (e.target as HTMLInputElement).value;
                     }}
                   ></uui-input>
-                  <span class="hint">Optional SKU exported to ERP/accounting systems (defaults to PAYFEE-{METHOD}).</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_feeSkuHint",
+                      "Optional SKU exported to ERP/accounting systems (defaults to PAYFEE-{METHOD}).",
+                    )}
+                  </span>
                 </div>
               `
             : nothing}
@@ -462,24 +569,44 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
 
   private _renderStyleSection(): unknown {
     return html`
-      <uui-box headline="Checkout Styling">
+      <uui-box headline=${localizeTerm(this, "merchelloPayments_checkoutStyling", "Checkout Styling")}>
         <div class="form-section">
           <div class="color-row">
-            ${this._renderColorPicker("Background Color", this._backgroundColor, "backgroundColor")}
-            ${this._renderColorPicker("Border Color", this._borderColor, "borderColor")}
+            ${this._renderColorPicker(
+              localizeTerm(this, "merchelloPayments_backgroundColour", "Background Colour"),
+              this._backgroundColor,
+              "backgroundColor",
+            )}
+            ${this._renderColorPicker(
+              localizeTerm(this, "merchelloPayments_borderColour", "Border Colour"),
+              this._borderColor,
+              "borderColor",
+            )}
           </div>
 
           <div class="color-row">
-            ${this._renderColorPicker("Text Color", this._textColor, "textColor")}
+            ${this._renderColorPicker(
+              localizeTerm(this, "merchelloPayments_textColour", "Text Colour"),
+              this._textColor,
+              "textColor",
+            )}
           </div>
 
           <div class="selected-toggle">
             <uui-checkbox
-              label="Use different colors when selected"
+              label=${localizeTerm(
+                this,
+                "merchelloPayments_useSelectedColours",
+                "Use different colours when selected",
+              )}
               ?checked=${this._useSelectedColors}
               @change=${this._toggleUseSelectedColors}
             >
-              Use different colors when selected
+              ${localizeTerm(
+                this,
+                "merchelloPayments_useSelectedColours",
+                "Use different colours when selected",
+              )}
             </uui-checkbox>
           </div>
 
@@ -488,21 +615,25 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
                 <div class="selected-colors">
                   <div class="color-row">
                     ${this._renderColorPicker(
-                      "Selected Background",
+                      localizeTerm(
+                        this,
+                        "merchelloPayments_selectedBackground",
+                        "Selected Background",
+                      ),
                       this._selectedBackgroundColor,
-                      "selectedBackgroundColor"
+                      "selectedBackgroundColor",
                     )}
                     ${this._renderColorPicker(
-                      "Selected Border",
+                      localizeTerm(this, "merchelloPayments_selectedBorder", "Selected Border"),
                       this._selectedBorderColor,
-                      "selectedBorderColor"
+                      "selectedBorderColor",
                     )}
                   </div>
                   <div class="color-row">
                     ${this._renderColorPicker(
-                      "Selected Text",
+                      localizeTerm(this, "merchelloPayments_selectedText", "Selected Text"),
                       this._selectedTextColor,
-                      "selectedTextColor"
+                      "selectedTextColor",
                     )}
                   </div>
                 </div>
@@ -511,12 +642,20 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
 
           <div class="reset-section">
             <uui-button
-              label="Reset to Provider Defaults"
+              label=${localizeTerm(
+                this,
+                "merchelloPayments_resetToDefaults",
+                "Reset to Provider Defaults",
+              )}
               look="secondary"
               @click=${this._resetToDefaults}
             >
               <uui-icon name="icon-undo"></uui-icon>
-              Reset to Provider Defaults
+              ${localizeTerm(
+                this,
+                "merchelloPayments_resetToDefaults",
+                "Reset to Provider Defaults",
+              )}
             </uui-button>
           </div>
         </div>
@@ -528,7 +667,9 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
     const method = this.data?.method;
 
     return html`
-      <umb-body-layout headline="Edit Payment Method">
+      <umb-body-layout
+        headline=${localizeTerm(this, "merchelloPayments_editPaymentMethod", "Edit Payment Method")}
+      >
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -542,7 +683,9 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
           <p class="method-info">
             <strong>${method?.displayName}</strong>
             ${method?.isExpressCheckout
-              ? html`<span class="express-badge">Express</span>`
+              ? html`<span class="express-badge">
+                  ${localizeTerm(this, "merchelloPayments_expressBadge", "Express")}
+                </span>`
               : nothing}
           </p>
 
@@ -554,15 +697,15 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
 
         <div slot="actions">
           <uui-button
-            label="Cancel"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Cancel
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
           <uui-button
-            label="Save"
+            label=${localizeTerm(this, "merchelloCommon_save", "Save")}
             look="primary"
             color="positive"
             @click=${this._handleSave}
@@ -571,7 +714,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
             ${this._isSaving
               ? html`<uui-loader-circle></uui-loader-circle>`
               : nothing}
-            Save
+            ${localizeTerm(this, "merchelloCommon_save", "Save")}
           </uui-button>
         </div>
       </umb-body-layout>

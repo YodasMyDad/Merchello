@@ -1,3 +1,5 @@
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+
 export type MarketRoundingRule = 0 | 10 | 20 | 30 | "None" | "NearestWhole" | "Dot99" | "Dot95";
 export type PriceListAssignmentType = 0 | 10 | 20 | "Market" | "CustomerSegment" | "MemberGroup";
 
@@ -137,13 +139,13 @@ export function toNumericRoundingRule(rule: MarketRoundingRule | number | undefi
 export function formatRoundingRuleLabel(rule: MarketRoundingRule | number | undefined): string {
   switch (toNumericRoundingRule(rule)) {
     case 10:
-      return "Nearest Whole (e.g. 20.00)";
+      return lookupLocalizedTerm("merchelloMarkets_roundingNearestWhole") ?? "Nearest Whole (e.g. 20.00)";
     case 20:
-      return ".99 Psychological (e.g. 19.99)";
+      return lookupLocalizedTerm("merchelloMarkets_roundingDot99") ?? ".99 Psychological (e.g. 19.99)";
     case 30:
-      return ".95 Psychological (e.g. 19.95)";
+      return lookupLocalizedTerm("merchelloMarkets_roundingDot95") ?? ".95 Psychological (e.g. 19.95)";
     default:
-      return "None (Exact)";
+      return lookupLocalizedTerm("merchelloMarkets_roundingNone") ?? "None (Exact)";
   }
 }
 
@@ -162,11 +164,11 @@ export function toNumericAssignmentType(type: PriceListAssignmentType | number |
 export function formatAssignmentTypeLabel(type: PriceListAssignmentType | number | undefined): string {
   switch (toNumericAssignmentType(type)) {
     case 10:
-      return "Customer Segment";
+      return lookupLocalizedTerm("merchelloMarkets_assignmentCustomerSegment") ?? "Customer Segment";
     case 20:
-      return "Member Group";
+      return lookupLocalizedTerm("merchelloMarkets_assignmentMemberGroup") ?? "Member Group";
     default:
-      return "Market";
+      return lookupLocalizedTerm("merchelloMarkets_assignmentMarket") ?? "Market";
   }
 }
 

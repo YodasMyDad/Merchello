@@ -8,4 +8,10 @@ namespace Merchello.Core.Notifications.SavedPaymentMethodNotifications;
 /// Handlers can modify the entity or cancel the operation.
 /// </summary>
 public class SavedPaymentMethodCreatingNotification(SavedPaymentMethod method)
-    : MerchelloCancelableNotification<SavedPaymentMethod>(method);
+    : MerchelloCancelableNotification<SavedPaymentMethod>(method)
+{
+    /// <summary>
+    /// Gets the saved payment method being created.
+    /// </summary>
+    public SavedPaymentMethod SavedPaymentMethod => Entity;
+}

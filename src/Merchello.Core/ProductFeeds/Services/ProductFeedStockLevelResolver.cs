@@ -30,7 +30,8 @@ public class ProductFeedStockLevelResolver : IProductFeedValueResolver, IProduct
                 context.Product,
                 context.ProductRoot,
                 context.Feed.CountryCode,
-                scopeToCountry);
+                scopeToCountry,
+                context.RunContext);
 
             return Task.FromResult<string?>(quantity?.ToString(CultureInfo.InvariantCulture));
         }
@@ -48,7 +49,8 @@ public class ProductFeedStockLevelResolver : IProductFeedValueResolver, IProduct
             context.ProductRoot,
             context.Feed.CountryCode,
             scopeToCountry,
-            defaultThreshold);
+            defaultThreshold,
+            context.RunContext);
 
         return Task.FromResult<string?>(level);
     }

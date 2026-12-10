@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@analytics/components/analytics-workspace.element.js"),
     weight: 100,
     meta: {
-      label: "Analytics",
+      label: "#merchello_analytics",
       pathname: "analytics",
       icon: "icon-chart-curve",
     },

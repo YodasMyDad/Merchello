@@ -1,33 +1,25 @@
-import type { UmbLocalizationDictionary } from "@umbraco-cms/backoffice/localization-api";
+import { composeLocalizationDictionary } from "@localization/dictionaries/types.js";
+import core from "@localization/dictionaries/de/core.json";
+import shell from "@localization/dictionaries/de/shell.json";
+import sales from "@localization/dictionaries/de/sales.json";
+import customers from "@localization/dictionaries/de/customers.json";
+import catalog from "@localization/dictionaries/de/catalog.json";
+import marketing from "@localization/dictionaries/de/marketing.json";
+import logistics from "@localization/dictionaries/de/logistics.json";
+import providers from "@localization/dictionaries/de/providers.json";
+import settings from "@localization/dictionaries/de/settings.json";
 
-export default {
-  merchello: {
-    sectionName: "Merchello",
-    products: "Produkte",
-    orders: "Bestellungen",
-    customers: "Kunden",
-    discounts: "Rabatte",
-    emails: "E-Mails",
-    upsells: "Upsells",
-    warehouses: "Lagerhäuser",
-    suppliers: "Lieferanten",
-    webhooks: "Webhooks",
-    productFeeds: "Produkt-Feeds",
-    markets: "Märkte & Preislisten",
-    settingsUcpTab: "UCP",
-    settingsUcpHeadline: "Universal Commerce Protocol (UCP)",
-    settingsUcpFlowTesterHeadline: "UCP-Flow-Tester",
-  },
-  user: {
-    permissionsEntityGroup_merchello: "Merchello-Berechtigungen",
-  },
-  actionCategories: {
-    merchelloCatalog: "Katalog",
-    merchelloOrders: "Bestellungen & Versand",
-    merchelloRefunds: "Erstattungen",
-    merchelloDiscounts: "Rabatte & Merchandising",
-    merchelloCustomers: "Kunden & Datenschutz",
-    merchelloReports: "Berichte & Analysen",
-    merchelloSettings: "Einstellungen & Anbieter",
-  },
-} as UmbLocalizationDictionary;
+/**
+ * German — (`de`) Backoffice localization dictionary for Merchello.
+ */
+export default composeLocalizationDictionary(
+  core,
+  shell,
+  sales,
+  customers,
+  catalog,
+  marketing,
+  logistics,
+  providers,
+  settings,
+);

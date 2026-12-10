@@ -9,13 +9,19 @@ using Merchello.Core.Discounts.Models;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Models;
+using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Moq;
 using Shouldly;
 using Xunit;
 
@@ -931,6 +937,103 @@ public class InvoiceEditServiceTests : IClassFixture<ServiceTestFixture>
         preview.ShouldNotBeNull();
         preview.SubTotal.ShouldBe(40m);
         preview.Total.ShouldBe(40m);
+    }
+
+    [Fact]
+    public async Task S14_07_EnableCrossBorderDynamicVat_PreviewAndEditInvoice_PreservesHomeVatStrippingAndDestinationVat()
+    {
+        // Home DE (19% VAT), Destination AT (20% VAT), gross EUR store with EnableCrossBorderDynamicVat = true.
+        // Existing item: €119.00 gross (home DE 19% -> €100.00 net -> €120.00 AT 20% gross, €20.00 VAT).
+        // Edit increases quantity from 1 -> 2, and shipping is €11.90 gross (home DE 19% -> €10.00 net -> €12.00 AT 20% gross, €2.00 VAT).
+        // Expected Preview AND persisted Edit: Tax = €42.00, Total = €252.00 (€240.00 goods + €12.00 shipping).
+        var settings = _fixture.GetService<IOptions<MerchelloSettings>>().Value;
+        var prevCurrency = settings.StoreCurrencyCode;
+        var prevPricesIncTax = settings.PricesIncludeTax;
+        var prevShipIncTax = settings.ShippingPricesIncludeTax;
+        var prevDynamicVat = settings.EnableCrossBorderDynamicVat;
+        var prevHomeCountry = settings.HomeTaxCountryCode;
+        var prevDefaultCountry = settings.DefaultShippingCountry;
+
+        try
+        {
+            settings.StoreCurrencyCode = "EUR";
+            settings.PricesIncludeTax = true;
+            settings.ShippingPricesIncludeTax = true;
+            settings.EnableCrossBorderDynamicVat = true;
+            settings.HomeTaxCountryCode = "DE";
+            settings.DefaultShippingCountry = "DE";
+
+            _fixture.TaxProviderManagerMock
+                .Setup(m => m.GetShippingTaxConfigurationAsync("DE", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(19m));
+            _fixture.TaxProviderManagerMock
+                .Setup(m => m.GetShippingTaxConfigurationAsync("AT", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(20m));
+
+            var dataBuilder = _fixture.CreateDataBuilder();
+            var taxGroup = dataBuilder.CreateTaxGroup("EU Standard VAT", 19m);
+            var warehouse = dataBuilder.CreateWarehouse("Berlin WH", "DE");
+            dataBuilder.AddServiceRegion(warehouse, "DE");
+            dataBuilder.AddServiceRegion(warehouse, "AT");
+            var shippingOption = dataBuilder.CreateShippingOption("EU Standard", warehouse, fixedCost: 11.90m);
+            var productRoot = dataBuilder.CreateProductRoot("Alpine Coat", taxGroup);
+            var product = dataBuilder.CreateProduct("Alpine Coat - M", productRoot, price: 119.00m);
+            dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+            dataBuilder.CreateProductWarehouse(product, warehouse, stock: 20);
+
+            var invoice = dataBuilder.CreateInvoice(total: 132.00m);
+            invoice.CurrencyCode = "EUR";
+            invoice.StoreCurrencyCode = "EUR";
+            invoice.PricesIncludeTax = true;
+            invoice.ShippingAddress = dataBuilder.CreateTestAddress("buyer@example.at", "AT", "Anna", "Austria");
+
+            var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+            order.ShippingCost = 11.90m;
+            var lineItem = dataBuilder.CreateLineItem(order, product, quantity: 1, amount: 119.00m, isTaxable: true, taxRate: 20m);
+            lineItem.TaxRate = 20m; // Destination AT VAT rate persisted on invoice line item
+            lineItem.TaxGroupId = taxGroup.Id;
+
+            await dataBuilder.SaveChangesAsync();
+            _fixture.DbContext.ChangeTracker.Clear();
+
+            var taxService = _fixture.GetService<ITaxService>();
+            (await taxService.CreateTaxGroupRate(taxGroup.Id, "DE", null, 19m)).Success.ShouldBeTrue();
+            (await taxService.CreateTaxGroupRate(taxGroup.Id, "AT", null, 20m)).Success.ShouldBeTrue();
+
+            var editDto = new EditInvoiceDto
+            {
+                LineItems = [new EditLineItemDto { Id = lineItem.Id, Quantity = 2 }],
+                EditReason = "Cross-border dynamic VAT quantity increase"
+            };
+
+            var preview = await _invoiceEditService.PreviewInvoiceEditAsync(invoice.Id, editDto);
+            preview.ShouldNotBeNull();
+            preview.ShippingTotal.ShouldBe(12.00m);
+            preview.Tax.ShouldBe(42.00m);
+            preview.Total.ShouldBe(252.00m);
+
+            var editResult = await _invoiceEditService.EditInvoiceAsync(new EditInvoiceParameters
+            {
+                InvoiceId = invoice.Id,
+                Request = editDto,
+                AuthorName = "Test Admin"
+            });
+            editResult.Success.ShouldBeTrue(editResult.ErrorMessage);
+
+            _fixture.DbContext.ChangeTracker.Clear();
+            var reloaded = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == invoice.Id);
+            reloaded.Tax.ShouldBe(preview.Tax);
+            reloaded.Total.ShouldBe(preview.Total);
+        }
+        finally
+        {
+            settings.StoreCurrencyCode = prevCurrency;
+            settings.PricesIncludeTax = prevPricesIncTax;
+            settings.ShippingPricesIncludeTax = prevShipIncTax;
+            settings.EnableCrossBorderDynamicVat = prevDynamicVat;
+            settings.HomeTaxCountryCode = prevHomeCountry;
+            settings.DefaultShippingCountry = prevDefaultCountry;
+        }
     }
 
     private async Task<Invoice> CreateInvoiceWithDuplicateSkuProductsAsync()

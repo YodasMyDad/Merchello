@@ -7,7 +7,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@address-lookup-providers/components/address-lookup-providers-list.element.js"),
     weight: 80,
     meta: {
-      label: "Address Lookup",
+      label: "#merchello_addressLookup",
       pathname: "address-lookup",
       icon: "icon-map-location",
     },

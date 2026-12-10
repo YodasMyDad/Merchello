@@ -380,6 +380,7 @@ describe("Shop Pay Payment Adapter", () => {
     expect(sentBody.orderId).toBe("sp_session_tok_123");
     expect(sentBody.invoiceId).toBe("11111111-1111-1111-1111-111111111111");
     expect(sentBody.paymentMethodData).toEqual({ type: "shop_pay", cardLast4: "4242" });
+    expect(sentBody.formData).toEqual({ locale: expect.any(String) });
 
     expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledOnce();
     expect(onPaymentSuccess).toHaveBeenCalledWith(captureResponse);
