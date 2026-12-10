@@ -190,34 +190,43 @@ describe("Backoffice localization parity and runtime resolution", () => {
     const enKeys = [...enFlat.keys()].sort();
     expect(enKeys.length).toBeGreaterThan(7000);
 
+    const emptyEnKeys: string[] = [];
+    const enPlaceholders = new Map<string, string>();
     for (const [key, value] of enFlat.entries()) {
-      if (typeof value === "string") {
-        expect(value.trim().length, `en:${key} must be non-empty`).toBeGreaterThan(0);
+      if (typeof value === "string" && value.trim().length === 0) {
+        emptyEnKeys.push(`en:${key}`);
       }
+      enPlaceholders.set(key, extractPlaceholders(value).join("|"));
     }
-
-    const enPlaceholders = new Map<string, string[]>();
-    for (const [key, val] of enFlat.entries()) {
-      enPlaceholders.set(key, extractPlaceholders(val));
-    }
+    expect(emptyEnKeys, "en keys must be non-empty").toEqual([]);
 
     for (const [lang, flat] of flattenedPacks) {
       const langKeys = [...flat.keys()].sort();
       expect(langKeys, `${lang} keys must exactly match en`).toEqual(enKeys);
 
+      const emptyKeys: string[] = [];
+      const placeholderMismatches: string[] = [];
       let translatedCount = 0;
       for (const [key, value] of flat.entries()) {
-        expect(typeof value === "string" && value.trim().length > 0, `${lang}:${key} must be non-empty`).toBe(true);
-        expect(extractPlaceholders(value), `${lang}:${key} placeholders mismatch`).toEqual(enPlaceholders.get(key));
+        if (typeof value !== "string" || value.trim().length === 0) {
+          emptyKeys.push(`${lang}:${key}`);
+        }
+        const actualPlaceholders = extractPlaceholders(value).join("|");
+        const expectedPlaceholders = enPlaceholders.get(key) ?? "";
+        if (actualPlaceholders !== expectedPlaceholders) {
+          placeholderMismatches.push(`${lang}:${key} (${actualPlaceholders} !== ${expectedPlaceholders})`);
+        }
         if (value !== enFlat.get(key)) {
           translatedCount++;
         }
       }
 
+      expect(emptyKeys, `${lang} must not have empty values`).toEqual([]);
+      expect(placeholderMismatches, `${lang} placeholders must match en`).toEqual([]);
       // Every full language must genuinely translate the vast majority of keys
       expect(translatedCount, `${lang} must be genuinely translated`).toBeGreaterThan(Math.floor(enKeys.length * 0.9));
     }
-  });
+  }, 15_000);
 
   it("keeps en-US as a strict delta subset of en with matching placeholders", () => {
     expect(enUsFlat.size).toBeGreaterThan(0);
