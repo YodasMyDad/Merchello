@@ -1,9 +1,11 @@
 import { LitElement, html, css, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
   buildRequestInit,
+  createWidgetInstanceId,
+  defineCustomElement,
   dispatchMerchelloEvent,
   fetchWidgetLocalization,
   formatWidgetString,
@@ -36,7 +38,6 @@ export interface GridProductItem {
   variantCount?: number;
 }
 
-@customElement("merchello-product-grid")
 export class MerchelloProductGridElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/storefront/catalog";
@@ -91,16 +92,36 @@ export class MerchelloProductGridElement extends LitElement {
 
   @state() private _loading = true;
   @state() private _errorMessage = "";
+  @state() private _addError = "";
   @state() private _items: GridProductItem[] = [];
   @state() private _addingProductId: string | null = null;
   @state() private _addedProductId: string | null = null;
   @state() private _strings: Record<string, string> = {};
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
+  private readonly _originId = createWidgetInstanceId("product-grid");
   private _initialized = false;
+  private _refreshScheduled = false;
+  private _scheduledRefreshToken = 0;
+  private _refreshRequestId = 0;
+  private _refreshAbortController: AbortController | null = null;
+  private _addedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private _scheduleRefresh(): void {
+    if (this._refreshScheduled) return;
+    this._refreshScheduled = true;
+    const token = ++this._scheduledRefreshToken;
+    queueMicrotask(() => {
+      if (token !== this._scheduledRefreshToken) return;
+      this._refreshScheduled = false;
+      if (this.isConnected) {
+        void this.refresh();
+      }
+    });
+  }
 
   private readonly _onLocaleChanged = (): void => {
-    void this.refresh();
+    this._scheduleRefresh();
   };
 
   override connectedCallback(): void {
@@ -129,6 +150,14 @@ export class MerchelloProductGridElement extends LitElement {
     super.disconnectedCallback();
     window.removeEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
     window.removeEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
+    this._refreshAbortController?.abort();
+    this._refreshAbortController = null;
+    if (this._addedTimer) {
+      clearTimeout(this._addedTimer);
+      this._addedTimer = null;
+    }
   }
 
   override updated(changed: Map<string, unknown>): void {
@@ -146,8 +175,16 @@ export class MerchelloProductGridElement extends LitElement {
   }
 
   public async refresh(): Promise<void> {
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
+    const requestId = ++this._refreshRequestId;
+    this._refreshAbortController?.abort();
+    const controller = new AbortController();
+    this._refreshAbortController = controller;
+
     this._loading = true;
     this._errorMessage = "";
+    this._addError = "";
 
     const base = this.apiBase.replace(/\/+$/, "");
     const params = new URLSearchParams();
@@ -156,6 +193,7 @@ export class MerchelloProductGridElement extends LitElement {
     if (this.sortBy?.trim()) params.set("sortBy", this.sortBy.trim());
     if (this.query?.trim()) params.set("q", this.query.trim());
     if (this.inStockOnly) params.set("inStockOnly", "true");
+    if (this.productType?.trim()) params.set("productTypeAlias", this.productType.trim());
     const culture = resolveWidgetCulture(this.culture);
     if (culture) params.set("culture", culture);
 
@@ -164,12 +202,17 @@ export class MerchelloProductGridElement extends LitElement {
       url = `${base}/collections/${encodeURIComponent(this.collectionSlug.trim())}/products?${params.toString()}`;
     } else {
       if (this.collectionId?.trim()) params.set("collectionId", this.collectionId.trim());
-      if (this.productType?.trim()) params.set("productTypeAlias", this.productType.trim());
       url = `${base}/products?${params.toString()}`;
     }
 
     try {
-      const res = await fetch(url, buildRequestInit(resolveStoreKey(this.storeKey), this.credentials));
+      const res = await fetch(
+        url,
+        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, { signal: controller.signal }),
+      );
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
       if (!res.ok) {
         this._errorMessage =
           res.status === 404
@@ -179,12 +222,22 @@ export class MerchelloProductGridElement extends LitElement {
         return;
       }
       const data = (await res.json()) as { items?: GridProductItem[] };
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
       this._items = data.items ?? [];
-    } catch {
-      this._errorMessage = this._t("widget.networkErrorLoadProducts", "Network error loading products.");
-      this._items = [];
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (requestId === this._refreshRequestId) {
+        this._errorMessage = this._t("widget.networkErrorLoadProducts", "Network error loading products.");
+        this._items = [];
+      }
     } finally {
-      this._loading = false;
+      if (requestId === this._refreshRequestId) {
+        this._loading = false;
+      }
     }
   }
 
@@ -193,6 +246,7 @@ export class MerchelloProductGridElement extends LitElement {
     if (!variantId || this._addingProductId) return;
 
     this._addingProductId = variantId;
+    this._addError = "";
     try {
       const res = await fetch(
         `${this.storefrontApiBase.replace(/\/+$/, "")}/basket/add`,
@@ -202,22 +256,47 @@ export class MerchelloProductGridElement extends LitElement {
           body: JSON.stringify({ productId: variantId, quantity: 1 }),
         }),
       );
-      if (res.ok) {
-        this._addedProductId = variantId;
-        setTimeout(() => {
-          if (this._addedProductId === variantId) {
-            this._addedProductId = null;
-          }
-        }, 1600);
-        dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
-          source: "product-grid",
-          productId: variantId,
-          openCart: this.openCartOnAdd,
-        });
-        if (this.openCartOnAdd) {
-          dispatchMerchelloEvent(MERCHELLO_EVENTS.OPEN_CART, { source: "product-grid" });
-        }
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        message?: string;
+        errorMessage?: string;
+        itemCount?: number;
+        total?: number;
+        displayTotal?: number;
+        formattedDisplayTotal?: string;
+        formattedTotal?: string;
+      };
+      if (!res.ok || data.success === false) {
+        this._addError = data.errorMessage || data.message || "Unable to add item to cart.";
+        return;
       }
+
+      this._addedProductId = variantId;
+      if (this._addedTimer) clearTimeout(this._addedTimer);
+      this._addedTimer = setTimeout(() => {
+        this._addedTimer = null;
+        if (this._addedProductId === variantId) {
+          this._addedProductId = null;
+        }
+      }, 1600);
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+        source: "product-grid",
+        originId: this._originId,
+        action: "add",
+        productId: variantId,
+        itemCount: data.itemCount,
+        total: data.displayTotal ?? data.total,
+        formattedDisplayTotal: data.formattedDisplayTotal ?? data.formattedTotal,
+        openCart: this.openCartOnAdd,
+      });
+      if (this.openCartOnAdd) {
+        dispatchMerchelloEvent(MERCHELLO_EVENTS.OPEN_CART, {
+          source: "product-grid",
+          originId: this._originId,
+        });
+      }
+    } catch {
+      this._addError = "Network error adding item to cart.";
     } finally {
       this._addingProductId = null;
     }
@@ -249,6 +328,7 @@ export class MerchelloProductGridElement extends LitElement {
     const colCount = Math.min(6, Math.max(1, Math.floor(this.columns || 4)));
 
     return html`
+      ${this._addError ? html`<p class="status error" dir=${this._dir} role="alert">${this._addError}</p>` : nothing}
       <div class="grid" part="grid" dir=${this._dir} style="--merchello-grid-columns: ${colCount}">
         ${this._items.map((item) => {
           const href = resolveProductUrl(item.rootUrl, this.storePrefix);
@@ -402,6 +482,8 @@ export class MerchelloProductGridElement extends LitElement {
     .status.error { color: var(--merchello-danger, #b91c1c); }
   `;
 }
+
+defineCustomElement("merchello-product-grid", MerchelloProductGridElement);
 
 declare global {
   interface HTMLElementTagNameMap {

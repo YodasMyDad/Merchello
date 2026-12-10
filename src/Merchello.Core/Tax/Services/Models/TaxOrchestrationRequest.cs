@@ -11,7 +11,8 @@ public class TaxOrchestrationRequest
     public Address? BillingAddress { get; init; }
 
     /// <summary>
-    /// Optional warehouse/store origin address used when <see cref="TaxCalculationSource"/> is Origin.
+    /// Optional warehouse/store ship-from origin address forwarded to external tax providers
+    /// and used as the tax evaluation address when <see cref="TaxCalculationSource"/> is Origin.
     /// </summary>
     public Address? OriginAddress { get; init; }
 
@@ -61,4 +62,10 @@ public class TaxOrchestrationRequest
     /// tax-exclusive external providers.
     /// </summary>
     public IReadOnlyDictionary<Guid, decimal>? HomeTaxRatesByGroup { get; init; }
+
+    /// <summary>
+    /// Optional provider-specific extended data forwarded to external tax providers
+    /// (for example <c>taxjar:exemption_type</c>).
+    /// </summary>
+    public Dictionary<string, string>? ExtendedData { get; init; }
 }

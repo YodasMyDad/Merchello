@@ -62,7 +62,7 @@ merchello-add-to-cart::part(button) {
 
 ### Opt-In Razor Widget Stylesheet
 
-`<merchello-storefront-head />` loads `/App_Plugins/Merchello/css/widgets.css` by default — a tiny, dependency-free stylesheet for `.merchello-price`, `.merchello-product-card`, and `.merchello-product-grid`. If your site uses Tailwind or Bootstrap overrides, set `include-styles="false"`:
+`<merchello-storefront-head />` loads `/App_Plugins/Merchello/css/widgets.css` by default — a tiny, dependency-free stylesheet for `.merchello-price`, `.merchello-product-card`, and `.merchello-product-grid`. Default `--merchello-*` tokens are wrapped in zero-specificity `:where(:root)` so your `:root` theme overrides always win regardless of stylesheet order. If your site uses Tailwind or Bootstrap overrides, set `include-styles="false"`:
 
 ```razor
 <merchello-storefront-head include-styles="false" />

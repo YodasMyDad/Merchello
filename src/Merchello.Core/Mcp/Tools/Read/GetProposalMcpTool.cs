@@ -13,7 +13,9 @@ public class GetProposalMcpTool(IMcpProposalService proposalService) : IMcpTool
     public IReadOnlyList<string> RequiredPermissions => [];
     public bool IsStageTool => false;
     public string InputSchemaJson => """{"type":"object","required":["proposalId"],"properties":{"proposalId":{"type":"string","format":"uuid"}}}""";
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["title", "summary", "oldValue", "newValue", "createdByUserName", "confirmedByUserName"], StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(
+        ["title", "summary", "oldValue", "newValue", "createdByUserName", "confirmedByUserName", "resultJson", "warnings", "skipped"],
+        StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

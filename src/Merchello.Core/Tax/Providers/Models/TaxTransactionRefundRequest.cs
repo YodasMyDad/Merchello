@@ -48,6 +48,19 @@ public class TaxTransactionRefundRequest
     public decimal OriginalInvoiceTotal { get; init; }
 
     /// <summary>
+    /// Optional provider-covered original transaction total (excluding gift cards, payment fees,
+    /// and post-tax adjusters not sent to the tax provider). When set, partial reversals are capped
+    /// and proportioned against this provider-covered amount instead of the full invoice total.
+    /// </summary>
+    public decimal? ProviderCoveredTotal { get; init; }
+
+    /// <summary>
+    /// True when one or more prior refunds have already been recorded against the original transaction.
+    /// Prevents promoting subsequent partial reversals to full reversals on providers that disallow it.
+    /// </summary>
+    public bool HasPriorRefunds { get; init; }
+
+    /// <summary>
     /// Proportional or explicit tax amount included in the refund (positive value).
     /// </summary>
     public decimal RefundTaxAmount { get; init; }

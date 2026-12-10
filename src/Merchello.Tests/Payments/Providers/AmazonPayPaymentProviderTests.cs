@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -108,7 +109,8 @@ public class AmazonPayPaymentProviderTests
         string? storeId = "amzn1.application-oa2-client.teststore",
         string? region = "NA",
         string? captureMode = "automatic",
-        bool isTestMode = true)
+        bool isTestMode = true,
+        string? snsTopicArn = null)
     {
         var values = new Dictionary<string, string>();
         if (publicKeyId is not null) values["publicKeyId"] = publicKeyId;
@@ -116,6 +118,7 @@ public class AmazonPayPaymentProviderTests
         if (storeId is not null) values["storeId"] = storeId;
         if (region is not null) values["region"] = region;
         if (captureMode is not null) values["captureMode"] = captureMode;
+        if (snsTopicArn is not null) values["snsTopicArn"] = snsTopicArn;
         return new PaymentProviderConfiguration(values, isTestMode);
     }
 
@@ -548,7 +551,7 @@ public class AmazonPayPaymentProviderTests
 
         var message = """{"MerchantID":"M1","ObjectType":"CHARGE","ObjectId":"S01-CHG-1","NotificationType":"STATE_CHANGE"}""";
         var messageId = "sns-msg-001";
-        var timestamp = "2026-01-01T12:00:00.000Z";
+        var timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
         var topicArn = "arn:aws:sns:us-east-1:123456789012:amazon-pay-ipn";
 
         var canonical =
@@ -694,6 +697,125 @@ public class AmazonPayPaymentProviderTests
         processed.TransactionId.ShouldBe("S01-SIM-CHG-1");
         processed.InvoiceId.ShouldBe(invoiceId);
         processed.Amount.ShouldBe(88.00m);
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAndRefund_WithoutExplicitIdempotencyKey_GenerateUniqueKeysPerAttempt()
+    {
+        var sessionKeys = new List<string>();
+        var refundKeys = new List<string>();
+
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CreateCheckoutSession(It.IsAny<CreateCheckoutSessionRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Callback<CreateCheckoutSessionRequest, Dictionary<string, string>>((_, h) => sessionKeys.Add(h["x-amz-pay-idempotency-key"]))
+            .Returns(CreateSessionResponse(201, "cs_retry", "https://pay.amazon.com/redirect/retry"));
+        clientMock
+            .Setup(c => c.CreateRefund(It.IsAny<CreateRefundRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Callback<CreateRefundRequest, Dictionary<string, string>>((_, h) => refundKeys.Add(h["x-amz-pay-idempotency-key"]))
+            .Returns(CreateRefundResponse(201, "S01-REF-R1", "S01-CHG-1", "Refunded", 10.00m, Currency.USD));
+
+        var provider = CreateProvider(clientMock);
+        await provider.ConfigureAsync(CreateConfig(region: "NA"));
+
+        var invoiceId = Guid.NewGuid();
+        var sessionReq = new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            Amount = 25.00m,
+            Currency = "USD",
+            ReturnUrl = "https://store.test/return",
+            CancelUrl = "https://store.test/cancel"
+        };
+        (await provider.CreatePaymentSessionAsync(sessionReq)).Success.ShouldBeTrue();
+        (await provider.CreatePaymentSessionAsync(sessionReq)).Success.ShouldBeTrue();
+        sessionKeys.Count.ShouldBe(2);
+        sessionKeys[0].ShouldNotBe(sessionKeys[1]);
+
+        var paymentId = Guid.NewGuid();
+        var refundReq = new RefundRequest
+        {
+            PaymentId = paymentId,
+            TransactionId = "S01-CHG-1",
+            Amount = 10.00m,
+            CurrencyCode = "USD",
+            IdempotencyKey = null
+        };
+        (await provider.RefundPaymentAsync(refundReq)).Success.ShouldBeTrue();
+        (await provider.RefundPaymentAsync(refundReq)).Success.ShouldBeTrue();
+        refundKeys.Count.ShouldBe(2);
+        refundKeys[0].ShouldNotBe(refundKeys[1]);
+    }
+
+    [Fact]
+    public async Task ValidateWebhookAsync_EnforcesConfiguredStateTimestampReplayWindowAndSnsTopicArn()
+    {
+        AmazonPayPaymentProvider.ClearSigningCertCache();
+
+        using var rsa = RSA.Create(2048);
+        var certRequest = new CertificateRequest("CN=sns.us-east-1.amazonaws.com", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var cert = certRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        var certPem = cert.ExportCertificatePem();
+        var certUrl = $"https://sns.us-east-1.amazonaws.com/SimpleNotificationService-{Guid.NewGuid():N}.pem";
+
+        var httpHandler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(certPem, Encoding.UTF8, "application/x-pem-file")
+        }));
+
+        string BuildSignedEnvelope(string topicArn, string timestamp)
+        {
+            const string msg = """{"MerchantID":"M1","ObjectType":"CHARGE","ObjectId":"S01-CHG-1","NotificationType":"STATE_CHANGE"}""";
+            const string msgId = "sns-msg-sec";
+            var canonical = $"Message\n{msg}\nMessageId\n{msgId}\nTimestamp\n{timestamp}\nTopicArn\n{topicArn}\nType\nNotification\n";
+            var sig = Convert.ToBase64String(rsa.SignData(Encoding.UTF8.GetBytes(canonical), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+            return JsonSerializer.Serialize(new
+            {
+                Type = "Notification",
+                MessageId = msgId,
+                TopicArn = topicArn,
+                Message = msg,
+                Timestamp = timestamp,
+                SignatureVersion = "2",
+                Signature = sig,
+                SigningCertURL = certUrl
+            });
+        }
+
+        var expectedTopicArn = "arn:aws:sns:us-east-1:123456789012:expected-topic";
+        var freshTimestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        var staleTimestamp = DateTimeOffset.UtcNow.AddMinutes(-20).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+
+        // 1. Unconfigured provider must fail closed even with X-Merchello-Skip-Validation
+        var unconfigured = CreateProvider(httpHandler: httpHandler);
+        (await unconfigured.ValidateWebhookAsync(
+            BuildSignedEnvelope(expectedTopicArn, freshTimestamp),
+            new Dictionary<string, string> { ["X-Merchello-Skip-Validation"] = "true" })).ShouldBeFalse();
+
+        var provider = CreateProvider(httpHandler: httpHandler);
+        await provider.ConfigureAsync(CreateConfig(isTestMode: false, snsTopicArn: expectedTopicArn));
+
+        // 2. Valid topic + fresh timestamp succeeds
+        (await provider.ValidateWebhookAsync(
+            BuildSignedEnvelope(expectedTopicArn, freshTimestamp),
+            new Dictionary<string, string>())).ShouldBeTrue();
+
+        // 3. Stale timestamp (>15m skew) rejected
+        (await provider.ValidateWebhookAsync(
+            BuildSignedEnvelope(expectedTopicArn, staleTimestamp),
+            new Dictionary<string, string>())).ShouldBeFalse();
+
+        // 4. Mismatched TopicArn rejected
+        (await provider.ValidateWebhookAsync(
+            BuildSignedEnvelope("arn:aws:sns:us-east-1:999999999999:other-topic", freshTimestamp),
+            new Dictionary<string, string>())).ShouldBeFalse();
+
+        // 5. Non-SNS TopicArn rejected even when snsTopicArn is not configured
+        var anyTopicProvider = CreateProvider(httpHandler: httpHandler);
+        await anyTopicProvider.ConfigureAsync(CreateConfig(isTestMode: false, snsTopicArn: null));
+        (await anyTopicProvider.ValidateWebhookAsync(
+            BuildSignedEnvelope("not-an-arn", freshTimestamp),
+            new Dictionary<string, string>())).ShouldBeFalse();
     }
 
     private static string WrapIpn(string objectType, string objectId, string notificationId) =>

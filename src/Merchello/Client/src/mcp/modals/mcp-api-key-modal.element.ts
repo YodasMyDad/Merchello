@@ -36,7 +36,7 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
 
     // Pre-select safe default read scopes the current user is permitted to grant.
     this._selectedScopes = scopes
-      .filter((s) => !s.isWriteScope && s.userCanGrant && (s.name === "store:read" || s.name === "catalog:read"))
+      .filter((s) => !s.isWriteScope && s.userCanGrant && (s.name === "setup:read" || s.name === "catalog:read"))
       .map((s) => s.name);
   }
 

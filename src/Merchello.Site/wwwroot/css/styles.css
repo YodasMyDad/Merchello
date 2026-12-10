@@ -352,6 +352,8 @@ select.form-select::picker-icon {
 
 .site-header-search {
     width: 210px;
+    --merchello-search-dropdown-left: auto;
+    --merchello-search-dropdown-right: 0;
 }
 
 .site-header-search::part(form) {
@@ -1227,6 +1229,16 @@ merchello-country-switcher::part(trigger) {
 .product-card-tax-note {
     font-size: 0.75rem;
     color: var(--site-ink-muted);
+}
+
+.product-card-actions {
+    position: relative;
+    z-index: 2;
+    margin-top: 0.75rem;
+}
+
+.product-card-actions merchello-add-to-cart {
+    width: 100%;
 }
 
 @media (max-width: 575.98px) {

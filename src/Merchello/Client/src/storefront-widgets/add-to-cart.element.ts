@@ -1,9 +1,11 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
   buildStorefrontHeaders,
+  createWidgetInstanceId,
+  defineCustomElement,
   dispatchMerchelloEvent,
   fetchWidgetLocalization,
   formatWidgetString,
@@ -12,7 +14,6 @@ import {
   shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
-@customElement("merchello-add-to-cart")
 export class MerchelloAddToCartElement extends LitElement {
   @property({ type: String, attribute: "product-id" })
   public productId = "";
@@ -57,6 +58,7 @@ export class MerchelloAddToCartElement extends LitElement {
   @state() private _strings: Record<string, string> = {};
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
+  private readonly _originId = createWidgetInstanceId("add-to-cart");
   private _addedTimer: ReturnType<typeof setTimeout> | null = null;
 
   override connectedCallback(): void {
@@ -149,6 +151,8 @@ export class MerchelloAddToCartElement extends LitElement {
 
       dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
         source: "add-to-cart",
+        originId: this._originId,
+        action: "add",
         productId: this.productId.trim(),
         quantity: this._qty,
         itemCount: data.itemCount,
@@ -158,7 +162,10 @@ export class MerchelloAddToCartElement extends LitElement {
       });
 
       if (this.openCart) {
-        dispatchMerchelloEvent(MERCHELLO_EVENTS.OPEN_CART, { source: "add-to-cart" });
+        dispatchMerchelloEvent(MERCHELLO_EVENTS.OPEN_CART, {
+          source: "add-to-cart",
+          originId: this._originId,
+        });
       }
 
       this.dispatchEvent(
@@ -318,6 +325,8 @@ export class MerchelloAddToCartElement extends LitElement {
     }
   `;
 }
+
+defineCustomElement("merchello-add-to-cart", MerchelloAddToCartElement);
 
 declare global {
   interface HTMLElementTagNameMap {

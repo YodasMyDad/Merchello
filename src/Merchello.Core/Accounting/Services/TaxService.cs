@@ -210,9 +210,10 @@ public class TaxService(
         var result = new CrudResult<bool>();
         string taxGroupName = string.Empty;
 
+        bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var taxGroup = await db.TaxGroups
                     .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
@@ -246,15 +247,23 @@ public class TaxService(
 
                 db.TaxGroups.Remove(taxGroup);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
 
                 result.ResultObject = true;
                 return true;
             });
-            scope.Complete();
+
+            if (deleted && result.Success)
+            {
+                scope.Complete();
+            }
         }
 
         // Publish deleted notification (informational)
-        if (result.Success)
+        if (deleted && result.Success)
         {
             await InvalidateTaxCacheAsync(cancellationToken);
             await notificationPublisher.PublishAsync(new TaxGroupDeletedNotification(taxGroupId, taxGroupName), cancellationToken);
@@ -805,9 +814,10 @@ public class TaxService(
         string countryCode = string.Empty;
         string? regionCode = null;
 
+        bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var entity = await db.ShippingTaxOverrides
                     .ApplyStoreScope(storeContext, o => o.StoreId)
@@ -833,15 +843,23 @@ public class TaxService(
 
                 db.ShippingTaxOverrides.Remove(entity);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
+                {
+                    return false;
+                }
 
                 result.ResultObject = true;
                 return true;
             });
-            scope.Complete();
+
+            if (deleted && result.Success)
+            {
+                scope.Complete();
+            }
         }
 
         // Publish deleted notification (informational)
-        if (result.Success)
+        if (deleted && result.Success)
         {
             await InvalidateTaxCacheAsync(cancellationToken);
             await notificationPublisher.PublishAsync(

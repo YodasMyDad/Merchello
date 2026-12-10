@@ -23,7 +23,8 @@ public class MerchelloUpsellsViewComponent(
         string? storeKey = null,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? storePrefix = null)
     {
         var normalizedLocation = productId.HasValue
             ? "product"
@@ -37,6 +38,7 @@ public class MerchelloUpsellsViewComponent(
             ShowAddToCart = showAddToCart,
             OpenCartOnAdd = openCartOnAdd,
             StoreKey = ResolveStoreKey(storeKey),
+            StorePrefix = ResolvePathPrefix(storePrefix),
             IncludeScript = includeScript,
             CssClass = cssClass
         };

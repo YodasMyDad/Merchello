@@ -70,7 +70,8 @@ public class TaxOrchestrationService(
             PricesIncludeTax = request.PricesIncludeTax,
             ShippingPricesIncludeTax = request.ShippingPricesIncludeTax,
             HomeTaxRate = request.HomeTaxRate,
-            HomeTaxRatesByGroup = request.HomeTaxRatesByGroup
+            HomeTaxRatesByGroup = request.HomeTaxRatesByGroup,
+            ExtendedData = request.ExtendedData
         };
 
         TaxCalculationResult providerResult;

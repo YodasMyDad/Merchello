@@ -548,7 +548,7 @@ public class McpOAuthService(
                     RedirectUri = loaded.RedirectUri,
                     CodeChallenge = loaded.CodeChallenge,
                     CodeChallengeMethod = loaded.CodeChallengeMethod,
-                    ScopesJson = JsonSerializer.Serialize(finalScopes),
+                    ScopesJson = SerializeAuthCodeScopesPayload(finalScopes, stampedStoreId),
                     ExpiresAtUtc = now.AddSeconds(codeTtlSeconds)
                 });
 
@@ -926,81 +926,103 @@ public class McpOAuthService(
             return McpOAuthTokenResult.Fail("invalid_grant", "Authorizing user is no longer active or permitted.");
         }
 
-        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var opts = mcpOptions.CurrentValue;
-        var accessTtlMinutes = Math.Max(5, opts.AccessTokenTtlMinutes);
-        var refreshTtlDays = Math.Max(1, opts.RefreshTokenTtlDays);
-
-        var rawAccessToken = McpCryptoHelper.GenerateToken(McpCryptoHelper.AccessTokenPrefix);
-        var rawRefreshToken = McpCryptoHelper.GenerateToken(McpCryptoHelper.RefreshTokenPrefix);
-        var grant = grantFactory.Create(new CreateMcpOAuthGrantParameters
+        var (authCodeScopes, authCodeStoreId) = ParseAuthCodeScopesPayload(authCode.ScopesJson);
+        IDisposable? exchangeStoreScope = null;
+        if (authCodeStoreId.HasValue && multiStoreService != null)
         {
-            ClientId = client.ClientId,
-            ClientName = client.ClientName,
-            UserKey = authCode.UserKey,
-            UserName = authCode.UserName,
-            ScopesJson = authCode.ScopesJson,
-            AccessTokenPrefix = McpCryptoHelper.ExtractPrefix(rawAccessToken, 14),
-            AccessTokenHash = McpCryptoHelper.ComputeSha256Hex(rawAccessToken),
-            AccessTokenExpiresAtUtc = now.AddMinutes(accessTtlMinutes),
-            RefreshTokenHash = McpCryptoHelper.ComputeSha256Hex(rawRefreshToken),
-            RefreshTokenExpiresAtUtc = now.AddDays(refreshTtlDays),
-            RateLimitPerMinute = Math.Clamp(runtimeSettings.Mcp.DefaultRateLimitPerMinute, 1, 10_000)
-        });
-        grant.StoreId = storeContext?.GetStampStoreId();
-
-        // Atomic single-use CAS consumption of authorization code
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            var consumed = await scope.ExecuteWithContextAsync(async db =>
+            var consentedStore = await multiStoreService.GetStoreByIdAsync(authCodeStoreId.Value, ct);
+            if (consentedStore != null)
             {
-                var updated = await db.McpOAuthAuthorizationCodes
-                    .Where(x => x.Id == authCode.Id && x.ConsumedAtUtc == null && x.ExpiresAtUtc > now)
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.ConsumedAtUtc, now), ct);
-
-                if (updated != 1)
+                if (!permissionEvaluator.HasStoreAccess(user, consentedStore))
                 {
-                    return false;
+                    return McpOAuthTokenResult.Fail("invalid_grant", "Authorizing user no longer has access to the consented store.");
                 }
 
-                db.McpOAuthGrants.Add(grant);
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            scope.Complete();
-
-            if (!consumed)
-            {
-                return McpOAuthTokenResult.Fail("invalid_grant", "Authorization code has already been redeemed.");
+                if (storeContext != null)
+                {
+                    exchangeStoreScope = storeContext.BeginScope(consentedStore.Id, consentedStore.StoreKey, consentedStore.IsDefault);
+                }
             }
         }
 
-        var grantedScopes = DeserializeStringList(grant.ScopesJson);
-        await auditService.RecordAsync(new RecordMcpAuditParameters
+        using (exchangeStoreScope)
         {
-            EntityType = McpAuditService.EntityTypeOAuthGrant,
-            EntityId = grant.Id,
-            EntityReference = grant.ClientId,
-            Action = AuditAction.AccessGranted,
-            ActionDescription = "mcp.oauth.grant_issued",
-            UserId = grant.UserKey,
-            UserName = grant.UserName,
-            IpHash = McpCryptoHelper.HashIpAddress(request.ClientIpAddress),
-            ExtendedData = new Dictionary<string, object>
-            {
-                ["clientName"] = grant.ClientName,
-                ["scopes"] = string.Join(' ', grantedScopes)
-            }
-        }, ct);
+            var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            var opts = mcpOptions.CurrentValue;
+            var accessTtlMinutes = Math.Max(5, opts.AccessTokenTtlMinutes);
+            var refreshTtlDays = Math.Max(1, opts.RefreshTokenTtlDays);
 
-        return McpOAuthTokenResult.Ok(new McpOAuthTokenResponseDto
-        {
-            AccessToken = rawAccessToken,
-            TokenType = "Bearer",
-            ExpiresIn = accessTtlMinutes * 60,
-            RefreshToken = rawRefreshToken,
-            Scope = string.Join(' ', grantedScopes)
-        });
+            var rawAccessToken = McpCryptoHelper.GenerateToken(McpCryptoHelper.AccessTokenPrefix);
+            var rawRefreshToken = McpCryptoHelper.GenerateToken(McpCryptoHelper.RefreshTokenPrefix);
+            var grant = grantFactory.Create(new CreateMcpOAuthGrantParameters
+            {
+                ClientId = client.ClientId,
+                ClientName = client.ClientName,
+                UserKey = authCode.UserKey,
+                UserName = authCode.UserName,
+                ScopesJson = JsonSerializer.Serialize(authCodeScopes),
+                AccessTokenPrefix = McpCryptoHelper.ExtractPrefix(rawAccessToken, 14),
+                AccessTokenHash = McpCryptoHelper.ComputeSha256Hex(rawAccessToken),
+                AccessTokenExpiresAtUtc = now.AddMinutes(accessTtlMinutes),
+                RefreshTokenHash = McpCryptoHelper.ComputeSha256Hex(rawRefreshToken),
+                RefreshTokenExpiresAtUtc = now.AddDays(refreshTtlDays),
+                RateLimitPerMinute = Math.Clamp(runtimeSettings.Mcp.DefaultRateLimitPerMinute, 1, 10_000)
+            });
+            grant.StoreId = authCodeStoreId ?? storeContext?.GetStampStoreId();
+
+            // Atomic single-use CAS consumption of authorization code
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                var consumed = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var updated = await db.McpOAuthAuthorizationCodes
+                        .Where(x => x.Id == authCode.Id && x.ConsumedAtUtc == null && x.ExpiresAtUtc > now)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.ConsumedAtUtc, now), ct);
+
+                    if (updated != 1)
+                    {
+                        return false;
+                    }
+
+                    db.McpOAuthGrants.Add(grant);
+                    await db.SaveChangesAsync(ct);
+                    return true;
+                });
+                scope.Complete();
+
+                if (!consumed)
+                {
+                    return McpOAuthTokenResult.Fail("invalid_grant", "Authorization code has already been redeemed.");
+                }
+            }
+
+            var grantedScopes = DeserializeStringList(grant.ScopesJson);
+            await auditService.RecordAsync(new RecordMcpAuditParameters
+            {
+                EntityType = McpAuditService.EntityTypeOAuthGrant,
+                EntityId = grant.Id,
+                EntityReference = grant.ClientId,
+                Action = AuditAction.AccessGranted,
+                ActionDescription = "mcp.oauth.grant_issued",
+                UserId = grant.UserKey,
+                UserName = grant.UserName,
+                IpHash = McpCryptoHelper.HashIpAddress(request.ClientIpAddress),
+                ExtendedData = new Dictionary<string, object>
+                {
+                    ["clientName"] = grant.ClientName,
+                    ["scopes"] = string.Join(' ', grantedScopes)
+                }
+            }, ct);
+
+            return McpOAuthTokenResult.Ok(new McpOAuthTokenResponseDto
+            {
+                AccessToken = rawAccessToken,
+                TokenType = "Bearer",
+                ExpiresIn = accessTtlMinutes * 60,
+                RefreshToken = rawRefreshToken,
+                Scope = string.Join(' ', grantedScopes)
+            });
+        }
     }
 
     private async Task<McpOAuthTokenResult> ExchangeRefreshTokenAsync(
@@ -1190,6 +1212,69 @@ public class McpOAuthService(
 
         var suppliedHash = McpCryptoHelper.ComputeSha256Hex(suppliedSecret.Trim());
         return McpCryptoHelper.FixedTimeEquals(suppliedHash, client.ClientSecretHash);
+    }
+
+    private static string SerializeAuthCodeScopesPayload(IReadOnlyList<string> scopes, Guid? storeId) =>
+        storeId.HasValue && storeId.Value != Guid.Empty
+            ? JsonSerializer.Serialize(new { scopes, storeId = storeId.Value })
+            : JsonSerializer.Serialize(scopes);
+
+    private static (List<string> Scopes, Guid? StoreId) ParseAuthCodeScopesPayload(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return ([], null);
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                var list = doc.RootElement.EnumerateArray()
+                    .Where(e => e.ValueKind == JsonValueKind.String)
+                    .Select(e => e.GetString()!)
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .ToList();
+                return (list, null);
+            }
+
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                var scopes = new List<string>();
+                if (doc.RootElement.TryGetProperty("scopes", out var scopesEl) &&
+                    scopesEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in scopesEl.EnumerateArray())
+                    {
+                        if (el.ValueKind == JsonValueKind.String)
+                        {
+                            var s = el.GetString();
+                            if (!string.IsNullOrWhiteSpace(s))
+                            {
+                                scopes.Add(s);
+                            }
+                        }
+                    }
+                }
+
+                Guid? storeId = null;
+                if (doc.RootElement.TryGetProperty("storeId", out var storeEl) &&
+                    storeEl.ValueKind == JsonValueKind.String &&
+                    Guid.TryParse(storeEl.GetString(), out var parsedStoreId) &&
+                    parsedStoreId != Guid.Empty)
+                {
+                    storeId = parsedStoreId;
+                }
+
+                return (scopes, storeId);
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return ([], null);
     }
 
     private static List<string> DeserializeStringList(string? json)

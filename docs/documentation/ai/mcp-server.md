@@ -42,7 +42,7 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
    - **VS Code / GitHub Copilot (`.vscode/mcp.json`):** `{"servers":{"merchello":{"type":"http","url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **Claude Code CLI:** `claude mcp add --transport http merchello https://your-store.com/merchello/mcp --header "Authorization: Bearer mch_live_YOUR_SCOPED_KEY"`
 4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → AI & MCP → Public Base URL**.
-5. **Multi-Store targeting:** Pass header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) to operate on another store accessible to the authorizing user. Call `list_stores` (or read `merchello://store/stores`) to discover store keys.
+5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
 
 !!! info "Off by default with a host kill-switch"
     Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
@@ -58,7 +58,7 @@ To keep LLM context windows lean and avoid token bloat (inspired by Umbraco's `@
 | `excludeCollections` | `X-Merchello-Mcp-Exclude-Collections` | `?excludeCollections=datasync` | Exclude specific domain collections |
 | `slices` | `X-Merchello-Mcp-Slices` | `?slices=read,list,search` | Filter by interaction slice (`read`, `list`, `search`, `diagnostics`, `stage`) |
 | `excludeSlices` | `X-Merchello-Mcp-Exclude-Slices` | `?excludeSlices=stage` | Exclude specific interaction slices |
-| `readonly` | `X-Merchello-Mcp-Readonly` | `?readonly=true` | Strip all write-staging tools for this connection, even when using a write-enabled credential |
+| `readonly` | `X-Merchello-Mcp-Readonly` | `?readonly=true` | Strip all write-staging and outbound-mutating probe tools (`stage_*`, `test_payment_provider`, `simulate_payment_webhook`) for this connection, even when using a write-enabled credential |
 
 **Available Workflow Modes:**
 
@@ -68,9 +68,9 @@ To keep LLM context windows lean and avoid token bloat (inspired by Umbraco's `@
 - `marketing` — `discounts`, `markets`, `customers`, `analytics`, `proposals`
 - `localization` — `localization`, `catalog`, `markets`, `proposals`
 - `devops` — `setup`, `providers`, `stores`, `config-sync`, `proposals`
-- `readonly` — read, list, search, and safe diagnostic tools across all authorized collections (zero `stage_*` tools)
+- `readonly` — read, list, search, and safe diagnostic tools across all authorized collections (zero `stage_*` or outbound-mutating payment probe tools)
 
-Call `list_tool_collections` at any time to inspect active filters, modes, collections, slices, and authorized tool counts.
+Call `list_tool_collections` at any time (available in every mode and filter preset) to inspect active filters, modes, collections, slices, and authorized tool counts. Non-`initialize` requests supplying an unsupported `MCP-Protocol-Version` header receive `400 Bad Request`.
 
 ## How Merchello MCP Compares to Umbraco MCP (`@umbraco-cms/mcp-dev`)
 
@@ -96,7 +96,7 @@ Every MCP call is authorized through the **live intersection** of the credential
 6. **Atomic single-use execution (CAS):** `Pending → Executing` uses an atomic SQL `ExecuteUpdateAsync` compare-and-swap to prevent double-apply/replay.
 7. **Short proposal TTL:** Auto-expires after `Merchello:Mcp:ProposalTtlMinutes` (default `15` min).
 8. **Per-store velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`), explicit variant GUID lists (max 100 per bulk update or price list proposal, no wildcards), and 500-row / 5 MB DataSync staging limits.
-9. **Zero-secret provider handoff & masked credentials:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs. Gift card codes are always masked (PINs omitted) and draft order payment link tokens are never returned.
+9. **Zero-secret provider handoff & masked credentials:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs. Gift card codes are always masked (PINs omitted, and `search_gift_cards` never matches against codes or recipient emails to prevent substring code-extraction oracles) and draft order payment link tokens are never returned.
 10. **Prompt-injection isolation & full auditability:** User-controlled strings returned from tools, `structuredContent`, and resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. All auth, tool, and proposal events are logged to `merchelloAuditTrailEntries`.
 
 <div class="merch-gallery" markdown="1">

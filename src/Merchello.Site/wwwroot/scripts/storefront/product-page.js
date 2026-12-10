@@ -546,7 +546,8 @@ export function registerProductPage(Alpine) {
                     Alpine.store("basket").update(
                         result.data.itemCount,
                         result.data.displayTotal ?? result.data.total,
-                        result.data.formattedDisplayTotal || result.data.formattedTotal
+                        result.data.formattedDisplayTotal || result.data.formattedTotal,
+                        { action: "add", productId: this.selectedVariantId, openCart: false }
                     );
                     Alpine.store("toast").show(
                         "Added to basket",

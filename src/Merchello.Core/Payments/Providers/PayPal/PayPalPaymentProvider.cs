@@ -38,7 +38,7 @@ namespace Merchello.Core.Payments.Providers.PayPal;
 public class PayPalPaymentProvider(
     IHttpClientFactory httpClientFactory,
     ICurrencyService? currencyService = null,
-    ILogger<PayPalPaymentProvider>? logger = null) : PaymentProviderBase, ISubscriptionPaymentProvider
+    ILogger<PayPalPaymentProvider>? logger = null) : PaymentProviderBase, ISubscriptionPaymentProvider, IDisposable
 {
     private static readonly HashSet<string> PayPalZeroDecimalCurrencies = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -54,6 +54,7 @@ public class PayPalPaymentProvider(
     private readonly ICurrencyService? _currencyService = currencyService;
     private readonly ILogger<PayPalPaymentProvider>? _logger = logger;
     private readonly SemaphoreSlim _tokenLock = new(1, 1);
+    private int _disposed;
     private PaypalServerSdkClient? _client;
     private string? _clientId;
     private string? _webhookId;
@@ -1005,6 +1006,29 @@ public class PayPalPaymentProvider(
     /// Patches an in-progress PayPal Express Checkout order server-side after a shipping address
     /// or shipping option change in the PayPal popup.
     /// </summary>
+    public Task<(bool Success, string? ErrorMessage)> PatchExpressOrderAsync(
+        string orderId,
+        decimal total,
+        string currency,
+        decimal? shippingAmount,
+        decimal? taxAmount,
+        IReadOnlyList<ExpressQuoteShippingOptionDto>? shippingOptions,
+        CancellationToken ct = default) =>
+        PatchExpressOrderAsync(
+            orderId,
+            total,
+            currency,
+            shippingAmount,
+            taxAmount,
+            shippingOptions,
+            discountAmount: null,
+            ct: ct);
+
+    /// <summary>
+    /// Patches an in-progress PayPal Express Checkout order server-side after a shipping address
+    /// or shipping option change in the PayPal popup, including optional discount/gift-card deductions
+    /// in the PayPal amount breakdown.
+    /// </summary>
     public async Task<(bool Success, string? ErrorMessage)> PatchExpressOrderAsync(
         string orderId,
         decimal total,
@@ -1012,6 +1036,7 @@ public class PayPalPaymentProvider(
         decimal? shippingAmount,
         decimal? taxAmount,
         IReadOnlyList<ExpressQuoteShippingOptionDto>? shippingOptions,
+        decimal? discountAmount,
         CancellationToken ct = default)
     {
         if (_client is null)
@@ -1031,7 +1056,7 @@ public class PayPalPaymentProvider(
 
         var normalizedCurrency = currency.Trim().ToUpperInvariant();
         var decimals = GetPayPalDecimalPlaces(normalizedCurrency);
-        var roundedTotal = Math.Round(total, decimals, MidpointRounding.AwayFromZero);
+        var roundedTotal = Math.Round(Math.Max(0m, total), decimals, MidpointRounding.AwayFromZero);
 
         var amountWithBreakdown = new AmountWithBreakdown
         {
@@ -1039,15 +1064,17 @@ public class PayPalPaymentProvider(
             MValue = FormatPayPalAmount(roundedTotal, normalizedCurrency)
         };
 
-        if (shippingAmount.HasValue || taxAmount.HasValue)
+        var discountVal = Math.Round(Math.Max(0m, discountAmount ?? 0m), decimals, MidpointRounding.AwayFromZero);
+
+        if (shippingAmount.HasValue || taxAmount.HasValue || discountVal > 0m)
         {
             var shipVal = Math.Round(Math.Max(0m, shippingAmount ?? 0m), decimals, MidpointRounding.AwayFromZero);
             var taxVal = Math.Round(Math.Max(0m, taxAmount ?? 0m), decimals, MidpointRounding.AwayFromZero);
-            var itemTotalVal = Math.Round(roundedTotal - shipVal - taxVal, decimals, MidpointRounding.AwayFromZero);
+            var itemTotalVal = Math.Round(roundedTotal + discountVal - shipVal - taxVal, decimals, MidpointRounding.AwayFromZero);
 
-            if (itemTotalVal >= 0m && itemTotalVal + shipVal + taxVal == roundedTotal)
+            if (itemTotalVal >= 0m && itemTotalVal + shipVal + taxVal - discountVal == roundedTotal)
             {
-                amountWithBreakdown.Breakdown = new AmountBreakdown
+                var breakdown = new AmountBreakdown
                 {
                     ItemTotal = new Money
                     {
@@ -1065,6 +1092,17 @@ public class PayPalPaymentProvider(
                         MValue = FormatPayPalAmount(taxVal, normalizedCurrency)
                     }
                 };
+
+                if (discountVal > 0m)
+                {
+                    breakdown.Discount = new Money
+                    {
+                        CurrencyCode = normalizedCurrency,
+                        MValue = FormatPayPalAmount(discountVal, normalizedCurrency)
+                    };
+                }
+
+                amountWithBreakdown.Breakdown = breakdown;
             }
         }
 
@@ -1076,11 +1114,19 @@ public class PayPalPaymentProvider(
         };
 
         List<Patch> patches = [amountPatch];
+        List<ShippingOption>? mappedShippingOptions = null;
 
-        if (shippingOptions is { Count: > 0 })
+        // PayPal Orders v2 only supports a single shipping selector per order; omit /shipping/options for multi-warehouse quotes.
+        var isMultiWarehouse = shippingOptions is { Count: > 0 } &&
+            shippingOptions.Select(o => o.GroupId).Distinct().Count() > 1;
+
+        if (!isMultiWarehouse && shippingOptions is { Count: > 0 })
         {
+            var expectedSelectedShipVal = shippingAmount.HasValue
+                ? Math.Round(Math.Max(0m, shippingAmount.Value), decimals, MidpointRounding.AwayFromZero)
+                : (decimal?)null;
             var hasSelected = false;
-            var mappedOptions = new List<ShippingOption>(shippingOptions.Count);
+            mappedShippingOptions = new List<ShippingOption>(shippingOptions.Count);
             foreach (var opt in shippingOptions)
             {
                 var isSelected = opt.IsSelected && !hasSelected;
@@ -1089,7 +1135,11 @@ public class PayPalPaymentProvider(
                     hasSelected = true;
                 }
 
-                mappedOptions.Add(new ShippingOption
+                var optAmount = isSelected && expectedSelectedShipVal.HasValue
+                    ? expectedSelectedShipVal.Value
+                    : Math.Max(0m, opt.Amount);
+
+                mappedShippingOptions.Add(new ShippingOption
                 {
                     Id = opt.SelectionKey,
                     Label = opt.Name.Length <= 127 ? opt.Name : opt.Name[..127],
@@ -1098,21 +1148,29 @@ public class PayPalPaymentProvider(
                     Amount = new Money
                     {
                         CurrencyCode = normalizedCurrency,
-                        MValue = FormatPayPalAmount(Math.Max(0m, opt.Amount), normalizedCurrency)
+                        MValue = FormatPayPalAmount(optAmount, normalizedCurrency)
                     }
                 });
             }
 
-            if (!hasSelected && mappedOptions.Count > 0)
+            if (!hasSelected && mappedShippingOptions.Count > 0)
             {
-                mappedOptions[0].Selected = true;
+                mappedShippingOptions[0].Selected = true;
+                if (expectedSelectedShipVal.HasValue)
+                {
+                    mappedShippingOptions[0].Amount = new Money
+                    {
+                        CurrencyCode = normalizedCurrency,
+                        MValue = FormatPayPalAmount(expectedSelectedShipVal.Value, normalizedCurrency)
+                    };
+                }
             }
 
             patches.Add(new Patch
             {
                 Op = PatchOp.Add,
                 Path = "/purchase_units/@reference_id=='default'/shipping/options",
-                MValue = JsonValue.FromArray(mappedOptions)
+                MValue = JsonValue.FromArray(mappedShippingOptions)
             });
         }
 
@@ -1127,27 +1185,52 @@ public class PayPalPaymentProvider(
                 ct);
             return (true, null);
         }
-        catch (ApiException ex) when (patches.Count > 1)
+        catch (ApiException ex) when (patches.Count > 1 && mappedShippingOptions is not null)
         {
             _logger?.LogWarning(
                 ex,
-                "PayPal PatchOrderAsync with shipping options failed for order {OrderId}; retrying amount-only patch.",
+                "PayPal PatchOrderAsync with Add /shipping/options failed for order {OrderId}; retrying with Replace /shipping/options.",
                 orderId);
             try
             {
+                var replaceShippingPatch = new Patch
+                {
+                    Op = PatchOp.Replace,
+                    Path = "/purchase_units/@reference_id=='default'/shipping/options",
+                    MValue = JsonValue.FromArray(mappedShippingOptions)
+                };
+
                 await _client.OrdersController.PatchOrderAsync(
                     new PatchOrderInput
                     {
                         Id = orderId,
-                        Body = [amountPatch]
+                        Body = [amountPatch, replaceShippingPatch]
                     },
                     ct);
                 return (true, null);
             }
-            catch (ApiException retryEx)
+            catch (ApiException replaceEx)
             {
-                _logger?.LogWarning(retryEx, "PayPal amount-only PatchOrderAsync failed for order {OrderId}.", orderId);
-                return (false, "Unable to update PayPal order total for this shipping destination.");
+                _logger?.LogWarning(
+                    replaceEx,
+                    "PayPal PatchOrderAsync with Replace /shipping/options failed for order {OrderId}; retrying amount-only patch.",
+                    orderId);
+                try
+                {
+                    await _client.OrdersController.PatchOrderAsync(
+                        new PatchOrderInput
+                        {
+                            Id = orderId,
+                            Body = [amountPatch]
+                        },
+                        ct);
+                    return (true, null);
+                }
+                catch (ApiException retryEx)
+                {
+                    _logger?.LogWarning(retryEx, "PayPal amount-only PatchOrderAsync failed for order {OrderId}.", orderId);
+                    return (false, "Unable to update PayPal order total for this shipping destination.");
+                }
             }
         }
         catch (ApiException ex)
@@ -1802,6 +1885,7 @@ public class PayPalPaymentProvider(
         var captureId = resource?.Id;
         var amount = ParseWebhookDecimal(resource?.Amount?.EffectiveValue);
         var invoiceId = TryParseGuid(resource?.CustomId);
+        var originalAuthorizationId = ExtractUpAuthorizationId(resource?.Links);
         var (settlementCurrency, settlementAmount, settlementRate) =
             ExtractPayPalWebhookSettlement(resource?.SellerReceivableBreakdown);
 
@@ -1814,7 +1898,8 @@ public class PayPalPaymentProvider(
             settlementExchangeRate: settlementRate,
             settlementAmount: settlementAmount,
             eventId: webhookEvent.Id,
-            currencyCode: resource?.Amount?.EffectiveCurrencyCode);
+            currencyCode: resource?.Amount?.EffectiveCurrencyCode,
+            originalTransactionId: originalAuthorizationId);
     }
 
     private WebhookProcessingResult HandleCaptureDenied(PayPalWebhookEvent webhookEvent)
@@ -1860,7 +1945,9 @@ public class PayPalPaymentProvider(
         var resource = webhookEvent.Resource;
         var captureId = resource?.Id;
         var invoiceId = TryParseGuid(resource?.CustomId);
-        var originalCaptureId = ExtractUpLinkLastSegment(resource?.Links) ?? captureId;
+        var originalCaptureId = !string.IsNullOrWhiteSpace(captureId)
+            ? captureId
+            : ExtractUpLinkLastSegment(resource?.Links);
         var amount = ParseWebhookDecimal(resource?.Amount?.EffectiveValue);
         var reason = !string.IsNullOrWhiteSpace(resource?.StatusDetails?.Reason)
             ? resource.StatusDetails.Reason
@@ -2096,6 +2183,25 @@ public class PayPalPaymentProvider(
         var settlementRate = parsedRate is > 0m ? parsedRate : null;
 
         return (settlementCurrency, settlementAmount, settlementRate);
+    }
+
+    private static string? ExtractUpAuthorizationId(List<PayPalWebhookLink>? links)
+    {
+        var upHref = links?
+            .FirstOrDefault(l => string.Equals(l.Rel, "up", StringComparison.OrdinalIgnoreCase))
+            ?.Href;
+        if (!string.IsNullOrWhiteSpace(upHref) &&
+            Uri.TryCreate(upHref, UriKind.Absolute, out var upUri) &&
+            upUri.AbsolutePath.Contains("/authorizations/", StringComparison.OrdinalIgnoreCase))
+        {
+            var segments = upUri.AbsolutePath.TrimEnd('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length > 0)
+            {
+                return segments[^1];
+            }
+        }
+
+        return null;
     }
 
     private static string? ExtractUpLinkLastSegment(List<PayPalWebhookLink>? links)
@@ -4496,4 +4602,15 @@ public class PayPalPaymentProvider(
                 : Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active,
             _ => Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active
         };
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            _tokenLock.Dispose();
+        }
+
+        GC.SuppressFinalize(this);
+    }
 }

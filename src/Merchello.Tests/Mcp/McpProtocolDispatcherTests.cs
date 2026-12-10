@@ -258,6 +258,116 @@ public class McpProtocolDispatcherTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
+    public async Task Dispatcher_HandlesMalformedJsonRpcTypesOverflowIdsBadArgumentsAndUnsupportedProtocolHeader()
+    {
+        var (dispatcher, auth) = CreateDispatcherHarness(
+            scopes: [McpScopes.McpRead, McpScopes.SetupRead, McpScopes.CatalogRead],
+            permissions: [MerchelloPermissions.Settings.Read, MerchelloPermissions.Catalog.Read],
+            allowWriteProposals: false);
+
+        // 1. Non-string jsonrpc returns -32600 instead of throwing InvalidOperationException
+        var numJsonRpc = await dispatcher.DispatchAsync(
+            """{"jsonrpc":2.0,"id":1,"method":"ping"}""",
+            auth, "https://shop.example.com", "r-1", "2025-11-25");
+        numJsonRpc.HttpStatusCode.ShouldBe(200);
+        using (var doc = JsonDocument.Parse(numJsonRpc.JsonBody!))
+        {
+            doc.RootElement.GetProperty("error").GetProperty("code").GetInt32().ShouldBe(McpProtocolConstants.InvalidRequest);
+        }
+
+        // 2. Non-string/number/null id returns -32600
+        foreach (var badIdJson in new[]
+        {
+            """{"jsonrpc":"2.0","id":{},"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":[1],"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":true,"method":"ping"}"""
+        })
+        {
+            var badIdResp = await dispatcher.DispatchAsync(badIdJson, auth, "https://shop.example.com", "r-2", "2025-11-25");
+            using var doc = JsonDocument.Parse(badIdResp.JsonBody!);
+            doc.RootElement.GetProperty("error").GetProperty("code").GetInt32().ShouldBe(McpProtocolConstants.InvalidRequest);
+        }
+
+        // 3. Large numeric id (1e30, overflows decimal) falls back to double cleanly
+        var bigIdResp = await dispatcher.DispatchAsync(
+            """{"jsonrpc":"2.0","id":1e30,"method":"ping"}""",
+            auth, "https://shop.example.com", "r-3", "2025-11-25");
+        bigIdResp.HttpStatusCode.ShouldBe(200);
+        using (var doc = JsonDocument.Parse(bigIdResp.JsonBody!))
+        {
+            doc.RootElement.TryGetProperty("result", out _).ShouldBeTrue();
+        }
+
+        // 4. Non-object / non-null arguments on tools/call returns -32602 InvalidParams
+        foreach (var badArgs in new[]
+        {
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stub_catalog_read","arguments":"bad"}}""",
+            """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"stub_catalog_read","arguments":[1,2]}}"""
+        })
+        {
+            var badArgsResp = await dispatcher.DispatchAsync(badArgs, auth, "https://shop.example.com", "r-4", "2025-11-25");
+            using var doc = JsonDocument.Parse(badArgsResp.JsonBody!);
+            doc.RootElement.GetProperty("error").GetProperty("code").GetInt32().ShouldBe(McpProtocolConstants.InvalidParams);
+        }
+
+        // Omitted or null arguments succeeds cleanly using static empty object
+        var nullArgsResp = await dispatcher.DispatchAsync(
+            """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"stub_catalog_read","arguments":null}}""",
+            auth, "https://shop.example.com", "r-6", "2025-11-25");
+        nullArgsResp.HttpStatusCode.ShouldBe(200);
+        using (var doc = JsonDocument.Parse(nullArgsResp.JsonBody!))
+        {
+            doc.RootElement.TryGetProperty("result", out _).ShouldBeTrue();
+        }
+
+        // 5. Unsupported MCP-Protocol-Version header on non-initialize requests returns HTTP 400 Bad Request
+        var badHeaderPing = await dispatcher.DispatchAsync(
+            """{"jsonrpc":"2.0","id":7,"method":"ping"}""",
+            auth, "https://shop.example.com", "r-7", "2099-01-01");
+        badHeaderPing.HttpStatusCode.ShouldBe(400);
+
+        var badHeaderNotif = await dispatcher.DispatchAsync(
+            """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
+            auth, "https://shop.example.com", "r-8", "2099-01-01");
+        badHeaderNotif.HttpStatusCode.ShouldBe(400);
+
+        // initialize still negotiates unsupported version cleanly with HTTP 200
+        var initUnsupportedHeader = await dispatcher.DispatchAsync(
+            """{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}""",
+            auth, "https://shop.example.com", "r-9", "2099-01-01");
+        initUnsupportedHeader.HttpStatusCode.ShouldBe(200);
+        initUnsupportedHeader.NegotiatedProtocolVersion.ShouldBe(McpProtocolConstants.LatestProtocolVersion);
+    }
+
+    [Fact]
+    public async Task SelfTestProbe_IntersectsStoreAllowedScopes()
+    {
+        var (dispatcher, _) = CreateDispatcherHarness(
+            scopes: [McpScopes.McpRead, McpScopes.SetupRead, McpScopes.CatalogRead],
+            permissions: [MerchelloPermissions.Settings.Read, MerchelloPermissions.Catalog.Read],
+            allowWriteProposals: false,
+            allowedScopes: [McpScopes.McpRead, McpScopes.CatalogRead]);
+
+        var group = new Mock<IReadOnlyUserGroup>();
+        group.SetupGet(g => g.Alias).Returns("admins");
+        group.SetupGet(g => g.Permissions).Returns(new HashSet<string>(
+            [MerchelloPermissions.Settings.Read, MerchelloPermissions.Catalog.Read],
+            StringComparer.OrdinalIgnoreCase));
+        group.SetupGet(g => g.GranularPermissions).Returns(new HashSet<IGranularPermission>());
+
+        var user = new Mock<IUser>();
+        user.SetupGet(u => u.Key).Returns(Guid.NewGuid());
+        user.SetupGet(u => u.Username).Returns("admin");
+        user.SetupGet(u => u.AllowedSections).Returns([Constants.Sections.Merchello]);
+        user.SetupGet(u => u.Groups).Returns([group.Object]);
+
+        var probe = await dispatcher.RunSelfTestProbeAsync(user.Object, "https://shop.example.com");
+
+        probe.Succeeded.ShouldBeTrue();
+        probe.ToolCount.ShouldBe(1); // Only stub_catalog_read, NOT stub_setup_read!
+    }
+
+    [Fact]
     public async Task McpEndpointController_EmitsExactRfc9728WwwAuthenticateOn401AndHandlesHttpVerbs()
     {
         var runtimeSettings = new MerchelloStoreRuntimeSettings
@@ -316,7 +426,8 @@ public class McpProtocolDispatcherTests : IClassFixture<ServiceTestFixture>
         IReadOnlyList<string> scopes,
         IReadOnlyList<string> permissions,
         bool allowWriteProposals,
-        int dailyQuota = 2000)
+        int dailyQuota = 2000,
+        List<string>? allowedScopes = null)
     {
         var runtimeSettings = new MerchelloStoreRuntimeSettings
         {
@@ -325,7 +436,8 @@ public class McpProtocolDispatcherTests : IClassFixture<ServiceTestFixture>
                 Enabled = true,
                 AllowWriteProposals = allowWriteProposals,
                 DailyToolCallQuota = dailyQuota,
-                DefaultRateLimitPerMinute = 60
+                DefaultRateLimitPerMinute = 60,
+                AllowedScopes = allowedScopes ?? []
             }
         };
 

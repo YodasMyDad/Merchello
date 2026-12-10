@@ -1,9 +1,10 @@
 import { LitElement, html, css, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
   buildRequestInit,
+  defineCustomElement,
   fetchWidgetLocalization,
   formatWidgetString,
   resolveStoreKey,
@@ -19,7 +20,6 @@ export interface ProductAvailabilityState {
   showStockLevels: boolean;
 }
 
-@customElement("merchello-product-availability")
 export class MerchelloProductAvailabilityElement extends LitElement {
   @property({ type: String, attribute: "product-id" })
   public productId = "";
@@ -48,9 +48,26 @@ export class MerchelloProductAvailabilityElement extends LitElement {
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private _initialized = false;
+  private _requestId = 0;
+  private _abortController: AbortController | null = null;
+  private _refreshScheduled = false;
+  private _scheduledRefreshToken = 0;
+
+  private _scheduleRefresh(): void {
+    if (this._refreshScheduled) return;
+    this._refreshScheduled = true;
+    const token = ++this._scheduledRefreshToken;
+    queueMicrotask(() => {
+      if (token !== this._scheduledRefreshToken) return;
+      this._refreshScheduled = false;
+      if (this.isConnected && this.productId?.trim()) {
+        void this.refresh();
+      }
+    });
+  }
 
   private readonly _onCountryChanged = (): void => {
-    void this.refresh();
+    this._scheduleRefresh();
   };
 
   override connectedCallback(): void {
@@ -79,6 +96,10 @@ export class MerchelloProductAvailabilityElement extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onCountryChanged);
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
+    this._abortController?.abort();
+    this._abortController = null;
   }
 
   override updated(changed: Map<string, unknown>): void {
@@ -93,31 +114,56 @@ export class MerchelloProductAvailabilityElement extends LitElement {
       if (this.productId?.trim()) {
         void this.refresh();
       } else {
+        this._requestId += 1;
+        this._abortController?.abort();
+        this._abortController = null;
         this._availability = null;
+        this._loading = false;
       }
     }
   }
 
   public async refresh(): Promise<void> {
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
     const id = this.productId?.trim();
     if (!id) return;
+
+    const requestId = ++this._requestId;
+    this._abortController?.abort();
+    const controller = new AbortController();
+    this._abortController = controller;
 
     this._loading = true;
     const qty = Math.max(1, Math.floor(this.quantity || 1));
     try {
       const res = await fetch(
         `${this.apiBase.replace(/\/+$/, "")}/products/${encodeURIComponent(id)}/availability?quantity=${qty}`,
-        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials),
+        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, { signal: controller.signal }),
       );
+      if (requestId !== this._requestId || controller.signal.aborted) {
+        return;
+      }
       if (!res.ok) {
         this._availability = null;
         return;
       }
-      this._availability = (await res.json()) as ProductAvailabilityState;
-    } catch {
-      this._availability = null;
+      const data = (await res.json()) as ProductAvailabilityState;
+      if (requestId !== this._requestId || controller.signal.aborted) {
+        return;
+      }
+      this._availability = data;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (requestId === this._requestId) {
+        this._availability = null;
+      }
     } finally {
-      this._loading = false;
+      if (requestId === this._requestId) {
+        this._loading = false;
+      }
     }
   }
 
@@ -181,6 +227,8 @@ export class MerchelloProductAvailabilityElement extends LitElement {
     .loading { background: #f3f4f6; color: #4b5563; border-color: #e5e7eb; }
   `;
 }
+
+defineCustomElement("merchello-product-availability", MerchelloProductAvailabilityElement);
 
 declare global {
   interface HTMLElementTagNameMap {

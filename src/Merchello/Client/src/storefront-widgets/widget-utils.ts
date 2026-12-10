@@ -1,3 +1,16 @@
+let widgetInstanceCounter = 0;
+
+export function createWidgetInstanceId(prefix: string): string {
+  widgetInstanceCounter += 1;
+  return `${prefix}-${widgetInstanceCounter}`;
+}
+
+export function defineCustomElement(tagName: string, ctor: CustomElementConstructor): void {
+  if (typeof customElements !== "undefined" && !customElements.get(tagName)) {
+    customElements.define(tagName, ctor);
+  }
+}
+
 export const booleanAttrConverter = {
   fromAttribute(value: string | null): boolean {
     if (value === null) return false;
@@ -261,7 +274,8 @@ export function resolveStoreKey(explicit?: string | null): string | null {
 }
 
 export function normalizePathPrefix(pathPrefix?: string | null): string {
-  const trimmed = pathPrefix?.trim().replace(/^\/+|\/+$/g, "");
+  if (!pathPrefix || pathPrefix.includes("\\")) return "";
+  const trimmed = pathPrefix.trim().replace(/^\/+|\/+$/g, "");
   return trimmed ? `/${trimmed}` : "";
 }
 
@@ -326,7 +340,7 @@ export function buildRequestInit(
 export function resolveSafeExternalUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.includes("\\")) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
@@ -341,9 +355,21 @@ export function resolveSafeExternalUrl(url: string | null | undefined): string |
 export function resolveSafeUrl(url: string | null | undefined, allowRelative = true): string | null {
   if (!url) return null;
   const trimmed = url.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.includes("\\")) return null;
 
   if (allowRelative && trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    try {
+      const baseOrigin =
+        typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+          ? window.location.origin
+          : "https://merchello.local";
+      const parsed = new URL(trimmed, baseOrigin);
+      if (parsed.origin !== baseOrigin) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
     return trimmed;
   }
 
@@ -363,7 +389,7 @@ export function resolveProductUrl(
 ): string | null {
   if (!rootUrl) return null;
   const trimmed = rootUrl.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.includes("\\")) return null;
 
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
     return resolveSafeExternalUrl(trimmed);
@@ -377,11 +403,14 @@ export function resolveProductUrl(
   if (!cleanSlug) return null;
 
   const prefix = resolveStorePathPrefix(explicitPrefix);
-  if (prefix && (cleanSlug === prefix.slice(1) || cleanSlug.startsWith(`${prefix.slice(1)}/`))) {
-    return `/${cleanSlug}`;
-  }
+  const candidate =
+    prefix && (cleanSlug === prefix.slice(1) || cleanSlug.startsWith(`${prefix.slice(1)}/`))
+      ? `/${cleanSlug}`
+      : prefix
+        ? `${prefix}/${cleanSlug}`
+        : `/${cleanSlug}`;
 
-  return prefix ? `${prefix}/${cleanSlug}` : `/${cleanSlug}`;
+  return resolveSafeUrl(candidate, true);
 }
 
 export function getMonogram(name: string | null | undefined): string {

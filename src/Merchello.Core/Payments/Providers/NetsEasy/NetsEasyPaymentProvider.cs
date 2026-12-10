@@ -516,10 +516,10 @@ public partial class NetsEasyPaymentProvider(
             }
 
             using var doc = JsonDocument.Parse(text);
-            var chargeId = doc.RootElement.TryGetProperty("chargeId", out var cid) && !string.IsNullOrWhiteSpace(cid.GetString())
-                ? cid.GetString()!
-                : transactionId;
-            return PaymentCaptureResult.Successful(chargeId, quantizedAmount, replacePaymentTransactionId: true);
+            _ = doc.RootElement.TryGetProperty("chargeId", out _);
+            // Keep Payment.TransactionId anchored to paymentId so subsequent payment.charge.created.v2
+            // and payment.refund.completed webhooks reconcile cleanly without inserting duplicate rows.
+            return PaymentCaptureResult.Successful(transactionId, quantizedAmount, replacePaymentTransactionId: false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -642,58 +642,37 @@ public partial class NetsEasyPaymentProvider(
 
         try
         {
-            var chargeId = request.TransactionId;
-            using var initialResponse = await SendAsync(
+            // Payments store paymentId as TransactionId; resolve the underlying chargeId before posting /charges/{chargeId}/refunds,
+            // falling back to request.TransactionId for legacy payments that stored chargeId directly.
+            var resolvedChargeId = await TryResolveChargeIdFromPaymentAsync(config, request.TransactionId, cancellationToken);
+            var targetChargeId = !string.IsNullOrWhiteSpace(resolvedChargeId)
+                ? resolvedChargeId
+                : request.TransactionId;
+
+            using var response = await SendAsync(
                 config,
                 HttpMethod.Post,
-                $"charges/{Uri.EscapeDataString(chargeId)}/refunds",
+                $"charges/{Uri.EscapeDataString(targetChargeId)}/refunds",
                 refundPayload,
                 idempotencyKey,
                 cancellationToken);
 
-            var response = initialResponse;
-            HttpResponseMessage? retryResponse = null;
-            try
+            var text = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
             {
-                // Auto-charged Nets Easy payments store paymentId as TransactionId; resolve the underlying chargeId when needed.
-                if (response.StatusCode == HttpStatusCode.NotFound)
-                {
-                    var resolvedChargeId = await TryResolveChargeIdFromPaymentAsync(config, request.TransactionId, cancellationToken);
-                    if (!string.IsNullOrWhiteSpace(resolvedChargeId) &&
-                        !string.Equals(resolvedChargeId, chargeId, StringComparison.Ordinal))
-                    {
-                        retryResponse = await SendAsync(
-                            config,
-                            HttpMethod.Post,
-                            $"charges/{Uri.EscapeDataString(resolvedChargeId)}/refunds",
-                            refundPayload,
-                            idempotencyKey,
-                            cancellationToken);
-                        response = retryResponse;
-                    }
-                }
-
-                var text = await response.Content.ReadAsStringAsync(cancellationToken);
-                if (!response.IsSuccessStatusCode)
-                {
-                    logger.LogWarning(
-                        "Nets Easy refund failed ({StatusCode}) for transaction {TransactionId}: {ResponseBody}",
-                        (int)response.StatusCode,
-                        request.TransactionId,
-                        TruncateForLog(text));
-                    return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
-                }
-
-                using var doc = JsonDocument.Parse(text);
-                var refundId = doc.RootElement.TryGetProperty("refundId", out var rid) && !string.IsNullOrWhiteSpace(rid.GetString())
-                    ? rid.GetString()!
-                    : $"nets_ref_{Guid.NewGuid():N}";
-                return RefundResult.Successful(refundId, quantizedAmount);
+                logger.LogWarning(
+                    "Nets Easy refund failed ({StatusCode}) for transaction {TransactionId}: {ResponseBody}",
+                    (int)response.StatusCode,
+                    request.TransactionId,
+                    TruncateForLog(text));
+                return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
             }
-            finally
-            {
-                retryResponse?.Dispose();
-            }
+
+            using var doc = JsonDocument.Parse(text);
+            var refundId = doc.RootElement.TryGetProperty("refundId", out var rid) && !string.IsNullOrWhiteSpace(rid.GetString())
+                ? rid.GetString()!
+                : $"nets_ref_{Guid.NewGuid():N}";
+            return RefundResult.Successful(refundId, quantizedAmount);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -820,7 +799,7 @@ public partial class NetsEasyPaymentProvider(
                     ? refundId
                     : paymentId,
                 OriginalTransactionId = eventType == WebhookEventType.RefundCompleted
-                    ? (!string.IsNullOrWhiteSpace(chargeId) ? chargeId : paymentId)
+                    ? (!string.IsNullOrWhiteSpace(paymentId) ? paymentId : chargeId)
                     : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
@@ -1144,7 +1123,7 @@ public partial class NetsEasyPaymentProvider(
         CancellationToken ct)
     {
         var client = httpClientFactory?.CreateClient(HttpClientName) ?? FallbackHttpClient.Value;
-        var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
         request.Headers.TryAddWithoutValidation("Authorization", config.SecretKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

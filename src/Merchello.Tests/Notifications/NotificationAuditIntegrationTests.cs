@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -6,6 +7,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.Interfaces;
@@ -15,6 +17,8 @@ using Merchello.Core.Notifications.ShippingTaxOverride;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Notifications.TaxGroup;
 using Merchello.Core.Notifications.Warehouse;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Authentication;
@@ -24,6 +28,8 @@ using Merchello.Core.Protocols.UCP.Dtos;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
 using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Providers.Models;
 using Merchello.Core.Subscriptions.Services;
 using Merchello.Core.Subscriptions.Services.Parameters;
 using Merchello.Core.Warehouses.Services;
@@ -226,6 +232,10 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
         var ovDelete = await taxService.DeleteShippingTaxOverrideAsync(existingOverride.Id);
         ovDelete.Success.ShouldBeFalse();
         ovDelete.Messages.Select(m => m.Message).ShouldContain("Custom override delete block");
+
+        using var verifyDb = _fixture.CreateDbContext();
+        (await verifyDb.TaxGroups.AnyAsync(tg => tg.Id == existingGroup.Id)).ShouldBeTrue();
+        (await verifyDb.ShippingTaxOverrides.AnyAsync(o => o.Id == existingOverride.Id)).ShouldBeTrue();
     }
 
     [Fact]
@@ -356,6 +366,187 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
         });
 
         blocked.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SubscriptionService_CreateSubscription_RecomputesAmountInStoreCurrency_RespectsTrialRemovalAndExtendedDataOptOut()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var customer = builder.CreateCustomer(email: "sub-mutations@example.com");
+        var product = await CreateTestProductAsync();
+        await builder.SaveChangesAsync();
+
+        CreateProviderSubscriptionRequest? capturedProviderRequest = null;
+        var mockProvider = new Mock<IPaymentProvider>();
+        var mockSubProvider = mockProvider.As<ISubscriptionPaymentProvider>();
+        mockSubProvider
+            .Setup(p => p.CreateSubscriptionAsync(It.IsAny<CreateProviderSubscriptionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<CreateProviderSubscriptionRequest, CancellationToken>((req, _) => capturedProviderRequest = req)
+            .ReturnsAsync(ProviderSubscriptionResult.Succeeded("sub_provider_123", SubscriptionStatus.Active));
+
+        var mockProviderManager = new Mock<IPaymentProviderManager>();
+        mockProviderManager
+            .Setup(m => m.GetProviderAsync("stripe", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(mockProvider.Object, null));
+
+        var mockExchangeRateCache = new Mock<IExchangeRateCache>();
+        mockExchangeRateCache
+            .Setup(c => c.GetRateAsync("EUR", "USD", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(1.20m);
+
+        var mutatingPublisher = new Mock<IMerchelloNotificationPublisher>();
+        mutatingPublisher
+            .Setup(p => p.PublishCancelableAsync(It.IsAny<SubscriptionCreatingNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<SubscriptionCreatingNotification, CancellationToken>((n, _) =>
+            {
+                // 1. Change Amount and CurrencyCode without manually touching AmountInStoreCurrency
+                n.Subscription.Amount = 50.00m;
+                n.Subscription.CurrencyCode = "EUR";
+                // 2. Remove trial completely
+                n.Subscription.HasTrial = false;
+                n.Subscription.TrialEndsAt = null;
+                // 3. Opt out of SubscriptionTaxIncludedInRenewal in ExtendedData
+                n.Subscription.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal);
+            })
+            .ReturnsAsync(false);
+        mutatingPublisher
+            .Setup(p => p.PublishAsync(It.IsAny<SubscriptionCreatedNotification>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var subService = ActivatorUtilities.CreateInstance<SubscriptionService>(
+            _fixture.ServiceProvider,
+            mutatingPublisher.Object,
+            mockProviderManager.Object,
+            mockExchangeRateCache.Object);
+
+        var created = await subService.CreateSubscriptionAsync(new CreateSubscriptionParameters
+        {
+            CustomerId = customer.Id,
+            ProductId = product.Id,
+            PlanName = "Pro Plan",
+            PaymentProviderAlias = "stripe",
+            CurrencyCode = "USD",
+            UnitAmount = 29.99m,
+            Quantity = 1,
+            TrialDays = 14,
+            TaxIncludedInRenewalAmount = true
+        });
+
+        created.Success.ShouldBeTrue();
+        created.ResultObject.ShouldNotBeNull();
+        var sub = created.ResultObject!;
+
+        // 1. AmountInStoreCurrency recomputed via FX rate (50 EUR * 1.20 = 60 USD)
+        sub.Amount.ShouldBe(50.00m);
+        sub.CurrencyCode.ShouldBe("EUR");
+        sub.AmountInStoreCurrency.ShouldBe(60.00m);
+
+        // 2. Trial removal propagated to provider request and persisted subscription (no initialTrialEndsAt resurrection)
+        capturedProviderRequest.ShouldNotBeNull();
+        capturedProviderRequest!.TrialDays.ShouldBeNull();
+        capturedProviderRequest.UnitAmount.ShouldBe(50.00m);
+        capturedProviderRequest.CurrencyCode.ShouldBe("EUR");
+        sub.HasTrial.ShouldBeFalse();
+        sub.TrialEndsAt.ShouldBeNull();
+        sub.Status.ShouldBe(SubscriptionStatus.Active);
+
+        // 3. ExtendedData opt-out preserved (not overwritten back to true)
+        sub.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal).ShouldBeFalse();
+
+        // 4. Also verify same-currency amount mutation updates AmountInStoreCurrency directly
+        var sameCurrencyPublisher = new Mock<IMerchelloNotificationPublisher>();
+        sameCurrencyPublisher
+            .Setup(p => p.PublishCancelableAsync(It.IsAny<SubscriptionCreatingNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<SubscriptionCreatingNotification, CancellationToken>((n, _) =>
+            {
+                n.Subscription.Amount = 19.99m;
+            })
+            .ReturnsAsync(false);
+        sameCurrencyPublisher
+            .Setup(p => p.PublishAsync(It.IsAny<SubscriptionCreatedNotification>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var sameCurrencyService = ActivatorUtilities.CreateInstance<SubscriptionService>(
+            _fixture.ServiceProvider,
+            sameCurrencyPublisher.Object);
+        var sameCurrencyResult = await sameCurrencyService.CreateSubscriptionAsync(new CreateSubscriptionParameters
+        {
+            CustomerId = customer.Id,
+            ProductId = product.Id,
+            PlanName = "Discounted USD Plan",
+            PaymentProviderAlias = "manual",
+            CurrencyCode = "USD",
+            UnitAmount = 29.99m,
+            Quantity = 1
+        });
+
+        sameCurrencyResult.Success.ShouldBeTrue();
+        sameCurrencyResult.ResultObject!.Amount.ShouldBe(19.99m);
+        sameCurrencyResult.ResultObject.AmountInStoreCurrency.ShouldBe(19.99m);
+    }
+
+    [Fact]
+    public async Task CheckoutService_CancelRemoval_DoesNotPersistOrRotateConcurrencyStamp()
+    {
+        var mockPublisher = new Mock<IMerchelloNotificationPublisher>();
+        mockPublisher
+            .Setup(p => p.PublishCancelableAsync(It.IsAny<BasketItemAddingNotification>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        mockPublisher
+            .Setup(p => p.PublishAsync(It.IsAny<BasketItemAddedNotification>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        mockPublisher
+            .Setup(p => p.PublishCancelableAsync(It.IsAny<BasketItemRemovingNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<BasketItemRemovingNotification, CancellationToken>((n, _) => n.CancelOperation("Required kit item cannot be removed"))
+            .ReturnsAsync(true);
+
+        var checkoutService = ActivatorUtilities.CreateInstance<CheckoutService>(_fixture.ServiceProvider, mockPublisher.Object);
+        var product = await CreateTestProductAsync();
+
+        var basket = checkoutService.CreateBasket("USD");
+        var lineItem = checkoutService.CreateLineItem(product, 2)!;
+        await checkoutService.AddToBasketAsync(basket, lineItem, "US");
+        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+        _fixture.GetService<ICheckoutSessionService>().CacheBasket(basket);
+
+        string originalStamp;
+        DateTime originalUpdated;
+        using (var dbBefore = _fixture.CreateDbContext())
+        {
+            var persisted = await dbBefore.Baskets.AsNoTracking().SingleAsync(b => b.Id == basket.Id);
+            originalStamp = persisted.ConcurrencyStamp;
+            originalUpdated = persisted.DateUpdated;
+        }
+
+        // 1. UpdateLineItemQuantity(..., 0) cancelled -> no DB write, no stamp rotation, error cached on HttpContext
+        await checkoutService.UpdateLineItemQuantity(lineItem.Id, 0, "US");
+
+        using (var dbAfterZero = _fixture.CreateDbContext())
+        {
+            var persisted = await dbAfterZero.Baskets.AsNoTracking().SingleAsync(b => b.Id == basket.Id);
+            persisted.ConcurrencyStamp.ShouldBe(originalStamp);
+            persisted.DateUpdated.ShouldBe(originalUpdated);
+            persisted.LineItems.ShouldContain(li => li.Id == lineItem.Id);
+        }
+
+        var cachedAfterZero = await checkoutService.GetBasket(new GetBasketParameters());
+        cachedAfterZero.ShouldNotBeNull();
+        cachedAfterZero!.Errors.Select(e => e.Message).ShouldContain("Required kit item cannot be removed");
+
+        // 2. RemoveLineItem(...) cancelled -> no DB write, no stamp rotation, error cached on HttpContext
+        await checkoutService.RemoveLineItem(lineItem.Id, "US");
+
+        using (var dbAfterRemove = _fixture.CreateDbContext())
+        {
+            var persisted = await dbAfterRemove.Baskets.AsNoTracking().SingleAsync(b => b.Id == basket.Id);
+            persisted.ConcurrencyStamp.ShouldBe(originalStamp);
+            persisted.DateUpdated.ShouldBe(originalUpdated);
+            persisted.LineItems.ShouldContain(li => li.Id == lineItem.Id);
+        }
+
+        var cachedAfterRemove = await checkoutService.GetBasket(new GetBasketParameters());
+        cachedAfterRemove.ShouldNotBeNull();
+        cachedAfterRemove!.Errors.Select(e => e.Message).ShouldContain("Required kit item cannot be removed");
     }
 
     [Fact]

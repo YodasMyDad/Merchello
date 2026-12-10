@@ -5,6 +5,7 @@ using Merchello.Core.Notifications.Order;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Umbraco.Cms.Core.Events;
+using Umbraco.Cms.Core.Notifications;
 using Xunit;
 
 namespace Merchello.Tests.Developer.Services;
@@ -200,6 +201,175 @@ public class NotificationDiscoveryServiceTests
     }
 
     [Fact]
+    public async Task GetNotificationMetadataAsync_Tier1_IgnoresKeyedServiceDescriptorsWithoutThrowing()
+    {
+        var services = new ServiceCollection();
+        services.AddKeyedSingleton<INotificationAsyncHandler<OrderCreatedNotification>, ValidationPriorityOrderHandler>("tenant-a");
+        services.AddKeyedSingleton<ISingletonMarker>("tenant-b", (_, _) => new DisposableInterfaceSingletonHandler());
+        services.AddTransient<INotificationAsyncHandler<OrderCreatedNotification>>(
+            _ => new DisposableTransientProbeHandler());
+        var descriptors = new NotificationServiceDescriptors(services);
+
+        await using var provider = services.BuildServiceProvider();
+        using var service = new NotificationDiscoveryService(provider, serviceDescriptors: descriptors);
+
+        var result = await service.GetNotificationMetadataAsync();
+
+        var orderCreated = result.Domains
+            .SelectMany(d => d.Notifications)
+            .Single(n => n.TypeName == nameof(OrderCreatedNotification));
+
+        orderCreated.Handlers.Count.ShouldBe(1);
+        orderCreated.Handlers[0].TypeName.ShouldBe(nameof(DisposableTransientProbeHandler));
+    }
+
+    [Fact]
+    public async Task GetNotificationMetadataAsync_Tier1_DiscoversOpenGenericHandlers_AndRespectsGenericConstraints()
+    {
+        var services = new ServiceCollection();
+        services.AddTransient(typeof(INotificationAsyncHandler<>), typeof(OpenGenericAsyncAuditHandler<>));
+        services.AddTransient(typeof(INotificationAsyncHandler<>), typeof(CancelableOnlyOpenGenericHandler<>));
+        services.AddTransient(typeof(INotificationHandler<>), typeof(OpenGenericSyncAuditHandler<>));
+        var descriptors = new NotificationServiceDescriptors(services);
+
+        await using var provider = services.BuildServiceProvider();
+        using var service = new NotificationDiscoveryService(provider, serviceDescriptors: descriptors);
+
+        var result = await service.GetNotificationMetadataAsync();
+        var allNotifications = result.Domains.SelectMany(d => d.Notifications).ToList();
+
+        var orderCreated = allNotifications.Single(n => n.TypeName == nameof(OrderCreatedNotification));
+        orderCreated.Handlers.ShouldContain(h => h.TypeName == typeof(OpenGenericAsyncAuditHandler<>).Name);
+        orderCreated.Handlers.ShouldContain(h => h.TypeName == typeof(OpenGenericSyncAuditHandler<>).Name);
+        orderCreated.Handlers.ShouldNotContain(h => h.TypeName == typeof(CancelableOnlyOpenGenericHandler<>).Name);
+
+        var orderCreating = allNotifications.Single(n => n.TypeName == nameof(OrderCreatingNotification));
+        orderCreating.Handlers.ShouldContain(h => h.TypeName == typeof(OpenGenericAsyncAuditHandler<>).Name);
+        orderCreating.Handlers.ShouldContain(h => h.TypeName == typeof(CancelableOnlyOpenGenericHandler<>).Name);
+        orderCreating.Handlers.ShouldContain(h => h.TypeName == typeof(OpenGenericSyncAuditHandler<>).Name);
+    }
+
+    [Fact]
+    public async Task GetNotificationMetadataAsync_Tier1_UsesConcreteFactoryReturnTypeWithoutInvokingFactory()
+    {
+        var factoryInvoked = false;
+        Func<IServiceProvider, ValidationPriorityOrderHandler> concreteFactory = _ =>
+        {
+            factoryInvoked = true;
+            throw new InvalidOperationException("Factory with concrete return type should not be invoked.");
+        };
+
+        var services = new ServiceCollection();
+        services.AddSingleton(typeof(INotificationAsyncHandler<OrderCreatedNotification>), concreteFactory);
+        var descriptors = new NotificationServiceDescriptors(services);
+
+        await using var provider = services.BuildServiceProvider();
+        using var service = new NotificationDiscoveryService(provider, serviceDescriptors: descriptors);
+
+        var result = await service.GetNotificationMetadataAsync();
+
+        factoryInvoked.ShouldBeFalse();
+        var orderCreated = result.Domains
+            .SelectMany(d => d.Notifications)
+            .Single(n => n.TypeName == nameof(OrderCreatedNotification));
+        orderCreated.Handlers.ShouldHaveSingleItem().TypeName.ShouldBe(nameof(ValidationPriorityOrderHandler));
+    }
+
+    [Fact]
+    public async Task GetNotificationMetadataAsync_Tier1_SingletonFactory_ResolvesViaRootWithoutCaptiveScopeOrOrphanLeak()
+    {
+        var invocations = 0;
+        var services = new ServiceCollection();
+        services.AddSingleton<INotificationAsyncHandler<OrderCreatedNotification>>(_ =>
+        {
+            invocations++;
+            return new DisposableSingletonOrderHandler();
+        });
+        var descriptors = new NotificationServiceDescriptors(services);
+
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var service = new NotificationDiscoveryService(provider, serviceDescriptors: descriptors);
+
+        var result = await service.GetNotificationMetadataAsync();
+        var resolved = provider.GetRequiredService<INotificationAsyncHandler<OrderCreatedNotification>>()
+            .ShouldBeOfType<DisposableSingletonOrderHandler>();
+
+        invocations.ShouldBe(1);
+        resolved.IsDisposed.ShouldBeFalse();
+
+        var orderCreated = result.Domains
+            .SelectMany(d => d.Notifications)
+            .Single(n => n.TypeName == nameof(OrderCreatedNotification));
+        orderCreated.Handlers.ShouldHaveSingleItem().TypeName.ShouldBe(nameof(DisposableSingletonOrderHandler));
+    }
+
+    [Fact]
+    public async Task GetNotificationMetadataAsync_Tier1_MixedLifetimeSingletonFactory_UsesRootProviderAndDisposesProbeOrphan()
+    {
+        var createdOrphans = new List<DisposableSingletonOrderHandler>();
+        var services = new ServiceCollection();
+        services.AddScoped<ScopedDependency>();
+        services.AddTransient<INotificationAsyncHandler<OrderCreatedNotification>, ValidationPriorityOrderHandler>();
+        services.AddSingleton<INotificationAsyncHandler<OrderCreatedNotification>>(sp =>
+        {
+            // Confirm root provider is passed (never a probe scope): resolving a scoped dep must throw under ValidateScopes
+            Should.Throw<InvalidOperationException>(() => sp.GetRequiredService<ScopedDependency>());
+            var orphan = new DisposableSingletonOrderHandler();
+            createdOrphans.Add(orphan);
+            return orphan;
+        });
+        var descriptors = new NotificationServiceDescriptors(services);
+
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var service = new NotificationDiscoveryService(provider, serviceDescriptors: descriptors);
+
+        var result = await service.GetNotificationMetadataAsync();
+
+        var orderCreated = result.Domains
+            .SelectMany(d => d.Notifications)
+            .Single(n => n.TypeName == nameof(OrderCreatedNotification));
+        orderCreated.Handlers.ShouldContain(h => h.TypeName == nameof(ValidationPriorityOrderHandler));
+        orderCreated.Handlers.ShouldContain(h => h.TypeName == nameof(DisposableSingletonOrderHandler));
+
+        createdOrphans.ShouldHaveSingleItem().IsDisposed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GetNotificationMetadataAsync_Tier1_InterfaceRegisteredSingletonAndScopedFactories_PreserveSingletonAndDisposeScopedOnce()
+    {
+        var trackedScopedInstances = new List<CountingDisposableScopedHandler>();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<ISingletonMarker>(_ => new DisposableInterfaceSingletonHandler());
+        services.AddScoped<CountingDisposableScopedHandler>();
+        services.AddTransient<INotificationAsyncHandler<OrderCreatedNotification>>(
+            sp => (INotificationAsyncHandler<OrderCreatedNotification>)sp.GetRequiredService<ISingletonMarker>());
+        services.AddTransient<INotificationAsyncHandler<OrderCreatedNotification>>(sp =>
+        {
+            var scoped = sp.GetRequiredService<CountingDisposableScopedHandler>();
+            trackedScopedInstances.Add(scoped);
+            return scoped;
+        });
+        var descriptors = new NotificationServiceDescriptors(services);
+
+        await using var provider = services.BuildServiceProvider();
+        using var service = new NotificationDiscoveryService(provider, serviceDescriptors: descriptors);
+
+        var result = await service.GetNotificationMetadataAsync();
+        var liveSingleton = provider.GetRequiredService<ISingletonMarker>()
+            .ShouldBeOfType<DisposableInterfaceSingletonHandler>();
+
+        liveSingleton.IsDisposed.ShouldBeFalse();
+        trackedScopedInstances.ShouldHaveSingleItem().DisposeCount.ShouldBe(1);
+
+        var orderCreated = result.Domains
+            .SelectMany(d => d.Notifications)
+            .Single(n => n.TypeName == nameof(OrderCreatedNotification));
+        orderCreated.Handlers.ShouldContain(h => h.TypeName == nameof(DisposableInterfaceSingletonHandler));
+        orderCreated.Handlers.ShouldContain(h => h.TypeName == nameof(CountingDisposableScopedHandler));
+    }
+
+    [Fact]
     public async Task GetNotificationMetadataAsync_NotificationInfoHasRequiredFields()
     {
         await using var serviceProvider = CreateMockServiceProvider();
@@ -264,6 +434,62 @@ public class NotificationDiscoveryServiceTests
         {
             _ = missing;
             return Task.CompletedTask;
+        }
+    }
+
+    public interface ISingletonMarker;
+
+    public sealed class ScopedDependency;
+
+    public sealed class DisposableInterfaceSingletonHandler : ISingletonMarker, INotificationAsyncHandler<OrderCreatedNotification>, IDisposable
+    {
+        public bool IsDisposed { get; private set; }
+
+        public Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+
+        public void Dispose() => IsDisposed = true;
+    }
+
+    public sealed class CountingDisposableScopedHandler : INotificationAsyncHandler<OrderCreatedNotification>, IDisposable
+    {
+        public int DisposeCount { get; private set; }
+
+        public Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+
+        public void Dispose() => DisposeCount++;
+    }
+
+    public sealed class DisposableTransientProbeHandler : INotificationAsyncHandler<OrderCreatedNotification>, IDisposable
+    {
+        public bool IsDisposed { get; private set; }
+
+        public Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+
+        public void Dispose() => IsDisposed = true;
+    }
+
+    public sealed class OpenGenericAsyncAuditHandler<TNotification> : INotificationAsyncHandler<TNotification>
+        where TNotification : INotification
+    {
+        public Task HandleAsync(TNotification notification, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
+    public sealed class CancelableOnlyOpenGenericHandler<TNotification> : INotificationAsyncHandler<TNotification>
+        where TNotification : ICancelableNotification
+    {
+        public Task HandleAsync(TNotification notification, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
+    public sealed class OpenGenericSyncAuditHandler<TNotification> : INotificationHandler<TNotification>
+        where TNotification : INotification
+    {
+        public void Handle(TNotification notification)
+        {
         }
     }
 }

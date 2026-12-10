@@ -15,4 +15,7 @@ internal sealed class RevolutOrderPayment
 
     [JsonPropertyName("decline_reason")]
     public string? DeclineReason { get; init; }
+
+    [JsonPropertyName("captured_amount")]
+    public long? CapturedAmount { get; init; }
 }

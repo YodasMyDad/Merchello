@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
@@ -75,6 +78,19 @@ public class CheckoutExpressPaymentService(
     ITaxOrchestrationService? taxOrchestrationService = null,
     IWarehouseService? warehouseService = null) : ICheckoutExpressPaymentService
 {
+    private static readonly Regex PayPalOrderIdRegex = new(
+        @"^[A-Za-z0-9_-]{8,64}$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private sealed record ExpressPresentmentTotals(
+        decimal SubTotal,
+        decimal Discount,
+        decimal Shipping,
+        decimal NetShippingExTax,
+        decimal ShippingDiscount,
+        decimal Tax,
+        decimal Total);
+
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
 
@@ -100,38 +116,47 @@ public class CheckoutExpressPaymentService(
         ExpressQuoteRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        var (result, _, _) = await QuoteExpressCheckoutInternalAsync(request, cancellationToken);
+        return result;
+    }
+
+    private async Task<(CheckoutApiResult Result, decimal NetShippingExTax, decimal PayPalDiscountTotal)>
+        QuoteExpressCheckoutInternalAsync(
+            ExpressQuoteRequestDto request,
+            CancellationToken cancellationToken = default)
+    {
         if (request == null || string.IsNullOrWhiteSpace(request.CountryCode))
         {
-            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            return (CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
             {
                 Success = false,
                 IsShippable = false,
                 ErrorCode = "INVALID_SHIPPING_ADDRESS",
                 ErrorMessage = "CountryCode is required."
-            });
+            }), 0m, 0m);
         }
 
         var sourceBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
         if (sourceBasket == null || sourceBasket.LineItems.Count == 0)
         {
-            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            return (CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
             {
                 Success = false,
                 IsShippable = false,
                 ErrorCode = "EMPTY_BASKET",
                 ErrorMessage = "No items in basket."
-            });
+            }), 0m, 0m);
         }
 
         if (guardService.BasketHasSubscriptionProducts(sourceBasket))
         {
-            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            return (CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
             {
                 Success = false,
                 IsShippable = false,
                 ErrorCode = "SUBSCRIPTION_NOT_SUPPORTED",
                 ErrorMessage = "Express checkout is not available for subscription orders. Please complete standard checkout."
-            });
+            }), 0m, 0m);
         }
 
         // Work on a detached clone so wallet address/option probes NEVER mutate tracked basket or session.
@@ -190,7 +215,7 @@ public class CheckoutExpressPaymentService(
 
             if (pricingQuote == null || pricingQuote.Rate <= 0m)
             {
-                return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+                return (CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
                 {
                     Success = false,
                     IsShippable = false,
@@ -198,7 +223,7 @@ public class CheckoutExpressPaymentService(
                     DecimalPlaces = currencyCtx.DecimalPlaces,
                     ErrorCode = "EXCHANGE_RATE_UNAVAILABLE",
                     ErrorMessage = $"No exchange rate available for {presentmentCurrency} → {storeCurrency}."
-                });
+                }), 0m, 0m);
             }
 
             pricingRate = pricingQuote.Rate;
@@ -248,7 +273,7 @@ public class CheckoutExpressPaymentService(
                     : groupingResult.Errors.FirstOrDefault()
                       ?? "Unable to ship your order to this destination.";
 
-                return CheckoutApiResult.Ok(new ExpressQuoteResponseDto
+                return (CheckoutApiResult.Ok(new ExpressQuoteResponseDto
                 {
                     Success = false,
                     IsShippable = false,
@@ -256,7 +281,7 @@ public class CheckoutExpressPaymentService(
                     DecimalPlaces = currencyCtx.DecimalPlaces,
                     ErrorCode = errorCode,
                     ErrorMessage = errorMessage
-                });
+                }), 0m, 0m);
             }
 
             // Resolve per-group selections, honoring requested option(s) when valid for the destination
@@ -335,36 +360,39 @@ public class CheckoutExpressPaymentService(
             },
             cancellationToken);
 
-        var (presentmentSubTotal, presentmentDiscount, presentmentShipping, presentmentTax, presentmentTotal) =
-            await CalculateInvoiceParityPresentmentTotalsAsync(
-                quoteBasket,
-                combinedShippingStore,
-                taxableShippingStore,
-                normalizedCountry,
-                request.RegionCode,
-                presentmentCurrency,
-                storeCurrency,
-                pricingRate,
-                cancellationToken);
+        var presentmentTotals = await CalculateInvoiceParityPresentmentTotalsAsync(
+            quoteBasket,
+            combinedShippingStore,
+            taxableShippingStore,
+            normalizedCountry,
+            request.RegionCode,
+            presentmentCurrency,
+            storeCurrency,
+            pricingRate,
+            cancellationToken);
 
         var quoteSession = await checkoutSessionService.GetSessionAsync(sourceBasket.Id, cancellationToken);
         var netQuoteTotal = await DeductVerifiedGiftCardsAsync(
             quoteBasket,
             quoteSession,
-            presentmentTotal,
+            presentmentTotals.Total,
             presentmentCurrency,
             cancellationToken);
 
-        return CheckoutApiResult.Ok(new ExpressQuoteResponseDto
+        var giftCardDeduction = Math.Max(0m, currencyService.Round(presentmentTotals.Total - netQuoteTotal, presentmentCurrency));
+        var nonShippingDiscount = Math.Max(0m, currencyService.Round(presentmentTotals.Discount - presentmentTotals.ShippingDiscount, presentmentCurrency));
+        var payPalDiscountTotal = currencyService.Round(giftCardDeduction + nonShippingDiscount, presentmentCurrency);
+
+        return (CheckoutApiResult.Ok(new ExpressQuoteResponseDto
         {
             Success = true,
             IsShippable = true,
             CurrencyCode = presentmentCurrency,
             DecimalPlaces = currencyCtx.DecimalPlaces,
-            SubTotal = presentmentSubTotal,
-            Discount = presentmentDiscount,
-            Tax = presentmentTax,
-            Shipping = presentmentShipping,
+            SubTotal = presentmentTotals.SubTotal,
+            Discount = presentmentTotals.Discount,
+            Tax = presentmentTotals.Tax,
+            Shipping = presentmentTotals.Shipping,
             Total = netQuoteTotal,
             TotalMinorUnits = currencyService.ToMinorUnits(netQuoteTotal, presentmentCurrency),
             SelectedSelectionKey = effectiveSelections.Count == 1
@@ -372,7 +400,7 @@ public class CheckoutExpressPaymentService(
                 : null,
             SelectedShippingOptions = effectiveSelections,
             ShippingOptions = quoteOptions
-        });
+        }), presentmentTotals.NetShippingExTax, payPalDiscountTotal);
     }
 
     /// <inheritdoc />
@@ -936,6 +964,7 @@ public class CheckoutExpressPaymentService(
                     }
 
                     primaryPaymentCommitted = true;
+                    await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, CancellationToken.None);
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                     guardService.SetConfirmationToken(invoice.Id);
                     guardService.ClearBasketCookieAndSession();
@@ -1212,6 +1241,7 @@ public class CheckoutExpressPaymentService(
                 payment.Id,
                 transactionId);
 
+            await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, postExpressCt);
             await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postExpressCt);
             guardService.SetConfirmationToken(invoice.Id);
             guardService.ClearBasketCookieAndSession();
@@ -1375,6 +1405,7 @@ public class CheckoutExpressPaymentService(
             amounts.Currency,
             cancellationToken);
 
+        var requiresShipping = guardService.BasketRequiresShipping(basket);
         var config = new ExpressCheckoutConfigDto
         {
             Currency = amounts.Currency,
@@ -1383,6 +1414,9 @@ public class CheckoutExpressPaymentService(
             Shipping = amounts.Shipping,
             Tax = amounts.Tax,
             DecimalPlaces = amounts.DecimalPlaces,
+            CountryCode = resolvedCountryCode,
+            RequiresShipping = requiresShipping,
+            IsDigitalOnly = !requiresShipping,
             Methods = []
         };
 
@@ -1411,12 +1445,23 @@ public class CheckoutExpressPaymentService(
 
         var amounts = await GetPresentmentAmountsAsync(basket, ct);
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
-        var netExpressAmount = await DeductVerifiedGiftCardsAsync(
-            basket,
-            session,
-            amounts.Total,
-            amounts.Currency,
-            ct);
+        var netExpressAmount = session != null
+            ? await DeductVerifiedGiftCardsAsync(
+                basket,
+                session,
+                amounts.Total,
+                amounts.Currency,
+                ct)
+            : amounts.Total;
+
+        var resolvedCountryCode = !string.IsNullOrWhiteSpace(session?.ShippingAddress?.CountryCode)
+            ? session.ShippingAddress.CountryCode
+            : (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+                ? basket.ShippingAddress.CountryCode
+                : (await storefrontContextService.GetDisplayContextAsync(ct))?.TaxCountryCode
+                  ?? settings.Value.DefaultShippingCountry
+                  ?? Constants.FallbackCountryCode);
+        var requiresShipping = guardService.BasketRequiresShipping(basket);
 
         var config = new ExpressCheckoutConfigDto
         {
@@ -1426,6 +1471,9 @@ public class CheckoutExpressPaymentService(
             Shipping = amounts.Shipping,
             Tax = amounts.Tax,
             DecimalPlaces = amounts.DecimalPlaces,
+            CountryCode = resolvedCountryCode,
+            RequiresShipping = requiresShipping,
+            IsDigitalOnly = !requiresShipping,
             Methods = []
         };
 
@@ -1660,7 +1708,7 @@ public class CheckoutExpressPaymentService(
             pricingRate = pricingQuote.Rate;
         }
 
-        var (_, _, _, _, total) = await CalculateInvoiceParityPresentmentTotalsAsync(
+        var intentTotals = await CalculateInvoiceParityPresentmentTotalsAsync(
             basket,
             estimatedShipping,
             taxableShipping,
@@ -1670,6 +1718,7 @@ public class CheckoutExpressPaymentService(
             storeCurrency,
             pricingRate,
             cancellationToken);
+        var total = intentTotals.Total;
 
         // Deduct any verified session gift card coverage in presentment currency before creating the express intent
         var intentChargeAmount = await DeductVerifiedGiftCardsAsync(
@@ -1708,6 +1757,12 @@ public class CheckoutExpressPaymentService(
                 ErrorMessage = sessionResult.ErrorMessage ?? "Failed to create payment session."
             });
         }
+
+        await checkoutSessionService.SaveActiveExpressOrderAsync(
+            basket.Id,
+            sessionResult.SessionId,
+            provider.Metadata.Alias,
+            cancellationToken);
 
         return CheckoutApiResult.Ok(new ExpressPaymentIntentResponseDto
         {
@@ -2259,12 +2314,24 @@ public class CheckoutExpressPaymentService(
                 var actionRequired = result.ResultObject?.PaymentResult?.ActionRequired;
                 if (result.ResultObject?.PaymentResult?.Status == PaymentResultStatus.RequiresAction && actionRequired != null)
                 {
+                    var actionUrl = actionRequired.RedirectUrl ?? actionRequired.ChallengeUrl;
+                    if (string.IsNullOrWhiteSpace(actionUrl) && giftCardService != null && widgetRedeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoice.Id,
+                            widgetRedeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
                     return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
                     {
                         Success = false,
                         InvoiceId = invoice.Id,
                         RequiresAction = true,
-                        ActionUrl = actionRequired.RedirectUrl ?? actionRequired.ChallengeUrl,
+                        ActionUrl = actionUrl,
                         Status = "requires_action",
                         ErrorMessage = result.ResultObject.PaymentResult.ErrorMessage ?? "Additional authentication is required."
                     });
@@ -2586,6 +2653,18 @@ public class CheckoutExpressPaymentService(
             });
         }
 
+        var trimmedOrderId = request.OrderId.Trim();
+        if (!PayPalOrderIdRegex.IsMatch(trimmedOrderId))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "INVALID_ORDER_ID",
+                ErrorMessage = "OrderId format is invalid."
+            });
+        }
+
         if (string.IsNullOrWhiteSpace(request.CountryCode))
         {
             return CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
@@ -2597,8 +2676,42 @@ public class CheckoutExpressPaymentService(
             });
         }
 
+        // Enforce strict session binding so a caller can only patch the PayPal Express order created in their own session
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        if (currentBasket == null || currentBasket.LineItems.Count == 0)
+        {
+            return CheckoutApiResult.Forbidden(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "UNAUTHORIZED_ORDER_ID",
+                ErrorMessage = "Order is not bound to the current checkout session."
+            });
+        }
+
+        var currentSession = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+        if (currentSession == null ||
+            !string.Equals(currentSession.ActiveExpressOrderProvider, "paypal", StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(currentSession.ActiveExpressOrderId) ||
+            !FixedTimeEqualsExact(currentSession.ActiveExpressOrderId.Trim(), trimmedOrderId))
+        {
+            logger.LogWarning(
+                "Rejected PayPal express order patch for order {OrderId} on basket {BasketId}: session is bound to provider '{BoundProvider}' and order '{BoundOrderId}'.",
+                trimmedOrderId,
+                currentBasket.Id,
+                currentSession?.ActiveExpressOrderProvider ?? "none",
+                currentSession?.ActiveExpressOrderId ?? "none");
+            return CheckoutApiResult.Forbidden(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "UNAUTHORIZED_ORDER_ID",
+                ErrorMessage = "Order is not bound to the current checkout session."
+            });
+        }
+
         // Always recalculate shipping, tax, and totals server-side so the client never dictates prices
-        var quoteResult = await QuoteExpressCheckoutAsync(
+        var (quoteResult, netShippingExTax, payPalDiscountTotal) = await QuoteExpressCheckoutInternalAsync(
             new ExpressQuoteRequestDto
             {
                 CountryCode = request.CountryCode,
@@ -2634,12 +2747,13 @@ public class CheckoutExpressPaymentService(
         }
 
         var (patched, patchError) = await payPalProvider.PatchExpressOrderAsync(
-            request.OrderId.Trim(),
+            trimmedOrderId,
             quote.Total,
             quote.CurrencyCode,
-            quote.Shipping,
+            netShippingExTax,
             quote.Tax,
             quote.ShippingOptions,
+            payPalDiscountTotal > 0m ? payPalDiscountTotal : null,
             cancellationToken);
 
         if (!patched)
@@ -2656,6 +2770,14 @@ public class CheckoutExpressPaymentService(
         }
 
         return CheckoutApiResult.Ok(quote);
+    }
+
+    private static bool FixedTimeEqualsExact(string expected, string actual)
+    {
+        var expectedBytes = Encoding.UTF8.GetBytes(expected);
+        var actualBytes = Encoding.UTF8.GetBytes(actual);
+        return expectedBytes.Length == actualBytes.Length &&
+               CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
     }
 
     private static bool IsAllowedApplePayValidationHost(string host)
@@ -2744,7 +2866,7 @@ public class CheckoutExpressPaymentService(
             ? basket.ShippingAddress.CountyState.RegionCode
             : fallbackShippingRegionCode;
 
-        var (subTotal, _, shipping, tax, total) = await CalculateInvoiceParityPresentmentTotalsAsync(
+        var parityTotals = await CalculateInvoiceParityPresentmentTotalsAsync(
             basket,
             rawShippingStore,
             taxableShippingStore,
@@ -2755,7 +2877,7 @@ public class CheckoutExpressPaymentService(
             pricingRate,
             cancellationToken);
 
-        return (total, subTotal, shipping, tax, presentmentCurrency, currencyCtx.DecimalPlaces);
+        return (parityTotals.Total, parityTotals.SubTotal, parityTotals.Shipping, parityTotals.Tax, presentmentCurrency, currencyCtx.DecimalPlaces);
     }
 
     private async Task<decimal> CalculateTaxableShippingStoreTotalAsync(
@@ -2797,7 +2919,7 @@ public class CheckoutExpressPaymentService(
     /// tax exemption, gross VAT handling, and rounding mode that InvoiceService.CreateOrderFromBasketAsync uses,
     /// preventing multi-currency drift between express quotes, PaymentIntents, and finalized invoices.
     /// </summary>
-    private async Task<(decimal SubTotal, decimal Discount, decimal Shipping, decimal Tax, decimal Total)>
+    private async Task<ExpressPresentmentTotals>
         CalculateInvoiceParityPresentmentTotalsAsync(
             Basket basket,
             decimal shippingStore,
@@ -2812,7 +2934,55 @@ public class CheckoutExpressPaymentService(
         if (string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase) ||
             pricingRate is null or <= 0m)
         {
-            return (basket.SubTotal, basket.Discount, basket.Shipping, basket.Tax, basket.Total);
+            var rawShippingDiscount = basket.LineItems
+                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
+                .Sum(li => Math.Abs(li.Amount));
+            var sameCurrencyShippingDiscount = basket.Shipping > 0m && rawShippingDiscount > 0m
+                ? currencyService.Round(Math.Min(rawShippingDiscount, basket.Shipping), presentmentCurrency)
+                : 0m;
+            var sameCurrencyNetShipping = sameCurrencyShippingDiscount > 0m
+                ? Math.Max(0m, currencyService.Round(basket.Shipping - sameCurrencyShippingDiscount, presentmentCurrency))
+                : basket.Shipping;
+            var sameCurrencyNetShippingExTax = sameCurrencyNetShipping;
+
+            var sameCurrencySettings = (storeSettingsService != null
+                ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))?.Merchello
+                : null) ?? settings.Value;
+            if (sameCurrencySettings.ShippingPricesIncludeTax &&
+                !basket.IsTaxExempt &&
+                sameCurrencyNetShipping > 0m)
+            {
+                decimal? shipRate = basket.EffectiveShippingTaxRate;
+                if ((!shipRate.HasValue || shipRate.Value <= 0m) &&
+                    taxProviderManager != null &&
+                    !string.IsNullOrWhiteSpace(shippingCountryCode))
+                {
+                    var shipTaxCfg = await taxProviderManager.GetShippingTaxConfigurationAsync(
+                        shippingCountryCode,
+                        shippingRegionCode,
+                        cancellationToken);
+                    if (shipTaxCfg is { Mode: ShippingTaxMode.FixedRate, Rate: > 0m })
+                    {
+                        shipRate = shipTaxCfg.Rate;
+                    }
+                }
+
+                if (shipRate is > 0m)
+                {
+                    sameCurrencyNetShippingExTax = currencyService.Round(
+                        sameCurrencyNetShipping / (1m + (shipRate.Value / 100m)),
+                        presentmentCurrency);
+                }
+            }
+
+            return new ExpressPresentmentTotals(
+                basket.SubTotal,
+                basket.Discount,
+                basket.Shipping,
+                sameCurrencyNetShippingExTax,
+                sameCurrencyShippingDiscount,
+                basket.Tax,
+                basket.Total);
         }
 
         if (lineItemService == null)
@@ -2824,7 +2994,14 @@ public class CheckoutExpressPaymentService(
             var fallbackTotal = currencyService.Round(
                 Math.Max(0m, fallbackSubTotal - fallbackDiscount) + fallbackShipping + fallbackTax,
                 presentmentCurrency);
-            return (fallbackSubTotal, fallbackDiscount, fallbackShipping, fallbackTax, fallbackTotal);
+            return new ExpressPresentmentTotals(
+                fallbackSubTotal,
+                fallbackDiscount,
+                fallbackShipping,
+                fallbackShipping,
+                0m,
+                fallbackTax,
+                fallbackTotal);
         }
 
         var runtimeSettings = storeSettingsService != null
@@ -2944,17 +3121,14 @@ public class CheckoutExpressPaymentService(
                 : null;
         }
 
-        Address? originTaxAddress = null;
+        var originTaxAddress = await ResolveOriginTaxAddressAsync(runtimeSettings?.DefaultWarehouseId, effectiveSettings, cancellationToken);
         var effectiveTaxCountryCode = shippingCountryCode;
         var effectiveTaxRegionCode = shippingRegionCode;
-        if (effectiveSettings.TaxCalculationSource == TaxCalculationSource.Origin)
+        if (effectiveSettings.TaxCalculationSource == TaxCalculationSource.Origin &&
+            !string.IsNullOrWhiteSpace(originTaxAddress?.CountryCode))
         {
-            originTaxAddress = await ResolveOriginTaxAddressAsync(runtimeSettings?.DefaultWarehouseId, effectiveSettings, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(originTaxAddress?.CountryCode))
-            {
-                effectiveTaxCountryCode = originTaxAddress.CountryCode;
-                effectiveTaxRegionCode = originTaxAddress.CountyState?.RegionCode;
-            }
+            effectiveTaxCountryCode = originTaxAddress.CountryCode;
+            effectiveTaxRegionCode = originTaxAddress.CountyState?.RegionCode;
         }
 
         if (taxOrchestrationService != null)
@@ -3060,8 +3234,18 @@ public class CheckoutExpressPaymentService(
                 var combinedTotal = currencyService.Round(
                     baseResult.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + baseResult.NetShipping + baseResult.PaymentFee,
                     presentmentCurrency);
+                var providerNetShippingExTax = shippingPricesIncludeTax && !isTaxExempt
+                    ? Math.Max(0m, currencyService.Round(baseResult.NetShipping - providerShippingTax, presentmentCurrency))
+                    : baseResult.NetShipping;
 
-                return (baseResult.SubTotal, baseResult.Discount, baseResult.Shipping, combinedTax, combinedTotal);
+                return new ExpressPresentmentTotals(
+                    baseResult.SubTotal,
+                    baseResult.Discount,
+                    baseResult.Shipping,
+                    providerNetShippingExTax,
+                    baseResult.ShippingDiscount,
+                    combinedTax,
+                    combinedTotal);
             }
         }
 
@@ -3104,7 +3288,26 @@ public class CheckoutExpressPaymentService(
             HomeTaxRatesByGroup = homeTaxRatesByGroup
         });
 
-        return (calc.SubTotal, calc.Discount, calc.Shipping, isTaxExempt ? 0m : calc.Tax, calc.Total);
+        var calcNetShippingExTax = calc.NetShipping;
+        if (shippingPricesIncludeTax && !isTaxExempt && isShippingTaxable && calc.NetShipping > 0m)
+        {
+            var effectiveShipRate = shippingTaxRate ?? calc.EffectiveShippingTaxRate ?? 0m;
+            if (effectiveShipRate > 0m)
+            {
+                calcNetShippingExTax = currencyService.Round(
+                    calc.NetShipping / (1m + (effectiveShipRate / 100m)),
+                    presentmentCurrency);
+            }
+        }
+
+        return new ExpressPresentmentTotals(
+            calc.SubTotal,
+            calc.Discount,
+            calc.Shipping,
+            calcNetShippingExTax,
+            calc.ShippingDiscount,
+            isTaxExempt ? 0m : calc.Tax,
+            calc.Total);
     }
 
     private async Task<(bool IsTaxExempt, string? TaxExemptionNumber)> ResolveExpressTaxExemptionAsync(

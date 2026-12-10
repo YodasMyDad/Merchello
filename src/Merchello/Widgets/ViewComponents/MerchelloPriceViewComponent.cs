@@ -1,5 +1,7 @@
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Products.Extensions;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -21,7 +23,11 @@ public class MerchelloPriceViewComponent(
     ITaxService taxService,
     ICurrencyService currencyService,
     ICompositeViewEngine? viewEngine = null,
-    IStoreContext? storeContext = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    IStoreContext? storeContext = null,
+    IPriceResolutionService? priceResolutionService = null,
+    ICheckoutMemberService? checkoutMemberService = null,
+    ICustomerSegmentService? customerSegmentService = null,
+    ICustomerService? customerService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
     public async Task<IViewComponentResult> InvokeAsync(
         Product product,
@@ -33,8 +39,24 @@ public class MerchelloPriceViewComponent(
     {
         ArgumentNullException.ThrowIfNull(product);
 
-        var resolvedContext = displayContext ?? await storefrontContext.GetDisplayContextAsync(RequestAborted);
-        var displayPrice = await product.GetDisplayPriceAsync(resolvedContext, taxService, currencyService, RequestAborted);
+        var ct = RequestAborted;
+        var resolvedContext = displayContext ?? await storefrontContext.GetDisplayContextAsync(ct);
+        var memberContext = priceResolutionService != null
+            ? await StorefrontWidgetPriceResolver.ResolveMemberContextAsync(
+                checkoutMemberService,
+                customerSegmentService,
+                customerService,
+                ct)
+            : null;
+
+        var displayPrice = await StorefrontWidgetPriceResolver.ResolveDisplayPriceAsync(
+            product,
+            resolvedContext,
+            taxService,
+            currencyService,
+            priceResolutionService,
+            memberContext,
+            ct: ct);
 
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,

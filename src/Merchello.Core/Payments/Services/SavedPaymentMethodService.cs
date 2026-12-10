@@ -482,12 +482,12 @@ public class SavedPaymentMethodService(
             return result;
         }
 
-        var invoiceLock = InvoicePaymentLocks.GetLock(parameters.InvoiceId);
-        await invoiceLock.WaitAsync(cancellationToken);
-        var hasProcessingMarker = false;
-
-        try
+        return await InvoicePaymentLocks.ExecuteLockedAsync(parameters.InvoiceId, async () =>
         {
+            var hasProcessingMarker = false;
+
+            try
+            {
             // Apply idempotency guard for off-session/vaulted charges inside the per-invoice lock.
             // This provides consistent duplicate protection across all providers.
             if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
@@ -655,15 +655,14 @@ public class SavedPaymentMethodService(
             result.AddErrorMessage($"Payment processing failed: {ex.Message}");
             return result;
         }
-        finally
-        {
-            if (hasProcessingMarker && !string.IsNullOrEmpty(parameters.IdempotencyKey))
+            finally
             {
-                idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
+                if (hasProcessingMarker && !string.IsNullOrEmpty(parameters.IdempotencyKey))
+                {
+                    idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
+                }
             }
-
-            invoiceLock.Release();
-        }
+        }, cancellationToken);
     }
 
     private async Task<Guid?> GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(

@@ -335,7 +335,9 @@ public class SubscriptionService(
         var effectivePlanName = preFlightSubscription.PlanName;
         var effectiveProviderPlanId = preFlightSubscription.ProviderPlanId;
         var effectiveAmount = preFlightSubscription.Amount;
-        var effectiveCurrency = preFlightSubscription.CurrencyCode;
+        var effectiveCurrency = string.IsNullOrWhiteSpace(preFlightSubscription.CurrencyCode)
+            ? storeCurrency
+            : preFlightSubscription.CurrencyCode.Trim().ToUpperInvariant();
         var effectiveQty = Math.Max(1, preFlightSubscription.Quantity);
         var finalInterval = preFlightSubscription.BillingInterval;
         var finalIntervalCount = Math.Max(1, preFlightSubscription.BillingIntervalCount);
@@ -343,6 +345,43 @@ public class SubscriptionService(
         var effectiveSavedPaymentMethodId = preFlightSubscription.SavedPaymentMethodId;
         var effectiveStoreId = preFlightSubscription.StoreId;
         var effectiveAmountInStore = preFlightSubscription.AmountInStoreCurrency;
+
+        var amountOrCurrencyChanged = effectiveAmount != defaultAmount ||
+            !string.Equals(effectiveCurrency, currency, StringComparison.OrdinalIgnoreCase);
+        if (amountOrCurrencyChanged && effectiveAmountInStore == amountInStore)
+        {
+            if (string.Equals(effectiveCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                effectiveAmountInStore = effectiveAmount;
+            }
+            else
+            {
+                effectiveAmountInStore = null;
+                var rate = await exchangeRateCache.GetRateAsync(effectiveCurrency, storeCurrency, ct);
+                if (rate.HasValue && rate.Value > 0m)
+                {
+                    effectiveAmountInStore = currencyService.Round(effectiveAmount * rate.Value, storeCurrency);
+                }
+            }
+        }
+
+        var effectiveHasTrial = preFlightSubscription.HasTrial;
+        if (!effectiveHasTrial)
+        {
+            effectiveTrialDays = null;
+        }
+        else if (!hasTrial || preFlightSubscription.TrialEndsAt != initialTrialEndsAt)
+        {
+            if (preFlightSubscription.TrialEndsAt.HasValue)
+            {
+                var remainingDays = (int)Math.Ceiling((preFlightSubscription.TrialEndsAt.Value - DateTime.UtcNow).TotalDays);
+                effectiveTrialDays = remainingDays > 0 ? remainingDays : null;
+            }
+            else
+            {
+                effectiveTrialDays = null;
+            }
+        }
 
         // Delegate to companion ISubscriptionPaymentProvider if available on the selected payment provider
         var registered = await paymentProviderManager.GetProviderAsync(providerAlias, requireEnabled: false, ct);
@@ -379,11 +418,22 @@ public class SubscriptionService(
 
         // When Period 1 was already collected at checkout (FirstBillingDateUtc deferred) without a real trial,
         // keep status Active (not Trialing) and avoid reporting a fake trial end date.
-        var deferredPaidInitialCycle = !hasTrial && parameters.FirstBillingDateUtc.HasValue;
-        var trialEndsAt = deferredPaidInitialCycle ? null : (providerResult?.TrialEndsAtUtc ?? preFlightSubscription.TrialEndsAt ?? initialTrialEndsAt);
+        var deferredPaidInitialCycle = !effectiveHasTrial && parameters.FirstBillingDateUtc.HasValue;
+        var trialEndsAt = !effectiveHasTrial || deferredPaidInitialCycle
+            ? null
+            : (providerResult?.TrialEndsAtUtc ?? preFlightSubscription.TrialEndsAt);
+
+        var fallbackStatus = preFlightSubscription.Status;
+        if (fallbackStatus == initialStatus)
+        {
+            fallbackStatus = effectiveHasTrial && !deferredPaidInitialCycle
+                ? SubscriptionStatus.Trialing
+                : SubscriptionStatus.Active;
+        }
+
         var status = deferredPaidInitialCycle && providerResult?.Status == SubscriptionStatus.Trialing
             ? SubscriptionStatus.Active
-            : (providerResult?.Status ?? preFlightSubscription.Status);
+            : (providerResult?.Status ?? fallbackStatus);
 
         var subscription = subscriptionFactory.Create(
             customerId: parameters.CustomerId,
@@ -402,7 +452,7 @@ public class SubscriptionService(
             savedPaymentMethodId: effectiveSavedPaymentMethodId,
             amountInStoreCurrency: effectiveAmountInStore,
             status: status,
-            hasTrial: preFlightSubscription.HasTrial,
+            hasTrial: effectiveHasTrial,
             trialEndsAt: trialEndsAt,
             currentPeriodStart: providerResult?.CurrentPeriodStartUtc ?? DateTime.UtcNow,
             currentPeriodEnd: deferredPaidInitialCycle
@@ -415,11 +465,6 @@ public class SubscriptionService(
         foreach (var (key, value) in preFlightSubscription.ExtendedData)
         {
             subscription.ExtendedData[key] = value;
-        }
-
-        if (taxIncludedInRenewal)
-        {
-            subscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal] = true;
         }
 
         if (!string.IsNullOrWhiteSpace(providerResult?.ApprovalRedirectUrl))

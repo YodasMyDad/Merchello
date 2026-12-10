@@ -48,7 +48,7 @@ public class ZeroPaymentProviderTests
     }
 
     [Fact]
-    public async Task CreatePaymentSessionAsync_WithEmptyInvoiceId_ReturnsFailure()
+    public async Task CreatePaymentSessionAsync_WithEmptyInvoiceId_SucceedsWithGeneratedSessionId()
     {
         var result = await _provider.CreatePaymentSessionAsync(new PaymentRequest
         {
@@ -59,8 +59,11 @@ public class ZeroPaymentProviderTests
             CancelUrl = "https://example.com/cancel"
         });
 
-        result.Success.ShouldBeFalse();
-        result.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
+        result.Success.ShouldBeTrue();
+        result.IntegrationType.ShouldBe(PaymentIntegrationType.DirectForm);
+        result.SessionId.ShouldNotBeNullOrWhiteSpace();
+        result.SessionId!.ShouldStartWith("zero-");
+        result.SessionId.ShouldNotBe($"zero-{Guid.Empty:N}");
     }
 
     [Fact]

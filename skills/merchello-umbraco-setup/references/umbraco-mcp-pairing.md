@@ -45,7 +45,7 @@ Filter both servers to the exact domain you are working on to keep LLM context w
 }
 ```
 
-> **Tool Filtering & Multi-Store:** Append `?modes=catalog,localization`, `?collections=orders,draft-orders,subscriptions,gift-cards`, `?slices=read,list,search`, or `?readonly=true` (or matching `X-Merchello-Mcp-*` headers). Target specific stores with `X-Merchello-Store: <storeKey>`.
+> **Tool Filtering & Multi-Store:** Append `?modes=catalog,localization`, `?collections=orders,draft-orders,subscriptions,gift-cards`, `?slices=read,list,search`, or `?readonly=true` (or matching `X-Merchello-Mcp-*` headers). Each MCP credential is pinned to its issuing store; to target a non-default store, mint a credential for that store and send `X-Merchello-Store: <storeKey>`.
 >
 > For cloud **Claude.ai** or **ChatGPT**, expose localhost with `devtunnel host -p 44300 --allow-anonymous` (or `cloudflared tunnel --url https://localhost:44300`), paste the tunnel URL into **Merchello → Store Settings → AI & MCP → Public Base URL**, and authenticate with OAuth 2.1 (no static API key required).
 

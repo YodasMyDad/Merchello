@@ -1,10 +1,14 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { property, state } from "lit/decorators.js";
 import {
+  MERCHELLO_EVENTS,
   buildRequestInit,
+  defineCustomElement,
+  dispatchMerchelloEvent,
   formatWidgetString,
   resolveCheckoutUrl,
   resolveSafeExternalUrl,
+  resolveSafeUrl,
   resolveStoreKey,
   resolveWidgetCulture,
   resolveWidgetDirection,
@@ -161,7 +165,6 @@ export function getSafeTrackingUrl(url: string | null | undefined): string | nul
 
 type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
 
-@customElement("merchello-account-portal")
 export class MerchelloAccountPortalElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/account";
@@ -219,9 +222,22 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _addrCountry = "US";
   @state() private _addrDefault = true;
 
+  private _refreshRequestId = 0;
+  private _refreshAbortController: AbortController | null = null;
+  private _orderDetailRequestId = 0;
+  private _orderDetailAbortController: AbortController | null = null;
+
   override connectedCallback(): void {
     super.connectedCallback();
     void this.refresh();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._refreshAbortController?.abort();
+    this._refreshAbortController = null;
+    this._orderDetailAbortController?.abort();
+    this._orderDetailAbortController = null;
   }
 
   protected override updated(changedProperties: PropertyValues): void {
@@ -341,25 +357,34 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   public async refresh(): Promise<void> {
+    const requestId = ++this._refreshRequestId;
+    this._refreshAbortController?.abort();
+    const controller = new AbortController();
+    this._refreshAbortController = controller;
+
     this._loading = true;
     this._errorMessage = "";
     try {
       const [, profileRes] = await Promise.all([
         this._ensureLocalizationLoaded(),
-        fetch(this._url("/profile"), this._buildRequestInit()),
+        fetch(this._url("/profile"), this._buildRequestInit({ signal: controller.signal })),
       ]);
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
       if (profileRes.status === 401) {
         this._unauthenticated = true;
-        this._loading = false;
         return;
       }
       if (!profileRes.ok) {
         this._errorMessage = this._t("account.loadError", "Unable to load account details.");
-        this._loading = false;
         return;
       }
 
       const profile = (await profileRes.json()) as PortalProfile;
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
       this._unauthenticated = false;
       this._profile = profile;
       this._firstName = profile.firstName ?? "";
@@ -367,39 +392,71 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._acceptsMarketing = profile.acceptsMarketing;
 
       await Promise.all([
-        this._loadOrders(),
-        this._loadSubscriptions(),
-        this._loadAddresses(),
-        this._loadGiftCards(),
-        this._loadDownloads(),
-        this._loadPaymentMethods(),
+        this._loadOrders(controller.signal, requestId),
+        this._loadSubscriptions(controller.signal, requestId),
+        this._loadAddresses(controller.signal, requestId),
+        this._loadGiftCards(controller.signal, requestId),
+        this._loadDownloads(controller.signal, requestId),
+        this._loadPaymentMethods(controller.signal, requestId),
       ]);
-    } catch {
-      this._errorMessage = this._t("account.loadNetworkError", "Network error loading your account.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (requestId === this._refreshRequestId) {
+        this._errorMessage = this._t("account.loadNetworkError", "Network error loading your account.");
+      }
     } finally {
-      this._loading = false;
+      if (requestId === this._refreshRequestId) {
+        this._loading = false;
+      }
     }
   }
 
-  private async _loadOrders(): Promise<void> {
-    const res = await fetch(this._url("/orders?page=1&pageSize=25"), this._buildRequestInit());
+  private async _loadOrders(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/orders?page=1&pageSize=25"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
       const data = (await res.json()) as { orders?: PortalOrderItem[]; items?: PortalOrderItem[] };
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
       this._orders = data.orders ?? data.items ?? [];
     }
   }
 
   private async _loadOrderDetail(invoiceId: string): Promise<void> {
+    const requestId = ++this._orderDetailRequestId;
+    this._orderDetailAbortController?.abort();
+    const controller = new AbortController();
+    this._orderDetailAbortController = controller;
+
     this._errorMessage = "";
     try {
-      const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}`), this._buildRequestInit());
+      const res = await fetch(
+        this._url(`/orders/${encodeURIComponent(invoiceId)}`),
+        this._buildRequestInit({ signal: controller.signal }),
+      );
+      if (requestId !== this._orderDetailRequestId || controller.signal.aborted) {
+        return;
+      }
       if (!res.ok) {
         this._errorMessage = this._t("account.loadOrderDetailError", "Unable to load order details.");
         return;
       }
-      this._selectedOrder = (await res.json()) as PortalOrderDetail;
-    } catch {
-      this._errorMessage = this._t("account.loadOrderDetailNetworkError", "Network error loading order details.");
+      const detail = (await res.json()) as PortalOrderDetail;
+      if (requestId !== this._orderDetailRequestId || controller.signal.aborted) {
+        return;
+      }
+      this._selectedOrder = detail;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (requestId === this._orderDetailRequestId) {
+        this._errorMessage = this._t("account.loadOrderDetailNetworkError", "Network error loading order details.");
+      }
     }
   }
 
@@ -425,7 +482,10 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
       this._statusMessage =
         data.message ?? this._t("account.reorderedItems", "Added {0} item(s) to your cart.", data.addedItemCount ?? 0);
-      window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+        source: "account-portal",
+        action: "add",
+      });
     } catch {
       this._statusMessage = "";
       this._errorMessage = this._t("account.reorderNetworkError", "Network error reordering items.");
@@ -434,38 +494,68 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
-  private async _loadAddresses(): Promise<void> {
-    const res = await fetch(this._url("/addresses"), this._buildRequestInit());
+  private async _loadAddresses(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/addresses"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._addresses = (await res.json()) as PortalAddress[];
+      const data = (await res.json()) as PortalAddress[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._addresses = data;
     }
   }
 
-  private async _loadGiftCards(): Promise<void> {
-    const res = await fetch(this._url("/gift-cards"), this._buildRequestInit());
+  private async _loadGiftCards(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/gift-cards"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._giftCards = (await res.json()) as PortalGiftCard[];
+      const data = (await res.json()) as PortalGiftCard[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._giftCards = data;
     }
   }
 
-  private async _loadDownloads(): Promise<void> {
-    const res = await fetch(this._url("/downloads"), this._buildRequestInit());
+  private async _loadDownloads(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/downloads"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._downloads = (await res.json()) as PortalDownload[];
+      const data = (await res.json()) as PortalDownload[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._downloads = data;
     }
   }
 
-  private async _loadPaymentMethods(): Promise<void> {
-    const res = await fetch(this._url("/payment-methods"), this._buildRequestInit());
+  private async _loadPaymentMethods(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/payment-methods"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._paymentMethods = (await res.json()) as PortalSavedMethod[];
+      const data = (await res.json()) as PortalSavedMethod[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._paymentMethods = data;
     }
   }
 
-  private async _loadSubscriptions(): Promise<void> {
-    const res = await fetch(this._url("/subscriptions"), this._buildRequestInit());
+  private async _loadSubscriptions(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/subscriptions"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._subscriptions = (await res.json()) as PortalSubscription[];
+      const data = (await res.json()) as PortalSubscription[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._subscriptions = data;
     }
   }
 
@@ -713,6 +803,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
 
     if (this._unauthenticated) {
+      const safeLoginUrl = resolveSafeUrl(this.loginUrl, true) ?? "/login";
       return html`
         <div class="portal auth-card" part="portal" dir=${this._dir}>
           <h2>${this._t("account.signInTitle", "Sign in to view your account")}</h2>
@@ -722,7 +813,7 @@ export class MerchelloAccountPortalElement extends LitElement {
               "Track orders, manage saved addresses, view gift card balances, and access downloads.",
             )}
           </p>
-          <a class="btn primary" part="button" href=${this.loginUrl}>${this._t("account.signInButton", "Sign In")}</a>
+          <a class="btn primary" part="button" href=${safeLoginUrl}>${this._t("account.signInButton", "Sign In")}</a>
         </div>
       `;
     }
@@ -785,7 +876,15 @@ export class MerchelloAccountPortalElement extends LitElement {
       const o = this._selectedOrder;
       return html`
         <div>
-          <button type="button" class="btn" @click=${() => (this._selectedOrder = null)}>
+          <button
+            type="button"
+            class="btn"
+            @click=${() => {
+              this._orderDetailRequestId += 1;
+              this._orderDetailAbortController?.abort();
+              this._selectedOrder = null;
+            }}
+          >
             ${this._t("account.backToOrders", "← Back to Orders")}
           </button>
           <h3>${this._t("account.orderHeading", "Order {0}", o.invoiceNumber)}</h3>
@@ -994,16 +1093,17 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
     return html`
       <ul class="list">
-        ${this._downloads.map(
-          (d) => html`
+        ${this._downloads.map((d) => {
+          const safeDownloadUrl = resolveSafeUrl(d.downloadUrl, true);
+          return html`
             <li>
               <span>${d.fileName}</span>
-              ${d.isExpired || d.isDownloadLimitReached
+              ${d.isExpired || d.isDownloadLimitReached || !safeDownloadUrl
                 ? html`<span class="muted">${this._t("account.unavailable", "Unavailable")}</span>`
-                : html`<a class="btn" href=${d.downloadUrl}>${this._t("account.download", "Download")}</a>`}
+                : html`<a class="btn" href=${safeDownloadUrl}>${this._t("account.download", "Download")}</a>`}
             </li>
-          `,
-        )}
+          `;
+        })}
       </ul>
     `;
   }
@@ -1109,7 +1209,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     :host {
       display: block;
       font-family: var(--merchello-font, system-ui, -apple-system, sans-serif);
-      color: var(--merchello-text, #111827);
+      color: var(--merchello-ink, var(--merchello-text, #111827));
     }
     .portal {
       background: var(--merchello-bg, #ffffff);
@@ -1123,11 +1223,12 @@ export class MerchelloAccountPortalElement extends LitElement {
       margin-bottom: 20px;
     }
     h2, h3, h4 { margin: 0 0 8px; }
-    .muted { color: #6b7280; font-size: 0.9rem; margin: 4px 0; }
+    .muted { color: var(--merchello-muted, #6b7280); font-size: 0.9rem; margin: 4px 0; }
     .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .tab {
       border: 1px solid var(--merchello-border, #e5e7eb);
       background: transparent;
+      color: inherit;
       padding: 8px 14px;
       border-radius: 8px;
       cursor: pointer;
@@ -1135,7 +1236,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
     .tab.active {
       background: var(--merchello-accent, #111827);
-      color: #ffffff;
+      color: var(--merchello-accent-contrast, #ffffff);
       border-color: var(--merchello-accent, #111827);
     }
     .cards { display: grid; gap: 12px; }
@@ -1155,7 +1256,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       padding: 8px 14px;
       border-radius: 8px;
       border: 1px solid var(--merchello-border, #d1d5db);
-      background: #ffffff;
+      background: var(--merchello-bg, #ffffff);
       color: inherit;
       text-decoration: none;
       cursor: pointer;
@@ -1163,10 +1264,10 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
     .btn.primary {
       background: var(--merchello-accent, #111827);
-      color: #ffffff;
+      color: var(--merchello-accent-contrast, #ffffff);
       border-color: var(--merchello-accent, #111827);
     }
-    .btn.danger { color: #b91c1c; border-color: #fecaca; }
+    .btn.danger { color: var(--merchello-danger, #b91c1c); border-color: #fecaca; }
     .btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .confirm-prompt { align-self: center; font-size: 0.9rem; font-weight: 500; color: #991b1b; }
     .badge { background: #ecfdf5; color: #065f46; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
@@ -1184,6 +1285,8 @@ export class MerchelloAccountPortalElement extends LitElement {
     .auth-card { text-align: center; max-width: 420px; margin: 0 auto; }
   `;
 }
+
+defineCustomElement("merchello-account-portal", MerchelloAccountPortalElement);
 
 declare global {
   interface HTMLElementTagNameMap {

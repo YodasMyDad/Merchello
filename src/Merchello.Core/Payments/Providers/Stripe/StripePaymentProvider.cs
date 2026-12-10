@@ -1700,7 +1700,7 @@ public class StripePaymentProvider(
                 return HandlePaymentIntentCanceled(stripeEvent);
 
             case "charge.refunded":
-                return HandleChargeRefunded(stripeEvent);
+                return await HandleChargeRefundedAsync(config, stripeEvent, cancellationToken);
 
             case "refund.created":
             case "refund.updated":
@@ -2130,7 +2130,10 @@ public class StripePaymentProvider(
             isCumulativeRefundAmount: false);
     }
 
-    private WebhookProcessingResult HandleChargeRefunded(Event stripeEvent)
+    private async Task<WebhookProcessingResult> HandleChargeRefundedAsync(
+        StripeConfig config,
+        Event stripeEvent,
+        CancellationToken cancellationToken)
     {
         var charge = stripeEvent.Data.Object as Charge;
         if (charge is null)
@@ -2148,6 +2151,39 @@ public class StripePaymentProvider(
         // Get the latest succeeded refund when the legacy refunds list is expanded
         var refund = charge.Refunds?.Data?
             .FirstOrDefault(r => string.Equals(r.Status, "succeeded", StringComparison.OrdinalIgnoreCase));
+
+        // Modern Stripe API (>= 2022-11-15) omits charge.refunds by default; query RefundService to resolve the
+        // canonical re_* refund ID so charge.refunded arriving before refund.created deduplicates cleanly.
+        if (refund is null &&
+            charge.AmountRefunded > 0 &&
+            !string.IsNullOrWhiteSpace(charge.Id) &&
+            !string.IsNullOrWhiteSpace(config.SecretKey))
+        {
+            try
+            {
+                var refundService = new RefundService(CreateStripeClient(config));
+                var refundList = await refundService.ListAsync(
+                    new RefundListOptions
+                    {
+                        Charge = charge.Id,
+                        Limit = 10
+                    },
+                    cancellationToken: cancellationToken);
+                refund = refundList?.Data?
+                    .FirstOrDefault(r => string.Equals(r.Status, "succeeded", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Unable to retrieve refunds for Stripe charge {ChargeId} during charge.refunded webhook; falling back to cumulative charge amount.",
+                    charge.Id);
+            }
+        }
 
         if (refund is not null)
         {
@@ -2174,7 +2210,7 @@ public class StripePaymentProvider(
                 originalTransactionId: charge.PaymentIntentId ?? charge.Id);
         }
 
-        // Modern Stripe API (>= 2022-11-15) omits charge.refunds by default; use a unique per-event
+        // Fallback when Stripe refunds list could not be fetched: use a unique per-event
         // transaction ID with cumulative amount so 2nd+ partial refunds are never deduplicated as duplicates.
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.RefundCompleted,

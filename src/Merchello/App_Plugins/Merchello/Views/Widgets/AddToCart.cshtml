@@ -4,7 +4,7 @@
     <script type="module" src="/App_Plugins/Merchello/js/storefront/add-to-cart.js"></script>
 }
 <merchello-add-to-cart class="@Model.CssClass"
-                       product-id="@Model.ProductId"
+                       product-id="@(Model.ProductId == Guid.Empty ? null : Model.ProductId.ToString())"
                        quantity="@Model.Quantity"
                        show-quantity="@(Model.ShowQuantity ? "true" : "false")"
                        label="@Model.Label"

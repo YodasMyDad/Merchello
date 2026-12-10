@@ -491,7 +491,13 @@ public class AvalaraTaxProvider(
             return TaxTransactionLifecycleResult.NotApplicable();
         }
 
-        var transactionCode = FormatDocumentCode(NullIfWhiteSpace(request.TransactionId) ?? request.InvoiceNumber);
+        var rawTransactionId = NullIfWhiteSpace(request.TransactionId);
+        if (string.IsNullOrWhiteSpace(rawTransactionId))
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var transactionCode = FormatDocumentCode(rawTransactionId);
         if (string.IsNullOrWhiteSpace(transactionCode))
         {
             return TaxTransactionLifecycleResult.NotApplicable();
@@ -542,7 +548,13 @@ public class AvalaraTaxProvider(
             return TaxTransactionLifecycleResult.NotApplicable();
         }
 
-        var transactionCode = FormatDocumentCode(NullIfWhiteSpace(request.TransactionId) ?? request.InvoiceNumber);
+        var rawTransactionId = NullIfWhiteSpace(request.TransactionId);
+        if (string.IsNullOrWhiteSpace(rawTransactionId))
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var transactionCode = FormatDocumentCode(rawTransactionId);
         if (string.IsNullOrWhiteSpace(transactionCode))
         {
             return TaxTransactionLifecycleResult.NotApplicable();
@@ -607,8 +619,11 @@ public class AvalaraTaxProvider(
             cancellationToken.ThrowIfCancellationRequested();
             var client = CreateAvaTaxClient(config);
 
+            var effectiveBaseTotal = request.ProviderCoveredTotal is > 0m
+                ? request.ProviderCoveredTotal.Value
+                : request.OriginalInvoiceTotal;
             var isFull = request.IsFullRefund ||
-                         (request.OriginalInvoiceTotal > 0m && request.RefundAmount >= request.OriginalInvoiceTotal);
+                         (!request.HasPriorRefunds && effectiveBaseTotal > 0m && request.RefundAmount >= effectiveBaseTotal);
 
             var refundModel = new RefundTransactionModel
             {
@@ -620,14 +635,14 @@ public class AvalaraTaxProvider(
 
             if (!isFull)
             {
-                if (request.OriginalInvoiceTotal <= 0m)
+                if (effectiveBaseTotal <= 0m)
                 {
                     return TaxTransactionLifecycleResult.Failed(
                         "Cannot compute Avalara partial refund percentage without a positive OriginalInvoiceTotal.");
                 }
 
                 var percentage = Math.Clamp(
-                    Math.Round((request.RefundAmount / request.OriginalInvoiceTotal) * 100m, 4, MidpointRounding.AwayFromZero),
+                    Math.Round((request.RefundAmount / effectiveBaseTotal) * 100m, 4, MidpointRounding.AwayFromZero),
                     0.0001m,
                     100m);
                 refundModel.refundPercentage = percentage;
@@ -722,8 +737,10 @@ public class AvalaraTaxProvider(
         {
             // International/EU VAT & GST reverse-charge requires businessIdentificationNo in AvaTax REST v2.
             transaction.businessIdentificationNo = sanitized;
-            if (request.IsTaxExempt && isNorthAmerica)
+            if (request.IsTaxExempt)
             {
+                // Also set exemptionNo whenever Merchello marks the transaction tax-exempt so Avalara
+                // records $0 tax matching Merchello's charge even on domestic GB/DE or non-EU B2B sales.
                 transaction.exemptionNo = sanitized;
             }
         }

@@ -411,6 +411,10 @@ public class McpProposalService(
                 $"Your Umbraco user group does not have access to store '{cancelStore.DisplayName}'.");
         }
 
+        using var cancelStoreScope = cancelStore != null && storeContext != null
+            ? storeContext.BeginScope(cancelStore.Id, cancelStore.StoreKey, cancelStore.IsDefault)
+            : null;
+
         var now = DateTime.UtcNow;
         var userName = !string.IsNullOrWhiteSpace(currentUser.Username)
             ? currentUser.Username
@@ -633,6 +637,50 @@ public class McpProposalService(
             {
                 var kind = parameters.ActionKind.Value;
                 query = query.Where(p => p.ActionKind == kind);
+            }
+
+            if (parameters?.AllowedActionKinds != null)
+            {
+                var allowedKinds = parameters.AllowedActionKinds.Distinct().ToList();
+                if (allowedKinds.Count == 0)
+                {
+                    return (new List<McpActionProposal>(), 0);
+                }
+
+                query = query.Where(p => allowedKinds.Contains(p.ActionKind));
+            }
+
+            if (parameters?.AuthorizedContext != null)
+            {
+                var authCtx = parameters.AuthorizedContext;
+                var distinctPermJsons = await query
+                    .Select(p => p.RequiredPermissionsJson)
+                    .Distinct()
+                    .ToListAsync(ct);
+
+                var includeNull = distinctPermJsons.Any(j => j == null && McpProposalAccessHelper.CanReadProposalJson(null, authCtx));
+                var allowedJsons = distinctPermJsons
+                    .Where(j => j != null && McpProposalAccessHelper.CanReadProposalJson(j, authCtx))
+                    .Cast<string>()
+                    .ToList();
+
+                if (!includeNull && allowedJsons.Count == 0)
+                {
+                    return (new List<McpActionProposal>(), 0);
+                }
+
+                if (includeNull && allowedJsons.Count > 0)
+                {
+                    query = query.Where(p => p.RequiredPermissionsJson == null || allowedJsons.Contains(p.RequiredPermissionsJson));
+                }
+                else if (includeNull)
+                {
+                    query = query.Where(p => p.RequiredPermissionsJson == null);
+                }
+                else
+                {
+                    query = query.Where(p => p.RequiredPermissionsJson != null && allowedJsons.Contains(p.RequiredPermissionsJson));
+                }
             }
 
             var total = await query.CountAsync(ct);

@@ -1149,7 +1149,7 @@ public class KustomPaymentProvider(
         CancellationToken ct)
     {
         var client = httpClientFactory?.CreateClient(HttpClientName) ?? FallbackHttpClient.Value;
-        var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", config.BasicAuth);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

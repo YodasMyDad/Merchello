@@ -11,6 +11,7 @@ public class MerchelloUpsellsViewModel
     public bool ShowAddToCart { get; init; } = true;
     public bool OpenCartOnAdd { get; init; } = true;
     public string? StoreKey { get; init; }
+    public string? StorePrefix { get; init; }
     public bool IncludeScript { get; init; }
     public string? CssClass { get; init; }
 }

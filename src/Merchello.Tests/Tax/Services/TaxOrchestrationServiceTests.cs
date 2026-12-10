@@ -1,4 +1,5 @@
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -189,6 +190,102 @@ public class TaxOrchestrationServiceTests
         result.Success.ShouldBeTrue();
         provider.LastRequest.ShouldNotBeNull();
         provider.LastRequest!.OriginAddress.ShouldBeSameAs(origin);
+        // Default Destination mode preserves destination ShippingAddress while forwarding OriginAddress.
+        provider.LastRequest.ShippingAddress.CountryCode.ShouldBe("US");
+        provider.LastRequest.ShippingAddress.CountyState.RegionCode.ShouldBe("CA");
+    }
+
+    [Fact]
+    public async Task CalculateAsync_OriginModeWithOriginAddress_UsesOriginAddressAsEffectiveShippingAddress()
+    {
+        var provider = new CapturingTaxProvider();
+        var providerManager = new Mock<ITaxProviderManager>();
+        providerManager
+            .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(
+                provider,
+                new TaxProviderSetting
+                {
+                    ProviderKey = "capturing-provider",
+                    IsEnabled = true,
+                    CreateDate = DateTime.UtcNow,
+                    UpdateDate = DateTime.UtcNow
+                },
+                configuration: null));
+
+        var service = new TaxOrchestrationService(
+            providerManager.Object,
+            NullLogger<TaxOrchestrationService>.Instance);
+
+        var origin = new Address
+        {
+            AddressOne = "100 Warehouse Way",
+            TownCity = "Seattle",
+            PostalCode = "98101",
+            CountryCode = "US",
+            CountyState = new CountyState { RegionCode = "WA" }
+        };
+
+        var result = await service.CalculateAsync(new TaxOrchestrationRequest
+        {
+            ShippingAddress = new Address
+            {
+                CountryCode = "US",
+                CountyState = new CountyState { RegionCode = "CA" }
+            },
+            OriginAddress = origin,
+            TaxCalculationSource = TaxCalculationSource.Origin,
+            CurrencyCode = "USD",
+            LineItems = [new TaxableLineItem { Sku = "SKU-1", Name = "Product", Amount = 25m, Quantity = 1 }],
+            AllowEstimate = true
+        });
+
+        result.Success.ShouldBeTrue();
+        provider.LastRequest.ShouldNotBeNull();
+        provider.LastRequest!.ShippingAddress.ShouldBeSameAs(origin);
+        provider.LastRequest.OriginAddress.ShouldBeSameAs(origin);
+    }
+
+    [Fact]
+    public async Task CalculateAsync_ForwardsExtendedDataToExternalProvider()
+    {
+        var provider = new CapturingTaxProvider();
+        var providerManager = new Mock<ITaxProviderManager>();
+        providerManager
+            .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(
+                provider,
+                new TaxProviderSetting
+                {
+                    ProviderKey = "capturing-provider",
+                    IsEnabled = true,
+                    CreateDate = DateTime.UtcNow,
+                    UpdateDate = DateTime.UtcNow
+                },
+                configuration: null));
+
+        var service = new TaxOrchestrationService(
+            providerManager.Object,
+            NullLogger<TaxOrchestrationService>.Instance);
+
+        var extendedData = new Dictionary<string, string>
+        {
+            ["taxjar:exemption_type"] = "wholesale"
+        };
+
+        var result = await service.CalculateAsync(new TaxOrchestrationRequest
+        {
+            ShippingAddress = new Address { CountryCode = "US", CountyState = new CountyState { RegionCode = "CA" } },
+            CurrencyCode = "USD",
+            LineItems = [new TaxableLineItem { Sku = "SKU-1", Name = "Product", Amount = 25m, Quantity = 1 }],
+            AllowEstimate = true,
+            ExtendedData = extendedData
+        });
+
+        result.Success.ShouldBeTrue();
+        provider.LastRequest.ShouldNotBeNull();
+        provider.LastRequest!.ExtendedData.ShouldNotBeNull();
+        provider.LastRequest.ExtendedData!["taxjar:exemption_type"].ShouldBe("wholesale");
     }
 
     [Fact]

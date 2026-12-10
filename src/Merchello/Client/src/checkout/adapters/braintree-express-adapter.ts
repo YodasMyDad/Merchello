@@ -324,7 +324,7 @@ const braintreeExpressAdapter: IMerchelloExpressAdapter = {
       }
 
       if (methodAlias === "paypal" || methodAlias === "braintree-paypal") {
-        await renderPayPal(container, method, config, checkout);
+        await renderPayPal(container, method, config, checkout, sdkConfig);
       } else if (methodAlias === "applepay" || methodAlias === "braintree-applepay") {
         await renderApplePay(container, method, config, checkout, sdkConfig);
       } else if (methodAlias === "googlepay" || methodAlias === "braintree-googlepay") {
@@ -396,7 +396,8 @@ async function renderPayPal(
   container: HTMLElement,
   method: ExpressCheckoutMethodDto,
   config: ExpressCheckoutConfigDto,
-  checkout?: ExpressHostApi,
+  checkout: ExpressHostApi | undefined,
+  sdkConfig: Record<string, unknown>,
 ): Promise<void> {
   const alias = method.methodAlias.toLowerCase();
   await loadScript(method.sdkUrl);
@@ -408,7 +409,11 @@ async function renderPayPal(
   const ppInstance = (await ppApi.create({ client: clientInstances[alias] })) as BraintreePayPalCheckoutInstance;
   paypalCheckoutInstances[alias] = ppInstance;
 
-  await ppInstance.loadPayPalSDK({ currency: config.currency, intent: "capture" });
+  const intent =
+    typeof sdkConfig.intent === "string" && sdkConfig.intent.trim().toLowerCase() === "authorize"
+      ? "authorize"
+      : "capture";
+  await ppInstance.loadPayPalSDK({ currency: config.currency, intent });
   if (!window.paypal) return;
 
   const buttonContainer = document.createElement("div");
@@ -432,7 +437,7 @@ async function renderPayPal(
         flow: "checkout",
         amount: formatFixedSdkAmount(config.amount, ppDecimals),
         currency: config.currency,
-        intent: "capture",
+        intent,
         enableShippingAddress: config.isDigitalOnly !== true,
         shippingAddressEditable: config.isDigitalOnly !== true,
       };
@@ -497,17 +502,32 @@ async function renderPayPal(
           amount: formatFixedSdkAmount(quote.total, quoteDecimals),
           currency: quoteCurrency,
         };
-        if (quote.shippingOptions.length > 0) {
-          updatePayload.shippingOptions = quote.shippingOptions.map((opt) => ({
-            id: opt.selectionKey,
-            label: opt.name,
-            type: "SHIPPING",
-            selected: opt.selectionKey === selectedPayPalShippingKey || opt.isSelected,
-            amount: {
-              value: formatFixedSdkAmount(opt.amount, quoteDecimals),
-              currency: quoteCurrency,
-            },
-          }));
+        const isMultiWarehouse = new Set(quote.shippingOptions.map((o) => o.groupId)).size > 1;
+        if (!isMultiWarehouse && quote.shippingOptions.length > 0) {
+          let hasSelected = false;
+          const mappedOptions = quote.shippingOptions.map((opt) => {
+            const matchesSelected = selectedPayPalShippingKey
+              ? opt.selectionKey === selectedPayPalShippingKey
+              : Boolean(opt.isSelected);
+            const selected = matchesSelected && !hasSelected;
+            if (selected) {
+              hasSelected = true;
+            }
+            return {
+              id: opt.selectionKey,
+              label: opt.name,
+              type: "SHIPPING",
+              selected,
+              amount: {
+                value: formatFixedSdkAmount(opt.amount, quoteDecimals),
+                currency: quoteCurrency,
+              },
+            };
+          });
+          if (!hasSelected && mappedOptions.length > 0) {
+            mappedOptions[0].selected = true;
+          }
+          updatePayload.shippingOptions = mappedOptions;
         }
         await ppInstance.updatePayment(updatePayload);
       } else if (Math.abs(quote.total - config.amount) > 0.005) {
@@ -602,7 +622,7 @@ async function renderApplePay(
     let lastContact: ApplePayContactLike | undefined;
 
     const paymentRequest = applePayInstance.createPaymentRequest({
-      countryCode: String(sdkConfig.countryCode || config.country || "US"),
+      countryCode: String(sdkConfig.countryCode || config.countryCode || config.country || "US"),
       currencyCode: String(config.currency || sdkConfig.currency || ""),
       total: {
         label: storeLabel,
@@ -631,7 +651,7 @@ async function renderApplePay(
       lastContact = event.shippingContact;
       const quote = await requestExpressQuote(
         {
-          countryCode: (event.shippingContact.countryCode ?? config.country ?? "US").toUpperCase(),
+          countryCode: (event.shippingContact.countryCode ?? config.countryCode ?? config.country ?? "US").toUpperCase(),
           regionCode: event.shippingContact.administrativeArea ?? null,
           postalCode: event.shippingContact.postalCode ?? null,
           townCity: event.shippingContact.locality ?? null,
@@ -666,7 +686,7 @@ async function renderApplePay(
       selectedShippingKey = event.shippingMethod.identifier;
       const quote = await requestExpressQuote(
         {
-          countryCode: (lastContact?.countryCode ?? config.country ?? "US").toUpperCase(),
+          countryCode: (lastContact?.countryCode ?? config.countryCode ?? config.country ?? "US").toUpperCase(),
           regionCode: lastContact?.administrativeArea ?? null,
           postalCode: lastContact?.postalCode ?? null,
           townCity: lastContact?.locality ?? null,
@@ -765,11 +785,14 @@ async function renderGooglePay(
     environment === "PRODUCTION" && typeof sdkConfig.googleMerchantId === "string"
       ? sdkConfig.googleMerchantId.trim()
       : "";
+  const isDigitalOnly = config.isDigitalOnly === true;
   let selectedShippingKey: string | undefined;
 
-  const paymentsClient = new PaymentsClient({
+  const paymentsClientOptions: Record<string, unknown> = {
     environment,
-    paymentDataCallbacks: {
+  };
+  if (!isDigitalOnly) {
+    paymentsClientOptions.paymentDataCallbacks = {
       onPaymentDataChanged: async (intermediate: {
         shippingAddress?: { countryCode?: string; administrativeArea?: string; postalCode?: string; locality?: string };
         shippingOptionData?: { id?: string };
@@ -778,7 +801,7 @@ async function renderGooglePay(
         const optId = intermediate.shippingOptionData?.id;
         const quote = await requestExpressQuote(
           {
-            countryCode: (addr?.countryCode ?? config.country ?? "US").toUpperCase(),
+            countryCode: (addr?.countryCode ?? config.countryCode ?? config.country ?? "US").toUpperCase(),
             regionCode: addr?.administrativeArea ?? null,
             postalCode: addr?.postalCode ?? null,
             townCity: addr?.locality ?? null,
@@ -820,8 +843,10 @@ async function renderGooglePay(
             : {}),
         };
       },
-    },
-  });
+    };
+  }
+
+  const paymentsClient = new PaymentsClient(paymentsClientOptions);
 
   const googlePayInstance = (await gpApi.create({
     client: clientInstances[alias],
@@ -863,7 +888,7 @@ async function renderGooglePay(
             merchantName: storeLabel,
             ...(configuredGoogleMerchantId ? { merchantId: configuredGoogleMerchantId } : {}),
           },
-          callbackIntents: config.isDigitalOnly === true ? [] : ["SHIPPING_ADDRESS", "SHIPPING_OPTION"],
+          ...(isDigitalOnly ? {} : { callbackIntents: ["SHIPPING_ADDRESS", "SHIPPING_OPTION"] }),
         });
 
         const allowedMethods = (paymentDataRequest.allowedPaymentMethods ?? []) as {

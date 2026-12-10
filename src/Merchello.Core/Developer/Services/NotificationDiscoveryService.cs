@@ -259,10 +259,10 @@ public class NotificationDiscoveryService(
 
         // Match MerchelloNotificationPublisher's resolution order: async handlers first, then sync handlers,
         // before stable-sorting by [NotificationHandlerPriority].
-        var handlerInterfaceTypes = new[]
+        var handlerInterfaceEntries = new[]
         {
-            typeof(INotificationAsyncHandler<>).MakeGenericType(notificationType),
-            typeof(INotificationHandler<>).MakeGenericType(notificationType)
+            (ClosedInterface: typeof(INotificationAsyncHandler<>).MakeGenericType(notificationType), OpenGeneric: typeof(INotificationAsyncHandler<>)),
+            (ClosedInterface: typeof(INotificationHandler<>).MakeGenericType(notificationType), OpenGeneric: typeof(INotificationHandler<>))
         };
 
         var handlerTypes = new List<Type>();
@@ -275,10 +275,73 @@ public class NotificationDiscoveryService(
             AsyncServiceScope? probeScope = null;
             try
             {
-                foreach (var handlerInterfaceType in handlerInterfaceTypes)
+                foreach (var (handlerInterfaceType, openGenericType) in handlerInterfaceEntries)
                 {
-                    foreach (var descriptor in serviceCollection.Where(d => d.ServiceType == handlerInterfaceType))
+                    var matchingDescriptors = serviceCollection
+                        .Where(d => !d.IsKeyedService &&
+                                    (d.ServiceType == handlerInterfaceType ||
+                                     (d.ServiceType == openGenericType && d.ImplementationType is { IsGenericTypeDefinition: true })))
+                        .ToList();
+
+                    if (matchingDescriptors.Count == 0)
                     {
+                        continue;
+                    }
+
+                    // If every matching descriptor is a singleton and at least one requires evaluating an opaque
+                    // factory delegate, resolve via the root container first so the container owns & caches singletons
+                    // instead of creating orphan instances.
+                    var hasOpaqueSingletonFactory = matchingDescriptors.Any(d =>
+                        d.Lifetime == ServiceLifetime.Singleton &&
+                        d.ImplementationFactory != null &&
+                        !TryGetConcreteFactoryReturnType(d.ImplementationFactory, handlerInterfaceType, out _));
+
+                    if (hasOpaqueSingletonFactory && matchingDescriptors.All(d => d.Lifetime == ServiceLifetime.Singleton))
+                    {
+                        try
+                        {
+                            foreach (var handler in serviceProvider.GetServices(handlerInterfaceType))
+                            {
+                                if (handler != null)
+                                {
+                                    handlerTypes.Add(handler.GetType());
+                                }
+                            }
+
+                            continue;
+                        }
+                        catch (Exception ex)
+                        {
+                            logger?.LogDebug(
+                                ex,
+                                "Root singleton resolution failed for {NotificationType}; falling back to per-descriptor inspection.",
+                                notificationType.FullName ?? notificationType.Name);
+                        }
+                    }
+
+                    foreach (var descriptor in matchingDescriptors)
+                    {
+                        if (descriptor.ServiceType == openGenericType)
+                        {
+                            if (descriptor.ImplementationType is { IsGenericTypeDefinition: true })
+                            {
+                                try
+                                {
+                                    var closedHandlerType = descriptor.ImplementationType.MakeGenericType(notificationType);
+                                    if (handlerInterfaceType.IsAssignableFrom(closedHandlerType))
+                                    {
+                                        handlerTypes.Add(closedHandlerType);
+                                    }
+                                }
+                                catch (ArgumentException)
+                                {
+                                    // Notification type does not satisfy the open-generic handler's generic constraints
+                                }
+                            }
+
+                            continue;
+                        }
+
                         if (descriptor.ImplementationType != null)
                         {
                             handlerTypes.Add(descriptor.ImplementationType);
@@ -289,34 +352,76 @@ public class NotificationDiscoveryService(
                         }
                         else if (descriptor.ImplementationFactory != null)
                         {
-                            probeScope ??= serviceProvider.CreateAsyncScope();
-                            try
+                            if (TryGetConcreteFactoryReturnType(descriptor.ImplementationFactory, handlerInterfaceType, out var concreteReturnType))
                             {
-                                var instance = descriptor.ImplementationFactory(probeScope.Value.ServiceProvider);
-                                if (instance != null)
+                                handlerTypes.Add(concreteReturnType!);
+                                continue;
+                            }
+
+                            if (descriptor.Lifetime == ServiceLifetime.Singleton)
+                            {
+                                // Never pass a short-lived probeScope to a singleton factory (captive dependency risk).
+                                try
                                 {
-                                    var instanceType = instance.GetType();
-                                    try
+                                    var instance = descriptor.ImplementationFactory(serviceProvider);
+                                    if (instance != null)
                                     {
-                                        handlerTypes.Add(instanceType);
-                                    }
-                                    finally
-                                    {
-                                        if (descriptor.Lifetime != ServiceLifetime.Singleton &&
-                                            !IsRegisteredAsSingleton(serviceCollection, instance, instanceType))
+                                        var instanceType = instance.GetType();
+                                        try
                                         {
-                                            await SafeDisposeProbeAsync(instance);
+                                            handlerTypes.Add(instanceType);
+                                        }
+                                        finally
+                                        {
+                                            if (!IsRegisteredAsSingleton(serviceCollection, instance, instanceType, descriptor) &&
+                                                !IsCapturedByDelegate(descriptor.ImplementationFactory, instance))
+                                            {
+                                                await SafeDisposeProbeAsync(instance);
+                                            }
                                         }
                                     }
                                 }
+                                catch (Exception ex)
+                                {
+                                    hadResolutionFailure = true;
+                                    logger?.LogWarning(
+                                        ex,
+                                        "Failed to evaluate singleton notification handler factory for {NotificationType}.",
+                                        notificationType.FullName ?? notificationType.Name);
+                                }
                             }
-                            catch (Exception ex)
+                            else
                             {
-                                hadResolutionFailure = true;
-                                logger?.LogWarning(
-                                    ex,
-                                    "Failed to evaluate notification handler factory for {NotificationType}.",
-                                    notificationType.FullName ?? notificationType.Name);
+                                probeScope ??= serviceProvider.CreateAsyncScope();
+                                try
+                                {
+                                    var instance = descriptor.ImplementationFactory(probeScope.Value.ServiceProvider);
+                                    if (instance != null)
+                                    {
+                                        var instanceType = instance.GetType();
+                                        try
+                                        {
+                                            handlerTypes.Add(instanceType);
+                                        }
+                                        finally
+                                        {
+                                            if (!IsRegisteredAsSingleton(serviceCollection, instance, instanceType, descriptor) &&
+                                                !IsRegisteredAsScoped(serviceCollection, instance, instanceType, descriptor) &&
+                                                !IsCapturedByDelegate(descriptor.ImplementationFactory, instance))
+                                            {
+                                                await SafeDisposeProbeAsync(instance);
+                                            }
+                                        }
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    hadResolutionFailure = true;
+                                    logger?.LogWarning(
+                                        ex,
+                                        "Failed to evaluate notification handler factory for {NotificationType}.",
+                                        notificationType.FullName ?? notificationType.Name);
+                                }
                             }
                         }
                     }
@@ -337,7 +442,7 @@ public class NotificationDiscoveryService(
         try
         {
             await using var scope = serviceProvider.CreateAsyncScope();
-            foreach (var handlerInterfaceType in handlerInterfaceTypes)
+            foreach (var (handlerInterfaceType, _) in handlerInterfaceEntries)
             {
                 foreach (var handler in scope.ServiceProvider.GetServices(handlerInterfaceType))
                 {
@@ -355,7 +460,7 @@ public class NotificationDiscoveryService(
             hadResolutionFailure = true;
             logger?.LogWarning(
                 ex,
-                "Failed to resolve all handlers for notification {NotificationType}. Falling back to per-handler resolution so valid handlers remain visible.",
+                "Failed to resolve all handlers for notification {NotificationType}. Falling back to concrete-type per-handler resolution; handlers registered solely via notification interfaces may not appear until the failing handler registration is fixed or NotificationServiceDescriptors is provided.",
                 notificationType.FullName ?? notificationType.Name);
         }
 
@@ -363,7 +468,7 @@ public class NotificationDiscoveryService(
         var candidateMap = getCandidateHandlersByInterface();
         await using var fallbackScope = serviceProvider.CreateAsyncScope();
 
-        foreach (var handlerInterfaceType in handlerInterfaceTypes)
+        foreach (var (handlerInterfaceType, _) in handlerInterfaceEntries)
         {
             if (!candidateMap.TryGetValue(handlerInterfaceType, out var candidates))
             {
@@ -394,13 +499,102 @@ public class NotificationDiscoveryService(
         return (BuildHandlerDtos(handlerTypes), hadResolutionFailure);
     }
 
-    private static bool IsRegisteredAsSingleton(IServiceCollection serviceCollection, object instance, Type instanceType)
+    private static bool TryGetConcreteFactoryReturnType(
+        Func<IServiceProvider, object> factory,
+        Type handlerInterfaceType,
+        out Type? concreteType)
+    {
+        var returnType = factory.Method.ReturnType;
+        if (returnType.IsClass &&
+            !returnType.IsAbstract &&
+            !returnType.IsInterface &&
+            handlerInterfaceType.IsAssignableFrom(returnType))
+        {
+            concreteType = returnType;
+            return true;
+        }
+
+        concreteType = null;
+        return false;
+    }
+
+    private static bool IsRegisteredAsSingleton(
+        IServiceCollection serviceCollection,
+        object instance,
+        Type instanceType,
+        ServiceDescriptor? excludingDescriptor = null)
+        => IsRegisteredWithLifetime(serviceCollection, ServiceLifetime.Singleton, instance, instanceType, excludingDescriptor);
+
+    private static bool IsRegisteredAsScoped(
+        IServiceCollection serviceCollection,
+        object instance,
+        Type instanceType,
+        ServiceDescriptor? excludingDescriptor = null)
+        => IsRegisteredWithLifetime(serviceCollection, ServiceLifetime.Scoped, instance, instanceType, excludingDescriptor);
+
+    private static bool IsRegisteredWithLifetime(
+        IServiceCollection serviceCollection,
+        ServiceLifetime lifetime,
+        object instance,
+        Type instanceType,
+        ServiceDescriptor? excludingDescriptor)
     {
         return serviceCollection.Any(d =>
-            d.Lifetime == ServiceLifetime.Singleton &&
-            (ReferenceEquals(d.ImplementationInstance, instance) ||
-             d.ServiceType == instanceType ||
-             d.ImplementationType == instanceType));
+            !ReferenceEquals(d, excludingDescriptor) &&
+            !d.IsKeyedService &&
+            d.Lifetime == lifetime &&
+            MatchesDescriptor(d, instance, instanceType));
+    }
+
+    private static bool MatchesDescriptor(ServiceDescriptor descriptor, object instance, Type instanceType)
+    {
+        if (descriptor.ImplementationInstance != null)
+        {
+            return ReferenceEquals(descriptor.ImplementationInstance, instance);
+        }
+
+        if (descriptor.ImplementationType != null)
+        {
+            return descriptor.ImplementationType == instanceType ||
+                   (descriptor.ImplementationType.IsGenericTypeDefinition &&
+                    instanceType.IsGenericType &&
+                    instanceType.GetGenericTypeDefinition() == descriptor.ImplementationType);
+        }
+
+        return descriptor.ServiceType == instanceType ||
+               (descriptor.ServiceType != typeof(object) && descriptor.ServiceType.IsAssignableFrom(instanceType));
+    }
+
+    private static bool IsCapturedByDelegate(Delegate factory, object instance)
+    {
+        var target = factory.Target;
+        if (target == null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(target, instance))
+        {
+            return true;
+        }
+
+        try
+        {
+            foreach (var field in target.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (ReferenceEquals(field.GetValue(target), instance))
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // Conservative fallback: avoid disposing a potentially captured instance if closure inspection fails
+            return true;
+        }
+
+        return false;
     }
 
     private static async Task SafeDisposeProbeAsync(object instance)

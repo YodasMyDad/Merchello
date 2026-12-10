@@ -30,7 +30,7 @@ public class ListToolCollectionsMcpTool(IServiceProvider serviceProvider) : IMcp
             {
                 collection = g.Key,
                 toolCount = g.Count(),
-                readCount = g.Count(t => !t.IsStageTool),
+                readCount = g.Count(t => t.ReadOnlyHint),
                 stageCount = g.Count(t => t.IsStageTool),
                 slices = g.Select(t => t.Slice).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s).ToList(),
                 tools = g.Select(t => t.Name).OrderBy(n => n).ToList()

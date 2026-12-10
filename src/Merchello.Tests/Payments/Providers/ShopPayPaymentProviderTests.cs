@@ -758,6 +758,12 @@ public class ShopPayPaymentProviderTests
             ["X-Shopify-Shop-Domain"] = "other-merchant.myshopify.com"
         })).ShouldBeFalse();
 
+        // Missing X-Shopify-Shop-Domain when ShopDomain is configured MUST fail closed
+        (await provider.ValidateWebhookAsync(payload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Hmac-Sha256"] = validHmac
+        })).ShouldBeFalse();
+
         // Tampered payload rejected
         (await provider.ValidateWebhookAsync(payload + "x", new Dictionary<string, string>
         {
@@ -1196,6 +1202,55 @@ public class ShopPayPaymentProviderTests
         legacyResult.Success.ShouldBeTrue();
         legacyResult.Amount.ShouldBe(149.95m);
         legacyResult.CurrencyCode.ShouldBe("USD");
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_RefundsCreateWithEmptyOrFailedTransactions_ReturnsUnknownInsteadOfRefundCompleted()
+    {
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig(adminAccessToken: null));
+
+        var emptyTxPayload = """
+            {
+              "id": 20099,
+              "order_id": 10099,
+              "transactions": []
+            }
+            """;
+
+        var emptyResult = await provider.ProcessWebhookAsync(emptyTxPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "refunds/create",
+            ["X-Shopify-Webhook-Id"] = "wh_ref_empty"
+        });
+
+        emptyResult.Success.ShouldBeTrue();
+        emptyResult.EventType.ShouldBe(WebhookEventType.Unknown);
+
+        var failedTxPayload = """
+            {
+              "id": 20100,
+              "order_id": 10099,
+              "transactions": [
+                {
+                  "id": 9001,
+                  "kind": "refund",
+                  "status": "failure",
+                  "amount": "25.00",
+                  "currency": "USD"
+                }
+              ]
+            }
+            """;
+
+        var failedResult = await provider.ProcessWebhookAsync(failedTxPayload, new Dictionary<string, string>
+        {
+            ["X-Shopify-Topic"] = "refunds/create",
+            ["X-Shopify-Webhook-Id"] = "wh_ref_failed"
+        });
+
+        failedResult.Success.ShouldBeTrue();
+        failedResult.EventType.ShouldBe(WebhookEventType.Unknown);
     }
 
     private sealed class StubHttpMessageHandler(

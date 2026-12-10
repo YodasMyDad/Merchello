@@ -115,11 +115,17 @@ public class McpRequestAuthenticator(
                 ? await multiStoreService.GetStoreByIdAsync(activeStoreId, ct)
                 : await multiStoreService.GetDefaultStoreAsync(ct);
 
-            if (credentialStoreId.HasValue && activeStore != null && credentialStoreId.Value != activeStore.Id)
+            if (activeStore != null)
             {
-                return McpAuthenticationOutcome.Unauthorized(
-                    "invalid_token",
-                    "This MCP credential is scoped to a different store.");
+                var storeMatches = credentialStoreId.HasValue
+                    ? credentialStoreId.Value == activeStore.Id
+                    : activeStore.IsDefault;
+                if (!storeMatches)
+                {
+                    return McpAuthenticationOutcome.Unauthorized(
+                        "invalid_token",
+                        "This MCP credential is scoped to a different store.");
+                }
             }
 
             if (activeStore != null && !permissionEvaluator.HasStoreAccess(user, activeStore))

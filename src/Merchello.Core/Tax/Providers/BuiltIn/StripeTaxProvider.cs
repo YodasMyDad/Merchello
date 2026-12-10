@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -28,7 +31,9 @@ public class StripeTaxProvider(
     private const string InclusiveTaxBehaviorValue = "inclusive";
     private const string ShippingOnlyPlaceholderReference = "__shipping_only__";
     private const int MaxReferenceLength = 500;
+    private const int MaxIdempotencyKeyLength = 255;
     private const double MaxTaxDateWindowDays = 30d; // Stripe Tax allows +/- 31 days; 30 days gives safe clock-skew margin.
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// Stripe backwards-compatible zero-decimal currencies that must be passed as whole units * 100 (ending in 00).
@@ -39,12 +44,52 @@ public class StripeTaxProvider(
         "ISK"
     };
 
-    private static readonly HashSet<string> EuVatPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, Regex> EuVatRegexByPrefix = new(StringComparer.Ordinal)
     {
-        "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "ES",
-        "EU", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU",
-        "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK", "XI"
+        ["AT"] = CreateTaxIdRegex(@"^ATU\d{8}$"),
+        ["BE"] = CreateTaxIdRegex(@"^BE[01]\d{9}$"),
+        ["BG"] = CreateTaxIdRegex(@"^BG\d{9,10}$"),
+        ["CY"] = CreateTaxIdRegex(@"^CY\d{8}[A-Z]$"),
+        ["CZ"] = CreateTaxIdRegex(@"^CZ\d{8,10}$"),
+        ["DE"] = CreateTaxIdRegex(@"^DE\d{9}$"),
+        ["DK"] = CreateTaxIdRegex(@"^DK\d{8}$"),
+        ["EE"] = CreateTaxIdRegex(@"^EE\d{9}$"),
+        ["EL"] = CreateTaxIdRegex(@"^EL\d{9}$"),
+        ["ES"] = CreateTaxIdRegex(@"^ES(?:[A-Z]\d{7}[A-Z0-9]|\d{8}[A-Z])$"),
+        ["EU"] = CreateTaxIdRegex(@"^EU\d{9}$"),
+        ["FI"] = CreateTaxIdRegex(@"^FI\d{8}$"),
+        ["FR"] = CreateTaxIdRegex(@"^FR[A-HJ-NP-Z0-9]{2}\d{9}$"),
+        ["HR"] = CreateTaxIdRegex(@"^HR\d{11}$"),
+        ["HU"] = CreateTaxIdRegex(@"^HU\d{8}$"),
+        ["IE"] = CreateTaxIdRegex(@"^IE(?:\d{7}[A-Z]{1,2}|\d[A-Z+*]\d{5}[A-Z])$"),
+        ["IT"] = CreateTaxIdRegex(@"^IT\d{11}$"),
+        ["LT"] = CreateTaxIdRegex(@"^LT(?:\d{9}|\d{12})$"),
+        ["LU"] = CreateTaxIdRegex(@"^LU\d{8}$"),
+        ["LV"] = CreateTaxIdRegex(@"^LV\d{11}$"),
+        ["MT"] = CreateTaxIdRegex(@"^MT\d{8}$"),
+        ["NL"] = CreateTaxIdRegex(@"^NL\d{9}B\d{2}$"),
+        ["PL"] = CreateTaxIdRegex(@"^PL\d{10}$"),
+        ["PT"] = CreateTaxIdRegex(@"^PT\d{9}$"),
+        ["RO"] = CreateTaxIdRegex(@"^RO\d{2,10}$"),
+        ["SE"] = CreateTaxIdRegex(@"^SE\d{12}$"),
+        ["SI"] = CreateTaxIdRegex(@"^SI\d{8}$"),
+        ["SK"] = CreateTaxIdRegex(@"^SK\d{10}$"),
+        ["XI"] = CreateTaxIdRegex(@"^XI(?:\d{9}|\d{12}|GD\d{3}|HA\d{3})$")
     };
+
+    private static readonly Regex ChVatRegex = new(
+        @"^CHE[-\s]?(\d{3})[.\s]?(\d{3})[.\s]?(\d{3})\s*(MWST|TVA|IVA)$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        RegexTimeout);
+
+    private static readonly Regex NoVatRegex = CreateTaxIdRegex(@"^(?:NO)?(\d{9})MVA$");
+    private static readonly Regex GbVatRegex = CreateTaxIdRegex(@"^GB(?:\d{9}|\d{12}|GD\d{3}|HA\d{3})$");
+    private static readonly Regex AuAbnRegex = CreateTaxIdRegex(@"^AU(\d{11})$");
+    private static readonly Regex NzGstRegex = CreateTaxIdRegex(@"^NZ(\d{8,9})$");
+    private static readonly Regex CaBnRegex = CreateTaxIdRegex(@"^CA(\d{9})(?:[A-Z]{2}\d{4})?$");
+    private static readonly Regex SgGstRegex = CreateTaxIdRegex(@"^SG(M\d{8}[A-Z]|\d{8,9}[A-Z]|[ST]\d{2}[A-Z]{2}\d{4}[A-Z])$");
+    private static readonly Regex JpCnRegex = CreateTaxIdRegex(@"^JP(\d{13})$");
+    private static readonly Regex ZaVatRegex = CreateTaxIdRegex(@"^ZA(4\d{9})$");
 
     private readonly ICurrencyService _currencyService = currencyService ?? throw new ArgumentNullException(nameof(currencyService));
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
@@ -493,6 +538,10 @@ public class StripeTaxProvider(
         }
 
         var reference = Truncate(NullIfWhiteSpace(request.InvoiceNumber) ?? request.InvoiceId.ToString("N"), MaxReferenceLength)!;
+        var requestOptions = new RequestOptions
+        {
+            IdempotencyKey = FormatIdempotencyKey($"merchello-tax-commit-{request.InvoiceId:N}-{calculationId}")
+        };
 
         try
         {
@@ -504,6 +553,7 @@ public class StripeTaxProvider(
                     Calculation = calculationId,
                     Reference = reference
                 },
+                requestOptions,
                 cancellationToken: cancellationToken);
 
             return TaxTransactionLifecycleResult.Succeeded(transaction.Id);
@@ -543,6 +593,10 @@ public class StripeTaxProvider(
         }
 
         var reference = Truncate($"{request.InvoiceNumber}-void", MaxReferenceLength)!;
+        var requestOptions = new RequestOptions
+        {
+            IdempotencyKey = FormatIdempotencyKey($"merchello-tax-void-{request.InvoiceId:N}-{transactionId}")
+        };
 
         try
         {
@@ -555,6 +609,7 @@ public class StripeTaxProvider(
                     OriginalTransaction = transactionId,
                     Reference = reference
                 },
+                requestOptions,
                 cancellationToken: cancellationToken);
 
             return TaxTransactionLifecycleResult.Succeeded(reversal.Id);
@@ -594,8 +649,11 @@ public class StripeTaxProvider(
         }
 
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
+        var effectiveCap = request.ProviderCoveredTotal is > 0m
+            ? request.ProviderCoveredTotal.Value
+            : request.OriginalInvoiceTotal;
         var isFull = request.IsFullRefund ||
-                     (request.OriginalInvoiceTotal > 0m && request.RefundAmount >= request.OriginalInvoiceTotal);
+                     (!request.HasPriorRefunds && effectiveCap > 0m && request.RefundAmount >= effectiveCap);
 
         var options = new TransactionCreateReversalOptions
         {
@@ -606,7 +664,10 @@ public class StripeTaxProvider(
 
         if (!isFull)
         {
-            var minorUnits = ConvertToStripeAmount(request.RefundAmount, currencyCode);
+            var cappedRefundAmount = effectiveCap > 0m
+                ? Math.Min(request.RefundAmount, effectiveCap)
+                : request.RefundAmount;
+            var minorUnits = ConvertToStripeAmount(cappedRefundAmount, currencyCode);
             if (minorUnits <= 0)
             {
                 return TaxTransactionLifecycleResult.NotApplicable();
@@ -616,11 +677,19 @@ public class StripeTaxProvider(
             options.FlatAmount = -minorUnits;
         }
 
+        var requestOptions = new RequestOptions
+        {
+            IdempotencyKey = FormatIdempotencyKey($"merchello-tax-refund-{request.InvoiceId:N}-{request.RefundReference}")
+        };
+
         try
         {
             var stripeClient = CreateStripeClient(config);
             var transactionService = new TransactionService(stripeClient);
-            var reversal = await transactionService.CreateReversalAsync(options, cancellationToken: cancellationToken);
+            var reversal = await transactionService.CreateReversalAsync(
+                options,
+                requestOptions,
+                cancellationToken: cancellationToken);
 
             return TaxTransactionLifecycleResult.Succeeded(reversal.Id);
         }
@@ -678,7 +747,8 @@ public class StripeTaxProvider(
 
     /// <summary>
     /// Resolves a recognized international B2B tax/VAT identifier into a Stripe Tax <c>customer_details.tax_ids</c> entry.
-    /// Returns null for unrecognized strings (such as US state resale certificate numbers) so Stripe never rejects the request.
+    /// Enforces Stripe's official structural validation per tax ID type and suppresses foreign-prefix collisions
+    /// on US destinations (such as US state resale permits starting with DE, MT, CA, or NO).
     /// </summary>
     internal static CalculationCustomerDetailsTaxIdOptions? TryResolveStripeTaxId(
         string? rawTaxId,
@@ -690,26 +760,60 @@ public class StripeTaxProvider(
             return null;
         }
 
+        var normalizedDestination = NullIfWhiteSpace(destinationCountry)?.ToUpperInvariant();
+
+        // US sales tax exemptions rely on taxability_override = "customer_exempt", not foreign VAT/GST IDs.
+        // Returning null avoids US state permit prefixes (DE-, MT-, CA-, NO-) colliding with foreign country codes.
+        if (string.Equals(normalizedDestination, "US", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var chMatch = ChVatRegex.Match(trimmed);
+        if (chMatch.Success)
+        {
+            return new CalculationCustomerDetailsTaxIdOptions
+            {
+                Type = "ch_vat",
+                Value = $"CHE-{chMatch.Groups[1].Value}.{chMatch.Groups[2].Value}.{chMatch.Groups[3].Value} {chMatch.Groups[4].Value.ToUpperInvariant()}"
+            };
+        }
+
         var compact = trimmed.Replace(" ", string.Empty, StringComparison.Ordinal)
             .Replace("-", string.Empty, StringComparison.Ordinal)
             .Replace(".", string.Empty, StringComparison.Ordinal)
             .ToUpperInvariant();
 
-        if (compact.Length >= 6 && char.IsLetter(compact[0]) && char.IsLetter(compact[1]))
+        var noMatch = NoVatRegex.Match(compact);
+        if (noMatch.Success)
         {
-            var prefix = compact[..2];
-            var rest = compact[2..];
+            return new CalculationCustomerDetailsTaxIdOptions
+            {
+                Type = "no_vat",
+                Value = $"{noMatch.Groups[1].Value}MVA"
+            };
+        }
 
-            if (EuVatPrefixes.Contains(prefix) && rest.Any(char.IsDigit))
+        if (compact.Length >= 4 && char.IsLetter(compact[0]) && char.IsLetter(compact[1]))
+        {
+            // Normalize Greek EU VAT prefix GR -> EL per EU VIES and Stripe eu_vat requirements.
+            var euCandidate = compact.StartsWith("GR", StringComparison.Ordinal) &&
+                              compact.Length == 11 &&
+                              compact[2..].All(char.IsDigit)
+                ? $"EL{compact[2..]}"
+                : compact;
+
+            var euPrefix = euCandidate[..2];
+            if (EuVatRegexByPrefix.TryGetValue(euPrefix, out var euRegex) && euRegex.IsMatch(euCandidate))
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
                     Type = "eu_vat",
-                    Value = compact
+                    Value = euCandidate
                 };
             }
 
-            if (prefix == "GB" && rest.Length is 9 or 12 or 5 && rest.Any(char.IsDigit))
+            if (GbVatRegex.IsMatch(compact))
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
@@ -718,81 +822,69 @@ public class StripeTaxProvider(
                 };
             }
 
-            if (prefix == "CH" && rest.Any(char.IsDigit))
-            {
-                return new CalculationCustomerDetailsTaxIdOptions
-                {
-                    Type = "ch_vat",
-                    Value = trimmed
-                };
-            }
-
-            if (prefix == "NO" && rest.Any(char.IsDigit))
-            {
-                return new CalculationCustomerDetailsTaxIdOptions
-                {
-                    Type = "no_vat",
-                    Value = compact
-                };
-            }
-
-            if (prefix == "AU" && rest.Length == 11 && rest.All(char.IsDigit))
+            var auMatch = AuAbnRegex.Match(compact);
+            if (auMatch.Success)
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
                     Type = "au_abn",
-                    Value = rest
+                    Value = auMatch.Groups[1].Value
                 };
             }
 
-            if (prefix == "NZ" && rest.Length is 8 or 9 && rest.All(char.IsDigit))
+            var nzMatch = NzGstRegex.Match(compact);
+            if (nzMatch.Success)
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
                     Type = "nz_gst",
-                    Value = rest
+                    Value = nzMatch.Groups[1].Value
                 };
             }
 
-            if (prefix == "CA" && rest.Length is 9 or 15 && rest[..9].All(char.IsDigit))
+            var caMatch = CaBnRegex.Match(compact);
+            if (caMatch.Success)
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
                     Type = "ca_bn",
-                    Value = rest[..9]
+                    Value = caMatch.Groups[1].Value
                 };
             }
 
-            if (prefix == "SG" && rest.Length >= 8 && rest.Any(char.IsDigit))
+            var sgMatch = SgGstRegex.Match(compact);
+            if (sgMatch.Success)
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
                     Type = "sg_gst",
-                    Value = rest
+                    Value = sgMatch.Groups[1].Value
                 };
             }
 
-            if (prefix == "JP" && rest.Length == 13 && rest.All(char.IsDigit))
+            var jpMatch = JpCnRegex.Match(compact);
+            if (jpMatch.Success)
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
                     Type = "jp_cn",
-                    Value = rest
+                    Value = jpMatch.Groups[1].Value
                 };
             }
 
-            if (prefix == "ZA" && rest.Length == 10 && rest.All(char.IsDigit))
+            var zaMatch = ZaVatRegex.Match(compact);
+            if (zaMatch.Success)
             {
                 return new CalculationCustomerDetailsTaxIdOptions
                 {
                     Type = "za_vat",
-                    Value = rest
+                    Value = zaMatch.Groups[1].Value
                 };
             }
         }
 
         // Bare 11-digit Australian ABN when shipping to Australia.
-        if (string.Equals(destinationCountry, "AU", StringComparison.OrdinalIgnoreCase) &&
+        if (string.Equals(normalizedDestination, "AU", StringComparison.Ordinal) &&
             compact.Length == 11 &&
             compact.All(char.IsDigit))
         {
@@ -804,6 +896,21 @@ public class StripeTaxProvider(
         }
 
         return null;
+    }
+
+    private static Regex CreateTaxIdRegex(string pattern)
+        => new(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant, RegexTimeout);
+
+    private static string FormatIdempotencyKey(string rawKey)
+    {
+        var trimmed = rawKey.Trim();
+        if (trimmed.Length <= MaxIdempotencyKeyLength)
+        {
+            return trimmed;
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(trimmed)))[..16];
+        return $"{trimmed[..(MaxIdempotencyKeyLength - 17)]}-{hash}";
     }
 
     private DateTime? ResolveSafeStripeTaxDate(DateTime? transactionDate)

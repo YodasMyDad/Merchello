@@ -153,7 +153,7 @@ internal static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor NotificationHandlerFaultTolerance = new(
         id: DiagnosticIds.NotificationHandlerFaultTolerance,
         title: "Notification handlers should be fault-tolerant",
-        messageFormat: "Handler '{0}' does not wrap HandleAsync body in try/catch. Unhandled exceptions break the notification pipeline.",
+        messageFormat: "Handler '{0}' does not wrap '{1}' body in a fault-tolerant try/catch. Unhandled exceptions break the notification pipeline.",
         category: CategoryArchitecture,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
