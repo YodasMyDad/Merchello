@@ -5,7 +5,11 @@ import {
   booleanAttrConverter,
   buildRequestInit,
   defineCustomElement,
+  fetchWidgetLocalization,
+  formatWidgetString,
   resolveStoreKey,
+  resolveWidgetDirection,
+  shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
 export interface ProductAvailabilityState {
@@ -35,8 +39,13 @@ export class MerchelloProductAvailabilityElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _loading = false;
   @state() private _availability: ProductAvailabilityState | null = null;
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private _initialized = false;
   private _requestId = 0;
@@ -64,9 +73,24 @@ export class MerchelloProductAvailabilityElement extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onCountryChanged);
+    void this._loadLocalization();
     if (this.productId?.trim()) {
       void this.refresh();
     }
+  }
+
+  private async _loadLocalization(): Promise<void> {
+    this._dir = resolveWidgetDirection(this.culture);
+    if (!shouldFetchWidgetLocalization(this.culture)) return;
+    const res = await fetchWidgetLocalization(this.apiBase, this.culture, resolveStoreKey(this.storeKey), this.credentials);
+    if (res) {
+      this._strings = res.strings;
+      this._dir = res.direction;
+    }
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
   }
 
   override disconnectedCallback(): void {
@@ -82,6 +106,9 @@ export class MerchelloProductAvailabilityElement extends LitElement {
     if (!this._initialized) {
       this._initialized = true;
       return;
+    }
+    if (changed.has("culture")) {
+      void this._loadLocalization();
     }
     if ((changed.has("productId") || changed.has("quantity") || changed.has("storeKey")) && this.isConnected) {
       if (this.productId?.trim()) {
@@ -142,7 +169,7 @@ export class MerchelloProductAvailabilityElement extends LitElement {
 
   override render() {
     if (this._loading && !this._availability) {
-      return html`<span class="badge loading" part="badge">Checking availability...</span>`;
+      return html`<span class="badge loading" part="badge" dir=${this._dir}>${this._t("widget.checkingAvailability", "Checking availability...")}</span>`;
     }
 
     const avail = this._availability;
@@ -156,19 +183,19 @@ export class MerchelloProductAvailabilityElement extends LitElement {
 
     let text: string;
     if (!avail.canShipToLocation) {
-      text = avail.message || "Does not ship to your selected country";
+      text = avail.message || this._t("widget.doesNotShipToCountry", "Does not ship to your selected country");
     } else if (!avail.hasStock) {
-      text = avail.message || "Out of stock";
+      text = avail.message || this._t("widget.outOfStock", "Out of stock");
     } else if (this.showStockCount && avail.showStockLevels && avail.availableStock > 0) {
       text = isLow
-        ? `Only ${avail.availableStock} left in stock`
-        : `${avail.availableStock} in stock`;
+        ? this._t("widget.onlyLeftInStock", "Only {0} left in stock", avail.availableStock)
+        : this._t("widget.inStockCount", "{0} in stock", avail.availableStock);
     } else {
-      text = avail.message || "In stock & ready to ship";
+      text = avail.message || this._t("widget.inStockReadyToShip", "In stock & ready to ship");
     }
 
     return html`
-      <span class="badge ${statusClass}" part="badge" role="status">
+      <span class="badge ${statusClass}" part="badge" dir=${this._dir} role="status">
         <span class="dot" part="dot" aria-hidden="true"></span>
         <span part="text">${text}</span>
       </span>

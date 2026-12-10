@@ -7,6 +7,7 @@ import { formatLocalDateInput, getCurrencyDecimalPlaces } from "@shared/utils/fo
 import type { OrderExportItemDto } from "@orders/types/order.types.js";
 import type { ExportModalData, ExportModalValue } from "@orders/modals/export-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const EXPORT_FORM_ID = "merchello-export-orders-form";
 
@@ -65,7 +66,11 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
 
     // Validate dates
     if (!this._fromDate || !this._toDate) {
-      this._errorMessage = "Please select both from and to dates";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_selectFromAndToDatesError",
+        "Please select both from and to dates",
+      );
       return;
     }
 
@@ -73,7 +78,11 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
     const toDate = new Date(this._toDate);
 
     if (fromDate > toDate) {
-      this._errorMessage = "From date must be before or equal to To date";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_fromBeforeToError",
+        "From date must be before or equal to To date",
+      );
       return;
     }
 
@@ -94,7 +103,11 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
     }
 
     if (!data || data.length === 0) {
-      this._errorMessage = "No orders found in the selected date range";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_noOrdersInDateRangeError",
+        "No orders found in the selected date range",
+      );
       this._isExporting = false;
       return;
     }
@@ -181,8 +194,11 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
   }
 
   override render() {
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const exportToCsvLabel = localizeTerm(this, "merchelloOrders_exportToCsv", "Export to CSV");
+
     return html`
-      <umb-body-layout headline="Export Orders">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloOrders_exportOrdersHeadline", "Export Orders")}>
         <uui-form>
           <form id=${EXPORT_FORM_ID} @submit=${this._handleFormSubmit}>
             <div id="main">
@@ -196,28 +212,30 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
                 : nothing}
 
               <p class="description">
-                Export orders within a date range to CSV format. The export includes invoice number,
-                date (YYYY-MM-DD), payment status, billing name, currency, subtotal, tax, shipping, and total in
-                both invoice and store currencies.
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_exportDescription",
+                  "Export orders within a date range to CSV format. The export includes invoice number, date (YYYY-MM-DD), payment status, billing name, currency, subtotal, tax, shipping, and total in both invoice and store currencies.",
+                )}
               </p>
 
               <uui-box>
                 <div class="presets">
-                  <span class="presets-label">Quick range</span>
+                  <span class="presets-label">${localizeTerm(this, "merchelloOrders_quickRange", "Quick range")}</span>
                   <div class="presets-buttons">
-                    ${this._renderPresetButton("last7", "Last 7 days")}
-                    ${this._renderPresetButton("last30", "Last 30 days")}
-                    ${this._renderPresetButton("last90", "Last 90 days")}
-                    ${this._renderPresetButton("thisMonth", "This month")}
+                    ${this._renderPresetButton("last7", localizeTerm(this, "merchelloOrders_presetLast7Days", "Last 7 days"))}
+                    ${this._renderPresetButton("last30", localizeTerm(this, "merchelloOrders_presetLast30Days", "Last 30 days"))}
+                    ${this._renderPresetButton("last90", localizeTerm(this, "merchelloOrders_presetLast90Days", "Last 90 days"))}
+                    ${this._renderPresetButton("thisMonth", localizeTerm(this, "merchelloOrders_presetThisMonth", "This month"))}
                   </div>
                 </div>
 
                 <div class="form-field">
-                  <label for="fromDate">From Date *</label>
+                  <label for="fromDate">${localizeTerm(this, "merchelloOrders_fromDateRequired", "From Date *")}</label>
                   <uui-input
                     id="fromDate"
                     type="date"
-                    label="From date"
+                    label=${localizeTerm(this, "merchelloOrders_fromDateLabel", "From date")}
                     .value=${this._fromDate}
                     required
                     @input=${(e: Event) => {
@@ -229,11 +247,11 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
                 </div>
 
                 <div class="form-field">
-                  <label for="toDate">To Date *</label>
+                  <label for="toDate">${localizeTerm(this, "merchelloOrders_toDateRequired", "To Date *")}</label>
                   <uui-input
                     id="toDate"
                     type="date"
-                    label="To date"
+                    label=${localizeTerm(this, "merchelloOrders_toDateLabel", "To date")}
                     .value=${this._toDate}
                     required
                     @input=${(e: Event) => {
@@ -250,23 +268,25 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
 
         <div slot="actions">
           <uui-button
-            label="Cancel"
+            label=${cancelLabel}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isExporting}
           >
-            Cancel
+            ${cancelLabel}
           </uui-button>
           <uui-button
             type="submit"
             form=${EXPORT_FORM_ID}
-            label="Export to CSV"
+            label=${exportToCsvLabel}
             look="primary"
             color="positive"
             ?disabled=${this._isExporting || !this._fromDate || !this._toDate}
           >
             ${this._isExporting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isExporting ? "Exporting..." : "Export to CSV"}
+            ${this._isExporting
+              ? localizeTerm(this, "merchelloOrders_exporting", "Exporting...")
+              : exportToCsvLabel}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -344,7 +364,7 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
     }
 
     uui-button uui-loader-circle {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
   `,
   ];

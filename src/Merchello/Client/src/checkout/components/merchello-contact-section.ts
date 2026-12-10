@@ -48,18 +48,18 @@ export class MerchelloContactSectionElement extends LightDomElement {
           ? html`
               <div class="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 mb-3">
                 <div class="min-w-0">
-                  <p class="text-xs text-gray-500">Signed in as</p>
+                  <p class="text-xs text-gray-500">${this.engine.t("checkout.signedInAs", "Signed in as")}</p>
                   <p class="text-sm font-medium text-gray-900 truncate">${s.email}</p>
                 </div>
                 <span class="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
-                  Account
+                  ${this.engine.t("checkout.account", "Account")}
                 </span>
               </div>
             `
           : html`
               <div class="mb-3">
                 <label for="checkout-email" class="checkout-label-compact">
-                  Email address <span class="text-red-500" aria-hidden="true">*</span>
+                  ${this.engine.t("checkout.email", "Email address")} <span class="text-red-500" aria-hidden="true">*</span>
                 </label>
                 <input
                   id="checkout-email"
@@ -71,7 +71,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                   .value=${s.email}
                   @input=${(e: Event) => this.engine.setEmail((e.target as HTMLInputElement).value)}
                   @blur=${() => void this.engine.onEmailBlur()}
-                  placeholder="you@example.com"
+                  placeholder=${this.engine.t("checkout.emailPlaceholder", "you@example.com")}
                   aria-invalid=${emailError ? "true" : "false"}
                   aria-describedby=${emailError ? "checkout-email-error" : nothing}
                   class="checkout-input-compact ${emailError ? "checkout-input-error" : ""}"
@@ -92,7 +92,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
             @change=${(e: Event) => this.engine.setAcceptsMarketing((e.target as HTMLInputElement).checked)}
             class="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
           />
-          <span class="text-sm text-gray-600">Email me with news and offers</span>
+          <span class="text-sm text-gray-600">${this.engine.t("checkout.acceptsMarketing", "Email me with news and offers")}</span>
         </label>
       </section>
     `;
@@ -103,7 +103,9 @@ export class MerchelloContactSectionElement extends LightDomElement {
     return html`
       <div class="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3 checkout-animate-fade-in">
         <div>
-          <label for="checkout-signin-password" class="checkout-label-compact">Password</label>
+          <label for="checkout-signin-password" class="checkout-label-compact">
+            ${this.engine.t("checkout.password", "Password")}
+          </label>
           <input
             id="checkout-signin-password"
             type="password"
@@ -116,7 +118,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                 void this.engine.signIn();
               }
             }}
-            placeholder="Enter your password"
+            placeholder=${this.engine.t("checkout.enterPassword", "Enter your password")}
             aria-invalid=${s.signInError ? "true" : "false"}
             aria-describedby=${s.signInError ? "checkout-signin-error" : nothing}
             class="checkout-input-compact ${s.signInError ? "checkout-input-error" : ""}"
@@ -134,7 +136,9 @@ export class MerchelloContactSectionElement extends LightDomElement {
             ?disabled=${s.isSigningIn}
             class="px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
           >
-            ${s.isSigningIn ? "Signing in..." : "Sign in"}
+            ${s.isSigningIn
+              ? this.engine.t("checkout.signingIn", "Signing in...")
+              : this.engine.t("checkout.signIn", "Sign in")}
           </button>
 
           <button
@@ -142,7 +146,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
             @click=${() => this.engine.openForgotPasswordModal()}
             class="text-xs text-accent hover:underline"
           >
-            Forgot password?
+            ${this.engine.t("checkout.forgotPassword", "Forgot password?")}
           </button>
         </div>
       </div>
@@ -161,20 +165,23 @@ export class MerchelloContactSectionElement extends LightDomElement {
               <div class="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 mb-3 text-xs text-blue-900">
                 <strong class="font-semibold">
                   ${isSubscriptionRequired
-                    ? "Account required for recurring subscriptions."
-                    : "Account required for digital downloads."}
+                    ? this.engine.t("checkout.accountRequiredSubscriptions", "Account required for recurring subscriptions.")
+                    : this.engine.t("checkout.accountRequiredDigital", "Account required for digital downloads.")}
                 </strong>
-                Create a password below or
+                ${this.engine.t("checkout.createPasswordOrPrefix", "Create a password below or")}
                 <button
                   type="button"
                   @click=${() => this.engine.toggleSignInPanel(true)}
-                  class="underline font-medium ml-0.5"
+                  class="underline font-medium ms-0.5"
                 >
-                  sign in to an existing account
+                  ${this.engine.t("checkout.signInExistingAccount", "sign in to an existing account")}
                 </button>
                 ${isSubscriptionRequired
-                  ? "so you can manage or cancel your subscription anytime."
-                  : "so you can access your files anytime."}
+                  ? this.engine.t(
+                      "checkout.accountRequiredSubscriptionsSuffix",
+                      "so you can manage or cancel your subscription anytime.",
+                    )
+                  : this.engine.t("checkout.accountRequiredDigitalSuffix", "so you can access your files anytime.")}
               </div>
             `
           : html`
@@ -185,7 +192,9 @@ export class MerchelloContactSectionElement extends LightDomElement {
                   @change=${(e: Event) => this.engine.setCreateAccount((e.target as HTMLInputElement).checked)}
                   class="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
                 />
-                <span class="text-sm text-gray-700">Create an account for faster checkout</span>
+                <span class="text-sm text-gray-700">
+                  ${this.engine.t("checkout.createAccountFaster", "Create an account for faster checkout")}
+                </span>
               </label>
             `}
 
@@ -193,7 +202,8 @@ export class MerchelloContactSectionElement extends LightDomElement {
           ? html`
               <div class="rounded-lg border border-gray-200 bg-gray-50 p-3.5 space-y-2 mt-1">
                 <label for="checkout-new-password" class="checkout-label-compact">
-                  Create a password ${isAccountRequired ? html`<span class="text-red-500" aria-hidden="true">*</span>` : nothing}
+                  ${this.engine.t("checkout.createPassword", "Create a password")}
+                  ${isAccountRequired ? html`<span class="text-red-500" aria-hidden="true">*</span>` : nothing}
                 </label>
                 <input
                   id="checkout-new-password"
@@ -201,7 +211,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                   autocomplete="new-password"
                   .value=${s.newAccountPassword}
                   @input=${(e: Event) => this.engine.setNewAccountPassword((e.target as HTMLInputElement).value)}
-                  placeholder="Choose a strong password"
+                  placeholder=${this.engine.t("checkout.chooseStrongPassword", "Choose a strong password")}
                   aria-invalid=${passwordError || s.passwordErrors.length > 0 ? "true" : "false"}
                   aria-describedby=${passwordError || s.passwordErrors.length > 0 ? "checkout-new-password-error" : nothing}
                   class="checkout-input-compact ${passwordError || s.passwordErrors.length > 0
@@ -212,7 +222,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                 />
 
                 ${s.isValidatingPassword
-                  ? html`<p class="text-xs text-gray-500">Checking password requirements...</p>`
+                  ? html`<p class="text-xs text-gray-500">${this.engine.t("checkout.checkingPassword", "Checking password requirements...")}</p>`
                   : nothing}
                 ${passwordError || s.passwordErrors.length > 0
                   ? html`
@@ -223,7 +233,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                     `
                   : nothing}
                 ${!s.isValidatingPassword && s.isPasswordValid && s.newAccountPassword
-                  ? html`<p class="text-xs text-green-600 font-medium">Password meets all requirements</p>`
+                  ? html`<p class="text-xs text-green-600 font-medium">${this.engine.t("checkout.passwordMeetsRequirements", "Password meets all requirements")}</p>`
                   : nothing}
               </div>
             `

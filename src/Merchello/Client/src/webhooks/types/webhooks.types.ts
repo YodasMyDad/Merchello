@@ -1,3 +1,5 @@
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+
 // Webhook Authentication Types
 export enum WebhookAuthType {
   None = 0,
@@ -218,11 +220,31 @@ export interface DeliveryDetailModalValue {
 // Helper function to get auth type display options
 export function getAuthTypeOptions(): Array<{ name: string; value: string }> {
   return [
-    { name: "None", value: String(WebhookAuthType.None) },
-    { name: "HMAC-SHA256 (Recommended)", value: String(WebhookAuthType.HmacSha256) },
-    { name: "HMAC-SHA512", value: String(WebhookAuthType.HmacSha512) },
-    { name: "Bearer Token", value: String(WebhookAuthType.BearerToken) },
-    { name: "API Key", value: String(WebhookAuthType.ApiKey) },
-    { name: "Basic Auth", value: String(WebhookAuthType.BasicAuth) },
+    {
+      name: lookupLocalizedTerm("merchelloWebhooks_authNone") ?? "None",
+      value: String(WebhookAuthType.None),
+    },
+    {
+      name:
+        lookupLocalizedTerm("merchelloWebhooks_authHmacSha256Recommended") ??
+        "HMAC-SHA256 (Recommended)",
+      value: String(WebhookAuthType.HmacSha256),
+    },
+    {
+      name: lookupLocalizedTerm("merchelloWebhooks_authHmacSha512") ?? "HMAC-SHA512",
+      value: String(WebhookAuthType.HmacSha512),
+    },
+    {
+      name: lookupLocalizedTerm("merchelloWebhooks_authBearerToken") ?? "Bearer Token",
+      value: String(WebhookAuthType.BearerToken),
+    },
+    {
+      name: lookupLocalizedTerm("merchelloWebhooks_authApiKey") ?? "API Key",
+      value: String(WebhookAuthType.ApiKey),
+    },
+    {
+      name: lookupLocalizedTerm("merchelloWebhooks_authBasicAuth") ?? "Basic Auth",
+      value: String(WebhookAuthType.BasicAuth),
+    },
   ];
 }

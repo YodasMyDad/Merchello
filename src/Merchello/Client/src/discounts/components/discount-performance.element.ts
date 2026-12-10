@@ -6,6 +6,7 @@ import type { DateRange, DateRangePreset } from "@analytics/types/analytics.type
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, subscribeStoreSettings } from "@api/store-settings.js";
+import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 
 function parseLocalDateOnly(value: string): Date {
   const datePart = value.split("T")[0];
@@ -171,10 +172,10 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
   }
 
   private _formatDate(isoString: string | null | undefined): string {
-    if (!isoString) return "Never";
+    if (!isoString) return localizeTerm(this, "merchelloCommon_never", "Never");
     const date = new Date(normalizeUtcIsoString(isoString));
-    if (Number.isNaN(date.getTime())) return "Never";
-    return date.toLocaleDateString(undefined, {
+    if (Number.isNaN(date.getTime())) return localizeTerm(this, "merchelloCommon_never", "Never");
+    return date.toLocaleDateString(getActiveBackofficeLocale(this), {
       year: "numeric",
       month: "short",
       day: "numeric",
@@ -187,7 +188,7 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
     return html`
       <div class="loading">
         <uui-loader></uui-loader>
-        <span>Loading performance data...</span>
+        <span>${localizeTerm(this, "merchelloDiscounts_loadingPerformance", "Loading performance data...")}</span>
       </div>
     `;
   }
@@ -197,7 +198,9 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
       <div class="error">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._error}</span>
-        <uui-button look="secondary" label="Retry" @click=${this._loadPerformance}>Retry</uui-button>
+        <uui-button look="secondary" label=${localizeTerm(this, "merchelloCommon_retry", "Retry")} @click=${this._loadPerformance}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+        </uui-button>
       </div>
     `;
   }
@@ -206,8 +209,8 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
     return html`
       <div class="empty-state">
         <uui-icon name="icon-chart-curve"></uui-icon>
-        <h3>No usage data for this period</h3>
-        <p>No redemptions were recorded in the selected date range. Try a wider date range or check back after customers use this discount.</p>
+        <h3>${localizeTerm(this, "merchelloDiscounts_noUsageDataHeadline", "No usage data for this period")}</h3>
+        <p>${localizeTerm(this, "merchelloDiscounts_noUsageDataMessage", "No redemptions were recorded in the selected date range. Try a wider date range or check back after customers use this discount.")}</p>
       </div>
     `;
   }
@@ -230,7 +233,7 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
     if (!this._performance?.usageByDate?.length) {
       return html`
         <div class="chart-placeholder">
-          <p>No usage data available for the selected period</p>
+          <p>${localizeTerm(this, "merchelloDiscounts_noChartData", "No usage data available for the selected period")}</p>
         </div>
       `;
     }
@@ -238,6 +241,7 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
     const maxCount = this._performance.usageByDate.length > 0
       ? Math.max(...this._performance.usageByDate.map((d) => d.usageCount))
       : 0;
+    const activeLocale = getActiveBackofficeLocale(this);
 
     return html`
       <div class="chart-container">
@@ -245,8 +249,13 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
           ${this._performance.usageByDate.map((day) => {
             const height = maxCount > 0 ? Math.max(4, (day.usageCount / maxCount) * 100) : 0;
             const date = parseLocalDateOnly(day.date);
+            const dateText = date.toLocaleDateString(activeLocale);
+            const tooltip =
+              day.usageCount === 1
+                ? localizeTerm(this, "merchelloDiscounts_chartTooltipSingular", "%0%: %1% use", dateText, day.usageCount)
+                : localizeTerm(this, "merchelloDiscounts_chartTooltipPlural", "%0%: %1% uses", dateText, day.usageCount);
             return html`
-              <div class="chart-bar-container" title="${date.toLocaleDateString()}: ${day.usageCount} ${day.usageCount === 1 ? "use" : "uses"}">
+              <div class="chart-bar-container" title=${tooltip}>
                 <div class="chart-bar-track">
                   <div class="chart-bar" style="height: ${height}%"></div>
                 </div>
@@ -267,36 +276,36 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
             look=${this._activePreset === "today" ? "primary" : "secondary"}
             compact
             @click=${() => this._handlePresetClick("today")}
-            label="Today">
-            Today
+            label=${localizeTerm(this, "merchelloDiscounts_rangeToday", "Today")}>
+            ${localizeTerm(this, "merchelloDiscounts_rangeToday", "Today")}
           </uui-button>
           <uui-button
             look=${this._activePreset === "last7days" ? "primary" : "secondary"}
             compact
             @click=${() => this._handlePresetClick("last7days")}
-            label="Last 7 days">
-            Last 7 days
+            label=${localizeTerm(this, "merchelloDiscounts_rangeLast7Days", "Last 7 days")}>
+            ${localizeTerm(this, "merchelloDiscounts_rangeLast7Days", "Last 7 days")}
           </uui-button>
           <uui-button
             look=${this._activePreset === "last30days" ? "primary" : "secondary"}
             compact
             @click=${() => this._handlePresetClick("last30days")}
-            label="Last 30 days">
-            Last 30 days
+            label=${localizeTerm(this, "merchelloDiscounts_rangeLast30Days", "Last 30 days")}>
+            ${localizeTerm(this, "merchelloDiscounts_rangeLast30Days", "Last 30 days")}
           </uui-button>
           <uui-button
             look=${this._activePreset === "thisMonth" ? "primary" : "secondary"}
             compact
             @click=${() => this._handlePresetClick("thisMonth")}
-            label="This month">
-            This month
+            label=${localizeTerm(this, "merchelloDiscounts_rangeThisMonth", "This month")}>
+            ${localizeTerm(this, "merchelloDiscounts_rangeThisMonth", "This month")}
           </uui-button>
           <uui-button
             look=${this._activePreset === "custom" ? "primary" : "secondary"}
             compact
             @click=${() => this._handlePresetClick("custom")}
-            label="Custom">
-            Custom
+            label=${localizeTerm(this, "merchelloDiscounts_rangeCustom", "Custom")}>
+            ${localizeTerm(this, "merchelloDiscounts_rangeCustom", "Custom")}
           </uui-button>
         </div>
 
@@ -307,14 +316,14 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
                   type="date"
                   .value=${this._customStartDate || this._formatDateForInput(this._dateRange.startDate)}
                   @change=${this._handleCustomStartChange}
-                  label="Start date">
+                  label=${localizeTerm(this, "merchelloDiscounts_startDate", "Start Date")}>
                 </uui-input>
-                <span class="date-separator">to</span>
+                <span class="date-separator">${localizeTerm(this, "merchelloDiscounts_dateRangeTo", "to")}</span>
                 <uui-input
                   type="date"
                   .value=${this._customEndDate || this._formatDateForInput(this._dateRange.endDate)}
                   @change=${this._handleCustomEndChange}
-                  label="End date">
+                  label=${localizeTerm(this, "merchelloDiscounts_endDate", "End Date")}>
                 </uui-input>
               </div>
             `
@@ -349,45 +358,45 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
         <!-- Key Metrics -->
         <div class="metrics-grid">
           ${this._renderMetricCard(
-            "Total Uses",
+            localizeTerm(this, "merchelloDiscounts_totalUses", "Total Uses"),
             formatNumber(this._performance.totalUsageCount),
             "icon-users",
             "var(--uui-color-positive)"
           )}
           ${this._renderMetricCard(
-            "Unique Customers",
+            localizeTerm(this, "merchelloDiscounts_uniqueCustomers", "Unique Customers"),
             formatNumber(this._performance.uniqueCustomersCount),
             "icon-user",
             "var(--uui-color-interactive)"
           )}
           ${this._renderMetricCard(
-            "Total Discount Given",
+            localizeTerm(this, "merchelloDiscounts_totalDiscountGiven", "Total Discount Given"),
             this._formatCurrency(this._performance.totalDiscountAmount),
             "icon-tag",
             "var(--merchello-color-warning-status-background, #8a6500)"
           )}
           ${this._renderMetricCard(
-            "Avg. Discount per Use",
+            localizeTerm(this, "merchelloDiscounts_avgDiscountPerUse", "Avg. Discount per Use"),
             this._formatCurrency(this._performance.averageDiscountPerUse),
             "icon-coin"
           )}
         </div>
 
         <!-- Revenue Metrics -->
-        <uui-box headline="Revenue Impact">
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_revenueImpact", "Revenue Impact")}>
           <div class="revenue-metrics">
             <div class="revenue-item">
-              <span class="revenue-label">Total Order Revenue</span>
+              <span class="revenue-label">${localizeTerm(this, "merchelloDiscounts_totalOrderRevenue", "Total Order Revenue")}</span>
               <span class="revenue-value">${this._formatCurrency(this._performance.totalOrderRevenue)}</span>
             </div>
             <div class="revenue-item">
-              <span class="revenue-label">Average Order Value</span>
+              <span class="revenue-label">${localizeTerm(this, "merchelloDiscounts_averageOrderValue", "Average Order Value")}</span>
               <span class="revenue-value">${this._formatCurrency(this._performance.averageOrderValue)}</span>
             </div>
             ${this._performance.remainingUses !== null && this._performance.remainingUses !== undefined
               ? html`
                   <div class="revenue-item">
-                    <span class="revenue-label">Remaining Uses</span>
+                    <span class="revenue-label">${localizeTerm(this, "merchelloDiscounts_remainingUses", "Remaining Uses")}</span>
                     <span class="revenue-value ${this._performance.remainingUses === 0 ? "exhausted" : ""}">
                       ${formatNumber(this._performance.remainingUses)}
                     </span>
@@ -398,24 +407,24 @@ export class MerchelloDiscountPerformanceElement extends UmbElementMixin(LitElem
         </uui-box>
 
         <!-- Usage Chart -->
-        <uui-box headline="Usage Over Time">
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_usageOverTime", "Usage Over Time")}>
           ${this._renderUsageChart()}
         </uui-box>
 
         <!-- Timeline -->
-        <uui-box headline="Timeline">
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_timeline", "Timeline")}>
           <div class="timeline">
             <div class="timeline-item">
               <uui-icon name="icon-calendar"></uui-icon>
               <div class="timeline-content">
-                <span class="timeline-label">First Used</span>
+                <span class="timeline-label">${localizeTerm(this, "merchelloDiscounts_firstUsed", "First Used")}</span>
                 <span class="timeline-value">${this._formatDate(this._performance.firstUsed)}</span>
               </div>
             </div>
             <div class="timeline-item">
               <uui-icon name="icon-time"></uui-icon>
               <div class="timeline-content">
-                <span class="timeline-label">Last Used</span>
+                <span class="timeline-label">${localizeTerm(this, "merchelloDiscounts_lastUsed", "Last Used")}</span>
                 <span class="timeline-value">${this._formatDate(this._performance.lastUsed)}</span>
               </div>
             </div>

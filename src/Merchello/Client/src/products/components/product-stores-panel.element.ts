@@ -5,6 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Multi-store product catalog assignment panel.
@@ -77,13 +78,23 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to save store availability", message: error.message },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloProducts_failedToSaveStoreAvailability",
+            "Failed to save store availability",
+          ),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Store availability updated", message: "Product store assignments saved." },
+      data: {
+        headline: localizeTerm(this, "merchelloProducts_storeAvailabilityUpdated", "Store availability updated"),
+        message: localizeTerm(this, "merchelloProducts_storeAssignmentsSaved", "Product store assignments saved."),
+      },
     });
   }
 
@@ -93,9 +104,13 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
     }
 
     return html`
-      <uui-box headline="Store Availability">
+      <uui-box headline=${localizeTerm(this, "merchelloProducts_storeAvailability", "Store Availability")}>
         <p class="hint">
-          Select which stores include this product when catalog restriction is enabled on a store.
+          ${localizeTerm(
+            this,
+            "merchelloProducts_storeAvailabilityHint",
+            "Select which stores include this product when catalogue restriction is enabled on a store.",
+          )}
         </p>
         ${this._isLoading
           ? html`<uui-loader></uui-loader>`
@@ -121,11 +136,13 @@ export class MerchelloProductStoresPanelElement extends UmbElementMixin(LitEleme
                     <div class="actions">
                       <uui-button
                         look="secondary"
-                        label="Save Store Availability"
+                        label=${localizeTerm(this, "merchelloProducts_saveStoreAvailability", "Save Store Availability")}
                         ?disabled=${this._isSaving}
                         @click=${() => void this._save()}
                       >
-                        ${this._isSaving ? "Saving..." : "Save Store Availability"}
+                        ${this._isSaving
+                          ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                          : localizeTerm(this, "merchelloProducts_saveStoreAvailability", "Save Store Availability")}
                       </uui-button>
                     </div>
                   `

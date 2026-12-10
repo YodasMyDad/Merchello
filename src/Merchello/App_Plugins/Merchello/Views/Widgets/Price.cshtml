@@ -1,5 +1,11 @@
 @model MerchelloPriceViewModel
 @{
+    var localizedStrings = Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) is ICheckoutLocalizationService locService
+        ? await locService.GetLocalizedStringsAsync(CultureInfo.CurrentUICulture.Name, Context.RequestAborted)
+        : new Dictionary<string, string>();
+    string T(string key, string fallback) =>
+        localizedStrings.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : fallback;
+
     var dp = Model.DisplayPrice;
     var classes = string.IsNullOrWhiteSpace(Model.CssClass)
         ? "merchello-price"
@@ -9,10 +15,10 @@
     @if (Model.ShowCompareAt && Model.IsOnSale && !string.IsNullOrEmpty(Model.FormattedCompareAtPrice))
     {
         <span class="merchello-price__current merchello-price__current--sale">
-            <span class="merchello-sr-only">Sale price: </span>@Model.FormattedPrice
+            <span class="merchello-sr-only">@T("widget.salePriceSr", "Sale price: ")</span>@Model.FormattedPrice
         </span>
         <span class="merchello-price__compare">
-            <span class="merchello-sr-only">Was: </span>@Model.FormattedCompareAtPrice
+            <span class="merchello-sr-only">@T("widget.wasPriceSr", "Was: ")</span>@Model.FormattedCompareAtPrice
         </span>
     }
     else
@@ -22,6 +28,6 @@
 
     @if (Model.ShowTaxNote && dp.IncludesTax)
     {
-        <span class="merchello-price__tax-note">inc. @dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture)% tax</span>
+        <span class="merchello-price__tax-note">@string.Format(CultureInfo.CurrentCulture, T("widget.incTaxRate", "inc. {0}% tax"), dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture))</span>
     }
 </div>

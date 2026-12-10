@@ -18,7 +18,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@gift-cards/components/gift-cards-list.element.js"),
     weight: 100,
     meta: {
-      label: "Gift Cards",
+      label: "#merchello_giftCards",
       pathname: "list",
       icon: "icon-gift",
     },

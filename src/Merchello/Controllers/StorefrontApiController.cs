@@ -496,10 +496,13 @@ public class StorefrontApiController(
         var strings = checkoutLocalizationService != null
             ? await checkoutLocalizationService.GetLocalizedStringsAsync(effectiveCulture, ct)
             : new Dictionary<string, string>();
+        var isRtl = checkoutLocalizationService?.IsRightToLeft(effectiveCulture) ?? false;
 
         return Ok(new
         {
             culture = string.IsNullOrWhiteSpace(effectiveCulture) ? "en" : effectiveCulture,
+            direction = isRtl ? "rtl" : "ltr",
+            isRtl,
             strings
         });
     }

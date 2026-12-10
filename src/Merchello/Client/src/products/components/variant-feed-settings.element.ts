@@ -3,6 +3,7 @@ import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import type { ProductVariantDto } from "@products/types/product.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Shared component for editing variant shopping feed settings.
@@ -82,11 +83,15 @@ export class MerchelloVariantFeedSettingsElement extends UmbElementMixin(LitElem
         .value=${this._getDatasetValue()}
         @input=${this._handleDatasetChange}
         @change=${this._handleDatasetChange}>
-        <uui-box headline="Shopping Feed Settings">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_shoppingFeedSettings", "Shopping Feed Settings")}>
           <umb-property
             alias="removeFromFeed"
-            label="Remove from Feed"
-            description="Exclude this product from shopping feeds"
+            label=${localizeTerm(this, "merchelloProducts_removeFromFeed", "Remove from Feed")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_removeFromFeedDescription",
+              "Exclude this product from shopping feeds",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
 
@@ -94,40 +99,44 @@ export class MerchelloVariantFeedSettingsElement extends UmbElementMixin(LitElem
             ? html`
                 <umb-property
                   alias="shoppingFeedTitle"
-                  label="Feed Title"
-                  description="Title for shopping feed"
+                  label=${localizeTerm(this, "merchelloProducts_feedTitle", "Feed Title")}
+                  description=${localizeTerm(this, "merchelloProducts_feedTitleDescription", "Title for shopping feed")}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                   .config=${[{ alias: "maxChars", value: 150 }]}>
                 </umb-property>
 
                 <umb-property
                   alias="shoppingFeedDescription"
-                  label="Feed Description"
-                  description="Description for shopping feed"
+                  label=${localizeTerm(this, "merchelloProducts_feedDescription", "Feed Description")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloProducts_feedDescriptionDescription",
+                    "Description for shopping feed",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextArea"
                   .config=${[{ alias: "maxChars", value: 1000 }]}>
                 </umb-property>
 
                 <umb-property
                   alias="shoppingFeedColour"
-                  label="Colour"
-                  description="Product colour for feed"
+                  label=${localizeTerm(this, "merchelloProducts_colour", "Colour")}
+                  description=${localizeTerm(this, "merchelloProducts_colourDescription", "Product colour for feed")}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                   .config=${[{ alias: "maxChars", value: 100 }]}>
                 </umb-property>
 
                 <umb-property
                   alias="shoppingFeedMaterial"
-                  label="Material"
-                  description="Product material for feed"
+                  label=${localizeTerm(this, "merchelloProducts_material", "Material")}
+                  description=${localizeTerm(this, "merchelloProducts_materialDescription", "Product material for feed")}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                   .config=${[{ alias: "maxChars", value: 100 }]}>
                 </umb-property>
 
                 <umb-property
                   alias="shoppingFeedSize"
-                  label="Size"
-                  description="Product size for feed"
+                  label=${localizeTerm(this, "merchelloProducts_size", "Size")}
+                  description=${localizeTerm(this, "merchelloProducts_sizeDescription", "Product size for feed")}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                   .config=${[{ alias: "maxChars", value: 100 }]}>
                 </umb-property>
@@ -136,24 +145,32 @@ export class MerchelloVariantFeedSettingsElement extends UmbElementMixin(LitElem
                   ? html`
                       <umb-property
                         alias="shoppingFeedBrand"
-                        label="Brand Override"
-                        description="Optional variant brand override. Leave blank to use product default."
+                        label=${localizeTerm(this, "merchelloProducts_brandOverride", "Brand Override")}
+                        description=${localizeTerm(
+                          this,
+                          "merchelloProducts_brandOverrideDescription",
+                          "Optional variant brand override. Leave blank to use product default.",
+                        )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                         .config=${[{ alias: "maxChars", value: 150 }]}>
                       </umb-property>
 
                       <umb-property
                         alias="shoppingFeedCondition"
-                        label="Condition Override"
-                        description="Optional variant condition override. Leave blank to use product default."
+                        label=${localizeTerm(this, "merchelloProducts_conditionOverride", "Condition Override")}
+                        description=${localizeTerm(
+                          this,
+                          "merchelloProducts_conditionOverrideDescription",
+                          "Optional variant condition override. Leave blank to use product default.",
+                        )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
                         .config=${[{
                           alias: "items",
                           value: [
-                            { name: "Use product default", value: "" },
-                            { name: "New", value: "new" },
-                            { name: "Used", value: "used" },
-                            { name: "Refurbished", value: "refurbished" },
+                            { name: localizeTerm(this, "merchelloProducts_useProductDefault", "Use product default"), value: "" },
+                            { name: localizeTerm(this, "merchelloProducts_conditionNew", "New"), value: "new" },
+                            { name: localizeTerm(this, "merchelloProducts_conditionUsed", "Used"), value: "used" },
+                            { name: localizeTerm(this, "merchelloProducts_conditionRefurbished", "Refurbished"), value: "refurbished" },
                           ],
                         }]}>
                       </umb-property>
@@ -162,16 +179,24 @@ export class MerchelloVariantFeedSettingsElement extends UmbElementMixin(LitElem
 
                 <umb-property
                   alias="shoppingFeedWidth"
-                  label="Width"
-                  description="Product width for feed (e.g. 10 cm)"
+                  label=${localizeTerm(this, "merchelloProducts_width", "Width")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloProducts_feedWidthDescription",
+                    "Product width for feed (e.g. 10 cm)",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                   .config=${[{ alias: "maxChars", value: 100 }]}>
                 </umb-property>
 
                 <umb-property
                   alias="shoppingFeedHeight"
-                  label="Height"
-                  description="Product height for feed (e.g. 15 cm)"
+                  label=${localizeTerm(this, "merchelloProducts_height", "Height")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloProducts_feedHeightDescription",
+                    "Product height for feed (e.g. 15 cm)",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                   .config=${[{ alias: "maxChars", value: 100 }]}>
                 </umb-property>

@@ -201,7 +201,7 @@ export class PaymentHost implements PaymentHostApi {
 
       if (field.isRequired) {
         const star = document.createElement("span");
-        star.className = "text-red-500 ml-0.5";
+        star.className = "text-red-500 ms-0.5";
         star.setAttribute("aria-hidden", "true");
         star.textContent = "*";
         label.appendChild(star);

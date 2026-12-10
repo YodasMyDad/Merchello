@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UmbChangeEvent } from "@umbraco-cms/backoffice/event";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Reusable editable text list component for managing arrays of strings.
@@ -30,7 +31,7 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
    * Placeholder text for the add input field.
    */
   @property({ type: String })
-  placeholder = "Add item...";
+  placeholder = "";
 
   /**
    * Whether the list is read-only.
@@ -163,6 +164,9 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
   }
 
   override render() {
+    const effectivePlaceholder =
+      this.placeholder || localizeTerm(this, "merchelloCommon_addItemPlaceholder", "Add item...");
+
     return html`
       <div class="editable-list-container">
         ${this.items.length > 0
@@ -178,11 +182,11 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
               <div class="add-item-row">
                 <uui-input
                   type="text"
-                  label=${this.placeholder || "New item"}
+                  label=${effectivePlaceholder}
                   .value=${this._newItemValue}
                   @input=${this._handleNewItemInput}
                   @keydown=${this._handleNewItemKeyDown}
-                  placeholder=${this.placeholder}
+                  placeholder=${effectivePlaceholder}
                   class="add-item-input">
                 </uui-input>
                 <uui-button
@@ -190,15 +194,15 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
                   color="positive"
                   @click=${this._handleAddItem}
                   ?disabled=${!this._newItemValue.trim()}
-                  label="Add item">
-                  Add
+                  label=${localizeTerm(this, "merchelloShared_addItem", "Add item")}>
+                  ${localizeTerm(this, "merchelloCommon_add", "Add")}
                 </uui-button>
               </div>
             `
           : nothing}
 
         ${this.items.length === 0 && this.readonly
-          ? html`<p class="empty-hint">No items added.</p>`
+          ? html`<p class="empty-hint">${localizeTerm(this, "merchelloShared_noItemsAdded", "No items added.")}</p>`
           : nothing}
       </div>
     `;
@@ -212,7 +216,7 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
         <li class="item-row editing">
           <uui-input
             type="text"
-            label="Edit item"
+            label=${localizeTerm(this, "merchelloShared_editItem", "Edit item")}
             .value=${this._editingValue}
             @input=${this._handleEditInput}
             @keydown=${this._handleEditKeyDown}
@@ -225,16 +229,16 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
               compact
               look="secondary"
               @click=${this._handleSaveEdit}
-              label="Save"
-              aria-label="Save changes">
+              label=${localizeTerm(this, "merchelloCommon_save", "Save")}
+              aria-label=${localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")}>
               <uui-icon name="icon-check"></uui-icon>
             </uui-button>
             <uui-button
               compact
               look="secondary"
               @click=${this._handleCancelEdit}
-              label="Cancel"
-              aria-label="Cancel editing">
+              label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+              aria-label=${localizeTerm(this, "merchelloShared_cancelEditing", "Cancel editing")}>
               <uui-icon name="icon-wrong"></uui-icon>
             </uui-button>
           </div>
@@ -250,7 +254,7 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
           @keydown=${(e: KeyboardEvent) => e.key === "Enter" && !this.readonly && this._handleStartEdit(index)}
           tabindex=${this.readonly ? -1 : 0}
           role=${this.readonly ? nothing : "button"}
-          aria-label=${this.readonly ? nothing : `Edit "${item}"`}>
+          aria-label=${this.readonly ? nothing : localizeTerm(this, "merchelloShared_editItemQuoted", 'Edit "%0%"', item)}>
           ${item}
         </span>
         ${!this.readonly
@@ -260,8 +264,8 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
                   compact
                   look="secondary"
                   @click=${() => this._handleStartEdit(index)}
-                  label="Edit"
-                  aria-label="Edit ${item}">
+                  label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                  aria-label=${localizeTerm(this, "merchelloShared_editNamedItem", "Edit %0%", item)}>
                   <uui-icon name="icon-edit"></uui-icon>
                 </uui-button>
                 <uui-button
@@ -269,8 +273,8 @@ export class MerchelloEditableTextListElement extends UmbElementMixin(LitElement
                   look="secondary"
                   color="danger"
                   @click=${() => this._handleRemoveItem(index)}
-                  label="Remove"
-                  aria-label="Remove ${item}">
+                  label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                  aria-label=${localizeTerm(this, "merchelloShared_removeNamedItem", "Remove %0%", item)}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
               </div>

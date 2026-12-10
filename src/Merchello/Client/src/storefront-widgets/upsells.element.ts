@@ -8,10 +8,14 @@ import {
   createWidgetInstanceId,
   defineCustomElement,
   dispatchMerchelloEvent,
+  fetchWidgetLocalization,
+  formatWidgetString,
   getMonogram,
   resolveProductUrl,
   resolveSafeImageUrl,
   resolveStoreKey,
+  resolveWidgetDirection,
+  shouldFetchWidgetLocalization,
   type UpsellSurfaceStyle,
 } from "./widget-utils.js";
 
@@ -71,10 +75,15 @@ export class MerchelloUpsellsElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _suggestions: UpsellSuggestionGroup[] = [];
   @state() private _addingId: string | null = null;
   @state() private _addedId: string | null = null;
   @state() private _addError = "";
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private readonly _originId = createWidgetInstanceId("upsells");
   private readonly _trackedImpressions = new Set<string>();
@@ -107,7 +116,22 @@ export class MerchelloUpsellsElement extends LitElement {
     window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onRefreshNeeded);
     window.addEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onRefreshNeeded);
     window.addEventListener(MERCHELLO_EVENTS.CART_UPDATED, this._onRefreshNeeded);
+    void this._loadLocalization();
     void this.refresh();
+  }
+
+  private async _loadLocalization(): Promise<void> {
+    this._dir = resolveWidgetDirection(this.culture);
+    if (!shouldFetchWidgetLocalization(this.culture)) return;
+    const res = await fetchWidgetLocalization(this.apiBase, this.culture, resolveStoreKey(this.storeKey), this.credentials);
+    if (res) {
+      this._strings = res.strings;
+      this._dir = res.direction;
+    }
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
   }
 
   override disconnectedCallback(): void {
@@ -129,6 +153,9 @@ export class MerchelloUpsellsElement extends LitElement {
     if (!this._initialized) {
       this._initialized = true;
       return;
+    }
+    if (changed.has("culture")) {
+      void this._loadLocalization();
     }
     if ((changed.has("productId") || changed.has("location") || changed.has("storeKey")) && this.isConnected) {
       void this.refresh();
@@ -314,7 +341,7 @@ export class MerchelloUpsellsElement extends LitElement {
     }
 
     return html`
-      <div class="wrapper">
+      <div class="wrapper" dir=${this._dir}>
         ${this._addError ? html`<p class="error" role="alert">${this._addError}</p>` : nothing}
         ${this._suggestions.map((suggestion) => {
           const surface = this._getSurfaceStyle(suggestion);
@@ -388,7 +415,11 @@ export class MerchelloUpsellsElement extends LitElement {
                                 ?disabled=${isAdding}
                                 @click=${() => void this._addProduct(suggestion.upsellRuleId, product)}
                               >
-                                ${isAdding ? "Adding..." : isAdded ? "Added!" : "Add to Cart"}
+                                ${isAdding
+                                  ? this._t("widget.adding", "Adding...")
+                                  : isAdded
+                                    ? this._t("widget.added", "Added!")
+                                    : this._t("widget.addToCart", "Add to Cart")}
                               </button>
                             `
                           : safeUrl
@@ -399,7 +430,9 @@ export class MerchelloUpsellsElement extends LitElement {
                                   href=${safeUrl}
                                   @click=${() => this._trackClick(suggestion.upsellRuleId, product.productId)}
                                 >
-                                  ${product.hasVariants ? "Select Options" : "View"}
+                                  ${product.hasVariants
+                                    ? this._t("widget.selectOptions", "Select Options")
+                                    : this._t("widget.view", "View")}
                                 </a>
                               `
                             : nothing}

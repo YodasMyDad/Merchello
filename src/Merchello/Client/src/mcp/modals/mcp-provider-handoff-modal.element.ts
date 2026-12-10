@@ -12,6 +12,7 @@ import type {
   McpProviderHandoffModalValue,
 } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm, lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 interface ParsedHandoffMetadata {
   category: string;
@@ -51,7 +52,10 @@ function parseHandoffMetadata(proposal: McpProposalDetailDto | null): ParsedHand
   return {
     category: typeof meta.category === "string" ? meta.category : "",
     alias: typeof meta.alias === "string" ? meta.alias : "",
-    displayName: typeof meta.displayName === "string" ? meta.displayName : proposal?.title ?? "Provider",
+    displayName:
+      typeof meta.displayName === "string"
+        ? meta.displayName
+        : proposal?.title ?? (lookupLocalizedTerm("merchelloMcp_providerFallback") ?? "Provider"),
     isNew: Boolean(meta.isNew),
     isTestMode: typeof meta.isTestMode === "boolean" ? meta.isTestMode : null,
     enableAfterSave: typeof meta.enableAfterSave === "boolean" ? meta.enableAfterSave : true,
@@ -124,7 +128,11 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
   private async _loadProposal(): Promise<void> {
     const proposalId = this.data?.proposalId;
     if (!proposalId) {
-      this._errorMessage = "Provider handoff proposal ID is missing.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloMcp_handoffIdMissing",
+        "Provider handoff proposal ID is missing.",
+      );
       this._isLoading = false;
       return;
     }
@@ -138,7 +146,13 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
     this._isLoading = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to load provider handoff proposal.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(
+          this,
+          "merchelloMcp_failedToLoadHandoff",
+          "Failed to load provider handoff proposal.",
+        );
       return;
     }
 
@@ -240,7 +254,13 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
       if (result.error || !result.data) {
         this._errorCode = result.errorCode ?? null;
-        this._errorMessage = result.error?.message || "Failed to save provider configuration.";
+        this._errorMessage =
+          result.error?.message ||
+          localizeTerm(
+            this,
+            "merchelloMcp_failedToSaveProviderConfig",
+            "Failed to save provider configuration.",
+          );
         return;
       }
 
@@ -273,7 +293,13 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
     this._isTestingPayment = false;
 
     if (error || !data) {
-      this._paymentTestError = error?.message || "Payment provider test session failed.";
+      this._paymentTestError =
+        error?.message ||
+        localizeTerm(
+          this,
+          "merchelloMcp_paymentTestSessionFailed",
+          "Payment provider test session failed.",
+        );
       return;
     }
 
@@ -295,8 +321,28 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
     const meta = parseHandoffMetadata(proposal);
     const nonSensitiveEntries = Object.entries(meta.nonSensitiveConfiguration);
 
+    const runTestPaymentLabel = localizeTerm(
+      this,
+      "merchelloMcp_runTestPaymentSession",
+      "Run Test Payment Session",
+    );
+    const enableAfterSaveAria = localizeTerm(
+      this,
+      "merchelloMcp_enableProviderAfterSaveAria",
+      "Enable provider after save",
+    );
+    const testModeAria = localizeTerm(this, "merchelloMcp_testModeAria", "Test mode");
+    const closeActionLabel = this._completed
+      ? localizeTerm(this, "merchelloCommon_done", "Done")
+      : localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const saveProviderLabel = localizeTerm(
+      this,
+      "merchelloMcp_saveProviderSecurely",
+      "Save Provider Securely",
+    );
+
     return html`
-      <umb-body-layout headline="Secure Provider Handoff">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloMcp_secureProviderHandoffHeadline", "Secure Provider Handoff")}>
         <div id="main">
           ${this._isLoading
             ? html`<div class="loading-center"><uui-loader></uui-loader></div>`
@@ -316,26 +362,39 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                 <div class="success-banner" role="status">
                   <uui-icon name="icon-check"></uui-icon>
                   <div>
-                    <strong>${meta.displayName} saved securely</strong>
+                    <strong>${localizeTerm(
+                      this,
+                      "merchelloMcp_providerSavedSecurelyTitle",
+                      "%0% saved securely",
+                      meta.displayName,
+                    )}</strong>
                     <div>
-                      Your credentials were encrypted directly inside Umbraco Backoffice and were never sent to the AI assistant.
+                      ${localizeTerm(
+                        this,
+                        "merchelloMcp_providerSavedSecurelyBody",
+                        "Your credentials were encrypted directly inside Umbraco Backoffice and were never sent to the AI assistant.",
+                      )}
                     </div>
                   </div>
                 </div>
 
                 ${meta.category === "payment" && this._savedSettingId
                   ? html`
-                      <uui-box headline="Verify Payment Session">
+                      <uui-box headline=${localizeTerm(this, "merchelloMcp_verifyPaymentSessionHeadline", "Verify Payment Session")}>
                         <p class="hint">
-                          Run a quick test payment session to verify your gateway credentials and integration end-to-end.
+                          ${localizeTerm(
+                            this,
+                            "merchelloMcp_verifyPaymentSessionHint",
+                            "Run a quick test payment session to verify your gateway credentials and integration end-to-end.",
+                          )}
                         </p>
                         <uui-button
                           look="secondary"
-                          label="Run Test Payment Session"
+                          label=${runTestPaymentLabel}
                           .state=${this._isTestingPayment ? "waiting" : undefined}
                           ?disabled=${this._isTestingPayment}
                           @click=${this._handleRunTestPayment}>
-                          Run Test Payment Session
+                          ${runTestPaymentLabel}
                         </uui-button>
 
                         ${this._paymentTestError
@@ -347,11 +406,19 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                               <div class="test-result ${this._paymentTestResult.isSuccessful ? "ok" : "fail"}">
                                 <strong>
                                   ${this._paymentTestResult.isSuccessful
-                                    ? "Test payment session created successfully"
-                                    : "Test payment session failed"}
+                                    ? localizeTerm(
+                                        this,
+                                        "merchelloMcp_testPaymentSessionSuccess",
+                                        "Test payment session created successfully",
+                                      )
+                                    : localizeTerm(
+                                        this,
+                                        "merchelloMcp_testPaymentSessionFail",
+                                        "Test payment session failed",
+                                      )}
                                 </strong>
                                 ${this._paymentTestResult.sessionId
-                                  ? html`<div>Session ID: <code>${this._paymentTestResult.sessionId}</code></div>`
+                                  ? html`<div>${localizeTerm(this, "merchelloMcp_sessionIdPrefix", "Session ID:")} <code>${this._paymentTestResult.sessionId}</code></div>`
                                   : nothing}
                                 ${this._paymentTestResult.errorMessage
                                   ? html`<div>${this._paymentTestResult.errorMessage}</div>`
@@ -370,22 +437,27 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                 <div class="security-callout">
                   <uui-icon name="icon-lock"></uui-icon>
                   <div>
-                    <strong>Zero-Secret AI Handoff</strong>
+                    <strong>${localizeTerm(this, "merchelloMcp_zeroSecretHandoffTitle", "Zero-Secret AI Handoff")}</strong>
                     <p>
-                      Your AI assistant prepared the non-sensitive provider settings below.
-                      Paste your secret keys directly into Umbraco Backoffice — they are encrypted at rest and never exposed to MCP or chat logs.
+                      ${localizeTerm(
+                        this,
+                        "merchelloMcp_zeroSecretHandoffBody",
+                        "Your AI assistant prepared the non-sensitive provider settings below. Paste your secret keys directly into Umbraco Backoffice — they are encrypted at rest and never exposed to MCP or chat logs.",
+                      )}
                     </p>
                   </div>
                 </div>
 
-                <uui-box headline="AI-Prepared Configuration">
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_aiPreparedConfigHeadline", "AI-Prepared Configuration")}>
                   <div class="provider-badges">
                     <strong>${meta.displayName}</strong>
                     <span class="meta-pill">${meta.category} · <code>${meta.alias}</code></span>
                     ${meta.isTestMode !== null
                       ? html`
                           <span class="mode-badge ${this._isTestMode ? "test-mode" : "live-mode"}">
-                            ${this._isTestMode ? "Test Mode" : "Live Mode"}
+                            ${this._isTestMode
+                              ? localizeTerm(this, "merchelloMcp_testModeBadge", "Test Mode")
+                              : localizeTerm(this, "merchelloMcp_liveModeBadge", "Live Mode")}
                           </span>
                         `
                       : nothing}
@@ -395,8 +467,8 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                     ? html`
                         <uui-table>
                           <uui-table-head>
-                            <uui-table-head-cell>Setting</uui-table-head-cell>
-                            <uui-table-head-cell>Value</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colSetting", "Setting")}</uui-table-head-cell>
+                            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
                           </uui-table-head>
                           ${nonSensitiveEntries.map(
                             ([key, value]) => html`
@@ -408,30 +480,45 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                           )}
                         </uui-table>
                       `
-                    : html`<p class="hint">No additional non-sensitive settings were pre-filled.</p>`}
+                    : html`<p class="hint">${localizeTerm(
+                        this,
+                        "merchelloMcp_noNonSensitiveSettings",
+                        "No additional non-sensitive settings were pre-filled.",
+                      )}</p>`}
                 </uui-box>
 
                 ${meta.webhookUrl
                   ? html`
-                      <uui-box headline="Webhook Setup">
-                        <p class="hint">Register this webhook endpoint in your ${meta.displayName} dashboard:</p>
+                      <uui-box headline=${localizeTerm(this, "merchelloMcp_webhookSetupHeadline", "Webhook Setup")}>
+                        <p class="hint">${localizeTerm(
+                          this,
+                          "merchelloMcp_registerWebhookHint",
+                          "Register this webhook endpoint in your %0% dashboard:",
+                          meta.displayName,
+                        )}</p>
                         <div class="copy-row">
                           <code class="webhook-url">${meta.webhookUrl}</code>
                           <uui-button
                             look="secondary"
                             compact
-                            label="Copy webhook URL"
+                            label=${localizeTerm(this, "merchelloMcp_copyWebhookUrlAria", "Copy webhook URL")}
                             @click=${() => void this._handleCopyWebhook(meta.webhookUrl!)}>
-                            ${this._webhookCopied ? "Copied" : "Copy"}
+                            ${this._webhookCopied
+                              ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+                              : localizeTerm(this, "merchelloCommon_copy", "Copy")}
                           </uui-button>
                         </div>
                       </uui-box>
                     `
                   : nothing}
 
-                <uui-box headline="Enter Secret Credentials (Backoffice Only)">
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_enterSecretsHeadline", "Enter Secret Credentials (Backoffice Only)")}>
                   ${meta.sensitiveFields.length === 0
-                    ? html`<p class="hint">This provider does not require any secret credential fields.</p>`
+                    ? html`<p class="hint">${localizeTerm(
+                        this,
+                        "merchelloMcp_noSecretsRequired",
+                        "This provider does not require any secret credential fields.",
+                      )}</p>`
                     : html`
                         <div class="secrets-form">
                           ${meta.sensitiveFields.map(
@@ -446,7 +533,12 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                                   type="password"
                                   autocomplete="new-password"
                                   label=${field.label}
-                                  placeholder="Enter ${field.label}"
+                                  placeholder=${localizeTerm(
+                                    this,
+                                    "merchelloMcp_enterSecretPlaceholder",
+                                    "Enter %0%",
+                                    field.label,
+                                  )}
                                   @input=${(e: Event) =>
                                     this._handleSecretInput(field.key, (e.target as HTMLInputElement).value)}>
                                 </uui-input>
@@ -461,16 +553,20 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
                   <div class="toggles-section">
                     <umb-property-layout
-                      label="Enable Provider After Save"
-                      description="Activate this provider immediately after credentials are saved.">
+                      label=${localizeTerm(this, "merchelloMcp_enableProviderAfterSaveLabel", "Enable Provider After Save")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloMcp_enableProviderAfterSaveDesc",
+                        "Activate this provider immediately after credentials are saved.",
+                      )}>
                       <div slot="editor">
                         <uui-toggle
-                          label="Enable provider after save"
+                          label=${enableAfterSaveAria}
                           .checked=${this._enableAfterSave}
                           @change=${(e: Event) => {
                             this._enableAfterSave = (e.target as HTMLInputElement).checked;
                           }}>
-                          <uui-visually-hidden>Enable provider after save</uui-visually-hidden>
+                          <uui-visually-hidden>${enableAfterSaveAria}</uui-visually-hidden>
                         </uui-toggle>
                       </div>
                     </umb-property-layout>
@@ -478,16 +574,20 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                     ${meta.category === "payment"
                       ? html`
                           <umb-property-layout
-                            label="Test / Sandbox Mode"
-                            description="Keep enabled until you have verified test transactions.">
+                            label=${localizeTerm(this, "merchelloMcp_testSandboxModeLabel", "Test / Sandbox Mode")}
+                            description=${localizeTerm(
+                              this,
+                              "merchelloMcp_testSandboxModeDesc",
+                              "Keep enabled until you have verified test transactions.",
+                            )}>
                             <div slot="editor">
                               <uui-toggle
-                                label="Test mode"
+                                label=${testModeAria}
                                 .checked=${this._isTestMode}
                                 @change=${(e: Event) => {
                                   this._isTestMode = (e.target as HTMLInputElement).checked;
                                 }}>
-                                <uui-visually-hidden>Test mode</uui-visually-hidden>
+                                <uui-visually-hidden>${testModeAria}</uui-visually-hidden>
                               </uui-toggle>
                             </div>
                           </umb-property-layout>
@@ -498,14 +598,16 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
                 ${this._isPending && proposal.requiresTypedConfirm && proposal.confirmationPhrase
                   ? html`
-                      <uui-box headline="Confirmation Required">
+                      <uui-box headline=${localizeTerm(this, "merchelloMcp_confirmationRequiredHeadline", "Confirmation Required")}>
                         <div class="form-row">
                           <uui-label for="handoff-typed-confirm" required>
-                            Type <code>${proposal.confirmationPhrase}</code> to confirm
+                            ${localizeTerm(this, "merchelloMcp_typePhrasePrefix", "Type")}
+                            <code>${proposal.confirmationPhrase}</code>
+                            ${localizeTerm(this, "merchelloMcp_typePhraseSuffix", "to confirm")}
                           </uui-label>
                           <uui-input
                             id="handoff-typed-confirm"
-                            label="Typed confirmation phrase"
+                            label=${localizeTerm(this, "merchelloMcp_typedConfirmationAria", "Typed confirmation phrase")}
                             autocomplete="off"
                             placeholder=${proposal.confirmationPhrase}
                             .value=${this._typedConfirmation}
@@ -524,10 +626,10 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
         <div slot="actions">
           <uui-button
             look="secondary"
-            label=${this._completed ? "Done" : "Cancel"}
+            label=${closeActionLabel}
             ?disabled=${this._isSaving}
             @click=${this._handleClose}>
-            ${this._completed ? "Done" : "Cancel"}
+            ${closeActionLabel}
           </uui-button>
 
           ${this._isPending && !this._completed
@@ -535,12 +637,12 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                 <uui-button
                   look="primary"
                   color="positive"
-                  label="Save Provider Securely"
+                  label=${saveProviderLabel}
                   data-testid="save-provider-handoff-button"
                   .state=${this._isSaving ? "waiting" : undefined}
                   ?disabled=${!this._canSave}
                   @click=${this._handleSaveProvider}>
-                  Save Provider Securely
+                  ${saveProviderLabel}
                 </uui-button>
               `
             : nothing}

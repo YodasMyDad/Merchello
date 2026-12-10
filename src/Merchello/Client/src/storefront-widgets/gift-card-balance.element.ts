@@ -1,11 +1,16 @@
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { property, state } from "lit/decorators.js";
 import {
   booleanAttrConverter,
   buildRequestInit,
   defineCustomElement,
+  fetchWidgetLocalization,
   formatCurrencyFallback,
+  formatWidgetString,
   resolveStoreKey,
+  resolveWidgetCulture,
+  resolveWidgetDirection,
+  shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
 export interface GiftCardBalanceResult {
@@ -36,11 +41,42 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _code = "";
   @state() private _pin = "";
   @state() private _busy = false;
   @state() private _result: GiftCardBalanceResult | null = null;
   @state() private _errorMessage = "";
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    void this._loadLocalization();
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (changed.has("culture")) {
+      void this._loadLocalization();
+    }
+  }
+
+  private async _loadLocalization(): Promise<void> {
+    this._dir = resolveWidgetDirection(this.culture);
+    if (!shouldFetchWidgetLocalization(this.culture)) return;
+    const res = await fetchWidgetLocalization(this.apiBase, this.culture, resolveStoreKey(this.storeKey), this.credentials);
+    if (res) {
+      this._strings = res.strings;
+      this._dir = res.direction;
+    }
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
+  }
 
   public async checkBalance(e?: Event): Promise<GiftCardBalanceResult | null> {
     e?.preventDefault();
@@ -48,7 +84,7 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
     if (!trimmedCode || this._busy) return null;
 
     if (this.requirePin && !this._pin.trim()) {
-      this._errorMessage = "Please enter your gift card PIN.";
+      this._errorMessage = this._t("widget.enterPinError", "Please enter your gift card PIN.");
       return null;
     }
 
@@ -70,25 +106,25 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
       );
 
       if (res.status === 429) {
-        this._errorMessage = "Too many attempts. Please wait a minute and try again.";
+        this._errorMessage = this._t("widget.rateLimitError", "Too many attempts. Please wait a minute and try again.");
         return null;
       }
 
       const data = (await res.json().catch(() => ({}))) as GiftCardBalanceResult & { error?: string };
       if (!res.ok) {
-        this._errorMessage = data.error || data.errorMessage || "Unable to check gift card balance.";
+        this._errorMessage = data.error || data.errorMessage || this._t("widget.unableToCheckBalance", "Unable to check gift card balance.");
         return null;
       }
 
       if (!data.isValid) {
-        this._errorMessage = data.errorMessage || "Gift card not found or invalid.";
+        this._errorMessage = data.errorMessage || this._t("widget.giftCardNotFound", "Gift card not found or invalid.");
         return data;
       }
 
       this._result = data;
       return data;
     } catch {
-      this._errorMessage = "Network error checking gift card balance.";
+      this._errorMessage = this._t("widget.networkErrorCheckBalance", "Network error checking gift card balance.");
       return null;
     } finally {
       this._busy = false;
@@ -96,12 +132,19 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
   }
 
   override render() {
+    const resolvedHeading = this.hasAttribute("heading")
+      ? this.heading
+      : this.heading
+        ? this._t("widget.checkGiftCardBalanceHeading", this.heading)
+        : "";
+    const locale = resolveWidgetCulture(this.culture) || undefined;
+
     return html`
-      <section class="card" part="card">
-        ${this.heading ? html`<h3 class="heading">${this.heading}</h3>` : nothing}
+      <section class="card" part="card" dir=${this._dir}>
+        ${resolvedHeading ? html`<h3 class="heading">${resolvedHeading}</h3>` : nothing}
         <form class="form" part="form" @submit=${(e: Event) => void this.checkBalance(e)}>
           <div class="field">
-            <label for="gc-code">Gift Card Code</label>
+            <label for="gc-code">${this._t("widget.giftCardCodeLabel", "Gift Card Code")}</label>
             <input
               id="gc-code"
               part="input"
@@ -116,14 +159,18 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
           ${this.showPin
             ? html`
                 <div class="field">
-                  <label for="gc-pin">PIN ${this.requirePin ? "" : "(optional)"}</label>
+                  <label for="gc-pin">
+                    ${this.requirePin
+                      ? this._t("widget.pinLabel", "PIN")
+                      : this._t("widget.pinOptionalLabel", "PIN (optional)")}
+                  </label>
                   <input
                     id="gc-pin"
                     part="input"
                     type="password"
                     autocomplete="off"
                     ?required=${this.requirePin}
-                    placeholder="Enter PIN if required"
+                    placeholder=${this._t("widget.enterPinPlaceholder", "Enter PIN if required")}
                     .value=${this._pin}
                     @input=${(e: Event) => (this._pin = (e.target as HTMLInputElement).value)}
                   />
@@ -132,7 +179,7 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
             : nothing}
 
           <button type="submit" class="btn" part="button" ?disabled=${this._busy}>
-            ${this._busy ? "Checking..." : "Check Balance"}
+            ${this._busy ? this._t("widget.checkingBalance", "Checking...") : this._t("widget.checkBalance", "Check Balance")}
           </button>
         </form>
 
@@ -144,13 +191,13 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
           ? html`
               <div class="banner ok" part="result" role="status">
                 <div class="balance-row">
-                  <span>${this._result.maskedCode || "Gift Card"}</span>
+                  <span>${this._result.maskedCode || this._t("widget.giftCardFallback", "Gift Card")}</span>
                   <strong>
                     ${formatCurrencyFallback(this._result.currentBalance ?? 0, this._result.currencyCode)}
                   </strong>
                 </div>
                 ${this._result.expirationDate
-                  ? html`<div class="expiry">Expires ${new Date(this._result.expirationDate).toLocaleDateString()}</div>`
+                  ? html`<div class="expiry">${this._t("widget.expiresOn", "Expires {0}", new Date(this._result.expirationDate).toLocaleDateString(locale))}</div>`
                   : nothing}
               </div>
             `

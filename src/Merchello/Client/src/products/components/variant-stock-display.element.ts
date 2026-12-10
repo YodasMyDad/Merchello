@@ -3,6 +3,7 @@ import { customElement, property, state } from "@umbraco-cms/backoffice/external
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 import type { VariantWarehouseStockDto } from "@products/types/product.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 export interface StockSettingsChangeDetail {
   warehouseId: string;
@@ -97,11 +98,23 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
 
     if (!primary) {
       return html`
-        <uui-box headline="Inventory">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_inventory", "Inventory")}>
           <div class="empty-state">
             <uui-icon name="icon-box"></uui-icon>
-            <p>No shipping location configured yet</p>
-            <p class="hint">Configure your store shipping location under Shipping to track inventory.</p>
+            <p>
+              ${localizeTerm(
+                this,
+                "merchelloProducts_noShippingLocationConfigured",
+                "No shipping location configured yet",
+              )}
+            </p>
+            <p class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloProducts_configureShippingLocationHint",
+                "Configure your store shipping location under Shipping to track inventory.",
+              )}
+            </p>
           </div>
         </uui-box>
       `;
@@ -111,16 +124,22 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
     const liveReserved = primary.reservedStock;
 
     return html`
-      <uui-box headline="Inventory">
+      <uui-box headline=${localizeTerm(this, "merchelloProducts_inventory", "Inventory")}>
         <umb-property-layout
-          label="Track Inventory"
-          description="Turn off for unlimited availability (e.g., made-to-order or services).">
+          label=${localizeTerm(this, "merchelloProducts_trackInventory", "Track Inventory")}
+          description=${localizeTerm(
+            this,
+            "merchelloProducts_trackInventoryDescription",
+            "Turn off for unlimited availability (e.g., made-to-order or services).",
+          )}>
           <div slot="editor">
             <uui-toggle
-              label="Track inventory"
+              label=${localizeTerm(this, "merchelloProducts_trackInventory", "Track Inventory")}
               .checked=${primary.trackStock}
               @change=${(e: Event) => this._handleTrackStockChange(primary.warehouseId, (e.target as HTMLInputElement).checked)}>
-              <uui-visually-hidden>Track inventory</uui-visually-hidden>
+              <uui-visually-hidden>
+                ${localizeTerm(this, "merchelloProducts_trackInventory", "Track Inventory")}
+              </uui-visually-hidden>
             </uui-toggle>
           </div>
         </umb-property-layout>
@@ -128,13 +147,23 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
         ${primary.trackStock
           ? html`
               <umb-property-layout
-                label="Quantity"
+                label=${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}
                 description=${liveReserved > 0
-                  ? `${liveAvailable} available for purchase (${liveReserved} currently reserved in open orders).`
-                  : "Total stock on hand available to sell."}>
+                  ? localizeTerm(
+                      this,
+                      "merchelloProducts_availableWithReservedDescription",
+                      "%0% available for purchase (%1% currently reserved in open orders).",
+                      liveAvailable,
+                      liveReserved,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloProducts_totalStockOnHandDescription",
+                      "Total stock on hand available to sell.",
+                    )}>
                 <div slot="editor" class="simple-stock-row">
                   <uui-input
-                    label="Quantity on hand"
+                    label=${localizeTerm(this, "merchelloProducts_quantityOnHand", "Quantity on hand")}
                     type="number"
                     min="0"
                     class="stock-input"
@@ -142,21 +171,27 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                     @change=${(e: Event) => this._handleStockChange(primary.warehouseId, (e.target as HTMLInputElement).value)}>
                   </uui-input>
                   ${liveReserved > 0
-                    ? html`<uui-tag look="secondary">${liveReserved} reserved</uui-tag>`
+                    ? html`<uui-tag look="secondary">
+                        ${localizeTerm(this, "merchelloProducts_reservedCount", "%0% reserved", liveReserved)}
+                      </uui-tag>`
                     : nothing}
                 </div>
               </umb-property-layout>
 
               <umb-property-layout
-                label="Low Stock Alert"
-                description="Optional threshold for low-stock warnings (leave blank to use the store default).">
+                label=${localizeTerm(this, "merchelloProducts_lowStockAlert", "Low Stock Alert")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_lowStockAlertDescription",
+                  "Optional threshold for low-stock warnings (leave blank to use the store default).",
+                )}>
                 <div slot="editor">
                   <uui-input
-                    label="Low stock alert threshold"
+                    label=${localizeTerm(this, "merchelloProducts_lowStockAlertThreshold", "Low stock alert threshold")}
                     type="number"
                     min="0"
                     class="stock-input"
-                    placeholder="Store default"
+                    placeholder=${localizeTerm(this, "merchelloProducts_storeDefault", "Store default")}
                     .value=${primary.reorderPoint != null ? String(primary.reorderPoint) : ""}
                     @change=${(e: Event) => this._handleReorderPointChange(primary.warehouseId, (e.target as HTMLInputElement).value)}>
                   </uui-input>
@@ -165,7 +200,11 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
             `
           : html`
               <p class="untracked-hint">
-                Inventory is not being tracked for this item, so customers can always purchase it regardless of stock count.
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_untrackedInventoryHint",
+                  "Inventory is not being tracked for this item, so customers can always purchase it regardless of stock count.",
+                )}
               </p>
             `}
       </uui-box>
@@ -184,40 +223,78 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
         <div class="info-content">
           <uui-icon name="icon-info"></uui-icon>
           <div>
-            <strong>Stock Management</strong>
-            <p>Manage stock levels per warehouse. Set reorder points to receive alerts when stock runs low. Disable "Track Stock" for unlimited availability.</p>
+            <strong>${localizeTerm(this, "merchelloProducts_stockManagement", "Stock Management")}</strong>
+            <p>
+              ${localizeTerm(
+                this,
+                "merchelloProducts_stockManagementDescription",
+                'Manage stock levels per warehouse. Set reorder points to receive alerts when stock runs low. Disable "Track Stock" for unlimited availability.',
+              )}
+            </p>
           </div>
         </div>
       </uui-box>
 
-      <uui-box headline="Warehouse Stock">
+      <uui-box headline=${localizeTerm(this, "merchelloProducts_warehouseStock", "Warehouse Stock")}>
         ${this.warehouseStock.length > 0
           ? html`
               <div class="stock-summary">
-                <strong>Available Stock:</strong>
+                <strong>${localizeTerm(this, "merchelloProducts_availableStockLabel", "Available Stock:")}</strong>
                 ${totals.hasTracked
-                  ? html`${totals.available} ${totals.available === 1 ? "unit" : "units"}`
-                  : html`<span>Unlimited (not tracked)</span>`}
-                ${totals.reserved > 0 ? html`<span class="reserved-info">(${totals.reserved} reserved)</span>` : ""}
+                  ? totals.available === 1
+                    ? localizeTerm(this, "merchelloProducts_unitSingle", "1 unit")
+                    : localizeTerm(this, "merchelloProducts_unitsPlural", "%0% units", totals.available)
+                  : html`<span>
+                      ${localizeTerm(this, "merchelloProducts_unlimitedNotTracked", "Unlimited (not tracked)")}
+                    </span>`}
+                ${totals.reserved > 0
+                  ? html`<span class="reserved-info">
+                      ${localizeTerm(this, "merchelloProducts_reservedCountParen", "(%0% reserved)", totals.reserved)}
+                    </span>`
+                  : ""}
               </div>
               <div class="table-container">
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Warehouse</uui-table-head-cell>
-                    <uui-table-head-cell>On Hand</uui-table-head-cell>
-                    <uui-table-head-cell>Reserved</uui-table-head-cell>
-                    <uui-table-head-cell>Available</uui-table-head-cell>
-                    <uui-table-head-cell>Reorder Point</uui-table-head-cell>
-                    <uui-table-head-cell>Track Stock</uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_columnWarehouse", "Warehouse")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_columnOnHand", "On Hand")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_columnReserved", "Reserved")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_available", "Available")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_reorderPoint", "Reorder Point")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_trackStock", "Track Stock")}
+                    </uui-table-head-cell>
                   </uui-table-head>
                   ${this.warehouseStock.map((ws) => {
                     const available = Math.max(0, ws.stock - ws.reservedStock);
+                    const warehouseName = ws.warehouseName ?? "";
+                    const trackStockLabel = localizeTerm(
+                      this,
+                      "merchelloProducts_trackStockForWarehouse",
+                      "Track stock for %0%",
+                      warehouseName,
+                    );
                     return html`
                       <uui-table-row>
                         <uui-table-cell><strong>${ws.warehouseName}</strong></uui-table-cell>
                         <uui-table-cell>
                           <uui-input
-                            label="Stock for ${ws.warehouseName}"
+                            label=${localizeTerm(
+                              this,
+                              "merchelloProducts_stockForWarehouse",
+                              "Stock for %0%",
+                              warehouseName,
+                            )}
                             type="number"
                             min="0"
                             class="stock-input"
@@ -230,15 +307,24 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                           ${ws.trackStock ? ws.reservedStock : "-"}
                         </uui-table-cell>
                         <uui-table-cell class="numeric-cell">
-                          ${ws.trackStock ? html`<strong>${available}</strong>` : html`<span class="untracked-cell">Unlimited</span>`}
+                          ${ws.trackStock
+                            ? html`<strong>${available}</strong>`
+                            : html`<span class="untracked-cell">
+                                ${localizeTerm(this, "merchelloCommon_unlimited", "Unlimited")}
+                              </span>`}
                         </uui-table-cell>
                         <uui-table-cell>
                           <uui-input
-                            label="Reorder point for ${ws.warehouseName}"
+                            label=${localizeTerm(
+                              this,
+                              "merchelloProducts_reorderPointForWarehouse",
+                              "Reorder point for %0%",
+                              warehouseName,
+                            )}
                             type="number"
                             min="0"
                             class="stock-input"
-                            placeholder="Not set"
+                            placeholder=${localizeTerm(this, "merchelloProducts_notSet", "Not set")}
                             .value=${ws.reorderPoint != null ? String(ws.reorderPoint) : ""}
                             ?disabled=${!ws.trackStock}
                             @change=${(e: Event) => this._handleReorderPointChange(ws.warehouseId, (e.target as HTMLInputElement).value)}>
@@ -246,10 +332,10 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                         </uui-table-cell>
                         <uui-table-cell>
                           <uui-toggle
-                            label=${`Track stock for ${ws.warehouseName}`}
+                            label=${trackStockLabel}
                             .checked=${ws.trackStock}
                             @change=${(e: Event) => this._handleTrackStockChange(ws.warehouseId, (e.target as HTMLInputElement).checked)}>
-                            <uui-visually-hidden>Track stock for ${ws.warehouseName}</uui-visually-hidden>
+                            <uui-visually-hidden>${trackStockLabel}</uui-visually-hidden>
                           </uui-toggle>
                         </uui-table-cell>
                       </uui-table-row>
@@ -261,8 +347,20 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
           : html`
               <div class="empty-state">
                 <uui-icon name="icon-box"></uui-icon>
-                <p>No warehouses assigned to this product</p>
-                <p class="hint">Assign warehouses in the Details tab of the parent product</p>
+                <p>
+                  ${localizeTerm(
+                    this,
+                    "merchelloProducts_noWarehousesAssigned",
+                    "No warehouses assigned to this product",
+                  )}
+                </p>
+                <p class="hint">
+                  ${localizeTerm(
+                    this,
+                    "merchelloProducts_assignWarehousesInParentHint",
+                    "Assign warehouses in the Details tab of the parent product",
+                  )}
+                </p>
               </div>
             `}
       </uui-box>
@@ -285,7 +383,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
 
       .info-banner {
         background: var(--uui-color-surface-alt);
-        border-left: 4px solid var(--uui-color-interactive);
+        border-inline-start: 4px solid var(--uui-color-interactive);
       }
 
       .info-content {
@@ -315,7 +413,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
       .reserved-info {
         color: var(--uui-color-text-alt);
         font-size: 0.875rem;
-        margin-left: var(--uui-size-space-2);
+        margin-inline-start: var(--uui-size-space-2);
       }
 
       .simple-stock-row {

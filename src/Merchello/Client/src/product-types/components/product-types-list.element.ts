@@ -12,6 +12,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-product-types-list")
 export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement) {
@@ -97,8 +98,13 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     if (result?.isCreated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Product type created",
-          message: `"${result.productType?.name}" has been created successfully`,
+          headline: localizeTerm(this, "merchelloProductTypes_createdHeadline", "Product type created"),
+          message: localizeTerm(
+            this,
+            "merchelloProductTypes_createdMessage",
+            '"%0%" has been created successfully',
+            result.productType?.name ?? "",
+          ),
         },
       });
       this._loadProductTypes();
@@ -118,8 +124,13 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Product type updated",
-          message: `"${result.productType?.name}" has been updated successfully`,
+          headline: localizeTerm(this, "merchelloProductTypes_updatedHeadline", "Product type updated"),
+          message: localizeTerm(
+            this,
+            "merchelloProductTypes_updatedMessage",
+            '"%0%" has been updated successfully',
+            result.productType?.name ?? "",
+          ),
         },
       });
       this._loadProductTypes();
@@ -131,9 +142,14 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
 
     const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete product type",
-        content: `Delete "${productType.name}" permanently. Product types assigned to products cannot be deleted.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloProductTypes_deleteHeadline", "Delete product type"),
+        content: localizeTerm(
+          this,
+          "merchelloProductTypes_deleteConfirm",
+          'Delete "%0%" permanently. Product types assigned to products cannot be deleted.',
+          productType.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -156,13 +172,19 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete product type", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloProductTypes_deleteFailedHeadline", "Failed to delete product type"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Product type deleted", message: `"${productType.name}" was deleted` },
+      data: {
+        headline: localizeTerm(this, "merchelloProductTypes_deletedHeadline", "Product type deleted"),
+        message: localizeTerm(this, "merchelloProductTypes_deletedMessage", '"%0%" was deleted', productType.name),
+      },
     });
     this._loadProductTypes();
   }
@@ -180,8 +202,11 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
-        <uui-button look="secondary" label="Retry" @click=${() => this._loadProductTypes()}>
-          Retry
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+          @click=${() => this._loadProductTypes()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -191,8 +216,12 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     return html`
       <merchello-empty-state
         icon="icon-tags"
-        headline="No product types configured"
-        message="Create product types to classify products such as Physical, Digital, and Service.">
+        headline=${localizeTerm(this, "merchelloProductTypes_emptyHeadline", "No product types configured")}
+        message=${localizeTerm(
+          this,
+          "merchelloProductTypes_emptyMessage",
+          "Create product types to classify products such as Physical, Digital, and Service.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -201,10 +230,19 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     return html`
       <merchello-empty-state
         icon="icon-search"
-        headline="No product types found"
-        message=${`No product types match "${this._searchTerm.trim()}".`}>
-        <uui-button slot="actions" look="secondary" label="Clear search" @click=${this._handleSearchClear}>
-          Clear Search
+        headline=${localizeTerm(this, "merchelloProductTypes_noMatchHeadline", "No product types found")}
+        message=${localizeTerm(
+          this,
+          "merchelloProductTypes_noMatchMessage",
+          'No product types match "%0%".',
+          this._searchTerm.trim(),
+        )}>
+        <uui-button
+          slot="actions"
+          look="secondary"
+          label=${localizeTerm(this, "merchelloProductTypes_clearSearch", "Clear search")}
+          @click=${this._handleSearchClear}>
+          ${localizeTerm(this, "merchelloProductTypes_clearSearch", "Clear search")}
         </uui-button>
       </merchello-empty-state>
     `;
@@ -216,7 +254,9 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     canDeleteCatalog: boolean
   ): unknown {
     const isDeleting = this._deletingId === productType.id;
-    const alias = productType.alias?.trim() ? productType.alias : "Not set";
+    const alias = productType.alias?.trim()
+      ? productType.alias
+      : localizeTerm(this, "merchelloProductTypes_aliasNotSet", "Not set");
     const hasRowActions = canWriteCatalog || canDeleteCatalog;
 
     return html`
@@ -238,9 +278,9 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
                       <uui-button
                         look="secondary"
                         compact
-                        label=${`Edit ${productType.name}`}
+                        label=${localizeTerm(this, "merchelloProductTypes_editAria", "Edit %0%", productType.name)}
                         @click=${() => this._handleEditProductType(productType)}>
-                        Edit
+                        ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                       </uui-button>
                     `
                   : nothing}
@@ -250,10 +290,12 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
                         look="secondary"
                         color="danger"
                         compact
-                        label=${`Delete ${productType.name}`}
+                        label=${localizeTerm(this, "merchelloProductTypes_deleteAria", "Delete %0%", productType.name)}
                         ?disabled=${isDeleting}
                         @click=${() => this._handleDeleteProductType(productType)}>
-                        ${isDeleting ? "Deleting..." : "Delete"}
+                        ${isDeleting
+                          ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                          : localizeTerm(this, "merchelloCommon_delete", "Delete")}
                       </uui-button>
                     `
                   : nothing}
@@ -272,10 +314,12 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     return html`
       <uui-table class="product-types-table">
         <uui-table-head>
-          <uui-table-head-cell>Name</uui-table-head-cell>
-          <uui-table-head-cell>Alias</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_alias", "Alias")}</uui-table-head-cell>
           ${hasRowActions
-            ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+            ? html`<uui-table-head-cell class="actions-header">
+                ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+              </uui-table-head-cell>`
             : nothing}
         </uui-table-head>
         ${this._filteredProductTypes.map((productType) =>
@@ -316,14 +360,19 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
               <div class="search-box">
                 <uui-input
                   type="search"
-                  label="Search product types"
-                  placeholder="Search by name or alias"
+                  label=${localizeTerm(this, "merchelloProductTypes_searchLabel", "Search product types")}
+                  placeholder=${localizeTerm(this, "merchelloProductTypes_searchPlaceholder", "Search by name or alias")}
                   .value=${this._searchTerm}
                   @input=${this._handleSearchInput}>
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
                   ${this._searchTerm
                     ? html`
-                        <uui-button slot="append" compact look="secondary" label="Clear search" @click=${this._handleSearchClear}>
+                        <uui-button
+                          slot="append"
+                          compact
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloProductTypes_clearSearch", "Clear search")}
+                          @click=${this._handleSearchClear}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
                       `
@@ -333,8 +382,12 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
               ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
                 ? html`
                     <div class="header-actions">
-                      <uui-button look="primary" color="positive" label="Add product type" @click=${this._handleAddProductType}>
-                        Add Product Type
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        label=${localizeTerm(this, "merchelloProductTypes_addProductType", "Add product type")}
+                        @click=${this._handleAddProductType}>
+                        ${localizeTerm(this, "merchelloProductTypes_addProductType", "Add product type")}
                       </uui-button>
                     </div>
                   `
@@ -346,16 +399,19 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
             <div class="intro">
               <uui-icon name="icon-info"></uui-icon>
               <span>
-                Product types classify products for reporting, filtering, and merchandising rules.
-                Keep names clear and consistent across your catalog.
+                ${localizeTerm(
+                  this,
+                  "merchelloProductTypes_introBanner",
+                  "Product types classify products for reporting, filtering, and merchandising rules. Keep names clear and consistent across your catalogue.",
+                )}
               </span>
             </div>
           </uui-box>
 
           <uui-box>
             <div class="table-header">
-              <h4>Product Types</h4>
-              <span>${totalCount} total</span>
+              <h4>${localizeTerm(this, "merchello_productTypes", "Product Types")}</h4>
+              <span>${localizeTerm(this, "merchelloProductTypes_totalCount", "%0% total", totalCount)}</span>
             </div>
             ${this._renderContent()}
           </uui-box>
@@ -440,7 +496,7 @@ export class MerchelloProductTypesListElement extends UmbElementMixin(LitElement
     }
 
     .actions-header {
-      text-align: right;
+      text-align: end;
       width: 220px;
     }
 

@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
@@ -6,11 +6,16 @@ import {
   buildRequestInit,
   createWidgetInstanceId,
   defineCustomElement,
+  fetchWidgetLocalization,
+  formatWidgetString,
   getMonogram,
   resolveProductUrl,
   resolveSafeImageUrl,
   resolveSafeUrl,
   resolveStoreKey,
+  resolveWidgetCulture,
+  resolveWidgetDirection,
+  shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
 export interface SearchProductSummary {
@@ -59,6 +64,9 @@ export class MerchelloProductSearchElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _query = "";
   @state() private _open = false;
   @state() private _loading = false;
@@ -67,6 +75,8 @@ export class MerchelloProductSearchElement extends LitElement {
   @state() private _totalCount = 0;
   @state() private _activeIndex = -1;
   @state() private _errorMessage = "";
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private readonly _instanceId = createWidgetInstanceId("merchello-search");
   private readonly _listboxId = `${this._instanceId}-listbox`;
@@ -107,6 +117,28 @@ export class MerchelloProductSearchElement extends LitElement {
     document.addEventListener("click", this._onDocumentClick);
     window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
     window.addEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
+    void this._loadLocalization();
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (changed.has("culture")) {
+      void this._loadLocalization();
+    }
+  }
+
+  private async _loadLocalization(): Promise<void> {
+    this._dir = resolveWidgetDirection(this.culture);
+    if (!shouldFetchWidgetLocalization(this.culture)) return;
+    const res = await fetchWidgetLocalization(this.apiBase, this.culture, resolveStoreKey(this.storeKey), this.credentials);
+    if (res) {
+      this._strings = res.strings;
+      this._dir = res.direction;
+    }
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
   }
 
   override disconnectedCallback(): void {
@@ -175,13 +207,16 @@ export class MerchelloProductSearchElement extends LitElement {
     const storeKey = resolveStoreKey(this.storeKey);
     const pageSize = Math.min(24, Math.max(1, this.maxResults || 6));
 
+    const culture = resolveWidgetCulture(this.culture);
+    const cultureParam = culture ? `&culture=${encodeURIComponent(culture)}` : "";
+
     try {
-      const searchUrl = `${base}/search?q=${encodeURIComponent(trimmed)}&page=1&pageSize=${pageSize}`;
+      const searchUrl = `${base}/search?q=${encodeURIComponent(trimmed)}&page=1&pageSize=${pageSize}${cultureParam}`;
       const requests: Array<Promise<Response>> = [
         fetch(searchUrl, buildRequestInit(storeKey, this.credentials, { signal: controller.signal })),
       ];
       if (this.showSuggestions) {
-        const suggestUrl = `${base}/search/suggest?q=${encodeURIComponent(trimmed)}&maxResults=5`;
+        const suggestUrl = `${base}/search/suggest?q=${encodeURIComponent(trimmed)}&maxResults=5${cultureParam}`;
         requests.push(
           fetch(suggestUrl, buildRequestInit(storeKey, this.credentials, { signal: controller.signal })),
         );
@@ -192,8 +227,8 @@ export class MerchelloProductSearchElement extends LitElement {
 
       if (!searchRes.ok) {
         this._errorMessage = searchRes.status === 429
-          ? "Too many search requests. Please pause a moment."
-          : "Unable to search products right now.";
+          ? this._t("widget.tooManySearchRequests", "Too many search requests. Please pause a moment.")
+          : this._t("widget.unableToSearch", "Unable to search products right now.");
         this._results = [];
         this._totalCount = 0;
       } else {
@@ -217,7 +252,7 @@ export class MerchelloProductSearchElement extends LitElement {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
       }
-      this._errorMessage = "Network error searching catalog.";
+      this._errorMessage = this._t("widget.networkErrorSearch", "Network error searching catalog.");
       this._results = [];
     } finally {
       if (this._abortController === controller) {
@@ -298,9 +333,12 @@ export class MerchelloProductSearchElement extends LitElement {
 
   override render() {
     const safeResultsUrl = resolveSafeUrl(this.resultsUrl, true);
+    const resolvedPlaceholder = this.hasAttribute("placeholder")
+      ? this.placeholder
+      : this._t("widget.searchPlaceholder", this.placeholder);
 
     return html`
-      <div class="search-wrap">
+      <div class="search-wrap" dir=${this._dir}>
         <form class="search-form" part="form" role="search" @submit=${(e: Event) => this._handleSubmit(e)}>
           <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <circle cx="11" cy="11" r="7" />
@@ -318,8 +356,8 @@ export class MerchelloProductSearchElement extends LitElement {
             aria-activedescendant=${this._open && this._activeIndex >= 0 && this._activeIndex < this._results.length
               ? this._optionId(this._activeIndex)
               : nothing}
-            aria-label=${this.placeholder}
-            placeholder=${this.placeholder}
+            aria-label=${resolvedPlaceholder}
+            placeholder=${resolvedPlaceholder}
             .value=${this._query}
             @input=${(e: Event) => this._handleInput((e.target as HTMLInputElement).value)}
             @focus=${() => {
@@ -335,7 +373,7 @@ export class MerchelloProductSearchElement extends LitElement {
                   type="button"
                   class="clear-btn"
                   part="clear-button"
-                  aria-label="Clear search"
+                  aria-label=${this._t("widget.clearSearch", "Clear search")}
                   @click=${() => this._clear()}
                 >
                   ×
@@ -346,9 +384,9 @@ export class MerchelloProductSearchElement extends LitElement {
 
         ${this._open
           ? html`
-              <div class="dropdown" part="dropdown" role="region" aria-label="Search results">
+              <div class="dropdown" part="dropdown" role="region" aria-label=${this._t("widget.searchResultsAria", "Search results")}>
                 ${this._loading
-                  ? html`<div class="status">Searching...</div>`
+                  ? html`<div class="status">${this._t("widget.searching", "Searching...")}</div>`
                   : this._errorMessage
                     ? html`<div class="status error" role="alert">${this._errorMessage}</div>`
                     : html`
@@ -371,7 +409,7 @@ export class MerchelloProductSearchElement extends LitElement {
                           : nothing}
 
                         ${this._results.length === 0
-                          ? html`<div class="status" part="empty">No products found for "${this._query.trim()}".</div>`
+                          ? html`<div class="status" part="empty">${this._t("widget.noProductsFoundFor", 'No products found for "{0}".', this._query.trim())}</div>`
                           : html`
                               <ul id=${this._listboxId} class="results" part="results" role="listbox">
                                 ${this._results.map((item, idx) => {
@@ -390,7 +428,7 @@ export class MerchelloProductSearchElement extends LitElement {
                                       <div class="name">${item.name}</div>
                                       <div class="meta">
                                         ${item.productTypeName ? html`<span>${item.productTypeName}</span>` : nothing}
-                                        ${!item.inStock ? html`<span class="out">Out of stock</span>` : nothing}
+                                        ${!item.inStock ? html`<span class="out">${this._t("widget.outOfStock", "Out of stock")}</span>` : nothing}
                                       </div>
                                     </div>
                                     <div class="price">${priceLabel}</div>
@@ -411,7 +449,7 @@ export class MerchelloProductSearchElement extends LitElement {
                                       class="view-all"
                                       href="${safeResultsUrl}${safeResultsUrl.includes("?") ? "&" : "?"}q=${encodeURIComponent(this._query.trim())}"
                                     >
-                                      View all ${this._totalCount} results →
+                                      ${this._t("widget.viewAllResults", "View all {0} results →", this._totalCount)}
                                     </a>
                                   `
                                 : nothing}

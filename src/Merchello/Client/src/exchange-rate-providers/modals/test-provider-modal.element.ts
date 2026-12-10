@@ -9,6 +9,7 @@ import type { TestExchangeRateProviderResultDto } from '@exchange-rate-providers
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatNumber } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-exchange-rate-provider-test-modal")
 export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseElement<
@@ -34,7 +35,11 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
   private async _handleTest(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       return;
     }
 
@@ -61,9 +66,9 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
   }
 
   private _formatDate(dateString?: string): string {
-    if (!dateString) return "Unknown";
+    if (!dateString) return localizeTerm(this, "merchelloCommon_unknown", "Unknown");
     const date = new Date(dateString);
-    return date.toLocaleString();
+    return date.toLocaleString(getActiveBackofficeLocale(this));
   }
 
   private _formatRate(rate: number): string {
@@ -97,10 +102,30 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
           : nothing}
         <div class="provider-features">
           ${provider.supportsHistoricalRates
-            ? html`<span class="feature-badge">Supports Historical Rates</span>`
+            ? html`<span class="feature-badge">
+                ${localizeTerm(
+                  this,
+                  "merchelloExchangeRates_supportsHistoricalRates",
+                  "Supports Historical Rates",
+                )}
+              </span>`
             : nothing}
           ${provider.supportedCurrencies.length > 0
-            ? html`<span class="feature-badge">${provider.supportedCurrencies.length} Currencies</span>`
+            ? html`<span class="feature-badge">
+                ${provider.supportedCurrencies.length === 1
+                  ? localizeTerm(
+                      this,
+                      "merchelloExchangeRates_supportedCurrencySingular",
+                      "%0% Currency",
+                      provider.supportedCurrencies.length,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloExchangeRates_supportedCurrencyPlural",
+                      "%0% Currencies",
+                      provider.supportedCurrencies.length,
+                    )}
+              </span>`
             : nothing}
         </div>
       </div>
@@ -115,7 +140,7 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
 
     return html`
       <div class="results-section">
-        <h3>Test Results</h3>
+        <h3>${localizeTerm(this, "merchelloProviders_testResults", "Test Results")}</h3>
 
         ${!success && errorMessage
           ? html`
@@ -133,7 +158,13 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
               <div class="result-card success">
                 <div class="result-header">
                   <uui-icon name="icon-check"></uui-icon>
-                  <span>Successfully fetched exchange rates</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloExchangeRates_fetchSuccess",
+                      "Successfully fetched exchange rates",
+                    )}
+                  </span>
                 </div>
               </div>
             `
@@ -141,21 +172,45 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
 
         <div class="result-details">
           <div class="detail-row">
-            <span class="detail-label">Base Currency</span>
+            <span class="detail-label">
+              ${localizeTerm(this, "merchelloExchangeRates_baseCurrency", "Base Currency")}
+            </span>
             <span class="detail-value">
               <span class="badge">${baseCurrency}</span>
             </span>
           </div>
 
           <div class="detail-row">
-            <span class="detail-label">Total Rates Available</span>
-            <span class="detail-value">${totalRatesCount} currencies</span>
+            <span class="detail-label">
+              ${localizeTerm(
+                this,
+                "merchelloExchangeRates_totalRatesAvailable",
+                "Total Rates Available",
+              )}
+            </span>
+            <span class="detail-value">
+              ${totalRatesCount === 1
+                ? localizeTerm(
+                    this,
+                    "merchelloExchangeRates_currenciesCountSingular",
+                    "%0% currency",
+                    totalRatesCount,
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloExchangeRates_currenciesCountPlural",
+                    "%0% currencies",
+                    totalRatesCount,
+                  )}
+            </span>
           </div>
 
           ${rateTimestamp
             ? html`
                 <div class="detail-row">
-                  <span class="detail-label">Rate Timestamp</span>
+                  <span class="detail-label">
+                    ${localizeTerm(this, "merchelloExchangeRates_rateTimestamp", "Rate Timestamp")}
+                  </span>
                   <span class="detail-value">${this._formatDate(rateTimestamp)}</span>
                 </div>
               `
@@ -164,7 +219,14 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
           ${sampleRates && Object.keys(sampleRates).length > 0
             ? html`
                 <div class="detail-section">
-                  <span class="detail-label">Sample Rates (1 ${baseCurrency} =)</span>
+                  <span class="detail-label">
+                    ${localizeTerm(
+                      this,
+                      "merchelloExchangeRates_sampleRatesLabel",
+                      "Sample Rates (1 %0% =)",
+                      baseCurrency,
+                    )}
+                  </span>
                   <div class="rates-table">
                     ${Object.entries(sampleRates).map(
                       ([currency, rate]) => html`
@@ -184,18 +246,27 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
   }
 
   override render() {
-    const providerName = this.data?.provider?.displayName ?? "Provider";
+    const providerName =
+      this.data?.provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
 
     return html`
-      <umb-body-layout headline="Test ${providerName}">
+      <umb-body-layout
+        headline=${localizeTerm(this, "merchelloProviders_testNamed", "Test %0%", providerName)}
+      >
         <div id="main">
           ${this._errorMessage
             ? html`
                 <div class="error-banner">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>${this._errorMessage}</span>
-                  <uui-button look="secondary" compact label="Dismiss" @click=${() => (this._errorMessage = null)}>
-                    Dismiss
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
+                    @click=${() => (this._errorMessage = null)}
+                  >
+                    ${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
                   </uui-button>
                 </div>
               `
@@ -205,8 +276,11 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
 
           <div class="instructions">
             <p>
-              Click "Test Provider" to fetch exchange rates from this provider. This will validate
-              that the provider is configured correctly and can retrieve rates.
+              ${localizeTerm(
+                this,
+                "merchelloExchangeRates_testInstructions",
+                'Click "Test Provider" to fetch exchange rates from this provider. This will validate that the provider is configured correctly and can retrieve rates.',
+              )}
             </p>
           </div>
 
@@ -214,18 +288,24 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
         </div>
 
         <div slot="actions">
-          <uui-button label="Close" look="secondary" @click=${this._handleClose}>
-            Close
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            look="secondary"
+            @click=${this._handleClose}
+          >
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
           <uui-button
-            label="Test Provider"
+            label=${localizeTerm(this, "merchelloProviders_testProvider", "Test Provider")}
             look="primary"
             color="positive"
             ?disabled=${this._isTesting}
             @click=${this._handleTest}
           >
             ${this._isTesting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isTesting ? "Testing..." : "Test Provider"}
+            ${this._isTesting
+              ? localizeTerm(this, "merchelloCommon_testing", "Testing...")
+              : localizeTerm(this, "merchelloProviders_testProvider", "Test Provider")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -342,7 +422,7 @@ export class MerchelloExchangeRateProviderTestModalElement extends UmbModalBaseE
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
     }

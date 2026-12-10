@@ -23,6 +23,7 @@ import type {
   MerchelloSaveHandler,
 } from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_UPSELLS_WORKSPACE_ALIAS = "Merchello.Upsells.Workspace";
 
@@ -87,7 +88,7 @@ export class MerchelloUpsellsWorkspaceContext
           this.#isLoading.setValue(false);
           const empty = this._createEmptyUpsell();
           this.#upsell.setValue(empty);
-          this.#name.setValue("New Upsell");
+          this.#name.setValue(localizeTerm(this, "merchelloUpsells_newUpsell", "New Upsell"));
           this.#entityContext.setUnique(null);
           this.#unique.setValue("new");
         },
@@ -150,7 +151,13 @@ export class MerchelloUpsellsWorkspaceContext
   }
 
   getName(): string {
-    return this.#draftUpsell?.name || this.#upsell.getValue()?.name || (this.#isNew ? "New Upsell" : "Untitled Upsell");
+    return (
+      this.#draftUpsell?.name ||
+      this.#upsell.getValue()?.name ||
+      (this.#isNew
+        ? localizeTerm(this, "merchelloUpsells_newUpsell", "New Upsell")
+        : localizeTerm(this, "merchelloUpsells_untitledUpsell", "Untitled Upsell"))
+    );
   }
 
   hasActiveUpsell(): boolean {
@@ -164,7 +171,12 @@ export class MerchelloUpsellsWorkspaceContext
   syncDraft(upsell?: UpsellDetailDto): void {
     this.#draftUpsell = upsell ? { ...upsell } : undefined;
     if (upsell) {
-      this.#name.setValue(upsell.name || (this.#isNew ? "New Upsell" : "Untitled Upsell"));
+      this.#name.setValue(
+        upsell.name ||
+          (this.#isNew
+            ? localizeTerm(this, "merchelloUpsells_newUpsell", "New Upsell")
+            : localizeTerm(this, "merchelloUpsells_untitledUpsell", "Untitled Upsell")),
+      );
     }
   }
 
@@ -193,7 +205,7 @@ export class MerchelloUpsellsWorkspaceContext
       this.#upsell.setValue(updated);
       this.#draftUpsell = updated;
       if (path === "name") {
-        this.#name.setValue(updated.name || "Untitled Upsell");
+        this.#name.setValue(updated.name || localizeTerm(this, "merchelloUpsells_untitledUpsell", "Untitled Upsell"));
       }
       return { success: true };
     }
@@ -223,14 +235,14 @@ export class MerchelloUpsellsWorkspaceContext
     if (error) {
       this.#upsell.setValue(undefined);
       this.#draftUpsell = undefined;
-      this.#error.setValue(error.message || "Failed to load upsell.");
+      this.#error.setValue(error.message || localizeTerm(this, "merchelloUpsells_failedToLoad", "Failed to load upsell."));
       this.#isLoading.setValue(false);
       return;
     }
 
     this.#draftUpsell = undefined;
     this.#upsell.setValue(data);
-    this.#name.setValue(data?.name || "Untitled Upsell");
+    this.#name.setValue(data?.name || localizeTerm(this, "merchelloUpsells_untitledUpsell", "Untitled Upsell"));
     this.#error.setValue(null);
     this.#isLoading.setValue(false);
   }
@@ -244,7 +256,12 @@ export class MerchelloUpsellsWorkspaceContext
   updateUpsell(upsell: UpsellDetailDto): void {
     this.#upsell.setValue(upsell);
     this.#draftUpsell = { ...upsell };
-    this.#name.setValue(upsell.name || (this.#isNew ? "New Upsell" : "Untitled Upsell"));
+    this.#name.setValue(
+      upsell.name ||
+        (this.#isNew
+          ? localizeTerm(this, "merchelloUpsells_newUpsell", "New Upsell")
+          : localizeTerm(this, "merchelloUpsells_untitledUpsell", "Untitled Upsell")),
+    );
     if (upsell.id && (this.#isNew || this.#upsellId !== upsell.id)) {
       this.#isNew = false;
       this.#isNewState.setValue(false);

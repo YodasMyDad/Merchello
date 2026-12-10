@@ -10,6 +10,7 @@ import "@umbraco-cms/backoffice/imaging";
 import type { OptionEditorModalData, OptionEditorModalValue } from "@products/modals/option-editor-modal.token.js";
 import type { OptionInputType, ProductOptionDto, ProductOptionValueDto } from "@products/types/product.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-option-editor-modal")
 export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
@@ -145,7 +146,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
       {
         alias: "items",
         value: [
-          { name: "Select type...", value: "" },
+          { name: localizeTerm(this, "merchelloProducts_selectTypePlaceholder", "Select type..."), value: "" },
           ...typeAliases.map((alias) => ({
             name: alias.charAt(0).toUpperCase() + alias.slice(1),
             value: alias,
@@ -207,14 +208,22 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     // Warn if changing isVariant on existing option
     if (this.data?.option && this._originalIsVariant !== this._formData.isVariant) {
       const warningMessage = this._formData.isVariant
-        ? "Enabling 'Generates Variants' will create new product variants. You'll need to regenerate variants for this to take effect."
-        : "Disabling 'Generates Variants' will not delete existing variants, but they won't be regenerated.";
+        ? localizeTerm(
+            this,
+            "merchelloProducts_enableGeneratesVariantsWarning",
+            "Enabling 'Generates Variants' will create new product variants. You'll need to regenerate variants for this to take effect.",
+          )
+        : localizeTerm(
+            this,
+            "merchelloProducts_disableGeneratesVariantsWarning",
+            "Disabling 'Generates Variants' will not delete existing variants, but they won't be regenerated.",
+          );
 
       const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
         data: {
-          headline: "Change Variant Option",
+          headline: localizeTerm(this, "merchelloProducts_changeVariantOptionHeadline", "Change Variant Option"),
           content: warningMessage,
-          confirmLabel: "Continue",
+          confirmLabel: localizeTerm(this, "merchelloCommon_continue", "Continue"),
           color: "warning",
         },
       });
@@ -263,12 +272,16 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     this._errorMessage = null;
 
     if (!this._formData.name?.trim()) {
-      this._errorMessage = "Option name is required";
+      this._errorMessage = localizeTerm(this, "merchelloProducts_optionNameRequired", "Option name is required");
       return false;
     }
     const isFreeformInput = !this._formData.isVariant && (this._formData.inputType ?? 0) !== 0;
     if (!isFreeformInput && (!this._formData.values || this._formData.values.length === 0)) {
-      this._errorMessage = "At least one value is required";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProducts_optionValueRequired",
+        "At least one value is required",
+      );
       return false;
     }
 
@@ -276,8 +289,17 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     if (emptyValues.length > 0) {
       this._errorMessage =
         emptyValues.length === 1
-          ? "One option value has an empty name. All values must have a name."
-          : `${emptyValues.length} option values have empty names. All values must have a name.`;
+          ? localizeTerm(
+              this,
+              "merchelloProducts_emptyOptionValueSingle",
+              "One option value has an empty name. All values must have a name.",
+            )
+          : localizeTerm(
+              this,
+              "merchelloProducts_emptyOptionValuesPlural",
+              "%0% option values have empty names. All values must have a name.",
+              emptyValues.length,
+            );
       return false;
     }
 
@@ -285,7 +307,12 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     for (const v of this._formData.values ?? []) {
       const normalized = v.name.trim().toLowerCase();
       if (nameSet.has(normalized)) {
-        this._errorMessage = `Duplicate value name "${v.name.trim()}". Each value must have a unique name.`;
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloProducts_duplicateOptionValueName",
+          'Duplicate value name "%0%". Each value must have a unique name.',
+          v.name.trim(),
+        );
         return false;
       }
       nameSet.add(normalized);
@@ -298,7 +325,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     const values = [...(this._formData.values || [])];
 
     if (values.length > 0 && !values[values.length - 1].name?.trim()) {
-      this._errorMessage = "Please name the current value before adding another";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProducts_nameCurrentValueFirst",
+        "Please name the current value before adding another",
+      );
       return;
     }
 
@@ -319,7 +350,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     this.#valueSorter.setModel(values);
 
     await this.updateComplete;
-    const inputs = this.renderRoot.querySelectorAll<HTMLElement>(".value-row uui-input[label='Value name']");
+    const inputs = this.renderRoot.querySelectorAll<HTMLElement>(".value-row uui-input[data-value-name-input]");
     const lastInput = inputs[inputs.length - 1];
     lastInput?.focus();
   }
@@ -380,9 +411,10 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
         <div class="value-content">
           <div class="value-name-row">
             <uui-input
-              label="Value name"
+              data-value-name-input
+              label=${localizeTerm(this, "merchelloProducts_valueName", "Value name")}
               .value=${value.name}
-              placeholder="Value name"
+              placeholder=${localizeTerm(this, "merchelloProducts_valueName", "Value name")}
               ?error=${this._hasAttemptedSave && !value.name?.trim()}
               @input=${(e: Event) => this._updateValue(index, "name", (e.target as HTMLInputElement).value)}>
             </uui-input>
@@ -390,7 +422,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
             ${uiAlias === "colour"
               ? html`
                   <uui-input
-                    label="Color"
+                    label=${localizeTerm(this, "merchelloProducts_colour", "Colour")}
                     type="color"
                     class="color-input"
                     .value=${value.hexValue || "#000000"}
@@ -415,7 +447,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                           <uui-button
                             compact
                             look="secondary"
-                            label="Remove image"
+                            label=${localizeTerm(this, "merchelloProducts_removeImage", "Remove image")}
                             @click=${() => this._clearMedia(index)}>
                             <uui-icon name="icon-delete"></uui-icon>
                           </uui-button>
@@ -424,7 +456,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                           <uui-button
                             compact
                             look="secondary"
-                            label="Select image"
+                            label=${localizeTerm(this, "merchelloProducts_selectImage", "Select image")}
                             @click=${() => this._openMediaPicker(index)}>
                             <uui-icon name="icon-picture"></uui-icon>
                           </uui-button>
@@ -438,9 +470,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="addon-fields">
                   <div class="addon-field">
-                    <label class="field-label">Price +/-</label>
+                    <label class="field-label">
+                      ${localizeTerm(this, "merchelloProducts_priceDeltaLabel", "Price +/-")}
+                    </label>
                     <uui-input
-                      label="Price adjustment"
+                      label=${localizeTerm(this, "merchelloProducts_priceAdjustment", "Price Adjustment")}
                       type="number"
                       step="0.01"
                       .value=${String(value.priceAdjustment)}
@@ -453,9 +487,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                   </div>
 
                   <div class="addon-field">
-                    <label class="field-label">Cost +/-</label>
+                    <label class="field-label">
+                      ${localizeTerm(this, "merchelloProducts_costDeltaLabel", "Cost +/-")}
+                    </label>
                     <uui-input
-                      label="Cost adjustment"
+                      label=${localizeTerm(this, "merchelloProducts_costAdjustment", "Cost adjustment")}
                       type="number"
                       step="0.01"
                       .value=${String(value.costAdjustment)}
@@ -468,11 +504,13 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                   </div>
 
                   <div class="addon-field sku-field">
-                    <label class="field-label">SKU Suffix</label>
+                    <label class="field-label">
+                      ${localizeTerm(this, "merchelloProducts_skuSuffix", "SKU Suffix")}
+                    </label>
                     <uui-input
-                      label="SKU suffix"
+                      label=${localizeTerm(this, "merchelloProducts_skuSuffix", "SKU Suffix")}
                       .value=${value.skuSuffix || ""}
-                      placeholder="e.g., -GW"
+                      placeholder=${localizeTerm(this, "merchelloProducts_skuSuffixPlaceholder", "e.g., -GW")}
                       @input=${(e: Event) => this._updateValue(index, "skuSuffix", (e.target as HTMLInputElement).value)}>
                     </uui-input>
                   </div>
@@ -480,27 +518,40 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
 
                 <div class="addon-fields shipping-fields">
                   <div class="addon-field weight-field">
-                    <label class="field-label">+ Weight (kg)</label>
+                    <label class="field-label">
+                      ${localizeTerm(this, "merchelloProducts_additionalWeightKg", "+ Weight (kg)")}
+                    </label>
                     <uui-input
-                      label="Weight"
+                      label=${localizeTerm(this, "merchelloCommon_weight", "Weight")}
                       type="number"
                       step="0.001"
                       .value=${value.weightKg != null ? String(value.weightKg) : ""}
                       placeholder="0.000"
-                      title="Additional weight added to the product for shipping"
+                      title=${localizeTerm(
+                        this,
+                        "merchelloProducts_additionalWeightTooltip",
+                        "Additional weight added to the product for shipping",
+                      )}
                       @input=${(e: Event) => {
                         const val = (e.target as HTMLInputElement).value;
                         this._updateValue(index, "weightKg", val ? parseFloat(val) : null);
                       }}>
                     </uui-input>
-                    <span class="field-hint">Added to product weight</span>
+                    <span class="field-hint">
+                      ${localizeTerm(this, "merchelloProducts_addedToProductWeight", "Added to product weight")}
+                    </span>
                   </div>
                 </div>
               `
             : nothing}
         </div>
 
-        <uui-button compact look="secondary" color="danger" label="Remove value" @click=${() => this._removeValue(index)}>
+        <uui-button
+          compact
+          look="secondary"
+          color="danger"
+          label=${localizeTerm(this, "merchelloProducts_removeValue", "Remove value")}
+          @click=${() => this._removeValue(index)}>
           <uui-icon name="icon-trash"></uui-icon>
         </uui-button>
       </div>
@@ -519,10 +570,25 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     const isNew = !this.data?.option;
     const valueCount = this._formData.values?.length || 0;
     const maxValues = this._getMaxValues();
-    const variantEstimate = this._formData.isVariant && valueCount > 0 ? `Will create ${valueCount} variants` : "";
+    const variantEstimateMessage =
+      valueCount === 1
+        ? localizeTerm(
+            this,
+            "merchelloProducts_variantEstimateSingle",
+            "Will create 1 variant (when combined with other variant options, this creates a Cartesian product)",
+          )
+        : localizeTerm(
+            this,
+            "merchelloProducts_variantEstimatePlural",
+            "Will create %0% variants (when combined with other variant options, this creates a Cartesian product)",
+            valueCount,
+          );
 
     return html`
-      <umb-body-layout headline="${isNew ? "Add Option" : `Edit Option: ${this._formData.name}`}">
+      <umb-body-layout
+        headline=${isNew
+          ? localizeTerm(this, "merchelloProducts_addOption", "Add Option")
+          : localizeTerm(this, "merchelloProducts_editOptionHeadline", "Edit Option: %0%", this._formData.name ?? "")}>
         <div class="modal-content">
           ${this._errorMessage
             ? html`
@@ -538,8 +604,8 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                 <div class="info-banner">
                   <uui-icon name="icon-info"></uui-icon>
                   <div>
-                    <strong>Variant Generation</strong>
-                    <p>${variantEstimate} (when combined with other variant options, this creates a cartesian product)</p>
+                    <strong>${localizeTerm(this, "merchelloProducts_variantGeneration", "Variant Generation")}</strong>
+                    <p>${variantEstimateMessage}</p>
                   </div>
                 </div>
               `
@@ -550,43 +616,67 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                 <div class="info-banner addon-info">
                   <uui-icon name="icon-coin"></uui-icon>
                   <div>
-                    <strong>Add-on Pricing &amp; Shipping</strong>
-                    <p>Price, cost, and weight adjustments are <em>added</em> to the base product when customers select this option. Weight affects shipping calculations.</p>
+                    <strong>
+                      ${localizeTerm(this, "merchelloProducts_addonPricingShipping", "Add-on Pricing & Shipping")}
+                    </strong>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloProducts_addonPricingShippingDescription",
+                        "Price, cost, and weight adjustments are added to the base product when customers select this option. Weight affects shipping calculations.",
+                      )}
+                    </p>
                   </div>
                 </div>
               `
             : nothing}
-          <uui-box headline="Option Details">
+          <uui-box headline=${localizeTerm(this, "merchelloProducts_optionDetails", "Option Details")}>
             <umb-property-dataset
               .value=${this._getOptionDetailsDatasetValue()}
               @change=${this._handleOptionDetailsDatasetChange}>
               <umb-property
                 alias="name"
-                label="Option Name"
-                description="Customer-facing name for this option"
+                label=${localizeTerm(this, "merchelloProducts_optionName", "Option Name")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_optionNameDescription",
+                  "Customer-facing name for this option",
+                )}
                 property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                 .validation=${{ mandatory: true }}>
               </umb-property>
 
               <umb-property
                 alias="alias"
-                label="Alias"
-                description="Used in code/integrations (auto-generated if empty)"
+                label=${localizeTerm(this, "merchelloCommon_alias", "Alias")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_optionAliasDescription",
+                  "Used in code/integrations (auto-generated if empty)",
+                )}
                 property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
               </umb-property>
 
               <umb-property
                 alias="optionTypeAlias"
-                label="Option Type"
-                description="Categorize this option (e.g., colour, size, material)"
+                label=${localizeTerm(this, "merchelloProducts_optionType", "Option Type")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_optionTypeDescription",
+                  "Categorise this option (e.g., colour, size, material)",
+                )}
                 property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
                 .config=${this._getOptionTypePropertyConfig()}>
               </umb-property>
 
               <umb-property
                 alias="optionUiAlias"
-                label="Display As"
-                description="How customers select this option on your storefront"
+                label=${localizeTerm(this, "merchelloProducts_displayAs", "Display As")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_displayAsDescription",
+                  "How customers select this option on your storefront",
+                )}
                 property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
                 .config=${this._getOptionUiPropertyConfig()}>
               </umb-property>
@@ -594,18 +684,28 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
               ${this.data?.isDigitalProduct
                 ? html`
                     <umb-property-layout
-                      label="Option Mode"
-                      description="Digital products do not support variant combinations. Options are configured as add-ons.">
+                      label=${localizeTerm(this, "merchelloProducts_optionMode", "Option Mode")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloProducts_digitalOptionModeDescription",
+                        "Digital products do not support variant combinations. Options are configured as add-ons.",
+                      )}>
                       <div slot="editor">
-                        <uui-tag look="secondary">Add-on only</uui-tag>
+                        <uui-tag look="secondary">
+                          ${localizeTerm(this, "merchelloProducts_addonOnly", "Add-on only")}
+                        </uui-tag>
                       </div>
                     </umb-property-layout>
                   `
                 : html`
                     <umb-property
                       alias="isVariant"
-                      label="Generates Variants"
-                      description="Creates all combinations (e.g., 3 sizes x 4 colors = 12 variants). If disabled, this is an add-on that modifies price."
+                      label=${localizeTerm(this, "merchelloProducts_generatesVariants", "Generates Variants")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloProducts_generatesVariantsDescription",
+                        "Creates all combinations (e.g., 3 sizes x 4 colours = 12 variants). If disabled, this is an add-on that modifies price.",
+                      )}
                       property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
                     </umb-property>
                   `}
@@ -614,15 +714,23 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                 ? html`
                     <umb-property
                       alias="isMultiSelect"
-                      label="Allow Multiple Selections"
-                      description="Enabled = multi-select. Disabled = single-select (one value only)."
+                      label=${localizeTerm(this, "merchelloProducts_allowMultipleSelections", "Allow Multiple Selections")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloProducts_allowMultipleSelectionsDescription",
+                        "Enabled = multi-select. Disabled = single-select (one value only).",
+                      )}
                       property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
                     </umb-property>
 
                     <umb-property
                       alias="isRequired"
-                      label="Required Add-on"
-                      description="If enabled, customers must select at least one value from this add-on option before adding to basket."
+                      label=${localizeTerm(this, "merchelloProducts_requiredAddon", "Required Add-on")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloProducts_requiredAddonDescription",
+                        "If enabled, customers must select at least one value from this add-on option before adding to basket.",
+                      )}
                       property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
                     </umb-property>
                   `
@@ -632,10 +740,16 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
             ${!(this._formData.isVariant ?? false)
               ? html`
                   <div class="custom-input-config">
-                    <h4>Custom Input &amp; Personalization</h4>
+                    <h4>
+                      ${localizeTerm(
+                        this,
+                        "merchelloProducts_customInputPersonalisation",
+                        "Custom Input & Personalisation",
+                      )}
+                    </h4>
                     <div class="custom-input-grid">
                       <label>
-                        Input Type
+                        ${localizeTerm(this, "merchelloProducts_inputType", "Input Type")}
                         <select
                           class="native-select"
                           .value=${String(this._formData.inputType ?? 0)}
@@ -644,24 +758,48 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                             this._formData = { ...this._formData, inputType: nextType };
                           }}
                         >
-                          <option value="0">Select (Predefined choices)</option>
-                          <option value="10">Text (Single-line engraving / monogram)</option>
-                          <option value="20">TextArea (Multi-line gift note)</option>
-                          <option value="30">Date (Preferred date)</option>
-                          <option value="40">Number (Custom dimension / numeric value)</option>
-                          <option value="50">File Upload (Artwork / PDF / image)</option>
+                          <option value="0">
+                            ${localizeTerm(this, "merchelloProducts_inputTypeSelect", "Select (Predefined choices)")}
+                          </option>
+                          <option value="10">
+                            ${localizeTerm(
+                              this,
+                              "merchelloProducts_inputTypeText",
+                              "Text (Single-line engraving / monogram)",
+                            )}
+                          </option>
+                          <option value="20">
+                            ${localizeTerm(this, "merchelloProducts_inputTypeTextArea", "TextArea (Multi-line gift note)")}
+                          </option>
+                          <option value="30">
+                            ${localizeTerm(this, "merchelloProducts_inputTypeDate", "Date (Preferred date)")}
+                          </option>
+                          <option value="40">
+                            ${localizeTerm(
+                              this,
+                              "merchelloProducts_inputTypeNumber",
+                              "Number (Custom dimension / numeric value)",
+                            )}
+                          </option>
+                          <option value="50">
+                            ${localizeTerm(
+                              this,
+                              "merchelloProducts_inputTypeFileUpload",
+                              "File Upload (Artwork / PDF / image)",
+                            )}
+                          </option>
                         </select>
                       </label>
 
                       ${(this._formData.inputType ?? 0) === 10 || (this._formData.inputType ?? 0) === 20
                         ? html`
                             <label>
-                              Max Length
+                              ${localizeTerm(this, "merchelloProducts_maxLength", "Max Length")}
                               <uui-input
                                 type="number"
                                 min="1"
-                                label="Max Length"
-                                placeholder="e.g. 120"
+                                label=${localizeTerm(this, "merchelloProducts_maxLength", "Max Length")}
+                                placeholder=${localizeTerm(this, "merchelloProducts_maxLengthPlaceholder", "e.g. 120")}
                                 .value=${this._formData.maxLength != null ? String(this._formData.maxLength) : ""}
                                 @input=${(e: Event) => {
                                   const raw = (e.target as HTMLInputElement).value.trim();
@@ -670,9 +808,13 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                               ></uui-input>
                             </label>
                             <label>
-                              Validation Regex (optional)
+                              ${localizeTerm(
+                                this,
+                                "merchelloProducts_validationRegexOptional",
+                                "Validation Regex (optional)",
+                              )}
                               <uui-input
-                                label="Validation Regex"
+                                label=${localizeTerm(this, "merchelloProducts_validationRegex", "Validation Regex")}
                                 placeholder="^[A-Za-z0-9 ]+$"
                                 .value=${this._formData.validationRegex ?? ""}
                                 @input=${(e: Event) => {
@@ -689,9 +831,17 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                       ${(this._formData.inputType ?? 0) === 50
                         ? html`
                             <label>
-                              Allowed File Extensions (comma-separated)
+                              ${localizeTerm(
+                                this,
+                                "merchelloProducts_allowedFileExtensionsLabel",
+                                "Allowed File Extensions (comma-separated)",
+                              )}
                               <uui-input
-                                label="Allowed File Extensions"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloProducts_allowedFileExtensions",
+                                  "Allowed File Extensions",
+                                )}
                                 placeholder=".png, .jpg, .pdf"
                                 .value=${(this._formData.allowedFileExtensions ?? []).join(", ")}
                                 @input=${(e: Event) => {
@@ -707,12 +857,16 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                               ></uui-input>
                             </label>
                             <label>
-                              Max File Size (bytes)
+                              ${localizeTerm(this, "merchelloProducts_maxFileSizeBytes", "Max File Size (bytes)")}
                               <uui-input
                                 type="number"
                                 min="1024"
-                                label="Max File Size (bytes)"
-                                placeholder="5242880 (5 MB)"
+                                label=${localizeTerm(this, "merchelloProducts_maxFileSizeBytes", "Max File Size (bytes)")}
+                                placeholder=${localizeTerm(
+                                  this,
+                                  "merchelloProducts_maxFileSizePlaceholder",
+                                  "5242880 (5 MB)",
+                                )}
                                 .value=${this._formData.maxFileSizeBytes != null ? String(this._formData.maxFileSizeBytes) : ""}
                                 @input=${(e: Event) => {
                                   const raw = (e.target as HTMLInputElement).value.trim();
@@ -730,7 +884,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
 
           <uui-box>
             <div class="section-header" slot="headline">
-              <span>Option Values</span>
+              <span>${localizeTerm(this, "merchelloProducts_optionValues", "Option Values")}</span>
               <span class="value-count">${valueCount}/${maxValues}</span>
             </div>
 
@@ -740,8 +894,14 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                 : html`
                     <div class="empty-state">
                       <uui-icon name="icon-list"></uui-icon>
-                      <p>No values added yet</p>
-                      <p class="hint">Use the <strong>Add Value</strong> button below to add options like Small, Medium, Large</p>
+                      <p>${localizeTerm(this, "merchelloProducts_noOptionValuesYet", "No values added yet")}</p>
+                      <p class="hint">
+                        ${localizeTerm(
+                          this,
+                          "merchelloProducts_noOptionValuesHint",
+                          'Use the "Add Value" button below to add options like Small, Medium, Large',
+                        )}
+                      </p>
                     </div>
                   `}
             </div>
@@ -752,10 +912,10 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                 look="primary"
                 color="positive"
                 @click=${this._addValue}
-                label="Add Value"
+                label=${localizeTerm(this, "merchelloProducts_addValue", "Add Value")}
                 ?disabled=${this._isAtMaxValues()}>
                 <uui-icon name="icon-add"></uui-icon>
-                Add Value
+                ${localizeTerm(this, "merchelloProducts_addValue", "Add Value")}
               </uui-button>
             </div>
           </uui-box>
@@ -769,16 +929,28 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                   look="secondary"
                   color="danger"
                   @click=${this._handleDelete}
-                  label="Delete Option">
+                  label=${localizeTerm(this, "merchelloProducts_deleteOption", "Delete Option")}>
                   <uui-icon name="icon-trash"></uui-icon>
-                  Delete Option
+                  ${localizeTerm(this, "merchelloProducts_deleteOption", "Delete Option")}
                 </uui-button>
               `
             : nothing}
-          <uui-button look="secondary" label="Cancel" @click=${() => this.modalContext?.reject()}> Cancel </uui-button>
-          <uui-button look="primary" color="positive" label="Save" ?disabled=${this._isSaving} @click=${this._handleSave}>
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            @click=${() => this.modalContext?.reject()}>
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          </uui-button>
+          <uui-button
+            look="primary"
+            color="positive"
+            label=${localizeTerm(this, "merchelloCommon_save", "Save")}
+            ?disabled=${this._isSaving}
+            @click=${this._handleSave}>
             <uui-icon name="icon-check"></uui-icon>
-            ${this._isSaving ? "Saving..." : "Save"}
+            ${this._isSaving
+              ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+              : localizeTerm(this, "merchelloCommon_save", "Save")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -828,7 +1000,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
       gap: var(--uui-size-space-3);
       padding: var(--uui-size-space-3);
       background: var(--uui-color-surface);
-      border-left: 3px solid var(--uui-color-selected);
+      border-inline-start: 3px solid var(--uui-color-selected);
       border-radius: var(--uui-border-radius);
     }
 
@@ -856,7 +1028,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
       color: var(--uui-color-danger);
       border-radius: var(--uui-border-radius);
-      border-left: 3px solid var(--uui-color-danger);
+      border-inline-start: 3px solid var(--uui-color-danger);
     }
 
     .values-list {
@@ -1004,7 +1176,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     }
 
     .info-banner.addon-info {
-      border-left-color: var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start-color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .info-banner.addon-info uui-icon {
@@ -1019,11 +1191,11 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
     }
 
     .modal-actions .delete-action {
-      margin-right: auto;
+      margin-inline-end: auto;
     }
 
     .modal-actions uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .empty-state {

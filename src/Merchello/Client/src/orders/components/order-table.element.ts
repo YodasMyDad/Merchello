@@ -19,6 +19,8 @@ import {
 } from "@shared/utils/formatting.js";
 import { getOrderDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+import { localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
 
 // Re-export event types for backwards compatibility
 export type {
@@ -240,6 +242,33 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
     this._handleRowClick(e, order);
   }
 
+  private _getColumnLabel(column: OrderColumnKey): string {
+    switch (column) {
+      case "select":
+        return "";
+      case "invoiceNumber":
+        return localizeTerm(this, "merchelloOrders_colOrder", "Order");
+      case "store":
+        return localizeTerm(this, "merchelloCommon_store", "Store");
+      case "date":
+        return localizeTerm(this, "merchelloCommon_date", "Date");
+      case "customer":
+        return localizeTerm(this, "merchelloOrders_customer", "Customer");
+      case "channel":
+        return localizeTerm(this, "merchelloOrders_colChannel", "Channel");
+      case "total":
+        return localizeTerm(this, "merchelloCommon_total", "Total");
+      case "paymentStatus":
+        return localizeTerm(this, "merchelloOrders_colPayment", "Payment");
+      case "fulfillmentStatus":
+        return localizeTerm(this, "merchello_fulfilment", "Fulfilment");
+      case "itemCount":
+        return localizeTerm(this, "merchelloOrders_colItems", "Items");
+      default:
+        return ORDER_COLUMN_LABELS[column];
+    }
+  }
+
   private _renderHeaderCell(column: OrderColumnKey): unknown {
     if (column === "select") {
       const allSelected =
@@ -250,7 +279,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       return html`
         <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
-            aria-label="Select all orders"
+            aria-label=${localizeTerm(this, "merchelloOrders_selectAllOrders", "Select all orders")}
             @change=${this._handleSelectAll}
             ?checked=${allSelected}
             .indeterminate=${someSelected}
@@ -259,6 +288,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       `;
     }
 
+    const columnLabel = this._getColumnLabel(column);
     const sortKey = this.sortable ? SORTABLE_COLUMN_MAP[column] : undefined;
     if (sortKey) {
       const isActive = this.sortBy === sortKey;
@@ -268,10 +298,10 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
           <button
             type="button"
             class="sort-header-btn ${isActive ? "active" : ""}"
-            aria-label="Sort by ${ORDER_COLUMN_LABELS[column]}"
+            aria-label=${localizeTerm(this, "merchelloOrders_sortBy", "Sort by %0%", columnLabel)}
             @click=${() => this._handleSortClick(sortKey)}
           >
-            <span>${ORDER_COLUMN_LABELS[column]}</span>
+            <span>${columnLabel}</span>
             <uui-icon
               class="sort-icon ${isActive ? this.sortDir : "inactive"}"
               name="icon-arrow-down"
@@ -281,7 +311,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       `;
     }
 
-    return html`<uui-table-head-cell>${ORDER_COLUMN_LABELS[column]}</uui-table-head-cell>`;
+    return html`<uui-table-head-cell>${columnLabel}</uui-table-head-cell>`;
   }
 
   private _renderCell(order: OrderListItemDto, column: OrderColumnKey): unknown {
@@ -290,7 +320,12 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         return html`
           <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
             <uui-checkbox
-              aria-label="Select order ${order.invoiceNumber || order.id}"
+              aria-label=${localizeTerm(
+                this,
+                "merchelloOrders_selectOrderLabel",
+                "Select order %0%",
+                order.invoiceNumber || order.id,
+              )}
               ?checked=${this.selectedIds.includes(order.id)}
               @change=${(e: Event) => this._handleSelectOrder(order.id, e)}
               @click=${(e: Event) => e.stopPropagation()}
@@ -307,17 +342,21 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
             >
               ${order.invoiceNumber || order.id.substring(0, 8)}
             </a>
-            ${order.isCancelled ? html`<span class="badge cancelled">Cancelled</span>` : nothing}
+            ${order.isCancelled
+              ? html`<span class="badge cancelled">${localizeTerm(this, "merchelloStatus_cancelled", "Cancelled")}</span>`
+              : nothing}
             ${order.riskLevel === 'high' || order.riskLevel === 'medium'
               ? html`<span class="badge ${order.riskLevel === 'high' ? 'danger' : 'warning'}">
                   <uui-icon name="icon-alert"></uui-icon>
-                  ${order.riskLevel === 'high' ? 'Fraud Risk' : 'Risk'}
+                  ${order.riskLevel === 'high'
+                    ? localizeTerm(this, "merchelloOrders_fraudRisk", "Fraud Risk")
+                    : localizeTerm(this, "merchelloOrders_risk", "Risk")}
                 </span>`
               : nothing}
             ${order.creditLimitExceeded
               ? html`<span class="badge warning">
                   <uui-icon name="icon-alert"></uui-icon>
-                  Credit Limit
+                  ${localizeTerm(this, "merchelloOrders_creditLimit", "Credit Limit")}
                 </span>`
               : nothing}
           </uui-table-cell>
@@ -340,7 +379,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         `;
 
       case "customer":
-        return html`<uui-table-cell>${order.customerName || "Guest"}</uui-table-cell>`;
+        return html`<uui-table-cell>${order.customerName || localizeTerm(this, "merchelloOrders_guest", "Guest")}</uui-table-cell>`;
 
       case "channel":
         return html`<uui-table-cell>${order.channel}</uui-table-cell>`;
@@ -368,7 +407,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         return html`
           <uui-table-cell>
             <span class="badge ${order.paymentStatusCssClass}">
-              ${order.paymentStatusDisplay}
+              ${localizeStatusLabel(this, order.paymentStatusDisplay, order.paymentStatusCssClass)}
             </span>
           </uui-table-cell>
         `;
@@ -378,7 +417,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
           <uui-table-cell>
             <div class="status-cell-stack">
               <span class="badge ${order.fulfillmentStatusCssClass}">
-                ${order.fulfillmentStatus}
+                ${localizeFulfilmentStatusLabel(this, order.fulfillmentStatus)}
               </span>
               ${order.customOrderStatusName
                 ? html`
@@ -457,7 +496,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       }
 
       .numeric-col {
-        text-align: right;
+        text-align: end;
         font-variant-numeric: tabular-nums;
       }
 
@@ -476,7 +515,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
 
       .checkbox-col {
         width: 36px;
-        padding-right: 0;
+        padding-inline-end: 0;
       }
 
       .sort-header-btn {
@@ -546,7 +585,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       }
 
       .currency-indicator {
-        margin-left: var(--uui-size-space-2);
+        margin-inline-start: var(--uui-size-space-2);
         padding: 1px 6px;
         border: 1px solid var(--uui-color-border);
         border-radius: 999px;

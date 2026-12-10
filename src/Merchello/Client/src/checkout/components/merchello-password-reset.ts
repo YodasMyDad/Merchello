@@ -11,6 +11,12 @@ export class MerchelloPasswordResetElement extends LightDomElement {
   @property({ type: String })
   public token = "";
 
+  @property({ type: String, attribute: "data-script-id" })
+  public dataScriptId = "";
+
+  @property({ attribute: false })
+  public strings: Record<string, string> = {};
+
   @state()
   private _newPassword = "";
 
@@ -38,6 +44,28 @@ export class MerchelloPasswordResetElement extends LightDomElement {
   private _debounceTimer: number | null = null;
   private _validateAbort: AbortController | null = null;
 
+  public override connectedCallback(): void {
+    super.connectedCallback();
+    if (Object.keys(this.strings).length === 0 && this.dataScriptId) {
+      const scriptEl = document.getElementById(this.dataScriptId);
+      if (scriptEl?.textContent) {
+        try {
+          const parsed = JSON.parse(scriptEl.textContent) as Record<string, string>;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            this.strings = parsed;
+          }
+        } catch {
+          // Fallback cleanly to English defaults
+        }
+      }
+    }
+  }
+
+  private _t(key: string, fallback: string): string {
+    const val = this.strings?.[key];
+    return typeof val === "string" && val.trim().length > 0 ? val : fallback;
+  }
+
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
     if (this._debounceTimer !== null) {
@@ -50,7 +78,7 @@ export class MerchelloPasswordResetElement extends LightDomElement {
 
   private get _confirmError(): string {
     if (this._confirmPassword && this._confirmPassword !== this._newPassword) {
-      return "Passwords do not match.";
+      return this._t("checkout.passwordsDoNotMatch", "Passwords do not match.");
     }
     return "";
   }
@@ -98,7 +126,9 @@ export class MerchelloPasswordResetElement extends LightDomElement {
       }
       if (result.success === false || typeof result.isValid !== "boolean") {
         this._passwordErrors = [
-          result.errorMessage || result.message || "Unable to validate password requirements.",
+          result.errorMessage ||
+            result.message ||
+            this._t("checkout.passwordValidationError", "Unable to validate password requirements."),
         ];
         this._isPasswordValid = false;
         return;
@@ -109,7 +139,9 @@ export class MerchelloPasswordResetElement extends LightDomElement {
       if (controller.signal.aborted || password !== this._newPassword) {
         return;
       }
-      this._passwordErrors = ["Unable to validate password requirements."];
+      this._passwordErrors = [
+        this._t("checkout.passwordValidationError", "Unable to validate password requirements."),
+      ];
       this._isPasswordValid = false;
     } finally {
       if (this._validateAbort === controller) {
@@ -135,14 +167,14 @@ export class MerchelloPasswordResetElement extends LightDomElement {
       if (result.success) {
         this._isSuccess = true;
       } else {
-        this._error = result.errorMessage || "Unable to reset password.";
+        this._error = result.errorMessage || this._t("checkout.resetPasswordError", "Unable to reset password.");
         if (result.validationErrors && result.validationErrors.length > 0) {
           this._passwordErrors = result.validationErrors;
           this._isPasswordValid = false;
         }
       }
     } catch {
-      this._error = "An error occurred. Please try again.";
+      this._error = this._t("checkout.genericTryAgainError", "An error occurred. Please try again.");
     } finally {
       this._isSubmitting = false;
     }
@@ -157,15 +189,20 @@ export class MerchelloPasswordResetElement extends LightDomElement {
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
             </svg>
             <div>
-              <p class="text-green-800 text-sm font-semibold">Password reset successful</p>
+              <p class="text-green-800 text-sm font-semibold">
+                ${this._t("checkout.passwordResetSuccessTitle", "Password reset successful")}
+              </p>
               <p class="text-green-700 text-sm mt-1">
-                Your password has been updated. You can now sign in with your new password.
+                ${this._t(
+                  "checkout.passwordResetSuccessBody",
+                  "Your password has been updated. You can now sign in with your new password.",
+                )}
               </p>
             </div>
           </div>
           <div class="text-center">
             <a href="${resolveCheckoutBaseUrl()}" class="inline-block checkout-button-primary px-6 py-2.5 text-sm">
-              Return to checkout
+              ${this._t("checkout.returnToCheckout", "Return to checkout")}
             </a>
           </div>
         </div>
@@ -184,7 +221,7 @@ export class MerchelloPasswordResetElement extends LightDomElement {
 
         <div>
           <label for="newPassword" class="checkout-label-compact">
-            New password <span class="text-red-500" aria-hidden="true">*</span>
+            ${this._t("checkout.newPassword", "New password")} <span class="text-red-500" aria-hidden="true">*</span>
           </label>
           <input
             id="newPassword"
@@ -203,7 +240,7 @@ export class MerchelloPasswordResetElement extends LightDomElement {
                 : ""}"
           />
           ${this._isValidating
-            ? html`<p class="text-xs text-gray-500 mt-1">Checking password requirements...</p>`
+            ? html`<p class="text-xs text-gray-500 mt-1">${this._t("checkout.checkingPassword", "Checking password requirements...")}</p>`
             : nothing}
           ${this._passwordErrors.length > 0
             ? html`
@@ -213,13 +250,13 @@ export class MerchelloPasswordResetElement extends LightDomElement {
               `
             : nothing}
           ${!this._isValidating && this._isPasswordValid && this._newPassword
-            ? html`<p class="text-xs text-green-600 mt-1 font-medium">Password meets all requirements</p>`
+            ? html`<p class="text-xs text-green-600 mt-1 font-medium">${this._t("checkout.passwordMeetsRequirements", "Password meets all requirements")}</p>`
             : nothing}
         </div>
 
         <div>
           <label for="confirmPassword" class="checkout-label-compact">
-            Confirm password <span class="text-red-500" aria-hidden="true">*</span>
+            ${this._t("checkout.confirmPassword", "Confirm password")} <span class="text-red-500" aria-hidden="true">*</span>
           </label>
           <input
             id="confirmPassword"
@@ -249,11 +286,15 @@ export class MerchelloPasswordResetElement extends LightDomElement {
           class="w-full checkout-button-primary py-3 text-sm font-semibold"
           ?disabled=${!this._canSubmit}
         >
-          ${this._isSubmitting ? "Resetting password..." : "Reset password"}
+          ${this._isSubmitting
+            ? this._t("checkout.resettingPassword", "Resetting password...")
+            : this._t("checkout.resetPassword", "Reset Password")}
         </button>
 
         <p class="text-center">
-          <a href="${resolveCheckoutBaseUrl()}" class="text-sm text-accent hover:underline">Back to checkout</a>
+          <a href="${resolveCheckoutBaseUrl()}" class="text-sm text-accent hover:underline">
+            ${this._t("checkout.backToCheckout", "Back to checkout")}
+          </a>
         </p>
       </form>
     `;

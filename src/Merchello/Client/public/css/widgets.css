@@ -132,8 +132,8 @@
 
 .merchello-product-card__badges {
   position: absolute;
-  top: 0.65rem;
-  left: 0.65rem;
+  inset-block-start: 0.65rem;
+  inset-inline-start: 0.65rem;
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;

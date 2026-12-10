@@ -1,5 +1,11 @@
 @model MerchelloProductCardViewModel
 @{
+    var localizedStrings = Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) is ICheckoutLocalizationService locService
+        ? await locService.GetLocalizedStringsAsync(CultureInfo.CurrentUICulture.Name, Context.RequestAborted)
+        : new Dictionary<string, string>();
+    string T(string key, string fallback) =>
+        localizedStrings.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : fallback;
+
     var initials = string.Concat(
         Model.Name
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -42,19 +48,19 @@
                 }
                 else if (Model.OnSale)
                 {
-                    <span class="merchello-product-card__badge merchello-product-card__badge--sale">Sale</span>
+                    <span class="merchello-product-card__badge merchello-product-card__badge--sale">@T("widget.badgeSale", "Sale")</span>
                 }
                 @if (Model.IsDigitalProduct)
                 {
-                    <span class="merchello-product-card__badge">Digital</span>
+                    <span class="merchello-product-card__badge">@T("widget.badgeDigital", "Digital")</span>
                 }
                 @if (Model.IsSubscriptionProduct)
                 {
-                    <span class="merchello-product-card__badge">Subscription</span>
+                    <span class="merchello-product-card__badge">@T("widget.badgeSubscription", "Subscription")</span>
                 }
                 @if (Model.IsBundle)
                 {
-                    <span class="merchello-product-card__badge">Bundle</span>
+                    <span class="merchello-product-card__badge">@T("widget.badgeBundle", "Bundle")</span>
                 }
             </div>
         }
@@ -94,10 +100,10 @@
                     @if (isOnSale && !string.IsNullOrEmpty(Model.FormattedCompareAtPrice))
                     {
                         <span class="merchello-price__current merchello-price__current--sale">
-                            <span class="merchello-sr-only">Sale price: </span>@Model.FormattedPrice
+                            <span class="merchello-sr-only">@T("widget.salePriceSr", "Sale price: ")</span>@Model.FormattedPrice
                         </span>
                         <span class="merchello-price__compare">
-                            <span class="merchello-sr-only">Was: </span>@Model.FormattedCompareAtPrice
+                            <span class="merchello-sr-only">@T("widget.wasPriceSr", "Was: ")</span>@Model.FormattedCompareAtPrice
                         </span>
                     }
                     else
@@ -106,7 +112,7 @@
                     }
                     @if (Model.ShowTaxNote && dp.IncludesTax)
                     {
-                        <span class="merchello-price__tax-note">inc. @dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture)% tax</span>
+                        <span class="merchello-price__tax-note">@string.Format(CultureInfo.CurrentCulture, T("widget.incTaxRate", "inc. {0}% tax"), dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture))</span>
                     }
                 </div>
             </div>
@@ -124,7 +130,7 @@
                 else
                 {
                     <a href="@Model.ProductUrl" class="merchello-product-card__link">
-                        @(Model.HasMultipleVariants ? "Select Options" : "View Product")
+                        @(Model.HasMultipleVariants ? T("widget.selectOptions", "Select Options") : T("widget.viewProduct", "View Product"))
                     </a>
                 }
             </div>

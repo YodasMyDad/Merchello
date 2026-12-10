@@ -17,6 +17,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-warehouses-list")
 export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) {
@@ -81,11 +82,18 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
     e.preventDefault();
     e.stopPropagation();
 
+    const warehouseName =
+      warehouse.name || localizeTerm(this, "merchelloWarehouses_unnamed", "Unnamed");
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Warehouse",
-        content: `Delete warehouse "${warehouse.name || "Unnamed"}". This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloWarehouses_deleteWarehouseHeadline", "Delete Warehouse"),
+        content: localizeTerm(
+          this,
+          "merchelloWarehouses_deleteWarehouseConfirm",
+          'Delete warehouse "%0%". This action cannot be undone.',
+          warehouseName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -106,15 +114,32 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
     this._isDeleting = null;
 
     if (error) {
-      this._errorMessage = `Failed to delete warehouse: ${error.message}`;
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloWarehouses_failedToDeleteWarehouseDetail",
+        "Failed to delete warehouse: %0%",
+        error.message,
+      );
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete warehouse" }
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloWarehouses_couldNotDeleteWarehouse", "Could not delete warehouse"),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Warehouse deleted", message: "The warehouse has been deleted successfully" }
+      data: {
+        headline: localizeTerm(this, "merchelloWarehouses_warehouseDeletedHeadline", "Warehouse deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloWarehouses_warehouseDeletedMessage",
+          "The warehouse has been deleted successfully",
+        ),
+      },
     });
     this._loadWarehouses();
   }
@@ -123,7 +148,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
     return html`
       <div class="loading" role="status" aria-live="polite">
         <uui-loader></uui-loader>
-        <span>Loading warehouses...</span>
+        <span>${localizeTerm(this, "merchelloWarehouses_loadingWarehouses", "Loading warehouses...")}</span>
       </div>
     `;
   }
@@ -135,9 +160,9 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
         <span>${this._errorMessage}</span>
         <uui-button
           look="secondary"
-          label="Retry loading warehouses"
+          label=${localizeTerm(this, "merchelloWarehouses_retryLoadingWarehouses", "Retry loading warehouses")}
           @click=${() => this._loadWarehouses()}>
-          Retry
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -147,8 +172,12 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
     return html`
       <merchello-empty-state
         icon="icon-store"
-        headline="No warehouses configured"
-        message="Add your first warehouse to start fulfilling orders from different locations.">
+        headline=${localizeTerm(this, "merchelloWarehouses_noWarehousesHeadline", "No warehouses configured")}
+        message=${localizeTerm(
+          this,
+          "merchelloWarehouses_noWarehousesMessage",
+          "Add your first warehouse to start fulfilling orders from different locations.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -164,7 +193,8 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
 
   private _renderWarehouseRow(warehouse: WarehouseListDto): unknown {
     const isDeleting = this._isDeleting === warehouse.id;
-    const warehouseLabel = warehouse.name || "Unnamed Warehouse";
+    const warehouseLabel =
+      warehouse.name || localizeTerm(this, "merchelloWarehouses_unnamedWarehouse", "Unnamed Warehouse");
 
     return html`
       <uui-table-row>
@@ -177,13 +207,19 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
         <uui-table-cell>${warehouse.supplierName || "-"}</uui-table-cell>
         <uui-table-cell>
           <span class="count-cell">
-            ${this._renderWarningBadge(warehouse.serviceRegionCount, "No shipping regions configured")}
+            ${this._renderWarningBadge(
+              warehouse.serviceRegionCount,
+              localizeTerm(this, "merchelloWarehouses_noRegionsTooltip", "No shipping regions configured"),
+            )}
             <span>${warehouse.serviceRegionCount}</span>
           </span>
         </uui-table-cell>
         <uui-table-cell>
           <span class="count-cell">
-            ${this._renderWarningBadge(warehouse.shippingOptionCount, "No shipping methods configured")}
+            ${this._renderWarningBadge(
+              warehouse.shippingOptionCount,
+              localizeTerm(this, "merchelloWarehouses_noOptionsTooltip", "No shipping methods configured"),
+            )}
             <span>${warehouse.shippingOptionCount}</span>
           </span>
         </uui-table-cell>
@@ -194,7 +230,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
               href=${getWarehouseDetailHref(warehouse.id)}
               look="secondary"
               compact
-              label=${`Edit ${warehouseLabel}`}>
+              label=${localizeTerm(this, "merchelloWarehouses_editNamedItem", "Edit %0%", warehouseLabel)}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
             ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
@@ -203,7 +239,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
                     look="secondary"
                     color="danger"
                     compact
-                    label=${`Delete ${warehouseLabel}`}
+                    label=${localizeTerm(this, "merchelloWarehouses_deleteNamedItem", "Delete %0%", warehouseLabel)}
                     ?disabled=${isDeleting}
                     @click=${(e: Event) => this._handleDelete(e, warehouse)}>
                     <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -221,12 +257,12 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
       <div class="table-container">
         <uui-table class="warehouse-table">
           <uui-table-head>
-            <uui-table-head-cell>Warehouse</uui-table-head-cell>
-            <uui-table-head-cell>Supplier</uui-table-head-cell>
-            <uui-table-head-cell>Regions</uui-table-head-cell>
-            <uui-table-head-cell>Options</uui-table-head-cell>
-            <uui-table-head-cell>Address</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_warehouse", "Warehouse")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloSuppliers_supplier", "Supplier")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_regions", "Regions")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_options", "Options")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_address", "Address")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._warehouses.map((w) => this._renderWarehouseRow(w))}
         </uui-table>
@@ -260,8 +296,8 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
                         href=${getWarehouseCreateHref()}
                         look="primary"
                         color="positive"
-                        label="Add Warehouse">
-                        Add Warehouse
+                        label=${localizeTerm(this, "merchelloWarehouses_addWarehouse", "Add Warehouse")}>
+                        ${localizeTerm(this, "merchelloWarehouses_addWarehouse", "Add Warehouse")}
                       </uui-button>
                     </div>
                   </div>
@@ -272,7 +308,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
           <!-- Info Banner -->
           <div class="info-banner">
             <uui-icon name="icon-info"></uui-icon>
-            <span>Warehouses define your shipping origins. Configure service regions to specify where each warehouse can ship to, then add shipping options with costs.</span>
+            <span>${localizeTerm(this, "merchelloWarehouses_infoBanner", "Warehouses define your shipping origins. Configure service regions to specify where each warehouse can ship to, then add shipping options with costs.")}</span>
           </div>
 
           <!-- Content -->
@@ -372,7 +408,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

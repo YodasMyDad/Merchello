@@ -51,6 +51,8 @@ import "@shared/components/line-item-identity.element.js";
 import "@shared/components/actions-dropdown.element.js";
 import "@shared/presence/editing-presence.element.js";
 import "@extensions/components/merchello-extension-slots.element.js";
+import { getActiveBackofficeLocale, localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+import { localizeBalanceStatusLabel, localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
 
 @customElement("merchello-order-detail")
 export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
@@ -174,13 +176,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Updated", message: "Custom order status updated." },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_customStatusUpdatedHeadline", "Updated"),
+        message: localizeTerm(this, "merchelloOrders_customStatusUpdatedMessage", "Custom order status updated."),
+      },
     });
     await this.#workspaceContext?.reload();
   }
@@ -192,7 +197,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this._isDownloadingDocument = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Print failed", message: error?.message ?? "Unable to generate invoice PDF." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_printFailed", "Print failed"),
+          message:
+            error?.message ??
+            localizeTerm(this, "merchelloOrders_unableToGenerateInvoicePdf", "Unable to generate invoice PDF."),
+        },
       });
       return;
     }
@@ -206,7 +216,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this._isDownloadingDocument = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Print failed", message: error?.message ?? "Unable to generate packing slip PDF." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_printFailed", "Print failed"),
+          message:
+            error?.message ??
+            localizeTerm(
+              this,
+              "merchelloOrders_unableToGeneratePackingSlipPdf",
+              "Unable to generate packing slip PDF.",
+            ),
+        },
       });
       return;
     }
@@ -223,7 +242,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this._isDownloadingDocument = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Export failed", message: error?.message ?? "Unable to export order." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_exportFailed", "Export failed"),
+          message:
+            error?.message ?? localizeTerm(this, "merchelloOrders_unableToExportOrder", "Unable to export order."),
+        },
       });
       return;
     }
@@ -271,7 +294,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
     if (error) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Countries unavailable", message: "Could not load country list for address editing." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_countriesUnavailable", "Countries unavailable"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_countriesUnavailableMessage",
+            "Could not load country list for address editing.",
+          ),
+        },
       });
       return;
     }
@@ -295,11 +325,22 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     try {
       await navigator.clipboard.writeText(value);
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Copied", message: `${label} copied to clipboard.` },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_copied", "Copied"),
+          message: localizeTerm(this, "merchelloOrders_copiedMessage", "%0% copied to clipboard.", label),
+        },
       });
     } catch {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Copy failed", message: `Unable to copy ${label.toLowerCase()}.` },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_copyFailed", "Copy failed"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_unableToCopyMessage",
+            "Unable to copy %0%.",
+            label.toLowerCase(),
+          ),
+        },
       });
     }
   }
@@ -341,10 +382,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Release to Supplier",
-        content:
+        headline: localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier"),
+        content: localizeTerm(
+          this,
+          "merchelloOrders_releaseToSupplierConfirm",
           "Submit this order to Supplier Direct immediately? If no shipment exists yet, a Preparing shipment will be created automatically.",
-        confirmLabel: "Release",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloOrders_release", "Release"),
         color: "positive",
       },
     });
@@ -365,17 +409,21 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Release failed",
+          headline: localizeTerm(this, "merchelloOrders_releaseFailed", "Release failed"),
           message: error.message,
         },
       });
       return;
     }
 
-    const message = data?.message?.trim() || "Order released to supplier.";
+    const message =
+      data?.message?.trim() ||
+      localizeTerm(this, "merchelloOrders_orderReleasedToSupplier", "Order released to supplier.");
     this.#notificationContext?.peek(data?.alreadyReleased ? "warning" : "positive", {
       data: {
-        headline: data?.alreadyReleased ? "Already Released" : "Released to Supplier",
+        headline: data?.alreadyReleased
+          ? localizeTerm(this, "merchelloOrders_alreadyReleased", "Already Released")
+          : localizeTerm(this, "merchelloOrders_releasedToSupplier", "Released to Supplier"),
         message,
       },
     });
@@ -395,17 +443,21 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Retry failed",
+          headline: localizeTerm(this, "merchelloOrders_retryFailed", "Retry failed"),
           message: error.message,
         },
       });
       return;
     }
 
-    const message = data?.message?.trim() || "Order submitted to fulfilment provider.";
+    const message =
+      data?.message?.trim() ||
+      localizeTerm(this, "merchelloOrders_orderSubmittedToFulfilment", "Order submitted to fulfilment provider.");
     this.#notificationContext?.peek(data?.alreadySubmitted ? "warning" : "positive", {
       data: {
-        headline: data?.alreadySubmitted ? "Already Submitted" : "Fulfilment Resubmitted",
+        headline: data?.alreadySubmitted
+          ? localizeTerm(this, "merchelloOrders_alreadySubmitted", "Already Submitted")
+          : localizeTerm(this, "merchelloOrders_fulfilmentResubmitted", "Fulfilment Resubmitted"),
         message,
       },
     });
@@ -463,10 +515,22 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       // Show success notification
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Invoice Cancelled",
+          headline: localizeTerm(this, "merchelloOrders_invoiceCancelledHeadline", "Invoice Cancelled"),
           message: result.cancelledOrderCount
-            ? `${result.cancelledOrderCount} order(s) cancelled and stock released.`
-            : "Invoice has been cancelled.",
+            ? result.cancelledOrderCount === 1
+              ? localizeTerm(
+                  this,
+                  "merchelloOrders_cancelledOrdersCountSingular",
+                  "%0% order cancelled and stock released.",
+                  result.cancelledOrderCount,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOrders_cancelledOrdersCountPlural",
+                  "%0% orders cancelled and stock released.",
+                  result.cancelledOrderCount,
+                )
+            : localizeTerm(this, "merchelloOrders_invoiceHasBeenCancelledPeriod", "Invoice has been cancelled."),
         },
       });
 
@@ -477,12 +541,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private async _handleDeleteInvoice(): Promise<void> {
     if (!this._order || !this.#modalManager || this._isDeletingInvoice) return;
 
-    const invoiceNumber = this._order.invoiceNumber || "this invoice";
+    const invoiceNumber =
+      this._order.invoiceNumber || localizeTerm(this, "merchelloOrders_thisInvoice", "this invoice");
     const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Invoice",
-        content: `Delete ${invoiceNumber}? Reserved stock on unfulfilled orders will be released and this invoice will be archived.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloOrders_deleteInvoice", "Delete Invoice"),
+        content: localizeTerm(
+          this,
+          "merchelloOrders_deleteInvoiceConfirm",
+          "Delete %0%? Reserved stock on unfulfilled orders will be released and this invoice will be archived.",
+          invoiceNumber,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -502,13 +572,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Delete failed", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloOrders_deleteFailed", "Delete failed"), message: error.message },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Invoice deleted", message: `${invoiceNumber} has been deleted.` },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_invoiceDeleted", "Invoice deleted"),
+        message: localizeTerm(this, "merchelloOrders_invoiceDeletedMessage", "%0% has been deleted.", invoiceNumber),
+      },
     });
     navigateToOrdersList();
   }
@@ -527,7 +600,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this.#modalManager.open(this, MERCHELLO_CUSTOMER_ORDERS_MODAL, {
       data: {
         email,
-        customerName: this._order.billingAddress?.name || "Customer",
+        customerName:
+          this._order.billingAddress?.name || localizeTerm(this, "merchelloOrders_customer", "Customer"),
         customerId: this._hasValidCustomerId() ? this._order.customerId : undefined,
         hasAccountTerms: this._order.hasAccountTerms,
       },
@@ -541,7 +615,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
     if (error || !customer) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: "Could not load customer details" }
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: localizeTerm(this, "merchelloOrders_couldNotLoadCustomer", "Could not load customer details"),
+        },
       });
       return;
     }
@@ -554,14 +631,17 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Customer updated", message: "Customer details have been saved" }
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_customerUpdated", "Customer updated"),
+          message: localizeTerm(this, "merchelloOrders_customerSavedMessage", "Customer details have been saved"),
+        },
       });
       await this._reloadOrderAndPanels(this._order.id);
     }
   }
 
   private _formatAddress(address: AddressDto | null): string[] {
-    if (!address) return ["No address"];
+    if (!address) return [localizeTerm(this, "merchelloOrders_noAddress", "No address")];
     const lines: string[] = [];
     if (address.name) lines.push(address.name);
     if (address.company) lines.push(address.company);
@@ -671,24 +751,28 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     if (this._editingSection === 'contact') {
       if (data.email && !this._validateEmail(data.email)) {
-        errors.email = 'Please enter a valid email address';
+        errors.email = localizeTerm(
+          this,
+          "merchelloOrders_validEmailRequired",
+          "Please enter a valid email address",
+        );
       }
     } else {
       // Address validation for shipping/billing
       if (!data.name?.trim()) {
-        errors.name = 'Name is required';
+        errors.name = localizeTerm(this, "merchelloOrders_nameRequired", "Name is required");
       }
       if (!data.addressOne?.trim()) {
-        errors.addressOne = 'Address is required';
+        errors.addressOne = localizeTerm(this, "merchelloOrders_addressRequired", "Address is required");
       }
       if (!data.townCity?.trim()) {
-        errors.townCity = 'Town/City is required';
+        errors.townCity = localizeTerm(this, "merchelloOrders_cityRequired", "Town / City is required");
       }
       if (!data.postalCode?.trim()) {
-        errors.postalCode = 'Postal code is required';
+        errors.postalCode = localizeTerm(this, "merchelloOrders_postcodeRequired", "Postcode is required");
       }
       if (!data.countryCode) {
-        errors.countryCode = 'Country is required';
+        errors.countryCode = localizeTerm(this, "merchelloOrders_countryRequired", "Country is required");
       }
     }
 
@@ -737,14 +821,22 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     if (result.error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to save", message: result.error.message || "Could not save address changes" }
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToSave", "Failed to save changes"),
+          message:
+            result.error.message ||
+            localizeTerm(this, "merchelloOrders_couldNotSaveAddress", "Could not save address changes"),
+        },
       });
       return;
     }
 
     // Show success notification
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Address updated", message: "Changes have been saved successfully" }
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_addressUpdated", "Address updated"),
+        message: localizeTerm(this, "merchelloOrders_changesSavedMessage", "Changes have been saved successfully"),
+      },
     });
 
     // Reload order data and close edit mode
@@ -782,14 +874,20 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to save", message: error.message || "Could not save purchase order" }
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToSave", "Failed to save changes"),
+          message: error.message || localizeTerm(this, "merchelloOrders_couldNotSavePo", "Could not save purchase order"),
+        },
       });
       return;
     }
 
     // Show success notification
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Purchase order updated", message: "Changes have been saved successfully" }
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_poUpdated", "Purchase order updated"),
+        message: localizeTerm(this, "merchelloOrders_changesSavedMessage", "Changes have been saved successfully"),
+      },
     });
 
     // Reload order data and close edit mode
@@ -854,10 +952,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private _renderRegionField(): TemplateResult {
     const hasError = !!this._validationErrors.countyState;
     const fieldId = `inline-${this._editingSection}-region`;
+    const regionLabel = localizeTerm(this, "merchelloCommon_region", "County / State");
     if (this._isLoadingRegions) {
       return html`
         <div class="form-field">
-          <label class="inline-field-label" for=${fieldId}>County/State</label>
+          <label class="inline-field-label" for=${fieldId}>${regionLabel}</label>
           <uui-loader-bar></uui-loader-bar>
         </div>
       `;
@@ -867,7 +966,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       const currentCode = this._editFormData.regionCode ?? "";
       const currentName = this._editFormData.countyState ?? "";
       const options = [
-        { name: "Select state/region...", value: "", selected: !currentCode && !currentName },
+        {
+          name: localizeTerm(this, "merchelloOrders_selectStateRegionPlaceholder", "Select state / region..."),
+          value: "",
+          selected: !currentCode && !currentName,
+        },
         ...this._regions.map((r) => ({
           name: r.name,
           value: r.regionCode,
@@ -879,10 +982,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
       return html`
         <div class="form-field ${hasError ? "has-error" : ""}">
-          <label class="inline-field-label" for=${fieldId}>County/State</label>
+          <label class="inline-field-label" for=${fieldId}>${regionLabel}</label>
           <uui-select
             id=${fieldId}
-            label="County/State"
+            label=${regionLabel}
             .options=${options}
             @change=${(e: Event) => {
               const code = (e.target as HTMLSelectElement).value;
@@ -899,12 +1002,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       `;
     }
 
-    return this._renderInput("countyState", "County/State", "County/State");
+    return this._renderInput("countyState", regionLabel, regionLabel);
   }
 
   private _getCountryOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Select country...", value: "", selected: !this._editFormData.countryCode },
+      {
+        name: localizeTerm(this, "merchelloOrders_selectCountryPlaceholder", "Select country..."),
+        value: "",
+        selected: !this._editFormData.countryCode,
+      },
       ...this._countries.map((c) => ({
         name: c.name,
         value: c.code,
@@ -916,13 +1023,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private _renderCountrySelect(): TemplateResult {
     const hasError = !!this._validationErrors.countryCode;
     const selectId = `inline-${this._editingSection}-country`;
+    const countryLabel = localizeTerm(this, "merchelloCommon_country", "Country");
     return html`
       <div class="form-field ${hasError ? "has-error" : ""}">
-        <label class="inline-field-label" for=${selectId}>Country</label>
+        <label class="inline-field-label" for=${selectId}>${countryLabel}</label>
         <uui-select
           id=${selectId}
-          label="Country"
-          placeholder="Select country"
+          label=${countryLabel}
+          placeholder=${localizeTerm(this, "merchelloOrders_selectCountryPlaceholder", "Select country...")}
           .options=${this._getCountryOptions()}
           @change=${(e: Event) => {
             const select = e.target as HTMLSelectElement;
@@ -948,6 +1056,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
   private _renderFulfillmentShipmentsSummary(shipments: ShipmentDto[]): unknown {
     if (!shipments || shipments.length === 0) return nothing;
+    const copyTrackingLabel = localizeTerm(this, "merchelloOrders_copyTrackingNumber", "Copy tracking number");
+    const trackingNumberLabel = localizeTerm(this, "merchelloOrders_trackingNumberLabel", "Tracking number");
 
     return html`
       <div class="fulfillment-shipments-summary">
@@ -955,7 +1065,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           const safeUrl = getSafeHttpUrl(shipment.trackingUrl);
           return html`
             <div class="fulfillment-shipment-pill">
-              <span class="shipment-mini-badge ${shipment.statusCssClass}">${shipment.statusLabel}</span>
+              <span class="shipment-mini-badge ${shipment.statusCssClass}">
+                ${localizeStatusLabel(this, shipment.statusLabel, shipment.statusCssClass)}
+              </span>
               ${shipment.carrier ? html`<span class="shipment-mini-carrier">${shipment.carrier}</span>` : nothing}
               ${shipment.trackingNumber
                 ? html`
@@ -965,14 +1077,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     <uui-button
                       look="secondary"
                       compact
-                      label="Copy tracking number"
-                      title="Copy tracking number"
-                      @click=${() => this._copyValue(shipment.trackingNumber!, "Tracking number")}
+                      label=${copyTrackingLabel}
+                      title=${copyTrackingLabel}
+                      @click=${() => this._copyValue(shipment.trackingNumber!, trackingNumberLabel)}
                     >
                       <uui-icon name="icon-documents"></uui-icon>
                     </uui-button>
                   `
-                : html`<span class="muted">No tracking number</span>`}
+                : html`<span class="muted">${localizeTerm(this, "merchelloOrders_noTrackingNumber", "No tracking number")}</span>`}
             </div>
           `;
         })}
@@ -1000,7 +1112,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected || !result?.recorded) return;
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Payment Recorded", message: "Manual payment recorded successfully." },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_paymentRecorded", "Payment Recorded"),
+        message: localizeTerm(
+          this,
+          "merchelloOrders_manualPaymentRecordedMessage",
+          "Manual payment recorded successfully.",
+        ),
+      },
     });
     this._handlePaymentChange();
   }
@@ -1020,20 +1139,28 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     const currencyCode = this._order?.currencyCode;
     const currencySymbol = this._order?.currencySymbol;
     const lineItemRows = this._getFulfillmentLineItemRows(fulfillmentOrder.lineItems ?? []);
+    const copyProviderRefLabel = localizeTerm(
+      this,
+      "merchelloOrders_copyProviderReference",
+      "Copy provider reference",
+    );
+    const providerRefLabel = localizeTerm(this, "merchelloOrders_providerReference", "Provider reference");
+    const fulfilLabel = localizeTerm(this, "merchelloOrders_fulfil", "Fulfil");
+    const releaseToSupplierLabel = localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier");
 
     const disabledFulfillLabel =
       fulfillmentOrder.status === OrderStatus.Shipped || fulfillmentOrder.status === OrderStatus.Completed
-        ? "Fulfilled"
+        ? localizeTerm(this, "merchelloStatus_fulfilled", "Fulfilled")
         : fulfillmentOrder.status === OrderStatus.Processing
-          ? "Assigned"
-          : fulfillmentOrder.statusLabel;
+          ? localizeTerm(this, "merchelloOrders_statusAssigned", "Assigned")
+          : localizeFulfilmentStatusLabel(this, fulfillmentOrder.statusLabel);
 
     return html`
       <div class="card fulfillment-card">
         <div class="fulfillment-header">
           <span class="fulfillment-status-badge ${fulfillmentOrder.statusCssClass}">
             <uui-icon name="icon-box"></uui-icon>
-            ${fulfillmentOrder.statusLabel}
+            ${localizeFulfilmentStatusLabel(this, fulfillmentOrder.statusLabel)}
           </span>
           ${fulfillmentOrder.customOrderStatusName
             ? html`
@@ -1050,11 +1177,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             ? html`
                 <uui-select
                   class="custom-status-select"
-                  label="Custom order stage"
+                  label=${localizeTerm(this, "merchelloOrders_customOrderStageLabel", "Custom order stage")}
                   ?disabled=${this._updatingCustomStatusOrderId === fulfillmentOrder.id}
                   .options=${[
                     {
-                      name: "No custom stage",
+                      name: localizeTerm(this, "merchelloOrders_noCustomStage", "No custom stage"),
                       value: "",
                       selected: !fulfillmentOrder.customOrderStatusId,
                     },
@@ -1074,11 +1201,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 <uui-button
                   look="secondary"
                   compact
-                  label="Print Packing Slip"
+                  label=${localizeTerm(this, "merchelloOrders_printPackingSlipLabel", "Print Packing Slip")}
                   ?disabled=${this._isDownloadingDocument}
                   @click=${() => void this._handleDownloadPackingSlipPdf(fulfillmentOrder.id)}
                 >
-                  Packing Slip
+                  ${localizeTerm(this, "merchelloOrders_packingSlip", "Packing Slip")}
                 </uui-button>
               `
             : nothing}
@@ -1097,9 +1224,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 <uui-button
                   look="secondary"
                   compact
-                  label="Copy provider reference"
-                  title="Copy provider reference"
-                  @click=${() => this._copyValue(fulfillmentOrder.fulfilmentProviderReference!, "Provider reference")}
+                  label=${copyProviderRefLabel}
+                  title=${copyProviderRefLabel}
+                  @click=${() => this._copyValue(fulfillmentOrder.fulfilmentProviderReference!, providerRefLabel)}
                 >
                   <uui-icon name="icon-documents"></uui-icon>
                 </uui-button>
@@ -1111,7 +1238,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           ` : nothing}
           ${!isSimpleMode() && fulfillmentOrder.fulfilmentSubmittedAt ? html`
             <span class="fulfillment-submitted-at" title=${formatDateTime(fulfillmentOrder.fulfilmentSubmittedAt)}>
-              Submitted ${formatShortDate(fulfillmentOrder.fulfilmentSubmittedAt)}
+              ${localizeTerm(
+                this,
+                "merchelloOrders_submittedDate",
+                "Submitted %0%",
+                formatShortDate(fulfillmentOrder.fulfilmentSubmittedAt),
+              )}
             </span>
           ` : nothing}
         </div>
@@ -1120,17 +1252,23 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <uui-icon name="icon-alert"></uui-icon>
             <span class="fulfillment-error-text">${fulfillmentOrder.fulfilmentErrorMessage}</span>
             ${fulfillmentOrder.fulfilmentRetryCount > 0 ? html`
-              <span class="fulfillment-retry-count">(${fulfillmentOrder.fulfilmentRetryCount} ${fulfillmentOrder.fulfilmentRetryCount === 1 ? "attempt" : "attempts"})</span>
+              <span class="fulfillment-retry-count">
+                (${fulfillmentOrder.fulfilmentRetryCount === 1
+                  ? localizeTerm(this, "merchelloOrders_attemptSingular", "%0% attempt", fulfillmentOrder.fulfilmentRetryCount)
+                  : localizeTerm(this, "merchelloOrders_attemptPlural", "%0% attempts", fulfillmentOrder.fulfilmentRetryCount)})
+              </span>
             ` : nothing}
             ${fulfillmentOrder.canRetryFulfilment && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil) ? html`
               <uui-button
                 look="secondary"
                 compact
-                label="Retry fulfilment"
+                label=${localizeTerm(this, "merchelloOrders_retryFulfilmentLabel", "Retry fulfilment")}
                 ?disabled=${isRetrying}
                 @click=${() => this._retryFulfilmentOrder(fulfillmentOrder)}
               >
-                ${isRetrying ? "Retrying..." : "Retry Fulfilment"}
+                ${isRetrying
+                  ? localizeTerm(this, "merchelloOrders_retrying", "Retrying...")
+                  : localizeTerm(this, "merchelloOrders_retryFulfilment", "Retry Fulfilment")}
               </uui-button>
             ` : nothing}
           </div>
@@ -1138,14 +1276,24 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
         ${awaitingExplicitReleasePayment ? html`
           <div class="fulfillment-release-hint">
             <uui-icon name="icon-info"></uui-icon>
-            <span>Supplier Direct release will be available once this invoice is paid in full.</span>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloOrders_supplierDirectReleaseHint",
+                "Supplier Direct release will be available once this invoice is paid in full.",
+              )}
+            </span>
           </div>
         ` : nothing}
         <div class="fulfillment-shipping-method">
           <uui-icon name="icon-truck"></uui-icon>
           <div class="fulfillment-shipping-details">
             <span class="fulfillment-shipping-name">${fulfillmentOrder.deliveryMethod}</span>
-            <span class="fulfillment-shipping-cost ${fulfillmentOrder.shippingCost === 0 ? "free-shipping" : ""}">${fulfillmentOrder.shippingCost === 0 ? "FREE" : formatCurrency(fulfillmentOrder.shippingCost, currencyCode, currencySymbol)}</span>
+            <span class="fulfillment-shipping-cost ${fulfillmentOrder.shippingCost === 0 ? "free-shipping" : ""}">
+              ${fulfillmentOrder.shippingCost === 0
+                ? localizeTerm(this, "merchelloOrders_free", "FREE")
+                : formatCurrency(fulfillmentOrder.shippingCost, currencyCode, currencySymbol)}
+            </span>
           </div>
         </div>
         ${this._renderFulfillmentShipmentsSummary(fulfillmentOrder.shipments)}
@@ -1171,11 +1319,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Release to Supplier"
+                    label=${releaseToSupplierLabel}
                     ?disabled=${isReleasing}
                     @click=${() => this._releaseSupplierDirectOrder(fulfillmentOrder)}
                   >
-                    ${isReleasing ? "Releasing..." : "Release to Supplier"}
+                    ${isReleasing
+                      ? localizeTerm(this, "merchelloOrders_releasing", "Releasing...")
+                      : releaseToSupplierLabel}
                   </uui-button>
                 `
               : nothing}
@@ -1184,11 +1334,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   <uui-button
                     look="${canFulfill ? "primary" : "secondary"}"
                     color="${canFulfill ? "positive" : "default"}"
-                    label="${canFulfill ? "Fulfill" : disabledFulfillLabel}"
+                    label="${canFulfill ? fulfilLabel : disabledFulfillLabel}"
                     ?disabled=${!canFulfill}
                     @click=${canFulfill ? this._openFulfillmentModal : nothing}
                   >
-                    ${canFulfill ? "Fulfill" : disabledFulfillLabel}
+                    ${canFulfill ? fulfilLabel : disabledFulfillLabel}
                   </uui-button>
                 `
               : nothing}
@@ -1283,9 +1433,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     const isAddon = isChild || this._isAddonLineItem(lineItem);
     const mediaKey = this._resolveFulfillmentMediaKey(lineItem, isChild);
     const selectedOptions = isAddon ? [] : (lineItem.selectedOptions ?? []);
+    const addonLabel = localizeTerm(this, "merchelloOrders_addon", "Add-on");
     const lineItemName = isAddon
-      ? lineItem.name || lineItem.productRootName || "Add-on"
-      : lineItem.productRootName || lineItem.name || "Unknown item";
+      ? lineItem.name || lineItem.productRootName || addonLabel
+      : lineItem.productRootName || lineItem.name || localizeTerm(this, "merchelloOrders_unknownItem", "Unknown item");
     const amountPrefix = isAddon ? "+" : "";
 
     return html`
@@ -1294,7 +1445,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           ${isAddon ? html`
             <div class="addon-indicator">
               <span class="addon-connector"></span>
-              <span class="addon-badge">Add-on</span>
+              <span class="addon-badge">${addonLabel}</span>
             </div>
           ` : nothing}
           <merchello-line-item-identity
@@ -1330,7 +1481,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this._order) return;
     if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Permission denied", message: "You do not have permission to edit order properties." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_permissionDenied", "Permission denied"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_permissionDeniedOrderProperties",
+            "You do not have permission to edit order properties.",
+          ),
+        },
       });
       return;
     }
@@ -1340,7 +1498,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to save property", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_failedToSaveProperty", "Failed to save property"),
+          message: error.message,
+        },
       });
       return;
     }
@@ -1350,7 +1511,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       extendedData: data ?? { ...(this._order.extendedData ?? {}), [alias]: value },
     };
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Saved", message: `Updated ${alias}.` },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_saved", "Saved"),
+        message: localizeTerm(this, "merchelloOrders_updatedPropertyMessage", "Updated %0%.", alias),
+      },
     });
   }
 
@@ -1362,11 +1526,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     const isToday = date.toDateString() === today.toDateString();
     const isYesterday = date.toDateString() === yesterday.toDateString();
 
-    if (isToday) return "Today";
-    if (isYesterday) return "Yesterday";
+    if (isToday) return localizeTerm(this, "merchelloOrders_today", "Today");
+    if (isYesterday) return localizeTerm(this, "merchelloOrders_yesterday", "Yesterday");
 
     const sameYear = date.getFullYear() === today.getFullYear();
-    return date.toLocaleDateString(undefined, {
+    return date.toLocaleDateString(getActiveBackofficeLocale(this), {
       weekday: "long",
       month: "long",
       day: "numeric",
@@ -1376,7 +1540,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
   private _formatTimeOnly(dateStr: string): string {
     const date = new Date(dateStr);
-    return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(getActiveBackofficeLocale(this), { hour: '2-digit', minute: '2-digit' });
   }
 
   private _groupNotesByDate(notes: InvoiceNoteDto[]): Map<string, InvoiceNoteDto[]> {
@@ -1428,16 +1592,23 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this._isPostingNote = false;
 
     if (error) {
-      this._noteError = error.message || "Failed to post note";
+      const failedToPostNote = localizeTerm(this, "merchelloOrders_failedToPostNote", "Failed to post note");
+      this._noteError = error.message || failedToPostNote;
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to post note", message: error.message || "Could not save the note" }
+        data: {
+          headline: failedToPostNote,
+          message: error.message || localizeTerm(this, "merchelloOrders_couldNotSaveNote", "Could not save the note"),
+        },
       });
       return;
     }
 
     // Show success notification
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Note added", message: "Your note has been posted" }
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_noteAdded", "Note added"),
+        message: localizeTerm(this, "merchelloOrders_notePostedMessage", "Your note has been posted"),
+      },
     });
 
     // Clear form and reload order
@@ -1451,18 +1622,21 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderErrorState(): unknown {
+    const backToOrdersLabel = localizeTerm(this, "merchelloOrders_backToOrdersLabel", "Back to orders");
+    const backToOrdersText = localizeTerm(this, "merchelloOrders_backToOrders", "Back to Orders");
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
     return html`
       <div class="error-state-container">
         <div class="error" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
-          <span>${this._loadError || "Failed to load order."}</span>
+          <span>${this._loadError || localizeTerm(this, "merchelloOrders_failedToLoadOrderPeriod", "Failed to load order.")}</span>
         </div>
         <div class="error-state-actions">
-          <uui-button look="secondary" href=${getOrdersListHref()} label="Back to orders">
-            Back to Orders
+          <uui-button look="secondary" href=${getOrdersListHref()} label=${backToOrdersLabel}>
+            ${backToOrdersText}
           </uui-button>
-          <uui-button look="primary" label="Retry" @click=${() => this.#workspaceContext?.reload()}>
-            Retry
+          <uui-button look="primary" label=${retryLabel} @click=${() => this.#workspaceContext?.reload()}>
+            ${retryLabel}
           </uui-button>
         </div>
       </div>
@@ -1472,10 +1646,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private _renderNotFoundState(): unknown {
     return html`
       <div class="error-state-container">
-        <div class="error" role="alert">Order not found</div>
+        <div class="error" role="alert">${localizeTerm(this, "merchelloOrders_orderNotFound", "Order not found")}</div>
         <div class="error-state-actions">
-          <uui-button look="secondary" href=${getOrdersListHref()} label="Back to orders">
-            Back to Orders
+          <uui-button
+            look="secondary"
+            href=${getOrdersListHref()}
+            label=${localizeTerm(this, "merchelloOrders_backToOrdersLabel", "Back to orders")}
+          >
+            ${localizeTerm(this, "merchelloOrders_backToOrders", "Back to Orders")}
           </uui-button>
         </div>
       </div>
@@ -1504,13 +1682,15 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!order.source) return "";
 
     const parts: string[] = [];
-    parts.push(`Source: ${order.source.displayName || order.source.type}`);
+    parts.push(
+      localizeTerm(this, "merchelloOrders_sourceTooltipName", "Source: %0%", order.source.displayName || order.source.type),
+    );
 
     if (order.source.sourceId) {
-      parts.push(`ID: ${order.source.sourceId}`);
+      parts.push(localizeTerm(this, "merchelloOrders_sourceTooltipId", "ID: %0%", order.source.sourceId));
     }
     if (order.source.protocolVersion) {
-      parts.push(`Version: ${order.source.protocolVersion}`);
+      parts.push(localizeTerm(this, "merchelloOrders_sourceTooltipVersion", "Version: %0%", order.source.protocolVersion));
     }
 
     return parts.join("\n");
@@ -1537,13 +1717,72 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       order.maxRiskScore != null && (order.riskLevel === "high" || order.riskLevel === "medium");
     const shippingMethodLabel =
       order.orders.length > 1
-        ? `${order.orders.length} orders`
-        : order.orders[0]?.deliveryMethod || "Standard";
+        ? localizeTerm(this, "merchelloOrders_orderCountSummary", "%0% orders", order.orders.length)
+        : order.orders[0]?.deliveryMethod || localizeTerm(this, "merchelloOrders_standard", "Standard");
+
+    const copyInvoiceNumberLabel = localizeTerm(this, "merchelloOrders_copyInvoiceNumber", "Copy invoice number");
+    const invoiceNumberLabel = localizeTerm(this, "merchelloOrders_invoiceNumber", "Invoice number");
+    const tabDetailsLabel = localizeTerm(this, "merchelloOrders_tabDetails", "Details");
+    const tabShipmentsLabel = localizeTerm(this, "merchelloOrders_tabShipments", "Shipments");
+    const tabPaymentsLabel = localizeTerm(this, "merchelloOrders_tabPayments", "Payments");
+    const recordPaymentLabel = localizeTerm(this, "merchelloOrders_recordPayment", "Record Payment");
+    const issueRefundLabel = localizeTerm(this, "merchelloOrders_issueRefund", "Issue Refund");
+    const managePaymentsLabel = localizeTerm(this, "merchelloOrders_managePayments", "Manage Payments");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const saveLabel = localizeTerm(this, "merchelloCommon_save", "Save");
+    const savingLabel = localizeTerm(this, "merchelloCommon_saving", "Saving...");
+    const nameLabel = localizeTerm(this, "merchelloCommon_name", "Name");
+    const companyLabel = localizeTerm(this, "merchelloOrders_company", "Company");
+    const addressLine1Label = localizeTerm(this, "merchelloOrders_addressLine1", "Address Line 1");
+    const addressLine2Label = localizeTerm(this, "merchelloOrders_addressLine2", "Address Line 2");
+    const cityLabel = localizeTerm(this, "merchelloCommon_city", "Town / City");
+    const postcodeLabel = localizeTerm(this, "merchelloCommon_postcode", "Postcode");
+    const phoneLabel = localizeTerm(this, "merchelloCommon_phone", "Phone");
+    const emailLabel = localizeTerm(this, "merchelloCommon_email", "Email");
+    const emailAddressLabel = localizeTerm(this, "merchelloOrders_emailAddress", "Email address");
+    const copyEmailLabel = localizeTerm(this, "merchelloOrders_copyEmail", "Copy email");
+    const copyPoLabel = localizeTerm(this, "merchelloOrders_copyPoNumber", "Copy PO number");
+    const poNumberLabel = localizeTerm(this, "merchelloOrders_poNumber", "PO number");
+    const copyShippingAddressLabel = localizeTerm(this, "merchelloOrders_copyShippingAddress", "Copy shipping address");
+    const shippingAddressLabel = localizeTerm(this, "merchelloOrders_shippingAddress", "Shipping address");
+    const visibleToCustomerLabel = localizeTerm(this, "merchelloOrders_visibleToCustomer", "Visible to customer");
+    const postToCustomerLabel = localizeTerm(this, "merchelloOrders_postToCustomer", "Post to Customer");
+    const postLabel = localizeTerm(this, "merchelloOrders_post", "Post");
+    const exportCsvLabel = localizeTerm(this, "merchelloOrders_exportCsv", "Export CSV");
+    const deleteInvoiceLabel = localizeTerm(this, "merchelloOrders_deleteInvoice", "Delete Invoice");
+    const cancelInvoiceLabel = localizeTerm(this, "merchelloOrders_cancelInvoice", "Cancel Invoice");
+    const editOrderLabel = localizeTerm(this, "merchelloOrders_editOrder", "Edit Order");
+    const localizedBalanceLabel = localizeBalanceStatusLabel(this, order.balanceStatusLabel);
+
+    const cancelledSummary = order.dateCancelled
+      ? order.cancelledBy
+        ? localizeTerm(
+            this,
+            "merchelloOrders_cancelledOnBy",
+            "Cancelled on %0% by %1%",
+            formatDateTime(order.dateCancelled),
+            order.cancelledBy,
+          )
+        : localizeTerm(this, "merchelloOrders_cancelledOn", "Cancelled on %0%", formatDateTime(order.dateCancelled))
+      : order.cancelledBy
+        ? localizeTerm(
+            this,
+            "merchelloOrders_invoiceHasBeenCancelledBy",
+            "This invoice has been cancelled by %0%",
+            order.cancelledBy,
+          )
+        : localizeTerm(this, "merchelloOrders_invoiceHasBeenCancelled", "This invoice has been cancelled");
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <!-- Back button -->
-        <uui-button slot="header" compact href=${getOrdersListHref()} label="Back to orders" class="back-button">
+        <uui-button
+          slot="header"
+          compact
+          href=${getOrdersListHref()}
+          label=${localizeTerm(this, "merchelloOrders_backToOrdersLabel", "Back to orders")}
+          class="back-button"
+        >
           <uui-icon name="icon-arrow-left"></uui-icon>
         </uui-button>
 
@@ -1552,36 +1791,79 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           <umb-icon name="icon-receipt"></umb-icon>
           <div class="header-title">
             <div class="header-title-row">
-              <h1>${order.invoiceNumber || "Order"}</h1>
+              <h1>${order.invoiceNumber || localizeTerm(this, "merchelloOrders_orderSingular", "Order")}</h1>
               ${order.invoiceNumber ? html`
                 <uui-button
                   look="secondary"
                   compact
-                  label="Copy invoice number"
-                  title="Copy invoice number"
-                  @click=${() => this._copyValue(order.invoiceNumber, "Invoice number")}
+                  label=${copyInvoiceNumberLabel}
+                  title=${copyInvoiceNumberLabel}
+                  @click=${() => this._copyValue(order.invoiceNumber, invoiceNumberLabel)}
                 >
                   <uui-icon name="icon-documents"></uui-icon>
                 </uui-button>
               ` : nothing}
             </div>
-            <span class="order-meta">${formatDateTime(order.dateCreated)} from ${order.channel}</span>
+            <span class="order-meta">
+              ${localizeTerm(
+                this,
+                "merchelloOrders_orderMetaFromChannel",
+                "%0% from %1%",
+                formatDateTime(order.dateCreated),
+                order.channel,
+              )}
+            </span>
           </div>
-          <span class="badge ${order.paymentStatusCssClass}">${order.paymentStatusDisplay}</span>
-          <span class="badge ${order.fulfillmentStatusCssClass}">${order.fulfillmentStatus}</span>
+          <span class="badge ${order.paymentStatusCssClass}">
+            ${localizeStatusLabel(this, order.paymentStatusDisplay, order.paymentStatusCssClass)}
+          </span>
+          <span class="badge ${order.fulfillmentStatusCssClass}">
+            ${localizeFulfilmentStatusLabel(this, order.fulfillmentStatus)}
+          </span>
           ${order.storeCurrencyCode && order.currencyCode !== order.storeCurrencyCode
             ? html`<span
                 class="badge currency-badge"
                 title=${order.pricingExchangeRate
-                  ? `Multi-currency order: 1 ${order.currencyCode} = ${order.pricingExchangeRate} ${order.storeCurrencyCode}`
-                  : `Customer currency: ${order.currencyCode} (Store: ${order.storeCurrencyCode})`}
+                  ? localizeTerm(
+                      this,
+                      "merchelloOrders_multiCurrencyTooltipRate",
+                      "Multi-currency order: 1 %0% = %1% %2%",
+                      order.currencyCode,
+                      order.pricingExchangeRate,
+                      order.storeCurrencyCode,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloOrders_multiCurrencyTooltipStore",
+                      "Customer currency: %0% (Store: %1%)",
+                      order.currencyCode,
+                      order.storeCurrencyCode,
+                    )}
               >${order.currencyCode}</span>`
             : nothing}
-          ${order.isCancelled ? html`<span class="badge cancelled">Cancelled</span>` : nothing}
-          ${order.isOverdue ? html`<span class="badge cancelled">Overdue</span>` : nothing}
+          ${order.isCancelled ? html`<span class="badge cancelled">${localizeTerm(this, "merchelloStatus_cancelled", "Cancelled")}</span>` : nothing}
+          ${order.isOverdue ? html`<span class="badge cancelled">${localizeTerm(this, "merchelloStatus_overdue", "Overdue")}</span>` : nothing}
           ${hasRiskAlert
-            ? html`<span class="badge ${order.riskLevel === "high" ? "cancelled" : "partial"}" title="Fraud risk score: ${order.maxRiskScore}/100${order.maxRiskScoreSource ? ` (${order.maxRiskScoreSource})` : ""}">
-                ${order.riskLevel === "high" ? "High Risk" : "Medium Risk"} (${order.maxRiskScore})
+            ? html`<span
+                class="badge ${order.riskLevel === "high" ? "cancelled" : "partial"}"
+                title=${order.maxRiskScoreSource
+                  ? localizeTerm(
+                      this,
+                      "merchelloOrders_fraudRiskTooltipWithSource",
+                      "Fraud risk score: %0%/100 (%1%)",
+                      order.maxRiskScore,
+                      order.maxRiskScoreSource,
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloOrders_fraudRiskTooltip",
+                      "Fraud risk score: %0%/100",
+                      order.maxRiskScore,
+                    )}
+              >
+                ${order.riskLevel === "high"
+                  ? localizeTerm(this, "merchelloOrders_highRisk", "High Risk")
+                  : localizeTerm(this, "merchelloOrders_mediumRisk", "Medium Risk")} (${order.maxRiskScore})
               </span>`
             : nothing}
           ${this._renderSourceBadge(order)}
@@ -1600,25 +1882,27 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           <!-- Tabs in header slot -->
           <uui-tab-group slot="header">
             <uui-tab
-              label="Details"
+              label=${tabDetailsLabel}
               href=${this._getTabHref("details") ?? nothing}
               ?active=${activeTab === "details"}
             >
-              Details
+              ${tabDetailsLabel}
             </uui-tab>
             <uui-tab
-              label="Shipments"
+              label=${tabShipmentsLabel}
               href=${this._getTabHref("shipments") ?? nothing}
               ?active=${activeTab === "shipments"}
             >
-              Shipments${totalShipmentCount > 0 ? ` (${totalShipmentCount})` : ""}
+              ${totalShipmentCount > 0
+                ? localizeTerm(this, "merchelloOrders_tabShipmentsCount", "Shipments (%0%)", totalShipmentCount)
+                : tabShipmentsLabel}
             </uui-tab>
             <uui-tab
-              label="Payments"
+              label=${tabPaymentsLabel}
               href=${this._getTabHref("payments") ?? nothing}
               ?active=${activeTab === "payments"}
             >
-              Payments
+              ${tabPaymentsLabel}
             </uui-tab>
           </uui-tab-group>
 
@@ -1658,11 +1942,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           <div class="status-banner status-banner--danger" role="status">
             <uui-icon name="icon-wrong"></uui-icon>
             <div>
-              <strong>Invoice Cancelled</strong>
+              <strong>${localizeTerm(this, "merchelloOrders_invoiceCancelledHeadline", "Invoice Cancelled")}</strong>
               <p>
-                ${order.dateCancelled ? `Cancelled on ${formatDateTime(order.dateCancelled)}` : "This invoice has been cancelled"}
-                ${order.cancelledBy ? ` by ${order.cancelledBy}` : ""}.
-                ${order.cancellationReason ? ` Reason: ${order.cancellationReason}` : ""}
+                ${cancelledSummary}.
+                ${order.cancellationReason
+                  ? ` ${localizeTerm(this, "merchelloOrders_reasonPrefix", "Reason: %0%", order.cancellationReason)}`
+                  : ""}
               </p>
             </div>
           </div>
@@ -1672,10 +1957,19 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           <div class="status-banner status-banner--danger" role="status">
             <uui-icon name="icon-alert"></uui-icon>
             <div>
-              <strong>Invoice Overdue</strong>
+              <strong>${localizeTerm(this, "merchelloOrders_invoiceOverdueHeadline", "Invoice Overdue")}</strong>
               <p>
-                Payment was due on ${formatShortDate(order.dueDate)}${order.daysUntilDue != null ? ` (${Math.abs(order.daysUntilDue)} day${Math.abs(order.daysUntilDue) !== 1 ? "s" : ""} overdue)` : ""}.
-                Outstanding balance: ${formatCurrency(order.balanceDue, order.currencyCode, order.currencySymbol)}.
+                ${localizeTerm(this, "merchelloOrders_paymentWasDueOn", "Payment was due on %0%", formatShortDate(order.dueDate))}${order.daysUntilDue != null
+                  ? ` (${Math.abs(order.daysUntilDue) === 1
+                      ? localizeTerm(this, "merchelloOrders_dayOverdueSingular", "%0% day overdue", Math.abs(order.daysUntilDue))
+                      : localizeTerm(this, "merchelloOrders_daysOverduePlural", "%0% days overdue", Math.abs(order.daysUntilDue))})`
+                  : ""}.
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_outstandingBalanceAmount",
+                  "Outstanding balance: %0%.",
+                  formatCurrency(order.balanceDue, order.currencyCode, order.currencySymbol),
+                )}
               </p>
             </div>
           </div>
@@ -1683,14 +1977,23 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           <div class="status-banner status-banner--info" role="status">
             <uui-icon name="icon-calendar"></uui-icon>
             <div>
-              <strong>Payment Due ${formatShortDate(order.dueDate)}</strong>
+              <strong>
+                ${localizeTerm(this, "merchelloOrders_paymentDueHeadline", "Payment Due %0%", formatShortDate(order.dueDate))}
+              </strong>
               <p>
                 ${order.daysUntilDue === 0
-                  ? "Payment is due today."
+                  ? localizeTerm(this, "merchelloOrders_paymentDueToday", "Payment is due today.")
                   : order.daysUntilDue != null && order.daysUntilDue > 0
-                    ? `Due in ${order.daysUntilDue} day${order.daysUntilDue !== 1 ? "s" : ""}.`
+                    ? order.daysUntilDue === 1
+                      ? localizeTerm(this, "merchelloOrders_dueInDaySingular", "Due in %0% day.", order.daysUntilDue)
+                      : localizeTerm(this, "merchelloOrders_dueInDaysPlural", "Due in %0% days.", order.daysUntilDue)
                     : ""}
-                Balance due: ${formatCurrency(order.balanceDue, order.currencyCode, order.currencySymbol)}.
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_balanceDueSentence",
+                  "Balance due: %0%.",
+                  formatCurrency(order.balanceDue, order.currencyCode, order.currencySymbol),
+                )}
               </p>
             </div>
           </div>
@@ -1707,8 +2010,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <div class="card payment-card">
               <div class="card-header payment-card-header">
                 <div class="payment-card-title">
-                  <span class="badge ${order.paymentStatusCssClass}">${order.paymentStatusDisplay}</span>
-                  <h3>Payment Summary</h3>
+                  <span class="badge ${order.paymentStatusCssClass}">
+                    ${localizeStatusLabel(this, order.paymentStatusDisplay, order.paymentStatusCssClass)}
+                  </span>
+                  <h3>${localizeTerm(this, "merchelloOrders_paymentSummary", "Payment Summary")}</h3>
                 </div>
                 <div class="payment-card-actions">
                   ${!order.isCancelled && order.balanceDue > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
@@ -1717,10 +2022,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                           look="primary"
                           color="positive"
                           compact
-                          label="Record Payment"
+                          label=${recordPaymentLabel}
                           @click=${this._openQuickManualPaymentModal}
                         >
-                          Record Payment
+                          ${recordPaymentLabel}
                         </uui-button>
                       `
                     : nothing}
@@ -1729,10 +2034,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                         <uui-button
                           look="secondary"
                           compact
-                          label=${order.creditDue > 0 ? "Issue Refund" : "Manage Payments"}
+                          label=${order.creditDue > 0 ? issueRefundLabel : managePaymentsLabel}
                           href=${this._getTabHref("payments")!}
                         >
-                          ${order.creditDue > 0 ? "Issue Refund" : "Payments"}
+                          ${order.creditDue > 0 ? issueRefundLabel : tabPaymentsLabel}
                         </uui-button>
                       `
                     : nothing}
@@ -1743,10 +2048,25 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   <div class="fx-rate-banner">
                     <uui-icon name="icon-globe"></uui-icon>
                     <div class="fx-rate-details">
-                      <strong>Multi-currency order (${order.currencyCode} &rarr; ${order.storeCurrencyCode})</strong>
+                      <strong>
+                        ${localizeTerm(
+                          this,
+                          "merchelloOrders_multiCurrencyBannerTitle",
+                          "Multi-currency order (%0% → %1%)",
+                          order.currencyCode,
+                          order.storeCurrencyCode,
+                        )}
+                      </strong>
                       ${order.pricingExchangeRate != null
                         ? html`<span class="fx-rate-meta">
-                            Locked rate: 1 ${order.currencyCode} = ${order.pricingExchangeRate} ${order.storeCurrencyCode}
+                            ${localizeTerm(
+                              this,
+                              "merchelloOrders_lockedRateMeta",
+                              "Locked rate: 1 %0% = %1% %2%",
+                              order.currencyCode,
+                              order.pricingExchangeRate,
+                              order.storeCurrencyCode,
+                            )}
                             ${order.pricingExchangeRateSource ? ` (${order.pricingExchangeRateSource})` : ""}
                             ${order.pricingExchangeRateTimestampUtc ? ` · ${formatDateTime(order.pricingExchangeRateTimestampUtc)}` : ""}
                           </span>`
@@ -1755,7 +2075,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   </div>
                 ` : nothing}
                 <div class="summary-row">
-                  <span>Subtotal</span>
+                  <span>${localizeTerm(this, "merchelloCommon_subtotal", "Subtotal")}</span>
                   <span>${formatItemCount(order.itemCount)}</span>
                   <span>
                     ${formatCurrency(order.subTotal, order.currencyCode, order.currencySymbol)}
@@ -1766,7 +2086,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 </div>
                 ${order.discountTotal > 0 ? html`
                   <div class="summary-row discount">
-                    <span>Discounts</span>
+                    <span>${localizeTerm(this, "merchello_discounts", "Discounts")}</span>
                     <span></span>
                     <span>
                       -${formatCurrency(order.discountTotal, order.currencyCode, order.currencySymbol)}
@@ -1777,17 +2097,19 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   </div>
                   ${order.discounts?.map(d => html`
                     <div class="summary-row discount-detail">
-                      <span>${d.name || "Discount"} (-${formatCurrency(d.amount, order.currencyCode, order.currencySymbol)})</span>
+                      <span>${d.name || localizeTerm(this, "merchelloCommon_discount", "Discount")} (-${formatCurrency(d.amount, order.currencyCode, order.currencySymbol)})</span>
                       <span></span>
                       <span></span>
                     </div>
                   `)}
                 ` : nothing}
                 <div class="summary-row">
-                  <span>Shipping</span>
+                  <span>${localizeTerm(this, "merchelloCommon_shipping", "Shipping")}</span>
                   <span>${shippingMethodLabel}</span>
                   <span class="${order.shippingCost === 0 ? "free-shipping" : ""}">
-                    ${order.shippingCost === 0 ? "FREE" : formatCurrency(order.shippingCost, order.currencyCode, order.currencySymbol)}
+                    ${order.shippingCost === 0
+                      ? localizeTerm(this, "merchelloOrders_free", "FREE")
+                      : formatCurrency(order.shippingCost, order.currencyCode, order.currencySymbol)}
                     ${order.shippingCost > 0 && order.shippingCostInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
                       ? html`<small class="store-equiv-inline">(${formatCurrency(order.shippingCostInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
                       : nothing}
@@ -1795,7 +2117,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 </div>
                 ${(order.paymentFee ?? 0) > 0 ? html`
                   <div class="summary-row">
-                    <span>Payment Fee</span>
+                    <span>${localizeTerm(this, "merchelloOrders_paymentFee", "Payment Fee")}</span>
                     <span></span>
                     <span>
                       ${formatCurrency(order.paymentFee!, order.currencyCode, order.currencySymbol)}
@@ -1807,7 +2129,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 ` : nothing}
                 ${order.tax > 0 ? html`
                   <div class="summary-row">
-                    <span>Tax</span>
+                    <span>${localizeTerm(this, "merchelloCommon_tax", "Tax")}</span>
                     <span></span>
                     <span>
                       ${formatCurrency(order.tax, order.currencyCode, order.currencySymbol)}
@@ -1818,58 +2140,58 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   </div>
                 ` : nothing}
                 <div class="summary-row total">
-                  <span>Total</span>
+                  <span>${localizeTerm(this, "merchelloCommon_total", "Total")}</span>
                   <span></span>
                   <span>${formatCurrency(order.total, order.currencyCode, order.currencySymbol)}</span>
                 </div>
                 ${order.totalInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode ? html`
                   <div class="summary-row">
-                    <span>Total (Store)</span>
+                    <span>${localizeTerm(this, "merchelloOrders_totalStore", "Total (Store)")}</span>
                     <span></span>
                     <span>${formatCurrency(order.totalInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)}</span>
                   </div>
                 ` : nothing}
                 <div class="summary-row ${order.balanceStatusCssClass}">
-                  <span>Paid (Net)</span>
+                  <span>${localizeTerm(this, "merchelloOrders_paidNet", "Paid (Net)")}</span>
                   <span></span>
                   <span>${formatCurrency(order.amountPaid, order.currencyCode, order.currencySymbol)}</span>
                 </div>
                 ${(order.totalRefunded ?? 0) > 0 ? html`
                   <div class="summary-row refunded-row">
-                    <span>Refunded</span>
+                    <span>${localizeTerm(this, "merchelloStatus_refunded", "Refunded")}</span>
                     <span></span>
                     <span>-${formatCurrency(order.totalRefunded!, order.currencyCode, order.currencySymbol)}</span>
                   </div>
                 ` : nothing}
                 ${order.amountPaidInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode ? html`
                   <div class="summary-row">
-                    <span>Paid (Store)</span>
+                    <span>${localizeTerm(this, "merchelloOrders_paidStore", "Paid (Store)")}</span>
                     <span></span>
                     <span>${formatCurrency(order.amountPaidInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)}</span>
                   </div>
                 ` : nothing}
                 ${order.creditDue > 0 ? html`
                   <div class="summary-row balance ${order.balanceStatusCssClass}">
-                    <span>${order.balanceStatusLabel}</span>
+                    <span>${localizedBalanceLabel}</span>
                     <span></span>
                     <span>${formatCurrency(order.creditDue, order.currencyCode, order.currencySymbol)}</span>
                   </div>
                 ` : order.balanceStatusLabel ? html`
                   <div class="summary-row balance ${order.balanceStatusCssClass}">
-                    <span>${order.balanceStatusLabel}</span>
+                    <span>${localizedBalanceLabel}</span>
                     <span></span>
                     <span>${formatCurrency(Math.abs(order.balanceDue), order.currencyCode, order.currencySymbol)}</span>
                   </div>
                 ` : nothing}
                 ${order.creditDue > 0 && order.creditDueInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode ? html`
                   <div class="summary-row">
-                    <span>${order.balanceStatusLabel} (Store)</span>
+                    <span>${localizeTerm(this, "merchelloOrders_balanceStatusStore", "%0% (Store)", localizedBalanceLabel)}</span>
                     <span></span>
                     <span>${formatCurrency(order.creditDueInStoreCurrency ?? 0, order.storeCurrencyCode, order.storeCurrencySymbol)}</span>
                   </div>
                 ` : order.balanceDueInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode && order.balanceStatusLabel ? html`
                   <div class="summary-row">
-                    <span>${order.balanceStatusLabel} (Store)</span>
+                    <span>${localizeTerm(this, "merchelloOrders_balanceStatusStore", "%0% (Store)", localizedBalanceLabel)}</span>
                     <span></span>
                     <span>${formatCurrency(Math.abs(order.balanceDueInStoreCurrency ?? 0), order.storeCurrencyCode, order.storeCurrencySymbol)}</span>
                   </div>
@@ -1880,37 +2202,41 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <!-- Timeline -->
             <div class="card timeline-card">
               <div class="timeline-header">
-                <h3>Timeline</h3>
-                <div class="timeline-filters" role="group" aria-label="Filter timeline notes">
+                <h3>${localizeTerm(this, "merchelloOrders_timeline", "Timeline")}</h3>
+                <div
+                  class="timeline-filters"
+                  role="group"
+                  aria-label=${localizeTerm(this, "merchelloOrders_filterTimelineNotes", "Filter timeline notes")}
+                >
                   <uui-button
                     compact
                     look=${this._timelineFilter === "all" ? "primary" : "secondary"}
-                    label="Show all notes"
+                    label=${localizeTerm(this, "merchelloOrders_showAllNotes", "Show all notes")}
                     @click=${() => {
                       this._timelineFilter = "all";
                     }}
                   >
-                    All (${order.notes.length})
+                    ${localizeTerm(this, "merchelloOrders_allNotesCount", "All (%0%)", order.notes.length)}
                   </uui-button>
                   <uui-button
                     compact
                     look=${this._timelineFilter === "staff" ? "primary" : "secondary"}
-                    label="Show staff notes only"
+                    label=${localizeTerm(this, "merchelloOrders_showStaffNotesOnly", "Show staff notes only")}
                     @click=${() => {
                       this._timelineFilter = "staff";
                     }}
                   >
-                    Staff
+                    ${localizeTerm(this, "merchelloOrders_staff", "Staff")}
                   </uui-button>
                   <uui-button
                     compact
                     look=${this._timelineFilter === "customer" ? "primary" : "secondary"}
-                    label="Show customer visible notes"
+                    label=${localizeTerm(this, "merchelloOrders_showCustomerVisibleNotes", "Show customer visible notes")}
                     @click=${() => {
                       this._timelineFilter = "customer";
                     }}
                   >
-                    Customer
+                    ${localizeTerm(this, "merchelloOrders_customer", "Customer")}
                   </uui-button>
                 </div>
               </div>
@@ -1922,8 +2248,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       </div>
                       <div class="timeline-input-wrapper">
                         <uui-textarea
-                          label="Comment"
-                          placeholder="Leave a comment... (Ctrl+Enter to post)"
+                          label=${localizeTerm(this, "merchelloOrders_commentLabel", "Comment")}
+                          placeholder=${localizeTerm(
+                            this,
+                            "merchelloOrders_commentPlaceholder",
+                            "Leave a comment... (Ctrl+Enter to post)",
+                          )}
                           .value=${this._newNoteText}
                           @input=${(e: Event) => {
                             this._newNoteText = (e.target as HTMLTextAreaElement).value;
@@ -1940,15 +2270,15 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                           <uui-button
                             look="primary"
                             color=${this._isVisibleToCustomer ? "warning" : "positive"}
-                            label=${this._isVisibleToCustomer ? "Post to Customer" : "Post"}
+                            label=${this._isVisibleToCustomer ? postToCustomerLabel : postLabel}
                             ?disabled=${!this._newNoteText.trim() || this._isPostingNote}
                             @click=${this._handlePostNote}
                           >
                             ${this._isPostingNote
-                              ? "Posting..."
+                              ? localizeTerm(this, "merchelloOrders_posting", "Posting...")
                               : this._isVisibleToCustomer
-                                ? "Post to Customer"
-                                : "Post"}
+                                ? postToCustomerLabel
+                                : postLabel}
                           </uui-button>
                         </div>
                         ${this._noteError ? html`<div class="note-error" role="alert">${this._noteError}</div>` : nothing}
@@ -1956,14 +2286,24 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     </div>
                     <div class="timeline-visibility-note ${this._isVisibleToCustomer ? "is-customer-visible" : ""}">
                       <uui-checkbox
-                        label="Visible to customer"
+                        label=${visibleToCustomerLabel}
                         ?checked=${this._isVisibleToCustomer}
                         @change=${(e: CustomEvent) => (this._isVisibleToCustomer = (e.target as HTMLInputElement).checked)}
                       >
-                        Visible to customer
+                        ${visibleToCustomerLabel}
                       </uui-checkbox>
                       <span class="visibility-hint">
-                        ${this._isVisibleToCustomer ? "Warning: Customers will see this comment." : "Only staff can see this new comment."}
+                        ${this._isVisibleToCustomer
+                          ? localizeTerm(
+                              this,
+                              "merchelloOrders_visibleToCustomerWarning",
+                              "Warning: Customers will see this comment.",
+                            )
+                          : localizeTerm(
+                              this,
+                              "merchelloOrders_visibleToStaffOnly",
+                              "Only staff can see this new comment.",
+                            )}
                       </span>
                     </div>
                   `
@@ -1979,7 +2319,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
                   if (filteredNotes.length === 0) {
                     return html`<div class="no-notes">
-                      ${order.notes.length === 0 ? "No timeline events yet" : "No matching timeline notes"}
+                      ${order.notes.length === 0
+                        ? localizeTerm(this, "merchelloOrders_noTimelineEvents", "No timeline events yet")
+                        : localizeTerm(this, "merchelloOrders_noMatchingTimelineNotes", "No matching timeline notes")}
                     </div>`;
                   }
 
@@ -1993,9 +2335,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                               <div class="timeline-event ${note.isVisibleToCustomer ? "customer-visible" : ""}">
                                 <div class="timeline-event-dot"></div>
                                 <div class="timeline-event-content">
-                                  ${note.isVisibleToCustomer ? html`<span class="customer-badge">Customer visible</span>` : nothing}
+                                  ${note.isVisibleToCustomer
+                                    ? html`<span class="customer-badge">${localizeTerm(this, "merchelloOrders_customerVisibleBadge", "Customer visible")}</span>`
+                                    : nothing}
                                   <div class="event-text markdown-content">${this._renderMarkdown(note.text)}</div>
-                                  ${note.author ? html`<span class="event-author">by ${note.author}</span>` : nothing}
+                                  ${note.author
+                                    ? html`<span class="event-author">${localizeTerm(this, "merchelloOrders_byAuthor", "by %0%", note.author)}</span>`
+                                    : nothing}
                                 </div>
                                 <div class="timeline-event-time" title=${formatDateTime(note.date)}>${this._formatTimeOnly(note.date)}</div>
                               </div>
@@ -2015,9 +2361,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <!-- Purchase Order -->
             <div class="card sidebar-card">
               <div class="card-header-with-action">
-                <h3>Purchase Order</h3>
+                <h3>${localizeTerm(this, "merchelloOrders_purchaseOrder", "Purchase Order")}</h3>
                 ${!this._isEditingPurchaseOrder && !order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite) ? html`
-                  <uui-button look="secondary" compact label="Edit purchase order" @click=${this._startEditingPurchaseOrder}>
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${localizeTerm(this, "merchelloOrders_editPurchaseOrder", "Edit purchase order")}
+                    @click=${this._startEditingPurchaseOrder}
+                  >
                     <uui-icon name="icon-edit"></uui-icon>
                   </uui-button>
                 ` : nothing}
@@ -2026,17 +2377,17 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 <div class="edit-form">
                   <uui-input
                     type="text"
-                    label="Purchase Order"
-                    placeholder="Enter PO number..."
+                    label=${localizeTerm(this, "merchelloOrders_purchaseOrder", "Purchase Order")}
+                    placeholder=${localizeTerm(this, "merchelloOrders_poPlaceholder", "Enter PO number...")}
                     .value=${this._purchaseOrderValue}
                     @input=${(e: Event) => (this._purchaseOrderValue = (e.target as HTMLInputElement).value)}
                     @keydown=${(e: KeyboardEvent) =>
                       this._handleInlineFormKeydown(e, () => void this._savePurchaseOrder(), () => this._cancelEditingPurchaseOrder())}
                   ></uui-input>
                   <div class="edit-actions">
-                    <uui-button look="secondary" label="Cancel" @click=${this._cancelEditingPurchaseOrder} ?disabled=${this._isSavingPurchaseOrder}>Cancel</uui-button>
-                    <uui-button look="primary" color="positive" label="Save" @click=${this._savePurchaseOrder} ?disabled=${this._isSavingPurchaseOrder}>
-                      ${this._isSavingPurchaseOrder ? "Saving..." : "Save"}
+                    <uui-button look="secondary" label=${cancelLabel} @click=${this._cancelEditingPurchaseOrder} ?disabled=${this._isSavingPurchaseOrder}>${cancelLabel}</uui-button>
+                    <uui-button look="primary" color="positive" label=${saveLabel} @click=${this._savePurchaseOrder} ?disabled=${this._isSavingPurchaseOrder}>
+                      ${this._isSavingPurchaseOrder ? savingLabel : saveLabel}
                     </uui-button>
                   </div>
                 </div>
@@ -2048,14 +2399,14 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                         <uui-button
                           look="secondary"
                           compact
-                          label="Copy PO number"
-                          title="Copy PO number"
-                          @click=${() => this._copyValue(order.purchaseOrder!, "PO number")}
+                          label=${copyPoLabel}
+                          title=${copyPoLabel}
+                          @click=${() => this._copyValue(order.purchaseOrder!, poNumberLabel)}
                         >
                           <uui-icon name="icon-documents"></uui-icon>
                         </uui-button>
                       `
-                    : html`<span class="muted">No PO number</span>`
+                    : html`<span class="muted">${localizeTerm(this, "merchelloOrders_noPoNumber", "No PO number")}</span>`
                   }
                 </div>
               `}
@@ -2065,39 +2416,49 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             ${order.creditLimitExceeded ? html`
               <div class="credit-limit-warning" role="alert">
                 <uui-icon name="icon-alert"></uui-icon>
-                Customer has exceeded their credit limit
+                ${localizeTerm(this, "merchelloOrders_creditLimitExceededAlert", "Customer has exceeded their credit limit")}
               </div>
             ` : nothing}
 
             <!-- Customer -->
             <div class="card sidebar-card">
-              <h3>Customer</h3>
+              <h3>${localizeTerm(this, "merchelloOrders_customer", "Customer")}</h3>
               <div class="customer-info">
                 ${this._hasValidCustomerId()
-                  ? html`<button type="button" class="customer-name-link" @click=${this._openCustomerEditModal}>${order.billingAddress?.name || "Unknown"}</button>`
-                  : html`<span class="customer-name">${order.billingAddress?.name || "Guest"}</span>`
+                  ? html`<button type="button" class="customer-name-link" @click=${this._openCustomerEditModal}>${order.billingAddress?.name || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</button>`
+                  : html`<span class="customer-name">${order.billingAddress?.name || localizeTerm(this, "merchelloOrders_guest", "Guest")}</span>`
                 }
-                ${order.billingAddress?.email
-                  ? html`<button type="button" class="customer-orders-link" @click=${this._openCustomerOrdersModal}>${order.customerOrderCount} ${order.customerOrderCount === 1 ? "order" : "orders"}</button>`
-                  : html`<div class="muted">${order.customerOrderCount} ${order.customerOrderCount === 1 ? "order" : "orders"}</div>`
-                }
+                ${(() => {
+                  const orderCountText =
+                    order.customerOrderCount === 1
+                      ? localizeTerm(this, "merchelloOrders_customerOrdersSingular", "%0% order", order.customerOrderCount)
+                      : localizeTerm(this, "merchelloOrders_customerOrdersPlural", "%0% orders", order.customerOrderCount);
+                  return order.billingAddress?.email
+                    ? html`<button type="button" class="customer-orders-link" @click=${this._openCustomerOrdersModal}>${orderCountText}</button>`
+                    : html`<div class="muted">${orderCountText}</div>`;
+                })()}
               </div>
               <div class="section">
                 <div class="section-header">
-                  <span class="section-title">Contact information</span>
+                  <span class="section-title">${localizeTerm(this, "merchelloOrders_contactInformation", "Contact information")}</span>
                   ${this._editingSection !== "contact" && !order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite) ? html`
-                    <uui-button look="secondary" compact label="Edit contact" @click=${() => this._startEditing("contact")}>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloOrders_editContact", "Edit contact")}
+                      @click=${() => this._startEditing("contact")}
+                    >
                       <uui-icon name="icon-edit"></uui-icon>
                     </uui-button>
                   ` : nothing}
                 </div>
                 ${this._editingSection === "contact" ? html`
                   <div class="edit-form">
-                    ${this._renderInput("email", "Email", "Email address", "email")}
+                    ${this._renderInput("email", emailLabel, emailAddressLabel, "email")}
                     <div class="edit-actions">
-                      <uui-button look="secondary" label="Cancel" @click=${this._cancelEditing} ?disabled=${this._isSavingAddress}>Cancel</uui-button>
-                      <uui-button look="primary" color="positive" label="Save" @click=${this._saveEditing} ?disabled=${this._isSavingAddress}>
-                        ${this._isSavingAddress ? "Saving..." : "Save"}
+                      <uui-button look="secondary" label=${cancelLabel} @click=${this._cancelEditing} ?disabled=${this._isSavingAddress}>${cancelLabel}</uui-button>
+                      <uui-button look="primary" color="positive" label=${saveLabel} @click=${this._saveEditing} ?disabled=${this._isSavingAddress}>
+                        ${this._isSavingAddress ? savingLabel : saveLabel}
                       </uui-button>
                     </div>
                   </div>
@@ -2109,34 +2470,39 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                           <uui-button
                             look="secondary"
                             compact
-                            label="Copy email"
-                            title="Copy email"
-                            @click=${() => this._copyValue(order.billingAddress!.email!, "Email address")}
+                            label=${copyEmailLabel}
+                            title=${copyEmailLabel}
+                            @click=${() => this._copyValue(order.billingAddress!.email!, emailAddressLabel)}
                           >
                             <uui-icon name="icon-documents"></uui-icon>
                           </uui-button>
                         </div>
                       `
-                    : html`<span class="muted">No email</span>`}
+                    : html`<span class="muted">${localizeTerm(this, "merchelloOrders_noEmail", "No email")}</span>`}
                 `}
               </div>
               <div class="section">
                 <div class="section-header">
-                  <span class="section-title">Shipping address</span>
+                  <span class="section-title">${shippingAddressLabel}</span>
                   <div class="section-header-actions">
                     ${this._editingSection !== "shipping" && order.shippingAddress ? html`
                       <uui-button
                         look="secondary"
                         compact
-                        label="Copy shipping address"
-                        title="Copy shipping address"
-                        @click=${() => this._copyValue(this._formatAddress(order.shippingAddress).join("\n"), "Shipping address")}
+                        label=${copyShippingAddressLabel}
+                        title=${copyShippingAddressLabel}
+                        @click=${() => this._copyValue(this._formatAddress(order.shippingAddress).join("\n"), shippingAddressLabel)}
                       >
                         <uui-icon name="icon-documents"></uui-icon>
                       </uui-button>
                     ` : nothing}
                     ${this._editingSection !== "shipping" && !order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite) ? html`
-                      <uui-button look="secondary" compact label="Edit shipping address" @click=${() => this._startEditing("shipping")}>
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${localizeTerm(this, "merchelloOrders_editShippingAddress", "Edit shipping address")}
+                        @click=${() => this._startEditing("shipping")}
+                      >
                         <uui-icon name="icon-edit"></uui-icon>
                       </uui-button>
                     ` : nothing}
@@ -2144,19 +2510,19 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 </div>
                 ${this._editingSection === "shipping" ? html`
                   <div class="edit-form">
-                    ${this._renderInput("name", "Name", "Name")}
-                    ${this._renderInput("company", "Company", "Company")}
-                    ${this._renderInput("addressOne", "Address Line 1", "Address Line 1")}
-                    ${this._renderInput("addressTwo", "Address Line 2", "Address Line 2")}
-                    ${this._renderInput("townCity", "Town/City", "Town/City")}
+                    ${this._renderInput("name", nameLabel, nameLabel)}
+                    ${this._renderInput("company", companyLabel, companyLabel)}
+                    ${this._renderInput("addressOne", addressLine1Label, addressLine1Label)}
+                    ${this._renderInput("addressTwo", addressLine2Label, addressLine2Label)}
+                    ${this._renderInput("townCity", cityLabel, cityLabel)}
                     ${this._renderRegionField()}
-                    ${this._renderInput("postalCode", "Postal Code", "Postal Code")}
+                    ${this._renderInput("postalCode", postcodeLabel, postcodeLabel)}
                     ${this._renderCountrySelect()}
-                    ${this._renderInput("phone", "Phone", "Phone", "tel")}
+                    ${this._renderInput("phone", phoneLabel, phoneLabel, "tel")}
                     <div class="edit-actions">
-                      <uui-button look="secondary" label="Cancel" @click=${this._cancelEditing} ?disabled=${this._isSavingAddress}>Cancel</uui-button>
-                      <uui-button look="primary" color="positive" label="Save" @click=${this._saveEditing} ?disabled=${this._isSavingAddress}>
-                        ${this._isSavingAddress ? "Saving..." : "Save"}
+                      <uui-button look="secondary" label=${cancelLabel} @click=${this._cancelEditing} ?disabled=${this._isSavingAddress}>${cancelLabel}</uui-button>
+                      <uui-button look="primary" color="positive" label=${saveLabel} @click=${this._saveEditing} ?disabled=${this._isSavingAddress}>
+                        ${this._isSavingAddress ? savingLabel : saveLabel}
                       </uui-button>
                     </div>
                   </div>
@@ -2165,40 +2531,45 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     ${this._formatAddress(order.shippingAddress).map((line) => html`<div>${line}</div>`)}
                   </div>
                   ${this._getGoogleMapsUrl(order.shippingAddress)
-                    ? html`<a href=${this._getGoogleMapsUrl(order.shippingAddress)} target="_blank" rel="noopener noreferrer" class="view-map">View map</a>`
+                    ? html`<a href=${this._getGoogleMapsUrl(order.shippingAddress)} target="_blank" rel="noopener noreferrer" class="view-map">${localizeTerm(this, "merchelloOrders_viewMap", "View map")}</a>`
                     : nothing}
                 `}
               </div>
               <div class="section">
                 <div class="section-header">
-                  <span class="section-title">Billing address</span>
+                  <span class="section-title">${localizeTerm(this, "merchelloOrders_billingAddress", "Billing address")}</span>
                   ${this._editingSection !== "billing" && !order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite) ? html`
-                    <uui-button look="secondary" compact label="Edit billing address" @click=${() => this._startEditing("billing")}>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloOrders_editBillingAddress", "Edit billing address")}
+                      @click=${() => this._startEditing("billing")}
+                    >
                       <uui-icon name="icon-edit"></uui-icon>
                     </uui-button>
                   ` : nothing}
                 </div>
                 ${this._editingSection === "billing" ? html`
                   <div class="edit-form">
-                    ${this._renderInput("name", "Name", "Name")}
-                    ${this._renderInput("company", "Company", "Company")}
-                    ${this._renderInput("addressOne", "Address Line 1", "Address Line 1")}
-                    ${this._renderInput("addressTwo", "Address Line 2", "Address Line 2")}
-                    ${this._renderInput("townCity", "Town/City", "Town/City")}
+                    ${this._renderInput("name", nameLabel, nameLabel)}
+                    ${this._renderInput("company", companyLabel, companyLabel)}
+                    ${this._renderInput("addressOne", addressLine1Label, addressLine1Label)}
+                    ${this._renderInput("addressTwo", addressLine2Label, addressLine2Label)}
+                    ${this._renderInput("townCity", cityLabel, cityLabel)}
                     ${this._renderRegionField()}
-                    ${this._renderInput("postalCode", "Postal Code", "Postal Code")}
+                    ${this._renderInput("postalCode", postcodeLabel, postcodeLabel)}
                     ${this._renderCountrySelect()}
-                    ${this._renderInput("phone", "Phone", "Phone", "tel")}
+                    ${this._renderInput("phone", phoneLabel, phoneLabel, "tel")}
                     <div class="edit-actions">
-                      <uui-button look="secondary" label="Cancel" @click=${this._cancelEditing} ?disabled=${this._isSavingAddress}>Cancel</uui-button>
-                      <uui-button look="primary" color="positive" label="Save" @click=${this._saveEditing} ?disabled=${this._isSavingAddress}>
-                        ${this._isSavingAddress ? "Saving..." : "Save"}
+                      <uui-button look="secondary" label=${cancelLabel} @click=${this._cancelEditing} ?disabled=${this._isSavingAddress}>${cancelLabel}</uui-button>
+                      <uui-button look="primary" color="positive" label=${saveLabel} @click=${this._saveEditing} ?disabled=${this._isSavingAddress}>
+                        ${this._isSavingAddress ? savingLabel : saveLabel}
                       </uui-button>
                     </div>
                   </div>
                 ` : html`
                   ${this._areAddressesEquivalent(order.billingAddress, order.shippingAddress)
-                    ? html`<span class="muted">Same as shipping address</span>`
+                    ? html`<span class="muted">${localizeTerm(this, "merchelloOrders_sameAsShippingAddress", "Same as shipping address")}</span>`
                     : html`
                         <div class="address">
                           ${this._formatAddress(order.billingAddress).map((line) => html`<div>${line}</div>`)}
@@ -2230,11 +2601,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       <uui-button
                         slot="actions"
                         look="secondary"
-                        label="Print Invoice PDF"
+                        label=${localizeTerm(this, "merchelloOrders_printInvoicePdfLabel", "Print Invoice PDF")}
                         ?disabled=${this._isDownloadingDocument}
                         @click=${this._handleDownloadInvoicePdf}
                       >
-                        Print Invoice
+                        ${localizeTerm(this, "merchelloOrders_printInvoice", "Print Invoice")}
                       </uui-button>
                     `
                   : nothing}
@@ -2243,11 +2614,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       <uui-button
                         slot="actions"
                         look="secondary"
-                        label="Export CSV"
+                        label=${exportCsvLabel}
                         ?disabled=${this._isDownloadingDocument}
                         @click=${() => void this._handleExportSingleOrder("orders-csv")}
                       >
-                        Export CSV
+                        ${exportCsvLabel}
                       </uui-button>
                     `
                   : nothing}
@@ -2257,18 +2628,26 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                         slot="actions"
                         look="secondary"
                         color="danger"
-                        label="Delete Invoice"
+                        label=${deleteInvoiceLabel}
                         ?disabled=${this._isDeletingInvoice}
                         @click=${this._handleDeleteInvoice}
                       >
-                        ${this._isDeletingInvoice ? "Deleting..." : "Delete Invoice"}
+                        ${this._isDeletingInvoice
+                          ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                          : deleteInvoiceLabel}
                       </uui-button>
                     `
                   : nothing}
                 ${!order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
                   ? html`
-                      <uui-button slot="actions" look="secondary" color="danger" label="Cancel Invoice" @click=${this._openCancelInvoiceModal}>
-                        Cancel Invoice
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        color="danger"
+                        label=${cancelInvoiceLabel}
+                        @click=${this._openCancelInvoiceModal}
+                      >
+                        ${cancelInvoiceLabel}
                       </uui-button>
                     `
                   : nothing}
@@ -2277,16 +2656,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       <uui-button
                         slot="actions"
                         look="primary"
-                        label="Edit Order"
+                        label=${editOrderLabel}
                         ?disabled=${!canEdit}
                         title=${!canEdit
                           ? order.isCancelled
-                            ? "Cancelled invoices cannot be edited"
-                            : "Fulfilled orders cannot be edited"
-                          : "Edit order items, discounts, and shipping"}
+                            ? localizeTerm(this, "merchelloOrders_cannotEditCancelledTooltip", "Cancelled invoices cannot be edited")
+                            : localizeTerm(this, "merchelloOrders_cannotEditFulfilledTooltip", "Fulfilled orders cannot be edited")
+                          : localizeTerm(this, "merchelloOrders_editOrderTooltip", "Edit order items, discounts, and shipping")}
                         @click=${this._openEditOrderModal}
                       >
-                        Edit Order
+                        ${editOrderLabel}
                       </uui-button>
                     `
                   : nothing}
@@ -2312,7 +2691,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     /* Header styling */
     .back-button {
-      margin-right: var(--uui-size-space-2);
+      margin-inline-end: var(--uui-size-space-2);
     }
 
     #header {
@@ -2591,7 +2970,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       --uui-icon-color: var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: var(--uui-type-small-size);
@@ -2664,7 +3043,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .fulfillment-submitted-at {
-      margin-left: auto;
+      margin-inline-start: auto;
       font-size: 0.75rem;
       color: var(--uui-color-text-alt);
     }
@@ -2753,7 +3132,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-weight: 500;
       background: var(--uui-color-surface-alt);
       color: var(--uui-color-text);
-      margin-left: var(--uui-size-space-2);
+      margin-inline-start: var(--uui-size-space-2);
     }
 
     .fulfillment-provider-badge uui-icon {
@@ -2848,7 +3227,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .fulfillment-line-item.is-addon .fulfillment-item-main {
-      padding-left: var(--uui-size-space-2);
+      padding-inline-start: var(--uui-size-space-2);
     }
 
     .fulfillment-line-item:last-child {
@@ -2918,7 +3297,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-size: 0.875rem;
       font-weight: 500;
       color: var(--uui-color-text);
-      text-align: right;
+      text-align: end;
       white-space: nowrap;
     }
 
@@ -3011,12 +3390,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .summary-row > span:nth-child(2) {
-      text-align: right;
+      text-align: end;
       color: var(--uui-color-text-alt);
     }
 
     .summary-row > span:last-child {
-      text-align: right;
+      text-align: end;
       min-width: 80px;
     }
 
@@ -3032,7 +3411,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     .summary-row.discount-detail {
       color: var(--uui-color-positive);
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
       font-size: 0.8125rem;
     }
 
@@ -3169,13 +3548,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       justify-content: space-between;
       align-items: center;
       margin-bottom: var(--uui-size-space-4);
-      padding-left: 52px; /* Align with input (40px avatar + 12px gap) */
+      padding-inline-start: 52px; /* Align with input (40px avatar + 12px gap) */
       gap: var(--uui-size-space-2);
     }
 
     .timeline-visibility-note.is-customer-visible {
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      margin-left: 52px;
+      margin-inline-start: 52px;
       border-radius: var(--uui-border-radius);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
       background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 8%, var(--uui-color-surface));
@@ -3255,7 +3634,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     .timeline-events {
       position: relative;
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
     }
 
     .timeline-events::before {
@@ -3392,7 +3771,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-family: inherit;
       color: var(--uui-color-interactive);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .customer-name-link:hover {
@@ -3411,7 +3790,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       font-family: inherit;
       text-decoration: none;
       cursor: pointer;
-      text-align: left;
+      text-align: start;
     }
 
     .customer-orders-link:hover {
@@ -3523,7 +3902,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     .markdown-content ul,
     .markdown-content ol {
       margin: var(--uui-size-space-2) 0;
-      padding-left: var(--uui-size-space-5);
+      padding-inline-start: var(--uui-size-space-5);
     }
 
     .markdown-content li {
@@ -3560,9 +3939,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
 
     .markdown-content blockquote {
-      border-left: 3px solid var(--uui-color-border-emphasis);
+      border-inline-start: 3px solid var(--uui-color-border-emphasis);
       margin: var(--uui-size-space-2) 0;
-      padding-left: var(--uui-size-space-3);
+      padding-inline-start: var(--uui-size-space-3);
       color: var(--uui-color-text-alt);
     }
 
@@ -3570,7 +3949,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       .timeline-visibility-note {
         align-items: flex-start;
         flex-direction: column;
-        padding-left: 0;
+        padding-inline-start: 0;
       }
     }
 

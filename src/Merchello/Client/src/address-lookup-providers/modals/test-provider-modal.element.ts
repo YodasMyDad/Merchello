@@ -9,6 +9,7 @@ import type {
 import type { TestAddressLookupProviderResultDto, AddressLookupProviderDto } from '@address-lookup-providers/types/address-lookup-providers.types.js';
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-address-lookup-provider-test-modal")
 export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBaseElement<
@@ -34,7 +35,11 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
   private async _handleTest(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       return;
     }
 
@@ -62,8 +67,12 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
 
   private _formatSupportedCountries(provider?: AddressLookupProviderDto): string {
     const countries = provider?.supportedCountries;
-    if (!countries || countries.length === 0) return "All countries";
-    if (countries.some((c) => c === "*")) return "All countries";
+    if (!countries || countries.length === 0) {
+      return localizeTerm(this, "merchelloAddressLookup_allCountries", "All countries");
+    }
+    if (countries.some((c) => c === "*")) {
+      return localizeTerm(this, "merchelloAddressLookup_allCountries", "All countries");
+    }
     return countries.join(", ");
   }
 
@@ -94,8 +103,20 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
         <div class="provider-features">
           <span class="feature-badge">${this._formatSupportedCountries(provider)}</span>
           ${provider.requiresApiCredentials
-            ? html`<span class="feature-badge">Requires credentials</span>`
-            : html`<span class="feature-badge">No credentials required</span>`}
+            ? html`<span class="feature-badge">
+                ${localizeTerm(
+                  this,
+                  "merchelloAddressLookup_requiresCredentials",
+                  "Requires credentials",
+                )}
+              </span>`
+            : html`<span class="feature-badge">
+                ${localizeTerm(
+                  this,
+                  "merchelloAddressLookup_noCredentialsRequired",
+                  "No credentials required",
+                )}
+              </span>`}
         </div>
       </div>
     `;
@@ -108,7 +129,7 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
 
     return html`
       <div class="results-section">
-        <h3>Test Results</h3>
+        <h3>${localizeTerm(this, "merchelloProviders_testResults", "Test Results")}</h3>
 
         ${!isSuccessful && errorMessage
           ? html`
@@ -126,7 +147,13 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
               <div class="result-card success">
                 <div class="result-header">
                   <uui-icon name="icon-check"></uui-icon>
-                  <span>Provider connection successful</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloAddressLookup_connectionSuccess",
+                      "Provider connection successful",
+                    )}
+                  </span>
                 </div>
               </div>
             `
@@ -149,18 +176,27 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
   }
 
   override render() {
-    const providerName = this.data?.provider?.displayName ?? "Provider";
+    const providerName =
+      this.data?.provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
 
     return html`
-      <umb-body-layout headline="Test ${providerName}">
+      <umb-body-layout
+        headline=${localizeTerm(this, "merchelloProviders_testNamed", "Test %0%", providerName)}
+      >
         <div id="main">
           ${this._errorMessage
             ? html`
                 <div class="error-banner">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>${this._errorMessage}</span>
-                  <uui-button look="secondary" compact label="Dismiss" @click=${() => (this._errorMessage = null)}>
-                    Dismiss
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
+                    @click=${() => (this._errorMessage = null)}
+                  >
+                    ${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
                   </uui-button>
                 </div>
               `
@@ -170,8 +206,11 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
 
           <div class="instructions">
             <p>
-              Run a test to confirm this provider can connect and return address suggestions.
-              This does not store any customer data.
+              ${localizeTerm(
+                this,
+                "merchelloAddressLookup_testInstructions",
+                "Run a test to confirm this provider can connect and return address suggestions. This does not store any customer data.",
+              )}
             </p>
           </div>
 
@@ -179,18 +218,24 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
         </div>
 
         <div slot="actions">
-          <uui-button label="Close" look="secondary" @click=${this._handleClose}>
-            Close
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            look="secondary"
+            @click=${this._handleClose}
+          >
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
           <uui-button
-            label="Test Provider"
+            label=${localizeTerm(this, "merchelloProviders_testProvider", "Test Provider")}
             look="primary"
             color="positive"
             ?disabled=${this._isTesting}
             @click=${this._handleTest}
           >
             ${this._isTesting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isTesting ? "Testing..." : "Test Provider"}
+            ${this._isTesting
+              ? localizeTerm(this, "merchelloCommon_testing", "Testing...")
+              : localizeTerm(this, "merchelloProviders_testProvider", "Test Provider")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -315,7 +360,7 @@ export class MerchelloAddressLookupProviderTestModalElement extends UmbModalBase
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
     }

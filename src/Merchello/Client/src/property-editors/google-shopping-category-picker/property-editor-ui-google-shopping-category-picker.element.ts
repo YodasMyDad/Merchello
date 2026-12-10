@@ -12,6 +12,7 @@ import { UmbFormControlMixin } from "@umbraco-cms/backoffice/validation";
 import { UmbChangeEvent } from "@umbraco-cms/backoffice/event";
 import type { UmbPropertyEditorUiElement } from "@umbraco-cms/backoffice/property-editor";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-property-editor-ui-google-shopping-category-picker")
 export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
@@ -196,8 +197,12 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
     return html`
       <div class="wrapper">
         <uui-input
-          label="Shopping Category"
-          placeholder="Start typing to search shopping taxonomy..."
+          label=${localizeTerm(this, "merchelloSettings_pickerShoppingCategoryLabel", "Shopping Category")}
+          placeholder=${localizeTerm(
+            this,
+            "merchelloSettings_pickerShoppingCategoryPlaceholder",
+            "Start typing to search shopping taxonomy...",
+          )}
           role="combobox"
           aria-expanded=${this._showSuggestions ? "true" : "false"}
           aria-autocomplete="list"
@@ -236,9 +241,19 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
 
         <div class="metadata">
           ${this._isLoading
-            ? html`Loading categories for ${this._countryCode}...`
+            ? html`${localizeTerm(
+                this,
+                "merchelloSettings_pickerLoadingCategoriesForCountry",
+                "Loading categories for %0%...",
+                this._countryCode,
+              )}`
             : this._countryCode
-              ? html`Using ${this._countryCode} taxonomy`
+              ? html`${localizeTerm(
+                  this,
+                  "merchelloSettings_pickerUsingCountryTaxonomy",
+                  "Using %0% taxonomy",
+                  this._countryCode,
+                )}`
               : nothing}
         </div>
       </div>
@@ -275,7 +290,7 @@ export class MerchelloPropertyEditorUiGoogleShoppingCategoryPickerElement
 
     .suggestion-item {
       width: 100%;
-      text-align: left;
+      text-align: start;
       padding: var(--uui-size-space-3);
       border: 0;
       background: transparent;

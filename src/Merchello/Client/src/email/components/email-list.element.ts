@@ -21,6 +21,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type EnabledFilterValue = "all" | "enabled" | "disabled";
 type EmailSortValue = "name:asc" | "topic:asc" | "lastsentutc:desc" | "datemodified:desc";
@@ -111,7 +112,14 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     }
     if (categoriesResult.error) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Categories unavailable", message: categoriesResult.error.message },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloEmail_categoriesUnavailableHeadline",
+            "Categories unavailable",
+          ),
+          message: categoriesResult.error.message,
+        },
       });
     }
     if (smtpResult.data) {
@@ -256,12 +264,20 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   private async _handleCreateStarterEmails(): Promise<void> {
     if (this._isCreatingStarters) return;
 
+    const createStarterLabel = localizeTerm(
+      this,
+      "merchelloEmail_createStarterEmailsHeadline",
+      "Create Starter Emails",
+    );
     const confirmModal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Create Starter Emails",
-        content:
+        headline: createStarterLabel,
+        content: localizeTerm(
+          this,
+          "merchelloEmail_createStarterEmailsContent",
           "This creates ready-to-use email configurations for all core store workflows (Order Confirmation, Payments, Shipping, Password Reset, Digital Downloads, Supplier Orders, and Abandoned Cart recovery) using Merchello's built-in MJML templates. Existing topics are never overwritten, and new starter emails start disabled so you can preview and enable them when ready.",
-        confirmLabel: "Create Starter Emails",
+        ),
+        confirmLabel: createStarterLabel,
         color: "positive",
       },
     });
@@ -280,14 +296,34 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to create starter emails", message: error?.message || "An error occurred." },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloEmail_createStarterEmailsFailedHeadline",
+            "Failed to create starter emails",
+          ),
+          message:
+            error?.message ||
+            localizeTerm(this, "merchelloEmail_genericError", "An error occurred."),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek(data.createdCount > 0 ? "positive" : "default", {
       data: {
-        headline: data.createdCount > 0 ? "Starter emails created" : "Starter emails up to date",
+        headline:
+          data.createdCount > 0
+            ? localizeTerm(
+                this,
+                "merchelloEmail_starterEmailsCreatedHeadline",
+                "Starter emails created",
+              )
+            : localizeTerm(
+                this,
+                "merchelloEmail_starterEmailsUpToDateHeadline",
+                "Starter emails up to date",
+              ),
         message: data.message,
       },
     });
@@ -363,7 +399,10 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       if (error) {
         this._emails = originalEmails;
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Failed", message: error.message },
+          data: {
+            headline: localizeTerm(this, "merchelloEmail_failedHeadline", "Failed"),
+            message: error.message,
+          },
         });
       }
     } finally {
@@ -380,9 +419,14 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete email",
-        content: `Delete "${email.name}". Any queued deliveries for this configuration will be stopped. This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloEmail_deleteEmailHeadline", "Delete email"),
+        content: localizeTerm(
+          this,
+          "merchelloEmail_deleteEmailContent",
+          'Delete "%0%". Any queued deliveries for this configuration will be stopped. This action cannot be undone.',
+          email.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -404,13 +448,24 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
 
       if (error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Failed to delete", message: error.message },
+          data: {
+            headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+            message: error.message,
+          },
         });
         return;
       }
 
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Deleted", message: `Email "${email.name}" has been deleted.` },
+        data: {
+          headline: localizeTerm(this, "merchelloEmail_deletedHeadline", "Deleted"),
+          message: localizeTerm(
+            this,
+            "merchelloEmail_emailDeletedMessage",
+            'Email "%0%" has been deleted.',
+            email.name,
+          ),
+        },
       });
       void this._loadEmails();
     } finally {
@@ -429,7 +484,11 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       <div class="smtp-warning" role="status">
         <uui-icon name="icon-alert"></uui-icon>
         <div class="smtp-warning-text">
-          <strong>SMTP is not configured in Umbraco.</strong>
+          <strong>${localizeTerm(
+            this,
+            "merchelloEmail_smtpNotConfiguredTitle",
+            "SMTP is not configured in Umbraco.",
+          )}</strong>
           <span>${this._smtpStatus.message}</span>
         </div>
       </div>
@@ -441,13 +500,14 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderErrorState(): unknown {
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
     return html`
       <uui-box>
         <div class="error-banner" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" label="Retry" @click=${() => this._loadEmails()}>
-            Retry
+          <uui-button look="secondary" label=${retryLabel} @click=${() => this._loadEmails()}>
+            ${retryLabel}
           </uui-button>
         </div>
       </uui-box>
@@ -456,42 +516,67 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
 
   private _renderEmptyState(): unknown {
     if (this._hasActiveFilters()) {
+      const clearFiltersLabel = localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters");
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No emails found"
-          message="Try adjusting your search or filter.">
-          <uui-button slot="actions" look="secondary" label="Clear filters" @click=${this._handleClearFilters}>
-            Clear Filters
+          headline=${localizeTerm(this, "merchelloEmail_noEmailsFoundHeadline", "No emails found")}
+          message=${localizeTerm(
+            this,
+            "merchelloEmail_noEmailsFoundMessage",
+            "Try adjusting your search or filter.",
+          )}>
+          <uui-button slot="actions" look="secondary" label=${clearFiltersLabel} @click=${this._handleClearFilters}>
+            ${clearFiltersLabel}
           </uui-button>
         </merchello-empty-state>
       `;
     }
 
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const createStarterLabel = localizeTerm(
+      this,
+      "merchelloEmail_createStarterEmailsHeadline",
+      "Create Starter Emails",
+    );
+    const addCustomEmailLabel = localizeTerm(
+      this,
+      "merchelloEmail_addCustomEmail",
+      "Add Custom Email",
+    );
 
     return html`
       <merchello-empty-state
         icon="icon-mailbox"
-        headline="No emails configured"
-        message="Generate starter emails backed by Merchello's built-in responsive MJML templates, or create a custom email from scratch.">
+        headline=${localizeTerm(
+          this,
+          "merchelloEmail_noEmailsConfiguredHeadline",
+          "No emails configured",
+        )}
+        message=${localizeTerm(
+          this,
+          "merchelloEmail_noEmailsConfiguredMessage",
+          "Generate starter emails backed by Merchello's built-in responsive MJML templates, or create a custom email from scratch.",
+        )}>
         ${canWriteSettings
           ? html`
               <uui-button
                 slot="actions"
                 look="primary"
                 color="positive"
-                label="Create Starter Emails"
+                label=${createStarterLabel}
                 ?disabled=${this._isCreatingStarters}
                 @click=${this._handleCreateStarterEmails}>
-                ${this._isCreatingStarters ? "Creating..." : "Create Starter Emails"}
+                ${this._isCreatingStarters
+                  ? localizeTerm(this, "merchelloCommon_creating", "Creating...")
+                  : createStarterLabel}
               </uui-button>
               <uui-button
                 slot="actions"
                 look="secondary"
-                label="Add Custom Email"
+                label=${addCustomEmailLabel}
                 @click=${this._handleCreateEmail}>
-                Add Custom Email
+                ${addCustomEmailLabel}
               </uui-button>
             `
           : nothing}
@@ -502,16 +587,55 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
   private _renderSearchAndFilters(): unknown {
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const enabledOptions = [
-      { name: "All statuses", value: "all", selected: this._enabledFilter === "all" },
-      { name: "Enabled only", value: "enabled", selected: this._enabledFilter === "enabled" },
-      { name: "Disabled only", value: "disabled", selected: this._enabledFilter === "disabled" },
+      {
+        name: localizeTerm(this, "merchelloEmail_allStatuses", "All statuses"),
+        value: "all",
+        selected: this._enabledFilter === "all",
+      },
+      {
+        name: localizeTerm(this, "merchelloEmail_enabledOnly", "Enabled only"),
+        value: "enabled",
+        selected: this._enabledFilter === "enabled",
+      },
+      {
+        name: localizeTerm(this, "merchelloEmail_disabledOnly", "Disabled only"),
+        value: "disabled",
+        selected: this._enabledFilter === "disabled",
+      },
     ];
     const sortOptions = [
-      { name: "Sort: Name (A–Z)", value: "name:asc", selected: this._sortValue === "name:asc" },
-      { name: "Sort: Topic", value: "topic:asc", selected: this._sortValue === "topic:asc" },
-      { name: "Sort: Last Sent", value: "lastsentutc:desc", selected: this._sortValue === "lastsentutc:desc" },
-      { name: "Sort: Recently Modified", value: "datemodified:desc", selected: this._sortValue === "datemodified:desc" },
+      {
+        name: localizeTerm(this, "merchelloEmail_sortNameAsc", "Sort: Name (A–Z)"),
+        value: "name:asc",
+        selected: this._sortValue === "name:asc",
+      },
+      {
+        name: localizeTerm(this, "merchelloEmail_sortTopicAsc", "Sort: Topic"),
+        value: "topic:asc",
+        selected: this._sortValue === "topic:asc",
+      },
+      {
+        name: localizeTerm(this, "merchelloEmail_sortLastSentDesc", "Sort: Last Sent"),
+        value: "lastsentutc:desc",
+        selected: this._sortValue === "lastsentutc:desc",
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloEmail_sortRecentlyModifiedDesc",
+          "Sort: Recently Modified",
+        ),
+        value: "datemodified:desc",
+        selected: this._sortValue === "datemodified:desc",
+      },
     ];
+    const createStarterLabel = localizeTerm(
+      this,
+      "merchelloEmail_createStarterEmailsHeadline",
+      "Create Starter Emails",
+    );
+    const addEmailLabel = localizeTerm(this, "merchelloEmail_addEmail", "Add Email");
+    const allTabLabel = localizeTerm(this, "merchelloCommon_all", "All");
 
     return html`
       <div class="filters">
@@ -519,10 +643,14 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
           <div class="search-box">
             <uui-input
               type="search"
-              placeholder="Search emails..."
+              placeholder=${localizeTerm(
+                this,
+                "merchelloEmail_searchPlaceholder",
+                "Search emails...",
+              )}
               .value=${this._searchInputValue}
               @input=${this._handleSearchInput}
-              label="Search emails">
+              label=${localizeTerm(this, "merchelloEmail_searchLabel", "Search emails")}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
               ${this._searchInputValue
                 ? html`
@@ -530,7 +658,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear search"
+                      label=${localizeTerm(this, "merchelloEmail_clearSearch", "Clear search")}
                       @click=${this._handleSearchClear}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
@@ -541,12 +669,20 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
 
           <div class="filter-controls">
             <uui-select
-              label="Filter by enabled status"
+              label=${localizeTerm(
+                this,
+                "merchelloEmail_filterByEnabledStatusAria",
+                "Filter by enabled status",
+              )}
               .options=${enabledOptions}
               @change=${this._handleEnabledFilterChange}>
             </uui-select>
             <uui-select
-              label="Sort email configurations"
+              label=${localizeTerm(
+                this,
+                "merchelloEmail_sortConfigurationsAria",
+                "Sort email configurations",
+              )}
               .options=${sortOptions}
               @change=${this._handleSortChange}>
             </uui-select>
@@ -557,17 +693,19 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                 <div class="header-actions">
                   <uui-button
                     look="secondary"
-                    label="Create Starter Emails"
+                    label=${createStarterLabel}
                     ?disabled=${this._isCreatingStarters}
                     @click=${this._handleCreateStarterEmails}>
-                    ${this._isCreatingStarters ? "Creating..." : "Create Starter Emails"}
+                    ${this._isCreatingStarters
+                      ? localizeTerm(this, "merchelloCommon_creating", "Creating...")
+                      : createStarterLabel}
                   </uui-button>
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Add Email"
+                    label=${addEmailLabel}
                     @click=${this._handleCreateEmail}>
-                    Add Email
+                    ${addEmailLabel}
                   </uui-button>
                 </div>
               `
@@ -578,10 +716,10 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
           ? html`
               <uui-tab-group class="tabs">
                 <uui-tab
-                  label="All"
+                  label=${allTabLabel}
                   ?active=${!this._selectedCategory}
                   @click=${() => this._handleCategoryChange(null)}>
-                  All
+                  ${allTabLabel}
                 </uui-tab>
                 ${this._categories
                   .filter((cat) => {
@@ -645,15 +783,31 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
             ?disabled=${isBusy || !canWriteSettings}
             @click=${(e: Event) => e.stopPropagation()}
             @change=${(e: Event) => this._handleToggleEnabled(e, email)}
-            label=${`Toggle ${email.name} enabled status`}>
-            <uui-visually-hidden>${email.enabled ? "Enabled" : "Disabled"}</uui-visually-hidden>
+            label=${localizeTerm(
+              this,
+              "merchelloEmail_toggleEnabledAria",
+              "Toggle %0% enabled status",
+              email.name,
+            )}>
+            <uui-visually-hidden>
+              ${email.enabled
+                ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
+            </uui-visually-hidden>
           </uui-toggle>
         </uui-table-cell>
         <uui-table-cell class="center">
           <div class="stats">
-            <span class="stat-sent">${email.totalSent} sent</span>
+            <span class="stat-sent">
+              ${localizeTerm(this, "merchelloEmail_sentCount", "%0% sent", email.totalSent)}
+            </span>
             ${email.totalFailed > 0
-              ? html`<span class="stat-failed">${email.totalFailed} failed</span>`
+              ? html`<span class="stat-failed">${localizeTerm(
+                  this,
+                  "merchelloEmail_failedCount",
+                  "%0% failed",
+                  email.totalFailed,
+                )}</span>`
               : nothing}
           </div>
         </uui-table-cell>
@@ -664,7 +818,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
               look="secondary"
               compact
               ?disabled=${isBusy}
-              label=${`Edit email ${email.name}`}
+              label=${localizeTerm(this, "merchelloEmail_editEmailAria", "Edit email %0%", email.name)}
               @click=${(e: Event) => {
                 e.stopPropagation();
                 this._handleEditEmail(email);
@@ -678,7 +832,12 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                     compact
                     color="danger"
                     ?disabled=${isBusy}
-                    label=${`Delete email ${email.name}`}
+                    label=${localizeTerm(
+                      this,
+                      "merchelloEmail_deleteEmailAria",
+                      "Delete email %0%",
+                      email.name,
+                    )}
                     @click=${(e: Event) => this._handleDeleteEmail(e, email)}>
                     <uui-icon name=${isDeleting ? "icon-hourglass" : "icon-trash"}></uui-icon>
                   </uui-button>
@@ -695,13 +854,13 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       <div class="table-container">
         <uui-table class="emails-table">
           <uui-table-head>
-            <uui-table-head-cell>Name</uui-table-head-cell>
-            <uui-table-head-cell>Topic</uui-table-head-cell>
-            <uui-table-head-cell>Template</uui-table-head-cell>
-            <uui-table-head-cell class="center">Enabled</uui-table-head-cell>
-            <uui-table-head-cell class="center">Stats</uui-table-head-cell>
-            <uui-table-head-cell>Last Sent</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloEmail_colTopic", "Topic")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloEmail_colTemplate", "Template")}</uui-table-head-cell>
+            <uui-table-head-cell class="center">${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}</uui-table-head-cell>
+            <uui-table-head-cell class="center">${localizeTerm(this, "merchelloEmail_colStats", "Stats")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloEmail_colLastSent", "Last Sent")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._emails.map((email) => this._renderEmailRow(email))}
         </uui-table>
@@ -761,7 +920,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         border-radius: var(--uui-border-radius);
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         color: var(--uui-color-text);
       }
 
@@ -882,7 +1041,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

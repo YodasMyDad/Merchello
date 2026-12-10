@@ -12,6 +12,7 @@ import {
 } from "@product-import-export/types/product-import-export.types.js";
 import type { MerchelloProductSyncRunsListElement } from "@product-import-export/components/product-sync-runs-list.element.js";
 import "@product-import-export/components/product-sync-runs-list.element.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-product-import-export-page")
 export class MerchelloProductImportExportPageElement extends UmbElementMixin(LitElement) {
@@ -81,7 +82,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
 
   private async _validateImport(): Promise<void> {
     if (!this._selectedFile) {
-      this._validationError = "Select a CSV file before validating.";
+      this._validationError = localizeTerm(this, "merchelloImportExport_selectCsvBeforeValidating", "Select a CSV file before validating.");
       return;
     }
 
@@ -99,7 +100,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     this._isValidating = false;
 
     if (error || !data) {
-      this._validationError = error?.message ?? "Validation failed.";
+      this._validationError = error?.message ?? localizeTerm(this, "merchelloImportExport_validationFailedMessage", "Validation failed.");
       return;
     }
 
@@ -108,32 +109,52 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     if (data.errorCount > 0) {
       this._notify(
         "warning",
-        "Validation completed with errors",
-        `${data.errorCount} ${data.errorCount === 1 ? "error" : "errors"} found. Fix errors before starting import.`
+        localizeTerm(this, "merchelloImportExport_validationWithErrorsHeadline", "Validation completed with errors"),
+        data.errorCount === 1
+          ? localizeTerm(this, "merchelloImportExport_validationErrorsFoundSingular", "%0% error found. Fix errors before starting import.", data.errorCount)
+          : localizeTerm(this, "merchelloImportExport_validationErrorsFoundPlural", "%0% errors found. Fix errors before starting import.", data.errorCount)
       );
       return;
     }
 
     this._notify(
       "positive",
-      "Validation passed",
-      `Validated ${data.rowCount} ${data.rowCount === 1 ? "row" : "rows"} across ${data.distinctHandleCount} ${data.distinctHandleCount === 1 ? "handle" : "handles"}.`
+      localizeTerm(this, "merchelloImportExport_validationPassedHeadline", "Validation passed"),
+      localizeTerm(
+        this,
+        "merchelloImportExport_validationPassedSummary",
+        "Validated %0% rows across %1% handles.",
+        data.rowCount,
+        data.distinctHandleCount,
+      )
     );
   }
 
   private async _startImport(): Promise<void> {
     if (!this._selectedFile) {
-      this._notify("warning", "No file selected", "Select a CSV file before starting import.");
+      this._notify(
+        "warning",
+        localizeTerm(this, "merchelloImportExport_noFileSelectedHeadline", "No file selected"),
+        localizeTerm(this, "merchelloImportExport_selectCsvBeforeImport", "Select a CSV file before starting import."),
+      );
       return;
     }
 
     if (!this._validationResult) {
-      this._notify("warning", "Validate first", "Run validation before starting the import.");
+      this._notify(
+        "warning",
+        localizeTerm(this, "merchelloImportExport_validateFirstHeadline", "Validate first"),
+        localizeTerm(this, "merchelloImportExport_runValidationBeforeImport", "Run validation before starting the import."),
+      );
       return;
     }
 
     if (this._validationResult.errorCount > 0) {
-      this._notify("warning", "Validation errors remain", "Fix validation errors before starting import.");
+      this._notify(
+        "warning",
+        localizeTerm(this, "merchelloImportExport_validationErrorsRemainHeadline", "Validation errors remain"),
+        localizeTerm(this, "merchelloImportExport_fixValidationErrorsBeforeImport", "Fix validation errors before starting import."),
+      );
       return;
     }
 
@@ -150,14 +171,23 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     this._isStartingImport = false;
 
     if (error || !data) {
-      this._notify("danger", "Import queue failed", error?.message ?? "Unable to start import run.");
+      this._notify(
+        "danger",
+        localizeTerm(this, "merchelloImportExport_importQueueFailedHeadline", "Import queue failed"),
+        error?.message ?? localizeTerm(this, "merchelloImportExport_unableToStartImport", "Unable to start import run."),
+      );
       return;
     }
 
     this._notify(
       "positive",
-      "Import queued",
-      `Import run ${data.id} has been queued and will be processed in the background.`
+      localizeTerm(this, "merchelloImportExport_importQueuedHeadline", "Import queued"),
+      localizeTerm(
+        this,
+        "merchelloImportExport_importQueuedMessage",
+        "Import run %0% has been queued and will be processed in the background.",
+        data.id,
+      )
     );
     await this._runsList?.reload();
   }
@@ -174,28 +204,37 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     this._isStartingExport = false;
 
     if (error || !data) {
-      this._notify("danger", "Export queue failed", error?.message ?? "Unable to start export run.");
+      this._notify(
+        "danger",
+        localizeTerm(this, "merchelloImportExport_exportQueueFailedHeadline", "Export queue failed"),
+        error?.message ?? localizeTerm(this, "merchelloImportExport_unableToStartExport", "Unable to start export run."),
+      );
       return;
     }
 
     this._notify(
       "positive",
-      "Export queued",
-      `Export run ${data.id} has been queued and will be processed in the background.`
+      localizeTerm(this, "merchelloImportExport_exportQueuedHeadline", "Export queued"),
+      localizeTerm(
+        this,
+        "merchelloImportExport_exportQueuedMessage",
+        "Export run %0% has been queued and will be processed in the background.",
+        data.id,
+      )
     );
     await this._runsList?.reload();
   }
 
   private _getSeverityLabel(severity: ProductSyncIssueSeverity): string {
     if (severity === ProductSyncIssueSeverity.Error) {
-      return "Error";
+      return localizeTerm(this, "merchelloStatus_error", "Error");
     }
 
     if (severity === ProductSyncIssueSeverity.Warning) {
-      return "Warning";
+      return localizeTerm(this, "merchelloStatus_warning", "Warning");
     }
 
-    return "Info";
+    return localizeTerm(this, "merchelloImportExport_severityInfo", "Info");
   }
 
   private _getSeverityColor(severity: ProductSyncIssueSeverity): "default" | "warning" | "danger" {
@@ -225,12 +264,28 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     }
 
     return html`
-      <uui-box headline="Validation Results" class="section">
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_validationResultsHeadline", "Validation Results")} class="section">
         <div class="validation-summary">
-          <span>${this._validationResult.rowCount} ${this._validationResult.rowCount === 1 ? "row" : "rows"}</span>
-          <span>${this._validationResult.distinctHandleCount} ${this._validationResult.distinctHandleCount === 1 ? "handle" : "handles"}</span>
-          <span>${this._validationResult.warningCount} ${this._validationResult.warningCount === 1 ? "warning" : "warnings"}</span>
-          <span>${this._validationResult.errorCount} ${this._validationResult.errorCount === 1 ? "error" : "errors"}</span>
+          <span>
+            ${this._validationResult.rowCount === 1
+              ? localizeTerm(this, "merchelloImportExport_rowCountSingular", "%0% row", this._validationResult.rowCount)
+              : localizeTerm(this, "merchelloImportExport_rowCountPlural", "%0% rows", this._validationResult.rowCount)}
+          </span>
+          <span>
+            ${this._validationResult.distinctHandleCount === 1
+              ? localizeTerm(this, "merchelloImportExport_handleCountSingular", "%0% handle", this._validationResult.distinctHandleCount)
+              : localizeTerm(this, "merchelloImportExport_handleCountPlural", "%0% handles", this._validationResult.distinctHandleCount)}
+          </span>
+          <span>
+            ${this._validationResult.warningCount === 1
+              ? localizeTerm(this, "merchelloImportExport_warningCountSingular", "%0% warning", this._validationResult.warningCount)
+              : localizeTerm(this, "merchelloImportExport_warningCountPlural", "%0% warnings", this._validationResult.warningCount)}
+          </span>
+          <span>
+            ${this._validationResult.errorCount === 1
+              ? localizeTerm(this, "merchelloImportExport_errorCountSingular", "%0% error", this._validationResult.errorCount)
+              : localizeTerm(this, "merchelloImportExport_errorCountPlural", "%0% errors", this._validationResult.errorCount)}
+          </span>
         </div>
 
         ${this._validationResult.issues.length > 0
@@ -238,10 +293,10 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
               <div class="table-wrap">
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Severity</uui-table-head-cell>
-                    <uui-table-head-cell>Row</uui-table-head-cell>
-                    <uui-table-head-cell>Field</uui-table-head-cell>
-                    <uui-table-head-cell>Message</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSeverity", "Severity")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnRow", "Row")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnField", "Field")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnMessage", "Message")}</uui-table-head-cell>
                   </uui-table-head>
                   ${this._validationResult.issues.map(
                     (issue) => {
@@ -265,7 +320,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
                 </uui-table>
               </div>
             `
-          : html`<p class="helper-text">No issues found.</p>`}
+          : html`<p class="helper-text">${localizeTerm(this, "merchelloImportExport_noIssuesFound", "No issues found.")}</p>`}
       </uui-box>
     `;
   }
@@ -280,22 +335,26 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="container">
-          <uui-box headline="Import Products" class="section">
+          <uui-box headline=${localizeTerm(this, "merchelloImportExport_importProductsHeadline", "Import Products")} class="section">
             <div class="form-grid">
               <umb-property-layout
-                label="Profile"
-                description="Shopify Strict is Shopify-compatible. Merchello Extended includes custom columns for round-trips.">
+                label=${localizeTerm(this, "merchelloImportExport_profileLabel", "Profile")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloImportExport_importProfileDesc",
+                  "Shopify Strict is Shopify-compatible. Merchello Extended includes custom columns for round-trips.",
+                )}>
                 <uui-select
                   slot="editor"
-                  label="Import profile"
+                  label=${localizeTerm(this, "merchelloImportExport_importProfileAria", "Import profile")}
                   .options=${[
                     {
-                      name: "Shopify Strict",
+                      name: localizeTerm(this, "merchelloImportExport_profileShopifyStrict", "Shopify Strict"),
                       value: String(ProductSyncProfile.ShopifyStrict),
                       selected: this._importProfile === ProductSyncProfile.ShopifyStrict,
                     },
                     {
-                      name: "Merchello Extended",
+                      name: localizeTerm(this, "merchelloImportExport_profileMerchelloExtended", "Merchello Extended"),
                       value: String(ProductSyncProfile.MerchelloExtended),
                       selected: this._importProfile === ProductSyncProfile.MerchelloExtended,
                     },
@@ -309,14 +368,18 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
               </umb-property-layout>
 
               <umb-property-layout
-                label="CSV File"
-                description="Upload a Shopify-compatible CSV file. Validation runs before import can start.">
+                label=${localizeTerm(this, "merchelloImportExport_csvFileLabel", "CSV File")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloImportExport_csvFileDesc",
+                  "Upload a Shopify-compatible CSV file. Validation runs before import can start.",
+                )}>
                 <input
                   slot="editor"
                   class="file-input"
                   type="file"
                   accept=".csv,text/csv"
-                  aria-label="CSV file upload"
+                  aria-label=${localizeTerm(this, "merchelloImportExport_csvFileUploadAria", "CSV file upload")}
                   @change=${this._handleFileChange} />
                 ${this._selectedFile
                   ? html`<p class="helper-text">${this._selectedFile.name} (${this._formatFileSize(this._selectedFile.size)})</p>`
@@ -324,11 +387,15 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
               </umb-property-layout>
 
               <umb-property-layout
-                label="Options"
-                description="Continue importing products when image downloads fail. Failures are logged as warnings.">
+                label=${localizeTerm(this, "merchelloImportExport_optionsLabel", "Options")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloImportExport_continueOnImageFailureDesc",
+                  "Continue importing products when image downloads fail. Failures are logged as warnings.",
+                )}>
                 <uui-toggle
                   slot="editor"
-                  label="Continue on image failure"
+                  label=${localizeTerm(this, "merchelloImportExport_continueOnImageFailureShort", "Continue on image failure")}
                   .checked=${this._continueOnImageFailure}
                   @change=${(event: Event) => {
                     this._continueOnImageFailure = (event.target as HTMLInputElement).checked;
@@ -340,49 +407,61 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
             <div class="actions">
               <uui-button
                 look="secondary"
-                label="Validate import file"
+                label=${localizeTerm(this, "merchelloImportExport_validateImportFileAria", "Validate import file")}
                 ?disabled=${!this._selectedFile || this._isValidating || this._isStartingImport}
                 @click=${this._validateImport}>
                 <uui-icon name=${this._isValidating ? "icon-hourglass" : "icon-search"}></uui-icon>
-                ${this._isValidating ? "Validating..." : "Validate"}
+                ${this._isValidating
+                  ? localizeTerm(this, "merchelloImportExport_validating", "Validating...")
+                  : localizeTerm(this, "merchelloImportExport_validateButton", "Validate")}
               </uui-button>
               <uui-button
                 look="primary"
                 color="positive"
-                label="Start import"
+                label=${localizeTerm(this, "merchelloImportExport_startImportButton", "Start import")}
                 ?disabled=${!canStartImport}
                 @click=${this._startImport}>
                 <uui-icon name=${this._isStartingImport ? "icon-hourglass" : "icon-cloud-upload"}></uui-icon>
-                ${this._isStartingImport ? "Starting..." : "Start Import"}
+                ${this._isStartingImport
+                  ? localizeTerm(this, "merchelloImportExport_starting", "Starting...")
+                  : localizeTerm(this, "merchelloImportExport_startImportButton", "Start import")}
               </uui-button>
             </div>
 
             ${this._selectedFile && !this._validationResult
-              ? html`<p class="helper-text action-hint">Validate this file before starting import.</p>`
+              ? html`<p class="helper-text action-hint">
+                  ${localizeTerm(this, "merchelloImportExport_validateBeforeImportHint", "Validate this file before starting import.")}
+                </p>`
               : nothing}
             ${this._validationResult && this._validationResult.errorCount > 0
-              ? html`<p class="helper-text action-hint error-text">Resolve validation errors before starting import.</p>`
+              ? html`<p class="helper-text action-hint error-text">
+                  ${localizeTerm(this, "merchelloImportExport_resolveErrorsBeforeImportHint", "Resolve validation errors before starting import.")}
+                </p>`
               : nothing}
           </uui-box>
 
           ${this._renderValidationBlock()}
 
-          <uui-box headline="Export Products" class="section">
+          <uui-box headline=${localizeTerm(this, "merchelloImportExport_exportProductsHeadline", "Export Products")} class="section">
             <div class="form-grid">
               <umb-property-layout
-                label="Profile"
-                description="Choose Shopify Strict for Shopify import compatibility, or Merchello Extended for full Merchello metadata.">
+                label=${localizeTerm(this, "merchelloImportExport_profileLabel", "Profile")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloImportExport_exportProfileDesc",
+                  "Choose Shopify Strict for Shopify import compatibility, or Merchello Extended for full Merchello metadata.",
+                )}>
                 <uui-select
                   slot="editor"
-                  label="Export profile"
+                  label=${localizeTerm(this, "merchelloImportExport_exportProfileAria", "Export profile")}
                   .options=${[
                     {
-                      name: "Shopify Strict",
+                      name: localizeTerm(this, "merchelloImportExport_profileShopifyStrict", "Shopify Strict"),
                       value: String(ProductSyncProfile.ShopifyStrict),
                       selected: this._exportProfile === ProductSyncProfile.ShopifyStrict,
                     },
                     {
-                      name: "Merchello Extended",
+                      name: localizeTerm(this, "merchelloImportExport_profileMerchelloExtended", "Merchello Extended"),
                       value: String(ProductSyncProfile.MerchelloExtended),
                       selected: this._exportProfile === ProductSyncProfile.MerchelloExtended,
                     },
@@ -398,11 +477,13 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
               <uui-button
                 look="primary"
                 color="positive"
-                label="Start export"
+                label=${localizeTerm(this, "merchelloImportExport_startExportButton", "Start export")}
                 ?disabled=${this._isStartingExport}
                 @click=${this._startExport}>
                 <uui-icon name=${this._isStartingExport ? "icon-hourglass" : "icon-page-up"}></uui-icon>
-                ${this._isStartingExport ? "Starting..." : "Start Export"}
+                ${this._isStartingExport
+                  ? localizeTerm(this, "merchelloImportExport_starting", "Starting...")
+                  : localizeTerm(this, "merchelloImportExport_startExportButton", "Start export")}
               </uui-button>
             </div>
           </uui-box>
@@ -459,7 +540,7 @@ export class MerchelloProductImportExportPageElement extends UmbElementMixin(Lit
     }
 
     .actions uui-button uui-icon {
-      margin-right: var(--uui-size-space-1);
+      margin-inline-end: var(--uui-size-space-1);
     }
 
     .warning-tag {

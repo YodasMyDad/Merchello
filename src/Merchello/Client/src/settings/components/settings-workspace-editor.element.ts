@@ -4,6 +4,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-settings-workspace-editor")
 export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
@@ -53,14 +54,24 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
 
     const headline =
       isMultiStore && !isAllStores && activeStore
-        ? `Store Settings — ${activeStore.displayName}`
-        : "Store Settings";
+        ? localizeTerm(
+            this,
+            "merchelloSettings_storeSettingsForStore",
+            "Store Settings — %0%",
+            activeStore.displayName,
+          )
+        : localizeTerm(this, "merchello_storeSettings", "Store Settings");
     const showSaveFooter = canWriteSettings && !(isMultiStore && isAllStores);
     const saveButtonText = this._isSaving
-      ? "Saving..."
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
       : isMultiStore && activeStore
-        ? `Save ${activeStore.displayName} settings`
-        : "Save settings";
+        ? localizeTerm(
+            this,
+            "merchelloSettings_saveStoreSettingsNamed",
+            "Save %0% settings",
+            activeStore.displayName,
+          )
+        : localizeTerm(this, "merchelloSettings_saveSettings", "Save settings");
 
     return html`
       <umb-workspace-editor headline=${headline} .enforceNoFooter=${!showSaveFooter}>

@@ -10,6 +10,7 @@ import { getStoreSettings } from "@api/store-settings.js";
 import type { ProductBundleConfigDto } from "@subscriptions/types/subscription.types.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface DraftBundleComponent {
   componentProductId: string;
@@ -143,7 +144,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
       ...this._components,
       {
         componentProductId: id,
-        componentName: name || "Product",
+        componentName: name || localizeTerm(this, "merchelloProducts_columnProduct", "Product"),
         componentSku: sku || "",
         quantity: 1,
         isOptional: false,
@@ -180,7 +181,10 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to save bundle", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_failedToSaveBundle", "Failed to save bundle"),
+          message: error.message,
+        },
       });
       return;
     }
@@ -197,40 +201,52 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
       }));
     }
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Bundle saved", message: "Bundle configuration updated." },
+      data: {
+        headline: localizeTerm(this, "merchelloProducts_bundleSaved", "Bundle saved"),
+        message: localizeTerm(this, "merchelloProducts_bundleConfigurationUpdated", "Bundle configuration updated."),
+      },
     });
   }
 
   override render() {
     if (!this._activeProductId) return nothing;
 
+    const variantFallback = localizeTerm(this, "merchelloProducts_variant", "Variant");
     const variantOptions = this.variants.map((v) => ({
-      name: `${v.name || v.sku || "Variant"}${v.sku && v.name ? ` (${v.sku})` : ""}`,
+      name: `${v.name || v.sku || variantFallback}${v.sku && v.name ? ` (${v.sku})` : ""}`,
       value: v.id,
       selected: v.id.toLowerCase() === this._activeProductId.toLowerCase(),
     }));
 
     const fulfilmentModeOptions = [
       {
-        name: "Pre-Packed (Bundle tracks its own SKU inventory)",
+        name: localizeTerm(
+          this,
+          "merchelloProducts_bundleModePrePackedFull",
+          "Pre-Packed (Bundle tracks its own SKU inventory)",
+        ),
         value: "0",
         selected: this._fulfilmentMode === 0,
       },
       {
-        name: "Explode Components (Dynamic floor stock & atomic component deduction)",
+        name: localizeTerm(
+          this,
+          "merchelloProducts_bundleModeExplodeFull",
+          "Explode Components (Dynamic floor stock & atomic component deduction)",
+        ),
         value: "1",
         selected: this._fulfilmentMode === 1,
       },
     ];
 
     return html`
-      <uui-box headline="Product Bundle &amp; Kit Configuration">
+      <uui-box headline=${localizeTerm(this, "merchelloProducts_bundleHeadline", "Product Bundle & Kit Configuration")}>
         ${this.variants.length > 1
           ? html`
               <div class="field variant-selector">
-                <label>Variant</label>
+                <label>${localizeTerm(this, "merchelloProducts_variant", "Variant")}</label>
                 <uui-select
-                  label="Bundle variant"
+                  label=${localizeTerm(this, "merchelloProducts_bundleVariant", "Bundle variant")}
                   .options=${variantOptions}
                   @change=${(e: Event) => this._handleVariantChange((e.target as HTMLSelectElement).value)}
                 ></uui-select>
@@ -242,7 +258,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
           : html`
               <div class="stack">
                 <uui-toggle
-                  label="This product is a Bundle / Kit"
+                  label=${localizeTerm(this, "merchelloProducts_isBundleToggle", "This product is a Bundle / Kit")}
                   .checked=${this._isBundle}
                   ?disabled=${!this.canWrite}
                   @change=${(e: Event) => {
@@ -254,11 +270,15 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                   ? html`
                       <div class="row">
                         <div class="field mode-field">
-                          <label>Inventory &amp; Fulfilment Mode</label>
+                          <label>${localizeTerm(this, "merchelloProducts_inventoryFulfilmentMode", "Inventory & Fulfilment Mode")}</label>
                           ${this.canWrite
                             ? html`
                                 <uui-select
-                                  label="Inventory and fulfilment mode"
+                                  label=${localizeTerm(
+                                    this,
+                                    "merchelloProducts_inventoryFulfilmentMode",
+                                    "Inventory & Fulfilment Mode",
+                                  )}
                                   .options=${fulfilmentModeOptions}
                                   @change=${(e: Event) => {
                                     this._fulfilmentMode =
@@ -268,16 +288,24 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                               `
                             : html`
                                 <uui-tag look="secondary">
-                                  ${this._fulfilmentMode === 1 ? "Explode Components" : "Pre-Packed"}
+                                  ${this._fulfilmentMode === 1
+                                    ? localizeTerm(this, "merchelloProducts_bundleModeExplode", "Explode Components")
+                                    : localizeTerm(this, "merchelloProducts_bundleModePrePacked", "Pre-Packed")}
                                 </uui-tag>
                               `}
                         </div>
                         ${this._config
                           ? html`
                               <div class="metrics">
-                                <span>Component COGS: <strong>${formatCurrency(this._config.computedComponentCogs)}</strong></span>
+                                <span>
+                                  ${localizeTerm(this, "merchelloProducts_componentCogsLabel", "Component COGS:")}
+                                  <strong>${formatCurrency(this._config.computedComponentCogs)}</strong>
+                                </span>
                                 ${this._config.computedAvailableStock != null
-                                  ? html`<span>Available Floor Stock: <strong>${this._config.computedAvailableStock}</strong></span>`
+                                  ? html`<span>
+                                      ${localizeTerm(this, "merchelloProducts_availableFloorStockLabel", "Available Floor Stock:")}
+                                      <strong>${this._config.computedAvailableStock}</strong>
+                                    </span>`
                                   : nothing}
                               </div>
                             `
@@ -285,17 +313,32 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                       </div>
 
                       <div class="components-header">
-                        <span class="section-label">Bundle Components (${this._components.length})</span>
+                        <span class="section-label">
+                          ${localizeTerm(
+                            this,
+                            "merchelloProducts_bundleComponentsHeading",
+                            "Bundle Components (%0%)",
+                            this._components.length,
+                          )}
+                        </span>
                         ${this.canWrite
                           ? html`
                               <uui-button
                                 compact
                                 look="secondary"
-                                label="Select component products"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloProducts_selectComponentProducts",
+                                  "Select Component Products",
+                                )}
                                 @click=${() => void this._openComponentPicker()}
                               >
                                 <uui-icon name="icon-box"></uui-icon>
-                                Select Component Products
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloProducts_selectComponentProducts",
+                                  "Select Component Products",
+                                )}
                               </uui-button>
                             `
                           : nothing}
@@ -305,10 +348,18 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                         ? html`
                             <uui-table>
                               <uui-table-head>
-                                <uui-table-head-cell>Component</uui-table-head-cell>
-                                <uui-table-head-cell>Qty</uui-table-head-cell>
-                                <uui-table-head-cell>Optional</uui-table-head-cell>
-                                <uui-table-head-cell>Price Adjustment</uui-table-head-cell>
+                                <uui-table-head-cell>
+                                  ${localizeTerm(this, "merchelloProducts_columnComponent", "Component")}
+                                </uui-table-head-cell>
+                                <uui-table-head-cell>
+                                  ${localizeTerm(this, "merchelloProducts_columnQty", "Qty")}
+                                </uui-table-head-cell>
+                                <uui-table-head-cell>
+                                  ${localizeTerm(this, "merchelloCommon_optional", "Optional")}
+                                </uui-table-head-cell>
+                                <uui-table-head-cell>
+                                  ${localizeTerm(this, "merchelloProducts_priceAdjustment", "Price Adjustment")}
+                                </uui-table-head-cell>
                                 ${this.canWrite ? html`<uui-table-head-cell></uui-table-head-cell>` : nothing}
                               </uui-table-head>
                               ${this._components.map(
@@ -322,7 +373,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                       <uui-input
                                         type="number"
                                         min="1"
-                                        label="Quantity"
+                                        label=${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}
                                         .value=${String(comp.quantity)}
                                         ?disabled=${!this.canWrite}
                                         @input=${(e: Event) =>
@@ -333,7 +384,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                     </uui-table-cell>
                                     <uui-table-cell>
                                       <uui-checkbox
-                                        label="Optional"
+                                        label=${localizeTerm(this, "merchelloCommon_optional", "Optional")}
                                         .checked=${comp.isOptional}
                                         ?disabled=${!this.canWrite}
                                         @change=${(e: Event) =>
@@ -346,7 +397,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                       <uui-input
                                         type="number"
                                         step="0.01"
-                                        label="Price adjustment"
+                                        label=${localizeTerm(this, "merchelloProducts_priceAdjustment", "Price Adjustment")}
                                         placeholder="0.00"
                                         .value=${comp.priceAdjustment != null ? String(comp.priceAdjustment) : ""}
                                         ?disabled=${!this.canWrite}
@@ -365,10 +416,10 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                               compact
                                               look="outline"
                                               color="danger"
-                                              label="Remove component"
+                                              label=${localizeTerm(this, "merchelloProducts_removeComponent", "Remove component")}
                                               @click=${() => this._removeComponent(idx)}
                                             >
-                                              Remove
+                                              ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                                             </uui-button>
                                           </uui-table-cell>
                                         `
@@ -378,7 +429,13 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                               )}
                             </uui-table>
                           `
-                        : html`<p class="hint">No component products added yet. Click <strong>Select Component Products</strong> above to pick variants from your catalog.</p>`}
+                        : html`<p class="hint">
+                            ${localizeTerm(
+                              this,
+                              "merchelloProducts_noBundleComponentsHint",
+                              'No component products added yet. Click "Select Component Products" above to pick variants from your catalogue.',
+                            )}
+                          </p>`}
                     `
                   : nothing}
 
@@ -388,12 +445,12 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                         <uui-button
                           look="primary"
                           color="positive"
-                          label="Save Bundle Configuration"
+                          label=${localizeTerm(this, "merchelloProducts_saveBundleConfiguration", "Save Bundle Configuration")}
                           .state=${this._isSaving ? "waiting" : undefined}
                           ?disabled=${this._isSaving}
                           @click=${() => void this._save()}
                         >
-                          Save Bundle Configuration
+                          ${localizeTerm(this, "merchelloProducts_saveBundleConfiguration", "Save Bundle Configuration")}
                         </uui-button>
                       </div>
                     `

@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
@@ -7,7 +7,11 @@ import {
   createWidgetInstanceId,
   defineCustomElement,
   dispatchMerchelloEvent,
+  fetchWidgetLocalization,
+  formatWidgetString,
   resolveStoreKey,
+  resolveWidgetDirection,
+  shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
 export interface SwitcherCountry {
@@ -40,6 +44,9 @@ export class MerchelloCountrySwitcherElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _countries: SwitcherCountry[] = [];
   @state() private _currentCode = "";
   @state() private _currentName = "";
@@ -48,6 +55,8 @@ export class MerchelloCountrySwitcherElement extends LitElement {
   @state() private _open = false;
   @state() private _loading = false;
   @state() private _errorMessage = "";
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private readonly _originId = createWidgetInstanceId("country-switcher");
   private readonly _listboxId = `${this._originId}-listbox`;
@@ -196,7 +205,29 @@ export class MerchelloCountrySwitcherElement extends LitElement {
     document.addEventListener("click", this._onDocumentClick);
     window.addEventListener("keydown", this._onKeyDown);
     window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onExternalCountryChanged);
+    void this._loadLocalization();
     void this.refresh();
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (changed.has("culture")) {
+      void this._loadLocalization();
+    }
+  }
+
+  private async _loadLocalization(): Promise<void> {
+    this._dir = resolveWidgetDirection(this.culture);
+    if (!shouldFetchWidgetLocalization(this.culture)) return;
+    const res = await fetchWidgetLocalization(this.apiBase, this.culture, resolveStoreKey(this.storeKey), this.credentials);
+    if (res) {
+      this._strings = res.strings;
+      this._dir = res.direction;
+    }
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
   }
 
   override disconnectedCallback(): void {
@@ -276,7 +307,7 @@ export class MerchelloCountrySwitcherElement extends LitElement {
         message?: string;
       };
       if (!res.ok) {
-        this._errorMessage = data.message || "Unable to update shipping country.";
+        this._errorMessage = data.message || this._t("widget.unableToUpdateCountry", "Unable to update shipping country.");
         return false;
       }
 
@@ -311,7 +342,7 @@ export class MerchelloCountrySwitcherElement extends LitElement {
       }
       return true;
     } catch {
-      this._errorMessage = "Network error updating shipping country.";
+      this._errorMessage = this._t("widget.networkErrorUpdateCountry", "Network error updating shipping country.");
       return false;
     } finally {
       this._loading = false;
@@ -319,12 +350,21 @@ export class MerchelloCountrySwitcherElement extends LitElement {
   }
 
   override render() {
+    const selectCountryText = this._t("widget.selectCountry", "Select country");
     const labelText = this.compact
-      ? `${this._currentCode || "Region"}${this._currencySymbol ? ` · ${this._currencySymbol}` : ""}`
-      : `${this._currentName || "Select country"}${this._currencyCode ? ` (${this._currencyCode})` : ""}`;
+      ? `${this._currentCode || this._t("widget.region", "Region")}${this._currencySymbol ? ` · ${this._currencySymbol}` : ""}`
+      : `${this._currentName || selectCountryText}${this._currencyCode ? ` (${this._currencyCode})` : ""}`;
+    const ariaLabel = this._currencyCode
+      ? this._t(
+          "widget.shippingCountryAndCurrencyAria",
+          "Shipping country: {0}, currency {1}",
+          this._currentName || selectCountryText,
+          this._currencyCode,
+        )
+      : this._t("widget.shippingCountryAria", "Shipping country: {0}", this._currentName || selectCountryText);
 
     return html`
-      <div class="wrapper appearance-${this.appearance}">
+      <div class="wrapper appearance-${this.appearance}" dir=${this._dir}>
         <button
           type="button"
           class="trigger"
@@ -333,7 +373,7 @@ export class MerchelloCountrySwitcherElement extends LitElement {
           aria-haspopup="listbox"
           aria-expanded=${this._open ? "true" : "false"}
           aria-controls=${this._open ? this._listboxId : nothing}
-          aria-label="Shipping country: ${this._currentName || "Select country"}${this._currencyCode ? `, currency ${this._currencyCode}` : ""}"
+          aria-label=${ariaLabel}
           @click=${() => {
             if (this._open) {
               this._closeMenu(false);
@@ -360,13 +400,13 @@ export class MerchelloCountrySwitcherElement extends LitElement {
                 class="menu"
                 part="menu"
                 role="listbox"
-                aria-label="Shipping country and currency"
+                aria-label=${this._t("widget.shippingCountryAndCurrency", "Shipping Country & Currency")}
                 @keydown=${(e: KeyboardEvent) => this._handleMenuKeyDown(e)}
               >
-                <div class="menu-header">Shipping Country &amp; Currency</div>
+                <div class="menu-header">${this._t("widget.shippingCountryAndCurrency", "Shipping Country & Currency")}</div>
                 ${this._errorMessage ? html`<div class="error" role="alert">${this._errorMessage}</div>` : nothing}
                 ${this._countries.length === 0
-                  ? html`<div class="empty">No shipping countries configured.</div>`
+                  ? html`<div class="empty">${this._t("widget.noShippingCountries", "No shipping countries configured.")}</div>`
                   : html`
                       <ul class="list">
                         ${this._countries.map((country) => {
@@ -442,8 +482,8 @@ export class MerchelloCountrySwitcherElement extends LitElement {
     .chevron.is-open { transform: rotate(180deg); }
     .menu {
       position: absolute;
-      top: calc(100% + 6px);
-      right: 0;
+      inset-block-start: calc(100% + 6px);
+      inset-inline-end: 0;
       min-width: 240px;
       max-height: 320px;
       overflow-y: auto;
@@ -476,7 +516,7 @@ export class MerchelloCountrySwitcherElement extends LitElement {
       color: inherit;
       font: inherit;
       font-size: 0.88rem;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
     }
     .option:hover, .option:focus-visible { background: var(--merchello-surface-subtle, #f3f4f6); outline: none; }

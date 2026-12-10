@@ -18,7 +18,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@product-import-export/components/data-sync-migration-hub.element.js"),
     weight: 400,
     meta: {
-      label: "Store Migration",
+      label: "#merchello_storeMigration",
       pathname: "migration",
       icon: "icon-globe",
     },
@@ -36,7 +36,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@product-import-export/components/data-sync-import-workbench.element.js"),
     weight: 300,
     meta: {
-      label: "Import Workbench",
+      label: "#merchello_importWorkbench",
       pathname: "workbench",
       icon: "icon-page-up",
     },
@@ -54,7 +54,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@product-import-export/components/data-sync-export-view.element.js"),
     weight: 200,
     meta: {
-      label: "Export",
+      label: "#merchello_exportTab",
       pathname: "export",
       icon: "icon-page-down",
     },
@@ -72,7 +72,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@product-import-export/components/data-sync-history-view.element.js"),
     weight: 100,
     meta: {
-      label: "Run History",
+      label: "#merchello_runHistory",
       pathname: "history",
       icon: "icon-time",
     },

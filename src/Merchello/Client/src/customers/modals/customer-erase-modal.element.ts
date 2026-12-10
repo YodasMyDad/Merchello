@@ -12,6 +12,9 @@ import type {
   CustomerEraseModalValue,
 } from "@customers/modals/customer-erase-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
+
+const ANONYMISED_EMAIL_SLOT = "\uE000";
 
 @customElement("merchello-customer-erase-modal")
 export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
@@ -45,7 +48,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
   private async _loadSummary(): Promise<void> {
     const customerId = this.data?.customer?.id;
     if (!customerId) {
-      this._errorMessage = "Customer ID is missing.";
+      this._errorMessage = localizeTerm(this, "merchelloCustomers_customerIdMissing", "Customer ID is missing.");
       this._isLoading = false;
       return;
     }
@@ -56,7 +59,9 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
     if (!this.#isConnected) return;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to load customer privacy summary.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloCustomers_failedToLoadPrivacySummary", "Failed to load customer privacy summary.");
       this._isLoading = false;
       return;
     }
@@ -112,7 +117,9 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
     this._isSubmitting = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to anonymize customer.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloCustomers_failedToAnonymiseCustomer", "Failed to anonymise customer.");
       return;
     }
 
@@ -128,16 +135,28 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
     this.modalContext?.reject();
   }
 
+  private _renderErasureCompleteDescription(result: CustomerErasureResultDto): unknown {
+    const template = localizeTerm(
+      this,
+      "merchelloCustomers_erasureCompleteDescription",
+      "Pseudonymised as %0% on %1%. Financial totals, tax jurisdictions, and accounting records remain intact.",
+      ANONYMISED_EMAIL_SLOT,
+      formatDateTime(result.anonymizedAtUtc),
+    );
+    const parts = template.split(ANONYMISED_EMAIL_SLOT);
+    if (parts.length !== 2) {
+      return template;
+    }
+    return html`${parts[0]}<code>${result.anonymizedEmail}</code>${parts[1]}`;
+  }
+
   private _renderPostErasureSummary(result: CustomerErasureResultDto): unknown {
     return html`
       <div class="success-banner" role="status">
         <uui-icon name="icon-check"></uui-icon>
         <div>
-          <strong>Customer PII Anonymized</strong>
-          <div>
-            Pseudonymized as <code>${result.anonymizedEmail}</code> on ${formatDateTime(result.anonymizedAtUtc)}.
-            Financial totals, tax jurisdictions, and accounting records remain intact.
-          </div>
+          <strong>${localizeTerm(this, "merchelloCustomers_customerPiiAnonymised", "Customer PII anonymised")}</strong>
+          <div>${this._renderErasureCompleteDescription(result)}</div>
         </div>
       </div>
 
@@ -146,7 +165,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
             <div class="warning-banner" role="status">
               <uui-icon name="icon-alert"></uui-icon>
               <div>
-                <strong>Warnings</strong>
+                <strong>${localizeTerm(this, "merchelloCustomers_warnings", "Warnings")}</strong>
                 <ul>
                   ${result.warnings.map((w) => html`<li>${w}</li>`)}
                 </ul>
@@ -155,56 +174,72 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
           `
         : nothing}
 
-      <uui-box headline="Erasure Compliance Summary">
+      <uui-box headline=${localizeTerm(this, "merchelloCustomers_erasureComplianceSummary", "Erasure compliance summary")}>
         <div class="counts-grid">
           <div class="count-card">
             <span class="count-value">${formatNumber(result.invoicesPreservedAndScrubbed)}</span>
-            <span class="count-label">Invoices Scrubbed (Totals Preserved)</span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_invoicesScrubbedPreserved", "Invoices scrubbed (totals preserved)")}</span>
           </div>
           <div class="count-card">
             <span class="count-value">${formatNumber(result.shipmentsScrubbed)}</span>
-            <span class="count-label">Shipments Scrubbed</span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_shipmentsScrubbed", "Shipments scrubbed")}</span>
           </div>
           <div class="count-card">
             <span class="count-value">${formatNumber(result.paymentsScrubbed)}</span>
-            <span class="count-label">Payments Scrubbed</span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_paymentsScrubbed", "Payments scrubbed")}</span>
           </div>
           <div class="count-card">
             <span class="count-value">${formatNumber(result.addressesDeleted)}</span>
-            <span class="count-label">Addresses Deleted</span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_addressesDeleted", "Addresses deleted")}</span>
           </div>
           <div class="count-card">
             <span class="count-value">${formatNumber(result.savedPaymentMethodsRevoked)}</span>
-            <span class="count-label">Payment Vault Methods Revoked</span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_paymentVaultMethodsRevoked", "Payment vault methods revoked")}</span>
           </div>
           <div class="count-card">
             <span class="count-value">${formatNumber(result.outboundDeliveriesScrubbed)}</span>
-            <span class="count-label">Outbound Deliveries Scrubbed</span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_outboundDeliveriesScrubbed", "Outbound deliveries scrubbed")}</span>
           </div>
           <div class="count-card">
             <span class="count-value">${formatNumber(result.basketsDeleted + result.abandonedCheckoutsScrubbed)}</span>
-            <span class="count-label">Baskets &amp; Checkouts Cleaned</span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_basketsCheckoutsCleaned", "Baskets & checkouts cleaned")}</span>
           </div>
           <div class="count-card">
-            <span class="count-value">${result.linkedMemberDeleted ? "Yes" : "No"}</span>
-            <span class="count-label">Linked Member Deleted</span>
+            <span class="count-value">
+              ${result.linkedMemberDeleted
+                ? localizeTerm(this, "merchelloCommon_yes", "Yes")
+                : localizeTerm(this, "merchelloCommon_no", "No")}
+            </span>
+            <span class="count-label">${localizeTerm(this, "merchelloCustomers_linkedMemberDeleted", "Linked member deleted")}</span>
           </div>
         </div>
       </uui-box>
 
-      <uui-box headline="External Sub-Processor Checklist (GDPR Art. 19)">
+      <uui-box headline=${localizeTerm(this, "merchelloCustomers_externalSubProcessorChecklist", "External sub-processor checklist (GDPR Art. 19)")}>
         ${result.externalProcessorChecklist.length === 0
-          ? html`<p class="hint">No external payment, tax, or 3PL sub-processor references were found for this customer.</p>`
+          ? html`
+              <p class="hint">
+                ${localizeTerm(
+                  this,
+                  "merchelloCustomers_noExternalSubProcessors",
+                  "No external payment, tax, or 3PL sub-processor references were found for this customer.",
+                )}
+              </p>
+            `
           : html`
               <p class="hint">
-                Notify or erase matching customer records in the following external sub-processors if required by your data retention policy:
+                ${localizeTerm(
+                  this,
+                  "merchelloCustomers_externalSubProcessorHint",
+                  "Notify or erase matching customer records in the following external sub-processors if required by your data retention policy:",
+                )}
               </p>
               <uui-table class="checklist-table">
                 <uui-table-head>
-                  <uui-table-head-cell>Category</uui-table-head-cell>
-                  <uui-table-head-cell>Provider</uui-table-head-cell>
-                  <uui-table-head-cell>Reference</uui-table-head-cell>
-                  <uui-table-head-cell>Action Required</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_provider", "Provider")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_reference", "Reference")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_actionRequired", "Action required")}</uui-table-head-cell>
                 </uui-table-head>
                 ${result.externalProcessorChecklist.map(
                   (item) => html`
@@ -227,7 +262,10 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
     const result = this._result;
 
     return html`
-      <umb-body-layout headline=${result ? "Erasure Complete" : "Anonymize / Erase Customer PII (GDPR)"}>
+      <umb-body-layout
+        headline=${result
+          ? localizeTerm(this, "merchelloCustomers_erasureComplete", "Erasure complete")
+          : localizeTerm(this, "merchelloCustomers_anonymiseEraseModalHeadline", "Anonymise / Erase customer PII (GDPR)")}>
         <div id="main">
           ${this._isLoading
             ? html`<div class="loading" role="status"><uui-loader></uui-loader></div>`
@@ -246,11 +284,13 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                   <div class="warning-banner" role="alert">
                     <uui-icon name="icon-alert"></uui-icon>
                     <div>
-                      <strong>Permanent, irreversible PII erasure</strong>
+                      <strong>${localizeTerm(this, "merchelloCustomers_permanentIrreversibleErasure", "Permanent, irreversible PII erasure")}</strong>
                       <p>
-                        This scrubs all personal data across the customer profile, addresses, invoices, shipments,
-                        payments, baskets, abandoned checkouts, download links, and outbound communications while
-                        preserving financial totals, multi-currency rates, and tax jurisdiction codes for statutory accounting.
+                        ${localizeTerm(
+                          this,
+                          "merchelloCustomers_permanentErasureDescription",
+                          "This scrubs all personal data across the customer profile, addresses, invoices, shipments, payments, baskets, abandoned checkouts, download links, and outbound communications while preserving financial totals, multi-currency rates, and tax jurisdiction codes for statutory accounting.",
+                        )}
                       </p>
                     </div>
                   </div>
@@ -260,7 +300,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                         <div class="error-banner" role="alert">
                           <uui-icon name="icon-alert"></uui-icon>
                           <div>
-                            <strong>Erasure blocked</strong>
+                            <strong>${localizeTerm(this, "merchelloCustomers_erasureBlocked", "Erasure blocked")}</strong>
                             <ul>
                               ${summary.erasureBlockers.map((blocker) => html`<li>${blocker}</li>`)}
                             </ul>
@@ -271,31 +311,31 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
 
                   ${summary
                     ? html`
-                        <uui-box headline="Affected Data Footprint">
+                        <uui-box headline=${localizeTerm(this, "merchelloCustomers_affectedDataFootprint", "Affected data footprint")}>
                           <div class="counts-grid">
                             <div class="count-card">
                               <span class="count-value">${formatNumber(summary.invoiceCount)}</span>
-                              <span class="count-label">Invoices (Scrubbed)</span>
+                              <span class="count-label">${localizeTerm(this, "merchelloCustomers_invoicesScrubbed", "Invoices (scrubbed)")}</span>
                             </div>
                             <div class="count-card">
                               <span class="count-value">${formatNumber(summary.addressCount)}</span>
-                              <span class="count-label">Addresses (Deleted)</span>
+                              <span class="count-label">${localizeTerm(this, "merchelloCustomers_addressesDeletedParen", "Addresses (deleted)")}</span>
                             </div>
                             <div class="count-card">
                               <span class="count-value">${formatNumber(summary.savedPaymentMethodCount)}</span>
-                              <span class="count-label">Vault Methods (Revoked)</span>
+                              <span class="count-label">${localizeTerm(this, "merchelloCustomers_vaultMethodsRevoked", "Vault methods (revoked)")}</span>
                             </div>
                             <div class="count-card">
                               <span class="count-value">${formatNumber(summary.outboundCommunicationCount)}</span>
-                              <span class="count-label">Emails (Scrubbed)</span>
+                              <span class="count-label">${localizeTerm(this, "merchelloCustomers_emailsScrubbed", "Emails (scrubbed)")}</span>
                             </div>
                             <div class="count-card">
                               <span class="count-value">${formatNumber(summary.downloadLinkCount)}</span>
-                              <span class="count-label">Download Links (Deleted)</span>
+                              <span class="count-label">${localizeTerm(this, "merchelloCustomers_downloadLinksDeleted", "Download links (deleted)")}</span>
                             </div>
                             <div class="count-card">
                               <span class="count-value">${formatNumber(summary.openOrderCount)}</span>
-                              <span class="count-label">Open / In-Flight Orders</span>
+                              <span class="count-label">${localizeTerm(this, "merchelloCustomers_openInFlightOrders", "Open / in-flight orders")}</span>
                             </div>
                           </div>
                         </uui-box>
@@ -304,26 +344,53 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
 
                   ${summary && !this._hasHardErasureBlocker
                     ? html`
-                        <uui-box headline="Erasure Options &amp; Confirmation">
+                        <uui-box headline=${localizeTerm(this, "merchelloCustomers_erasureOptionsAndConfirmation", "Erasure options & confirmation")}>
                           <div class="form-stack">
                             ${summary.openOrderCount > 0
                               ? html`
                                   <div class="warning-banner" role="status">
                                     <uui-icon name="icon-alert"></uui-icon>
                                     <div>
-                                      <strong>${summary.openOrderCount} open order(s) in flight</strong>
+                                      <strong>
+                                        ${summary.openOrderCount === 1
+                                          ? localizeTerm(
+                                              this,
+                                              "merchelloCustomers_openOrdersInFlightSingular",
+                                              "%0% open order in flight",
+                                              summary.openOrderCount,
+                                            )
+                                          : localizeTerm(
+                                              this,
+                                              "merchelloCustomers_openOrdersInFlightPlural",
+                                              "%0% open orders in flight",
+                                              summary.openOrderCount,
+                                            )}
+                                      </strong>
                                       <p>
-                                        Invoices: ${summary.openOrderInvoiceNumbers.join(", ") || "Open orders present"}.
-                                        Scrubbing shipping details before fulfilment completes may prevent delivery.
+                                        ${localizeTerm(
+                                          this,
+                                          "merchelloCustomers_openOrdersWarning",
+                                          "Invoices: %0%. Scrubbing shipping details before fulfilment completes may prevent delivery.",
+                                          summary.openOrderInvoiceNumbers.join(", ") ||
+                                            localizeTerm(this, "merchelloCustomers_openOrdersPresent", "Open orders present"),
+                                        )}
                                       </p>
                                       <uui-checkbox
                                         id="erase-allow-open-orders"
-                                        label="Acknowledge open orders and proceed with erasure"
+                                        label=${localizeTerm(
+                                          this,
+                                          "merchelloCustomers_acknowledgeOpenOrdersLabel",
+                                          "Acknowledge open orders and proceed with erasure",
+                                        )}
                                         .checked=${this._allowEraseWithOpenOrders}
                                         @change=${(e: Event) => {
                                           this._allowEraseWithOpenOrders = (e.target as HTMLInputElement).checked;
                                         }}>
-                                        I understand open orders are in flight and explicitly authorize erasing PII now
+                                        ${localizeTerm(
+                                          this,
+                                          "merchelloCustomers_acknowledgeOpenOrdersText",
+                                          "I understand open orders are in flight and explicitly authorise erasing PII now",
+                                        )}
                                       </uui-checkbox>
                                     </div>
                                   </div>
@@ -335,15 +402,31 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                                   <div class="option-row">
                                     <uui-checkbox
                                       id="erase-delete-member"
-                                      label="Also permanently delete linked Umbraco Member account"
+                                      label=${localizeTerm(
+                                        this,
+                                        "merchelloCustomers_deleteLinkedMemberLabel",
+                                        "Also permanently delete linked Umbraco member account",
+                                      )}
                                       .checked=${this._deleteLinkedMember}
                                       @change=${(e: Event) => {
                                         this._deleteLinkedMember = (e.target as HTMLInputElement).checked;
                                       }}>
-                                      Also permanently delete linked Umbraco Member account (${summary.linkedMember?.username || summary.linkedMember?.email || summary.linkedMemberKey})
+                                      ${localizeTerm(
+                                        this,
+                                        "merchelloCustomers_deleteLinkedMemberText",
+                                        "Also permanently delete linked Umbraco member account (%0%)",
+                                        summary.linkedMember?.username ||
+                                          summary.linkedMember?.email ||
+                                          summary.linkedMemberKey ||
+                                          "",
+                                      )}
                                     </uui-checkbox>
                                     <p class="hint">
-                                      Leave unchecked if the Umbraco Member is shared with non-commerce areas of the site. The customer's MemberKey link is always cleared.
+                                      ${localizeTerm(
+                                        this,
+                                        "merchelloCustomers_deleteLinkedMemberHint",
+                                        "Leave unchecked if the Umbraco member is shared with non-commerce areas of the site. The customer's MemberKey link is always cleared.",
+                                      )}
                                     </p>
                                   </div>
                                 `
@@ -352,43 +435,70 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                             <div class="option-row">
                               <uui-checkbox
                                 id="erase-scrub-notes"
-                                label="Redact non-system invoice and order staff notes"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_redactStaffNotes",
+                                  "Redact non-system invoice and order staff notes",
+                                )}
                                 .checked=${this._scrubInvoiceStaffNotes}
                                 @change=${(e: Event) => {
                                   this._scrubInvoiceStaffNotes = (e.target as HTMLInputElement).checked;
                                 }}>
-                                Redact non-system invoice and order staff notes
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_redactStaffNotes",
+                                  "Redact non-system invoice and order staff notes",
+                                )}
                               </uui-checkbox>
                             </div>
 
                             <uui-form-layout-item>
-                              <uui-label slot="label" for="erase-reason" required>Reason / Reference</uui-label>
+                              <uui-label slot="label" for="erase-reason" required>
+                                ${localizeTerm(this, "merchelloCustomers_reasonReference", "Reason / Reference")}
+                              </uui-label>
                               <uui-textarea
                                 id="erase-reason"
-                                label="Reason for GDPR erasure"
+                                label=${localizeTerm(this, "merchelloCustomers_reasonForErasureLabel", "Reason for GDPR erasure")}
                                 rows="3"
                                 maxlength="500"
                                 required
                                 .value=${this._reason}
-                                placeholder="e.g., GDPR Art. 17 customer erasure request #4821"
+                                placeholder=${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_erasureReasonPlaceholder",
+                                  "e.g., GDPR Art. 17 customer erasure request #4821",
+                                )}
                                 @input=${(e: Event) => {
                                   this._reason = (e.target as HTMLTextAreaElement).value;
                                   this._errorMessage = null;
                                 }}>
                               </uui-textarea>
                               <div slot="description" class="hint">
-                                Recorded in the zero-PII compliance audit trail (do not include the customer's personal data here).
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_erasureReasonHint",
+                                  "Recorded in the zero-PII compliance audit trail (do not include the customer's personal data here).",
+                                )}
                               </div>
                             </uui-form-layout-item>
 
                             <uui-form-layout-item>
                               <uui-label slot="label" for="erase-confirm-email" required>
-                                Confirm customer email (${this._expectedEmail})
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_confirmCustomerEmail",
+                                  "Confirm customer email (%0%)",
+                                  this._expectedEmail,
+                                )}
                               </uui-label>
                               <uui-input
                                 id="erase-confirm-email"
                                 type="email"
-                                label="Type customer email to confirm erasure"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_confirmEmailLabel",
+                                  "Type customer email to confirm erasure",
+                                )}
                                 .value=${this._confirmationEmail}
                                 placeholder=${this._expectedEmail}
                                 @input=${(e: Event) => {
@@ -397,7 +507,11 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                                 }}>
                               </uui-input>
                               <div slot="description" class="hint">
-                                Type the customer's current email address exactly to enable erasure.
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_confirmEmailHint",
+                                  "Type the customer's current email address exactly to enable erasure.",
+                                )}
                               </div>
                             </uui-form-layout-item>
                           </div>
@@ -411,30 +525,32 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
           ? html`
               <uui-button
                 slot="actions"
-                label="Done"
+                label=${localizeTerm(this, "merchelloCommon_done", "Done")}
                 look="primary"
                 color="positive"
                 @click=${this._handleDone}>
-                Done
+                ${localizeTerm(this, "merchelloCommon_done", "Done")}
               </uui-button>
             `
           : html`
               <uui-button
                 slot="actions"
-                label="Cancel"
+                label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                 look="secondary"
                 ?disabled=${this._isSubmitting}
                 @click=${this._handleCancel}>
-                Cancel
+                ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
               </uui-button>
               <uui-button
                 slot="actions"
-                label="Anonymize & Erase PII"
+                label=${localizeTerm(this, "merchelloCustomers_anonymiseAndErasePii", "Anonymise & erase PII")}
                 look="primary"
                 color="danger"
                 ?disabled=${!this._canExecuteErase}
                 @click=${this._handleErase}>
-                ${this._isSubmitting ? "Anonymizing..." : "Anonymize & Erase PII"}
+                ${this._isSubmitting
+                  ? localizeTerm(this, "merchelloCustomers_anonymising", "Anonymising...")
+                  : localizeTerm(this, "merchelloCustomers_anonymiseAndErasePii", "Anonymise & erase PII")}
               </uui-button>
             `}
       </umb-body-layout>
@@ -480,7 +596,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .warning-banner uui-icon {
@@ -492,7 +608,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-positive) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--uui-color-positive);
-        border-left: 4px solid var(--uui-color-positive);
+        border-inline-start: 4px solid var(--uui-color-positive);
       }
 
       .success-banner uui-icon {

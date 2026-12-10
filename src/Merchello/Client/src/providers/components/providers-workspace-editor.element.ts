@@ -6,6 +6,7 @@ import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-h
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
 import { getStoresListHref } from "@shared/utils/navigation.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const handledProviderHandoffIds = new Set<string>();
 
@@ -86,10 +87,19 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
     const isStoreOverrideScope = isMultiStore && !isAllStores && activeStore && !activeStore.isDefault;
 
     const headline = !isMultiStore
-      ? "Providers"
+      ? localizeTerm(this, "merchello_providers", "Providers")
       : isStoreOverrideScope
-        ? `Providers — ${activeStore.displayName} (Store Overrides)`
-        : "Providers — Global Defaults";
+        ? localizeTerm(
+            this,
+            "merchelloProviders_workspaceStoreOverridesHeadline",
+            "Providers — %0% (Store Overrides)",
+            activeStore.displayName,
+          )
+        : localizeTerm(
+            this,
+            "merchelloProviders_workspaceGlobalDefaultsHeadline",
+            "Providers — Global Defaults",
+          );
 
     return html`
       <umb-workspace-editor headline=${headline} .enforceNoFooter=${true}>
@@ -99,11 +109,15 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
                 slot="action-menu"
                 look="outline"
                 compact
-                label="Manage Store Provider Overrides"
+                label=${localizeTerm(
+                  this,
+                  "merchelloProviders_manageStoreProviderOverrides",
+                  "Manage Store Provider Overrides",
+                )}
                 href=${getStoresListHref()}
               >
                 <uui-icon name="icon-globe-alt"></uui-icon>
-                Stores
+                ${localizeTerm(this, "merchello_stores", "Stores")}
               </uui-button>
             `
           : nothing}

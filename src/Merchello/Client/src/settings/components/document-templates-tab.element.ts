@@ -14,14 +14,7 @@ import {
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
-
-const FORMAT_LABELS: Record<DocumentOutputFormat, string> = {
-  [DocumentOutputFormat.Pdf]: "PDF",
-  [DocumentOutputFormat.Html]: "HTML (Razor)",
-  [DocumentOutputFormat.Csv]: "CSV",
-  [DocumentOutputFormat.Xml]: "XML",
-  [DocumentOutputFormat.Json]: "JSON",
-};
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-document-templates-tab")
 export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitElement) {
@@ -82,7 +75,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     const { data, error } = await MerchelloApi.getDocumentTemplates();
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
     } else if (data) {
       this._templates = data;
@@ -110,7 +103,14 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     if (this._isSaving || !this._canWrite) return;
     if (!this._alias.trim() || !this._name.trim()) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Both Alias and Name are required." },
+        data: {
+          headline: localizeTerm(this, "merchelloSettings_validationHeadline", "Validation"),
+          message: localizeTerm(
+            this,
+            "merchelloSettings_aliasAndNameRequired",
+            "Both Alias and Name are required.",
+          ),
+        },
       });
       return;
     }
@@ -138,15 +138,17 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Saved",
-        message: this._editingId ? "Document template updated." : "Document template created.",
+        headline: localizeTerm(this, "merchelloSettings_savedHeadline", "Saved"),
+        message: this._editingId
+          ? localizeTerm(this, "merchelloSettings_docTemplateUpdated", "Document template updated.")
+          : localizeTerm(this, "merchelloSettings_docTemplateCreated", "Document template created."),
       },
     });
     this._showForm = false;
@@ -158,9 +160,18 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     if (!this._canWrite || template.isBuiltIn) return;
     const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Document Template",
-        content: `Delete custom document template "${template.name}"?`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_deleteDocTemplateHeadline",
+          "Delete Document Template",
+        ),
+        content: localizeTerm(
+          this,
+          "merchelloSettings_deleteDocTemplateContent",
+          'Delete custom document template "%0%"?',
+          template.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -173,7 +184,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     const { error } = await MerchelloApi.deleteDocumentTemplate(template.id);
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
       return;
     }
@@ -181,32 +192,79 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     await this._loadTemplates();
   }
 
+  private _getFormatLabel(format: DocumentOutputFormat): string {
+    switch (format) {
+      case DocumentOutputFormat.Pdf:
+        return "PDF";
+      case DocumentOutputFormat.Html:
+        return localizeTerm(this, "merchelloSettings_formatHtmlRazor", "HTML (Razor)");
+      case DocumentOutputFormat.Csv:
+        return "CSV";
+      case DocumentOutputFormat.Xml:
+        return "XML";
+      case DocumentOutputFormat.Json:
+        return "JSON";
+      default:
+        return localizeTerm(this, "merchelloSettings_formatOther", "Other");
+    }
+  }
+
   override render() {
     const typeOptions = [
-      { name: "Print Document", value: String(DocumentTemplateType.Print), selected: this._templateType === DocumentTemplateType.Print },
-      { name: "Data Export", value: String(DocumentTemplateType.Export), selected: this._templateType === DocumentTemplateType.Export },
+      {
+        name: localizeTerm(this, "merchelloSettings_templateTypePrintDocument", "Print Document"),
+        value: String(DocumentTemplateType.Print),
+        selected: this._templateType === DocumentTemplateType.Print,
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_templateTypeDataExport", "Data Export"),
+        value: String(DocumentTemplateType.Export),
+        selected: this._templateType === DocumentTemplateType.Export,
+      },
     ];
     const formatOptions = [
       { name: "PDF", value: String(DocumentOutputFormat.Pdf), selected: this._outputFormat === DocumentOutputFormat.Pdf },
-      { name: "HTML (Razor View)", value: String(DocumentOutputFormat.Html), selected: this._outputFormat === DocumentOutputFormat.Html },
+      {
+        name: localizeTerm(this, "merchelloSettings_formatHtmlRazorView", "HTML (Razor View)"),
+        value: String(DocumentOutputFormat.Html),
+        selected: this._outputFormat === DocumentOutputFormat.Html,
+      },
       { name: "CSV", value: String(DocumentOutputFormat.Csv), selected: this._outputFormat === DocumentOutputFormat.Csv },
       { name: "XML", value: String(DocumentOutputFormat.Xml), selected: this._outputFormat === DocumentOutputFormat.Xml },
       { name: "JSON", value: String(DocumentOutputFormat.Json), selected: this._outputFormat === DocumentOutputFormat.Json },
     ];
 
     return html`
-      <uui-box headline="Print &amp; Export Templates">
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_docTemplatesHeadline",
+          "Print & Export Templates",
+        )}>
         <p class="intro">
-          Manage built-in PDF invoices, packing slips, warehouse pick lists, and order exports (CSV, XML, JSON),
-          or register custom Razor templates under <code>~/Views/Merchello/Print/</code> or <code>~/Views/Merchello/Export/</code>.
+          ${localizeTerm(
+            this,
+            "merchelloSettings_docTemplatesIntroPrefix",
+            "Manage built-in PDF invoices, packing slips, warehouse pick lists, and order exports (CSV, XML, JSON), or register custom Razor templates under",
+          )}
+          <code>~/Views/Merchello/Print/</code>
+          ${localizeTerm(this, "merchelloSettings_docTemplatesIntroOr", "or")}
+          <code>~/Views/Merchello/Export/</code>.
         </p>
 
         ${this._canWrite
           ? html`
               <div class="toolbar">
-                <uui-button look="primary" label="Add Custom Template" @click=${() => this._openForm()}>
+                <uui-button
+                  look="primary"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_addCustomTemplate",
+                    "Add Custom Template",
+                  )}
+                  @click=${() => this._openForm()}>
                   <uui-icon name="icon-add"></uui-icon>
-                  Add Custom Template
+                  ${localizeTerm(this, "merchelloSettings_addCustomTemplate", "Add Custom Template")}
                 </uui-button>
               </div>
             `
@@ -215,59 +273,103 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
         ${this._showForm && this._canWrite
           ? html`
               <div class="editor-card">
-                <h4>${this._editingId ? "Edit Document Template" : "New Custom Document Template"}</h4>
+                <h4>
+                  ${this._editingId
+                    ? localizeTerm(
+                        this,
+                        "merchelloSettings_editDocTemplateTitle",
+                        "Edit Document Template",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloSettings_newDocTemplateTitle",
+                        "New Custom Document Template",
+                      )}
+                </h4>
                 <div class="form-grid">
                   <uui-form-layout-item>
-                    <uui-label slot="label" required>Name</uui-label>
+                    <uui-label slot="label" required>
+                      ${localizeTerm(this, "merchelloCommon_name", "Name")}
+                    </uui-label>
                     <uui-input
-                      label="Template name"
+                      label=${localizeTerm(this, "merchelloSettings_templateNameAria", "Template name")}
                       .value=${this._name}
-                      placeholder="ERP XML Export"
+                      placeholder=${localizeTerm(
+                        this,
+                        "merchelloSettings_templateNamePlaceholder",
+                        "ERP XML Export",
+                      )}
                       @input=${(e: Event) => (this._name = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label" required>Alias</uui-label>
+                    <uui-label slot="label" required>
+                      ${localizeTerm(this, "merchelloCommon_alias", "Alias")}
+                    </uui-label>
                     <uui-input
-                      label="Template alias"
+                      label=${localizeTerm(this, "merchelloSettings_templateAliasAria", "Template alias")}
                       .value=${this._alias}
                       placeholder="erp-orders-xml"
                       @input=${(e: Event) => (this._alias = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Template Type</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloSettings_templateTypeLabel", "Template Type")}
+                    </uui-label>
                     <uui-select
-                      label="Template type"
+                      label=${localizeTerm(this, "merchelloSettings_templateTypeLabel", "Template Type")}
                       .options=${typeOptions}
                       @change=${(e: Event) =>
                         (this._templateType = Number((e.target as HTMLSelectElement).value) as DocumentTemplateType)}
                     ></uui-select>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Output Format</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloSettings_outputFormatLabel", "Output Format")}
+                    </uui-label>
                     <uui-select
-                      label="Output format"
+                      label=${localizeTerm(this, "merchelloSettings_outputFormatLabel", "Output Format")}
                       .options=${formatOptions}
                       @change=${(e: Event) =>
                         (this._outputFormat = Number((e.target as HTMLSelectElement).value) as DocumentOutputFormat)}
                     ></uui-select>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Optional Razor View Path</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_optionalRazorViewPathLabel",
+                        "Optional Razor View Path",
+                      )}
+                    </uui-label>
                     <uui-input
-                      label="Razor view path"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloSettings_razorViewPathAria",
+                        "Razor view path",
+                      )}
                       .value=${this._viewPath}
                       placeholder="~/Views/Merchello/Export/ErpOrders.cshtml"
                       @input=${(e: Event) => (this._viewPath = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
-                    <uui-label slot="label">Description</uui-label>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloCommon_description", "Description")}
+                    </uui-label>
                     <uui-input
-                      label="Template description"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloSettings_templateDescriptionAria",
+                        "Template description",
+                      )}
                       .value=${this._description}
-                      placeholder="Optional description"
+                      placeholder=${localizeTerm(
+                        this,
+                        "merchelloSettings_optionalDescriptionPlaceholder",
+                        "Optional description",
+                      )}
                       @input=${(e: Event) => (this._description = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
@@ -275,28 +377,33 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                 <div class="editor-footer">
                   <div class="toggles">
                     <uui-toggle
-                      label="Enabled"
+                      label=${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}
                       .checked=${this._isEnabled}
                       @change=${(e: Event) => (this._isEnabled = (e.target as HTMLInputElement).checked)}
                     ></uui-toggle>
                     <uui-toggle
-                      label="Default"
+                      label=${localizeTerm(this, "merchelloCommon_default", "Default")}
                       .checked=${this._isDefault}
                       @change=${(e: Event) => (this._isDefault = (e.target as HTMLInputElement).checked)}
                     ></uui-toggle>
                   </div>
                   <div class="editor-buttons">
-                    <uui-button look="secondary" label="Cancel" @click=${() => (this._showForm = false)}>
-                      Cancel
+                    <uui-button
+                      look="secondary"
+                      label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                      @click=${() => (this._showForm = false)}>
+                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                     </uui-button>
                     <uui-button
                       look="primary"
                       color="positive"
-                      label="Save Template"
+                      label=${localizeTerm(this, "merchelloSettings_saveTemplateAria", "Save Template")}
                       ?disabled=${this._isSaving}
                       @click=${this._saveTemplate}
                     >
-                      ${this._editingId ? "Update Template" : "Create Template"}
+                      ${this._editingId
+                        ? localizeTerm(this, "merchelloSettings_updateTemplateButton", "Update Template")
+                        : localizeTerm(this, "merchelloSettings_createTemplateButton", "Create Template")}
                     </uui-button>
                   </div>
                 </div>
@@ -309,12 +416,18 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
           : html`
               <uui-table>
                 <uui-table-head>
-                  <uui-table-head-cell>Template</uui-table-head-cell>
-                  <uui-table-head-cell>Alias</uui-table-head-cell>
-                  <uui-table-head-cell>Category</uui-table-head-cell>
-                  <uui-table-head-cell>Format</uui-table-head-cell>
-                  <uui-table-head-cell>Status</uui-table-head-cell>
-                  ${this._canWrite ? html`<uui-table-head-cell class="actions-col">Actions</uui-table-head-cell>` : nothing}
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colTemplate", "Template")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_alias", "Alias")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colFormat", "Format")}</uui-table-head-cell>
+                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                  ${this._canWrite
+                    ? html`<uui-table-head-cell class="actions-col">${localizeTerm(
+                        this,
+                        "merchelloCommon_actions",
+                        "Actions",
+                      )}</uui-table-head-cell>`
+                    : nothing}
                 </uui-table-head>
                 ${this._templates.map(
                   (tpl) => html`
@@ -322,28 +435,61 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                       <uui-table-cell>
                         <div class="tpl-name">
                           <strong>${tpl.name}</strong>
-                          ${tpl.isBuiltIn ? html`<uui-tag look="secondary">Built-in</uui-tag>` : nothing}
-                          ${tpl.isDefault ? html`<uui-tag color="positive" look="secondary">Default</uui-tag>` : nothing}
+                          ${tpl.isBuiltIn
+                            ? html`<uui-tag look="secondary">${localizeTerm(
+                                this,
+                                "merchelloSettings_builtInTag",
+                                "Built-in",
+                              )}</uui-tag>`
+                            : nothing}
+                          ${tpl.isDefault
+                            ? html`<uui-tag color="positive" look="secondary">${localizeTerm(
+                                this,
+                                "merchelloCommon_default",
+                                "Default",
+                              )}</uui-tag>`
+                            : nothing}
                         </div>
                         ${tpl.description ? html`<div class="tpl-desc">${tpl.description}</div>` : nothing}
                       </uui-table-cell>
                       <uui-table-cell><code>${tpl.alias}</code></uui-table-cell>
-                      <uui-table-cell>${tpl.templateType === DocumentTemplateType.Print ? "Print" : "Export"}</uui-table-cell>
-                      <uui-table-cell>${FORMAT_LABELS[tpl.outputFormat] ?? "Other"}</uui-table-cell>
-                      <uui-table-cell>${tpl.isEnabled ? "Enabled" : "Disabled"}</uui-table-cell>
+                      <uui-table-cell>
+                        ${tpl.templateType === DocumentTemplateType.Print
+                          ? localizeTerm(this, "merchelloSettings_categoryPrint", "Print")
+                          : localizeTerm(this, "merchelloCommon_export", "Export")}
+                      </uui-table-cell>
+                      <uui-table-cell>${this._getFormatLabel(tpl.outputFormat)}</uui-table-cell>
+                      <uui-table-cell>
+                        ${tpl.isEnabled
+                          ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                          : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
+                      </uui-table-cell>
                       ${this._canWrite
                         ? html`
                             <uui-table-cell class="actions-col">
                               ${!tpl.isBuiltIn
                                 ? html`
-                                    <uui-button compact look="secondary" label="Edit" @click=${() => this._openForm(tpl)}>
+                                    <uui-button
+                                      compact
+                                      look="secondary"
+                                      label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                                      @click=${() => this._openForm(tpl)}>
                                       <uui-icon name="icon-edit"></uui-icon>
                                     </uui-button>
-                                    <uui-button compact look="secondary" color="danger" label="Delete" @click=${() => this._deleteTemplate(tpl)}>
+                                    <uui-button
+                                      compact
+                                      look="secondary"
+                                      color="danger"
+                                      label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                      @click=${() => this._deleteTemplate(tpl)}>
                                       <uui-icon name="icon-trash"></uui-icon>
                                     </uui-button>
                                   `
-                                : html`<span class="muted">System</span>`}
+                                : html`<span class="muted">${localizeTerm(
+                                    this,
+                                    "merchelloSettings_systemLabel",
+                                    "System",
+                                  )}</span>`}
                             </uui-table-cell>
                           `
                         : nothing}
@@ -410,7 +556,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     }
     .actions-col {
       width: 110px;
-      text-align: right;
+      text-align: end;
     }
     .muted {
       color: var(--uui-color-text-alt);

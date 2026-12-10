@@ -16,6 +16,7 @@ import type {
 import { MERCHELLO_PAYMENT_METHOD_EDIT_MODAL } from "@payment-providers/modals/payment-method-edit-modal.token.js";
 import { getBrandIconSvg } from "@payment-providers/utils/brand-icons.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-payment-methods-config-modal")
 export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseElement<
@@ -79,7 +80,11 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
 
     const setting = this.data?.setting;
     if (!setting) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       this._isLoading = false;
       return;
     }
@@ -130,7 +135,10 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
 
         if (error) {
           this.#notificationContext?.peek("danger", {
-            data: { headline: "Reorder failed", message: error.message },
+            data: {
+              headline: localizeTerm(this, "merchelloPayments_reorderFailed", "Reorder failed"),
+              message: error.message,
+            },
           });
           // Reload to restore persisted order and stop processing queued updates.
           this.#pendingReorderMethodAliases = null;
@@ -231,7 +239,9 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
             <div class="method-details">
               <span class="method-name">${method.displayName}</span>
               ${method.isExpressCheckout
-                ? html`<span class="express-badge">Express</span>`
+                ? html`<span class="express-badge">
+                    ${localizeTerm(this, "merchelloPayments_expressBadge", "Express")}
+                  </span>`
                 : nothing}
               ${this._renderRegionBadges(method.supportedRegions)}
             </div>
@@ -240,7 +250,7 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
         <div class="method-actions">
           <uui-button
             compact
-            label="Edit"
+            label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
             look="secondary"
             @click=${(e: Event) => {
               e.stopPropagation();
@@ -253,7 +263,9 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
             .checked=${method.isEnabled}
             ?disabled=${this._isSaving}
             @change=${() => this._handleToggle(method)}
-            label="${method.isEnabled ? 'Enabled' : 'Disabled'}"
+            label=${method.isEnabled
+              ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+              : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
           ></uui-toggle>
         </div>
       </div>
@@ -262,15 +274,27 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
 
   override render() {
     const setting = this.data?.setting;
+    const providerName =
+      setting?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
 
     return html`
-      <umb-body-layout headline="Payment Methods - ${setting?.displayName ?? 'Provider'}">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloPayments_paymentMethodsHeadline",
+          "Payment Methods - %0%",
+          providerName,
+        )}
+      >
         <div id="main">
           ${this._isLoading
             ? html`
                 <div class="loading">
                   <uui-loader></uui-loader>
-                  <span>Loading methods...</span>
+                  <span>
+                    ${localizeTerm(this, "merchelloPayments_loadingMethods", "Loading methods...")}
+                  </span>
                 </div>
               `
             : nothing}
@@ -287,8 +311,11 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
           ${!this._isLoading
             ? html`
                 <p class="description">
-                  Enable or disable individual payment methods for this provider.
-                  Drag to reorder. Click Edit to customize display name, icon, and styling.
+                  ${localizeTerm(
+                    this,
+                    "merchelloPayments_paymentMethodsDescription",
+                    "Enable or disable individual payment methods for this provider. Drag to reorder. Click Edit to customise display name, icon, and styling.",
+                  )}
                 </p>
               `
             : nothing}
@@ -301,19 +328,25 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
           </div>
 
           ${!this._isLoading && !this._errorMessage && this._methods.length === 0
-            ? html`<p class="no-methods">This provider has no configurable methods.</p>`
+            ? html`<p class="no-methods">
+                ${localizeTerm(
+                  this,
+                  "merchelloPayments_noConfigurableMethods",
+                  "This provider has no configurable methods.",
+                )}
+              </p>`
             : nothing}
         </div>
 
         <div slot="actions">
           <uui-button
-            label="Close"
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
             look="secondary"
             @click=${this._handleClose}
             ?disabled=${this._isSaving}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            Close
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -379,7 +412,7 @@ export class MerchelloPaymentMethodsConfigModalElement extends UmbModalBaseEleme
       color: var(--uui-color-text-alt);
       display: flex;
       align-items: center;
-      padding-right: var(--uui-size-space-2);
+      padding-inline-end: var(--uui-size-space-2);
     }
 
     .method-drag-handle:active {

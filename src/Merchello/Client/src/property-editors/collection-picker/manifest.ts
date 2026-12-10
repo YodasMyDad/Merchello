@@ -7,7 +7,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Collection Picker",
     element: () => import("@property-editors/collection-picker/property-editor-ui-collection-picker.element.js"),
     meta: {
-      label: "Collection Picker",
+      label: "#merchelloPropertyEditors_collectionPickerLabel",
       icon: "icon-folder",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
@@ -15,9 +15,8 @@ export const manifests: ManifestPropertyEditorUi[] = [
         properties: [
           {
             alias: "maxItems",
-            label: "Maximum items",
-            description:
-              "Maximum collections allowed (1 = single select, 0 = unlimited)",
+            label: "#merchelloPropertyEditors_maxItemsLabel",
+            description: "{#merchelloPropertyEditors_maxCollectionsDescription}",
             propertyEditorUiAlias: "Umb.PropertyEditorUi.Integer",
             config: [{ alias: "min", value: 0 }],
           },

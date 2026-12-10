@@ -9,6 +9,7 @@ import { ShipmentStatus, type UpdateShipmentDto } from "@orders/types/order.type
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-shipment-edit-modal")
 export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
@@ -56,7 +57,11 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
 
     const trimmedTrackingUrl = this._trackingUrl.trim();
     if (trimmedTrackingUrl && !getSafeHttpUrl(trimmedTrackingUrl)) {
-      this._errorMessage = "Tracking URL must start with http:// or https://";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_invalidTrackingUrlMessage",
+        "Tracking URL must start with http:// or https://",
+      );
       return;
     }
 
@@ -95,7 +100,10 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
       this.modalContext?.submit();
     } catch (e) {
       if (!this.#isConnected) return;
-      this._errorMessage = e instanceof Error ? e.message : "Failed to update shipment";
+      this._errorMessage =
+        e instanceof Error
+          ? e.message
+          : localizeTerm(this, "merchelloOrders_failedToUpdateShipment", "Failed to update shipment");
     } finally {
       if (this.#isConnected) {
         this._isSaving = false;
@@ -109,26 +117,34 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
 
   override render() {
     const shipment = this.data?.shipment;
-    if (!shipment) return html`<div class="error">No shipment data</div>`;
+    if (!shipment) {
+      return html`<div class="error">${localizeTerm(this, "merchelloOrders_noShipmentData", "No shipment data")}</div>`;
+    }
 
     const totalItemQty = shipment.lineItems.reduce((sum, li) => sum + li.quantity, 0);
     const canEditDeliveryDate =
       shipment.status === ShipmentStatus.Shipped || shipment.status === ShipmentStatus.Delivered;
+    const carrierLabel = localizeTerm(this, "merchelloOrders_carrier", "Carrier");
+    const trackingNumberLabel = localizeTerm(this, "merchelloOrders_trackingNumber", "Tracking Number");
+    const trackingUrlLabel = localizeTerm(this, "merchelloOrders_trackingUrl", "Tracking URL");
+    const actualDeliveryDateLabel = localizeTerm(this, "merchelloOrders_actualDeliveryDate", "Actual Delivery Date");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const saveChangesLabel = localizeTerm(this, "merchelloCommon_saveChanges", "Save changes");
 
     return html`
-      <umb-body-layout headline="Edit Shipment">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloOrders_editShipmentHeadline", "Edit Shipment")}>
         <div id="main">
           <div class="shipment-summary">
             <div class="summary-row">
-              <span class="label">Status:</span>
-              <span>${shipment.statusLabel}</span>
+              <span class="label">${localizeTerm(this, "merchelloCommon_status", "Status")}:</span>
+              <span>${localizeStatusLabel(this, shipment.statusLabel, shipment.statusCssClass)}</span>
             </div>
             <div class="summary-row">
-              <span class="label">Created:</span>
+              <span class="label">${localizeTerm(this, "merchelloCommon_created", "Created")}:</span>
               <span>${formatShortDate(shipment.dateCreated)}</span>
             </div>
             <div class="summary-row">
-              <span class="label">Items:</span>
+              <span class="label">${localizeTerm(this, "merchelloOrders_colItems", "Items")}:</span>
               <span>${formatItemCount(totalItemQty)}</span>
             </div>
           </div>
@@ -141,11 +157,11 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
             <uui-form>
               <form id="shipment-edit-form" @submit=${this._handleSubmit}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="carrier">Carrier</uui-label>
+                  <uui-label slot="label" for="carrier">${carrierLabel}</uui-label>
                   <uui-input
                     id="carrier"
-                    label="Carrier"
-                    placeholder="e.g., UPS, FedEx, DHL"
+                    label=${carrierLabel}
+                    placeholder=${localizeTerm(this, "merchelloOrders_carrierPlaceholder", "e.g., UPS, FedEx, DHL")}
                     .value=${this._carrier}
                     @input=${(e: Event) => {
                       this._carrier = (e.target as HTMLInputElement).value;
@@ -155,11 +171,15 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="tracking-number">Tracking Number</uui-label>
+                  <uui-label slot="label" for="tracking-number">${trackingNumberLabel}</uui-label>
                   <uui-input
                     id="tracking-number"
-                    label="Tracking Number"
-                    placeholder="Enter tracking number"
+                    label=${trackingNumberLabel}
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloOrders_enterTrackingNumberPlaceholder",
+                      "Enter tracking number",
+                    )}
                     .value=${this._trackingNumber}
                     @input=${(e: Event) => {
                       this._trackingNumber = (e.target as HTMLInputElement).value;
@@ -169,11 +189,11 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="tracking-url">Tracking URL</uui-label>
+                  <uui-label slot="label" for="tracking-url">${trackingUrlLabel}</uui-label>
                   <uui-input
                     id="tracking-url"
                     type="url"
-                    label="Tracking URL"
+                    label=${trackingUrlLabel}
                     placeholder="https://..."
                     .value=${this._trackingUrl}
                     @input=${(e: Event) => {
@@ -184,11 +204,11 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="delivery-date">Actual Delivery Date</uui-label>
+                  <uui-label slot="label" for="delivery-date">${actualDeliveryDateLabel}</uui-label>
                   <uui-input
                     id="delivery-date"
                     type="date"
-                    label="Actual Delivery Date"
+                    label=${actualDeliveryDateLabel}
                     ?disabled=${!canEditDeliveryDate}
                     .value=${this._actualDeliveryDate}
                     @input=${(e: Event) => {
@@ -198,8 +218,16 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
                   ></uui-input>
                   <span slot="description">
                     ${canEditDeliveryDate
-                      ? "Set to mark as delivered, or clear to revert back to shipped."
-                      : "Mark this shipment as shipped before recording a delivery date."}
+                      ? localizeTerm(
+                          this,
+                          "merchelloOrders_deliveryDateHintEditable",
+                          "Set to mark as delivered, or clear to revert back to shipped.",
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloOrders_deliveryDateHintShipFirst",
+                          "Mark this shipment as shipped before recording a delivery date.",
+                        )}
                   </span>
                 </uui-form-layout-item>
               </form>
@@ -207,7 +235,7 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
           </uui-box>
 
           <div class="items-section">
-            <h3>Items in this shipment</h3>
+            <h3>${localizeTerm(this, "merchelloOrders_itemsInThisShipment", "Items in this shipment")}</h3>
             ${shipment.lineItems.map(
               (item) => html`
                 <div class="item-row">
@@ -226,17 +254,17 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button look="secondary" label="Cancel" ?disabled=${this._isSaving} @click=${this._handleClose}>
-            Cancel
+          <uui-button look="secondary" label=${cancelLabel} ?disabled=${this._isSaving} @click=${this._handleClose}>
+            ${cancelLabel}
           </uui-button>
           <uui-button
             look="primary"
             color="positive"
-            label="Save Changes"
+            label=${saveChangesLabel}
             ?disabled=${this._isSaving}
             @click=${this._handleSave}
           >
-            ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : "Save Changes"}
+            ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : saveChangesLabel}
           </uui-button>
         </div>
       </umb-body-layout>

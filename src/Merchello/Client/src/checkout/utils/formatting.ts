@@ -1,5 +1,19 @@
 import type { CheckoutShippingOptionDto } from "../types/checkout.types.js";
 
+export type CheckoutTranslator = (
+  key: string,
+  fallback: string,
+  ...args: Array<string | number>
+) => string;
+
+const defaultTranslate: CheckoutTranslator = (_key, fallback, ...args) => {
+  let result = fallback;
+  for (let i = 0; i < args.length; i++) {
+    result = result.split(`{${i}}`).join(String(args[i]));
+  }
+  return result;
+};
+
 export interface TermsSegment {
   isLink: boolean;
   text: string;
@@ -37,7 +51,10 @@ export function formatCurrency(
   return `${isNegative ? "-" : ""}${symbol}${formattedNumber}`;
 }
 
-export function formatCustomPropertyValue(value: string | null | undefined): string {
+export function formatCustomPropertyValue(
+  value: string | null | undefined,
+  t: CheckoutTranslator = defaultTranslate,
+): string {
   const raw = (value ?? "").trim();
   if (!raw) {
     return "";
@@ -48,7 +65,7 @@ export function formatCustomPropertyValue(value: string | null | undefined): str
     const colonIdx = rest.indexOf(":");
     const candidate = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
     const filename = candidate.split(/[\\/]/).pop()?.trim();
-    return filename || "Uploaded file";
+    return filename || t("checkout.uploadedFile", "Uploaded file");
   }
   return raw;
 }
@@ -178,8 +195,11 @@ export function getEffectiveDiscount(
   return safeBasket;
 }
 
-export function parseOrderTermsTokens(text: string | null | undefined): TermsSegment[] {
-  const source = text?.trim() || "I agree to the terms and conditions";
+export function parseOrderTermsTokens(
+  text: string | null | undefined,
+  t: CheckoutTranslator = defaultTranslate,
+): TermsSegment[] {
+  const source = text?.trim() || t("checkout.agreeToTermsDefault", "I agree to the terms and conditions");
   const regex = /\{(\w+):([^}]+)\}/g;
   const segments: TermsSegment[] = [];
   let lastIndex = 0;
@@ -254,6 +274,7 @@ export function validateDeliveryDateSelection(
   isoDate: string,
   option: CheckoutShippingOptionDto,
   now: Date = new Date(),
+  t: CheckoutTranslator = defaultTranslate,
 ): string | null {
   if (!isoDate) {
     return null;
@@ -261,10 +282,10 @@ export function validateDeliveryDateSelection(
 
   const constraints = buildDeliveryDateConstraints(option, now);
   if (isoDate < constraints.minDate) {
-    return `Please choose a delivery date on or after ${constraints.minDate}.`;
+    return t("checkout.deliveryDateMinError", "Please choose a delivery date on or after {0}.", constraints.minDate);
   }
   if (constraints.maxDate && isoDate > constraints.maxDate) {
-    return `Please choose a delivery date on or before ${constraints.maxDate}.`;
+    return t("checkout.deliveryDateMaxError", "Please choose a delivery date on or before {0}.", constraints.maxDate);
   }
   if (constraints.allowedDaysOfWeek) {
     const parts = isoDate.split("-").map((p) => Number.parseInt(p, 10));
@@ -274,7 +295,7 @@ export function validateDeliveryDateSelection(
       if (!constraints.allowedDaysOfWeek.includes(dayOfWeek)) {
         const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         const allowedNames = constraints.allowedDaysOfWeek.map((d) => dayNames[d]).join(", ");
-        return `Delivery is available on: ${allowedNames}.`;
+        return t("checkout.deliveryDateAllowedDaysError", "Delivery is available on: {0}.", allowedNames);
       }
     }
   }
@@ -282,31 +303,31 @@ export function validateDeliveryDateSelection(
   return null;
 }
 
-export function getPostalCodeLabel(countryCode: string): string {
+export function getPostalCodeLabel(countryCode: string, t: CheckoutTranslator = defaultTranslate): string {
   switch ((countryCode || "").toUpperCase()) {
     case "US":
-      return "ZIP code";
+      return t("checkout.zipCode", "ZIP code");
     case "GB":
     case "AU":
     case "NZ":
-      return "Postcode";
+      return t("checkout.postcode", "Postcode");
     case "IE":
-      return "Eircode";
+      return t("checkout.eircode", "Eircode");
     default:
-      return "Postal code";
+      return t("checkout.postalCode", "Postal code");
   }
 }
 
-export function getRegionLabel(countryCode: string): string {
+export function getRegionLabel(countryCode: string, t: CheckoutTranslator = defaultTranslate): string {
   switch ((countryCode || "").toUpperCase()) {
     case "US":
     case "AU":
-      return "State";
+      return t("checkout.state", "State");
     case "CA":
-      return "Province";
+      return t("checkout.province", "Province");
     case "GB":
-      return "County";
+      return t("checkout.county", "County");
     default:
-      return "State / Region";
+      return t("checkout.stateRegion", "State / Region");
   }
 }

@@ -7,11 +7,15 @@ import { buildUpsellElementStyle } from "./utils/security.js";
 import "./components/merchello-address-form.js";
 import "./components/merchello-checkout.js";
 import "./components/merchello-order-summary.js";
+import "./components/merchello-password-reset.js";
+import "./components/merchello-payment-return.js";
 import "./components/merchello-payment-section.js";
 import "./components/merchello-shipping-section.js";
 import type { MerchelloAddressFormElement } from "./components/merchello-address-form.js";
 import type { MerchelloCheckoutElement } from "./components/merchello-checkout.js";
 import type { MerchelloOrderSummaryElement } from "./components/merchello-order-summary.js";
+import type { MerchelloPasswordResetElement } from "./components/merchello-password-reset.js";
+import type { MerchelloPaymentReturnElement } from "./components/merchello-payment-return.js";
 import type { MerchelloPaymentSectionElement } from "./components/merchello-payment-section.js";
 import type { MerchelloShippingSectionElement } from "./components/merchello-shipping-section.js";
 
@@ -392,5 +396,55 @@ describe("Light-DOM Lit Checkout Components", () => {
       borderStyle: "expression(alert(1))",
     });
     expect(maliciousStyle).toBe("");
+  });
+
+  it("loads localized strings from JSON script for <merchello-password-reset> and <merchello-payment-return>", async () => {
+    const resetScript = document.createElement("script");
+    resetScript.id = "test-reset-i18n";
+    resetScript.type = "application/json";
+    resetScript.textContent = JSON.stringify({
+      "checkout.newPassword": "Ny adgangskode",
+      "checkout.confirmPassword": "Bekræft adgangskode",
+      "checkout.resetPassword": "Nulstil adgangskode",
+      "checkout.backToCheckout": "Tilbage til kassen",
+    });
+    document.body.appendChild(resetScript);
+
+    const resetEl = document.createElement("merchello-password-reset") as MerchelloPasswordResetElement;
+    resetEl.email = "user@example.dk";
+    resetEl.token = "tok-1";
+    resetEl.setAttribute("data-script-id", "test-reset-i18n");
+    document.body.appendChild(resetEl);
+    await resetEl.updateComplete;
+
+    expect(resetEl.textContent).toContain("Ny adgangskode");
+    expect(resetEl.textContent).toContain("Bekræft adgangskode");
+    expect(resetEl.textContent).toContain("Nulstil adgangskode");
+    expect(resetEl.textContent).toContain("Tilbage til kassen");
+
+    vi.spyOn(CheckoutApiClient.prototype, "checkPaymentReturn").mockResolvedValue({
+      success: false,
+      message: "",
+    });
+    const returnScript = document.createElement("script");
+    returnScript.id = "test-return-i18n";
+    returnScript.type = "application/json";
+    returnScript.textContent = JSON.stringify({
+      "checkout.paymentFailed": "Betaling mislukt",
+      "checkout.couldNotConfirmPayment": "We konden je betaling niet bevestigen.",
+      "checkout.tryAgain": "Opnieuw proberen",
+      "checkout.returnToStore": "Terug naar de winkel",
+    });
+    document.body.appendChild(returnScript);
+
+    const returnEl = document.createElement("merchello-payment-return") as MerchelloPaymentReturnElement;
+    returnEl.setAttribute("data-script-id", "test-return-i18n");
+    document.body.appendChild(returnEl);
+    await vi.waitFor(() => {
+      expect(returnEl.textContent).toContain("Betaling mislukt");
+    });
+    expect(returnEl.textContent).toContain("We konden je betaling niet bevestigen.");
+    expect(returnEl.textContent).toContain("Opnieuw proberen");
+    expect(returnEl.textContent).toContain("Terug naar de winkel");
   });
 });

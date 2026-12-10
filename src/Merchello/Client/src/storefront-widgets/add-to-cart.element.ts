@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
@@ -7,7 +7,11 @@ import {
   createWidgetInstanceId,
   defineCustomElement,
   dispatchMerchelloEvent,
+  fetchWidgetLocalization,
+  formatWidgetString,
   resolveStoreKey,
+  resolveWidgetDirection,
+  shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
 export class MerchelloAddToCartElement extends LitElement {
@@ -44,13 +48,44 @@ export class MerchelloAddToCartElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _busy = false;
   @state() private _added = false;
   @state() private _errorMessage = "";
   @state() private _qty = 1;
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private readonly _originId = createWidgetInstanceId("add-to-cart");
   private _addedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    void this._loadLocalization();
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (changed.has("culture")) {
+      void this._loadLocalization();
+    }
+  }
+
+  private async _loadLocalization(): Promise<void> {
+    this._dir = resolveWidgetDirection(this.culture);
+    if (!shouldFetchWidgetLocalization(this.culture)) return;
+    const res = await fetchWidgetLocalization(this.apiBase, this.culture, resolveStoreKey(this.storeKey), this.credentials);
+    if (res) {
+      this._strings = res.strings;
+      this._dir = res.direction;
+    }
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
+  }
 
   override willUpdate(changed: Map<string, unknown>): void {
     if (changed.has("quantity")) {
@@ -104,7 +139,7 @@ export class MerchelloAddToCartElement extends LitElement {
       };
 
       if (!res.ok || data.success === false) {
-        this._errorMessage = data.errorMessage || data.message || "Unable to add item to cart.";
+        this._errorMessage = data.errorMessage || data.message || this._t("widget.unableToAddToCart", "Unable to add item to cart.");
         return false;
       }
 
@@ -143,7 +178,7 @@ export class MerchelloAddToCartElement extends LitElement {
 
       return true;
     } catch {
-      this._errorMessage = "Network error adding item to cart.";
+      this._errorMessage = this._t("widget.networkErrorAddToCart", "Network error adding item to cart.");
       return false;
     } finally {
       this._busy = false;
@@ -152,16 +187,19 @@ export class MerchelloAddToCartElement extends LitElement {
 
   override render() {
     const isSoldOut = this.disabled || !this.productId?.trim();
+    const defaultLabel = this.hasAttribute("label") ? this.label : this._t("widget.addToCart", this.label);
+    const defaultAdded = this.hasAttribute("added-label") ? this.addedLabel : this._t("widget.added", this.addedLabel);
+    const defaultSoldOut = this.hasAttribute("sold-out-label") ? this.soldOutLabel : this._t("widget.outOfStock", this.soldOutLabel);
     const buttonText = this._busy
-      ? "Adding..."
+      ? this._t("widget.adding", "Adding...")
       : this._added
-        ? this.addedLabel
+        ? defaultAdded
         : isSoldOut
-          ? this.soldOutLabel
-          : this.label;
+          ? defaultSoldOut
+          : defaultLabel;
 
     return html`
-      <div class="container" part="container">
+      <div class="container" part="container" dir=${this._dir}>
         ${this.showQuantity
           ? html`
               <div class="qty-group" part="quantity">
@@ -169,7 +207,7 @@ export class MerchelloAddToCartElement extends LitElement {
                   type="button"
                   class="qty-btn"
                   ?disabled=${this._busy || isSoldOut || this._qty <= 1}
-                  aria-label="Decrease quantity"
+                  aria-label=${this._t("widget.decreaseQuantity", "Decrease quantity")}
                   @click=${() => this._setQty(this._qty - 1)}
                 >
                   −
@@ -179,7 +217,7 @@ export class MerchelloAddToCartElement extends LitElement {
                   class="qty-input"
                   min="1"
                   max="999"
-                  aria-label="Quantity"
+                  aria-label=${this._t("widget.quantity", "Quantity")}
                   .value=${String(this._qty)}
                   ?disabled=${this._busy || isSoldOut}
                   @change=${(e: Event) => this._setQty(Number((e.target as HTMLInputElement).value))}
@@ -188,7 +226,7 @@ export class MerchelloAddToCartElement extends LitElement {
                   type="button"
                   class="qty-btn"
                   ?disabled=${this._busy || isSoldOut}
-                  aria-label="Increase quantity"
+                  aria-label=${this._t("widget.increaseQuantity", "Increase quantity")}
                   @click=${() => this._setQty(this._qty + 1)}
                 >
                   +

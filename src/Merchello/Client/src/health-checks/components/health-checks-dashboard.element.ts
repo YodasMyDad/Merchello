@@ -18,6 +18,7 @@ import type {
   HealthCheckResultDto,
 } from "@health-checks/types/health-check.types.js";
 import "@health-checks/components/health-check-card.element.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CheckState {
   metadata: HealthCheckMetadataDto;
@@ -74,7 +75,9 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     this._isLoadingChecks = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message ?? "Failed to load health checks.";
+      this._errorMessage =
+        error?.message ??
+        localizeTerm(this, "merchelloHealthChecks_failedToLoad", "Failed to load health checks.");
       return;
     }
 
@@ -103,7 +106,10 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
       if (error) {
         const checkName = this._checks.find((c) => c.metadata.alias === alias)?.metadata.name ?? alias;
         this.#notificationContext?.peek("danger", {
-          data: { headline: `${checkName} failed`, message: error.message },
+          data: {
+            headline: localizeTerm(this, "merchelloHealthChecks_checkFailed", "%0% failed", checkName),
+            message: error.message,
+          },
         });
       }
 
@@ -139,7 +145,15 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: `${existing.metadata.name} failed`, message: error.message },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloHealthChecks_checkFailed",
+            "%0% failed",
+            existing.metadata.name,
+          ),
+          message: error.message,
+        },
       });
     }
 
@@ -202,18 +216,24 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     return html`
       <div class="header">
         <div class="header-text">
-          <h2 class="header-title">Health Checks</h2>
+          <h2 class="header-title">${localizeTerm(this, "merchello_healthChecks", "Health Checks")}</h2>
           <p class="header-description">
-            Monitor your store configuration and identify potential issues.
+            ${localizeTerm(
+              this,
+              "merchelloHealthChecks_description",
+              "Monitor your store configuration and identify potential issues.",
+            )}
           </p>
         </div>
         <uui-button
           look="primary"
           color="positive"
-          label="Run all health checks"
+          label=${localizeTerm(this, "merchelloHealthChecks_runAllAria", "Run all health checks")}
           ?disabled=${anyRunning || this._isLoadingChecks}
           @click=${this._runAllChecks}>
-          ${this._isRunningAll ? "Running..." : "Run All Checks"}
+          ${this._isRunningAll
+            ? localizeTerm(this, "merchelloCommon_running", "Running...")
+            : localizeTerm(this, "merchelloHealthChecks_runAllChecks", "Run All Checks")}
         </uui-button>
       </div>
     `;
@@ -225,19 +245,20 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     }
 
     if (this._errorMessage) {
+      const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
       return html`
         <div class="error-banner" role="alert">
           <umb-icon name="icon-alert"></umb-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" compact label="Retry" @click=${this._loadAvailableChecks}>
-            Retry
+          <uui-button look="secondary" compact label=${retryLabel} @click=${this._loadAvailableChecks}>
+            ${retryLabel}
           </uui-button>
         </div>
       `;
     }
 
     if (this._checks.length === 0) {
-      return html`<p class="hint">No health checks are registered.</p>`;
+      return html`<p class="hint">${localizeTerm(this, "merchelloHealthChecks_noChecksRegistered", "No health checks are registered.")}</p>`;
     }
 
     return html`
@@ -265,9 +286,19 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
 
     return html`
       <div class="summary-bar">
-        ${errors > 0 ? html`<span class="summary-badge summary-error">${errors} error${errors === 1 ? "" : "s"}</span>` : nothing}
-        ${warnings > 0 ? html`<span class="summary-badge summary-warning">${warnings} warning${warnings === 1 ? "" : "s"}</span>` : nothing}
-        ${success > 0 ? html`<span class="summary-badge summary-success">${success} healthy</span>` : nothing}
+        ${errors > 0
+          ? html`<span class="summary-badge summary-error">${errors === 1
+              ? localizeTerm(this, "merchelloHealthChecks_errorCountSingular", "%0% error", errors)
+              : localizeTerm(this, "merchelloHealthChecks_errorCountPlural", "%0% errors", errors)}</span>`
+          : nothing}
+        ${warnings > 0
+          ? html`<span class="summary-badge summary-warning">${warnings === 1
+              ? localizeTerm(this, "merchelloHealthChecks_warningCountSingular", "%0% warning", warnings)
+              : localizeTerm(this, "merchelloHealthChecks_warningCountPlural", "%0% warnings", warnings)}</span>`
+          : nothing}
+        ${success > 0
+          ? html`<span class="summary-badge summary-success">${localizeTerm(this, "merchelloHealthChecks_healthyCount", "%0% healthy", success)}</span>`
+          : nothing}
       </div>
     `;
   }

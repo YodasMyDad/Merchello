@@ -7,16 +7,9 @@ import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/
 import type { RefundPreviewDto } from "@orders/types/order.types.js";
 import type { RefundModalData, RefundModalValue } from "@orders/modals/refund-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const REFUND_FORM_ID = "MerchelloRefundForm";
-
-const REFUND_REASON_PRESETS = [
-  "Customer requested",
-  "Damaged or defective",
-  "Item out of stock",
-  "Duplicate payment",
-  "Order adjustment",
-] as const;
 
 @customElement("merchello-refund-modal")
 export class MerchelloRefundModalElement extends UmbModalBaseElement<
@@ -117,7 +110,13 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     this._isPreviewing = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Unable to preview refund amount. Please enter an amount manually.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(
+          this,
+          "merchelloOrders_unableToPreviewRefund",
+          "Unable to preview refund amount. Please enter an amount manually.",
+        );
       return;
     }
 
@@ -194,24 +193,41 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     if (!payment) return;
 
     if (!this._reason.trim()) {
-      this._errorMessage = "Refund reason is required.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_refundReasonRequiredError",
+        "Refund reason is required.",
+      );
       return;
     }
 
     if (!Number.isFinite(this._amount) || this._amount <= 0) {
-      this._errorMessage = "Please enter a refund amount greater than zero.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_refundAmountGreaterThanZeroError",
+        "Please enter a refund amount greater than zero.",
+      );
       return;
     }
 
     if (this._amount > this._effectiveRefundableAmount) {
-      this._errorMessage = `Refund amount cannot exceed refundable amount (${formatCurrency(this._effectiveRefundableAmount, payment.currencyCode, payment.currencySymbol)}).`;
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloOrders_refundAmountExceedsRefundableError",
+        "Refund amount cannot exceed refundable amount (%0%).",
+        formatCurrency(this._effectiveRefundableAmount, payment.currencyCode, payment.currencySymbol),
+      );
       return;
     }
 
     if (this._preview?.isRefundLimitExceeded) {
       this._errorMessage =
         this._preview.refundLimitExceededReason ||
-        "This refund exceeds your configured refund limit.";
+        localizeTerm(
+          this,
+          "merchelloOrders_refundLimitExceededDefault",
+          "This refund exceeds your configured refund limit.",
+        );
       return;
     }
 
@@ -242,6 +258,16 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     this.modalContext?.reject();
   }
 
+  private _getRefundReasonPresets(): string[] {
+    return [
+      localizeTerm(this, "merchelloOrders_refundReasonCustomerRequested", "Customer requested"),
+      localizeTerm(this, "merchelloOrders_refundReasonDamaged", "Damaged or defective"),
+      localizeTerm(this, "merchelloOrders_refundReasonOutOfStock", "Item out of stock"),
+      localizeTerm(this, "merchelloOrders_refundReasonDuplicate", "Duplicate payment"),
+      localizeTerm(this, "merchelloOrders_refundReasonAdjustment", "Order adjustment"),
+    ];
+  }
+
   override render() {
     const payment = this.data?.payment;
     if (!payment) return nothing;
@@ -260,12 +286,20 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     const isRefundLimitExceeded = Boolean(preview?.isRefundLimitExceeded);
     const previewStoreCurrencyCode = preview?.storeCurrencyCode ?? storeCurrencyCode ?? payment.currencyCode;
     const previewStoreCurrencySymbol = preview?.storeCurrencySymbol ?? storeCurrencySymbol ?? payment.currencySymbol;
+    const providerDisplay = payment.paymentProviderAlias ?? localizeTerm(this, "merchelloOrders_provider", "Provider");
     const submitLabel = this._isManualRefund
-      ? "Record Manual Refund"
-      : `Refund via ${payment.paymentProviderAlias ?? "Provider"}`;
+      ? localizeTerm(this, "merchelloOrders_recordManualRefund", "Record Manual Refund")
+      : localizeTerm(this, "merchelloOrders_refundViaProvider", "Refund via %0%", providerDisplay);
+    const fullRefundLabel = localizeTerm(this, "merchelloOrders_fullRefund", "Full Refund");
+    const manualRefundCheckboxLabel = localizeTerm(
+      this,
+      "merchelloOrders_manualRefundCheckboxLabel",
+      "Manual refund (already processed externally)",
+    );
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
 
     return html`
-      <umb-body-layout headline="Process Refund">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloOrders_processRefundHeadline", "Process Refund")}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -280,26 +314,29 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="suggested-amount-info" role="status">
                   <uui-icon name="icon-info"></uui-icon>
-                  <span>Suggested refund of ${formatCurrency(
-                    this.data.suggestedRefundAmount,
-                    payment.currencyCode,
-                    payment.currencySymbol
-                  )} based on the overpayment amount on this invoice.</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloOrders_suggestedOverpaymentRefund",
+                      "Suggested refund of %0% based on the overpayment amount on this invoice.",
+                      formatCurrency(this.data.suggestedRefundAmount, payment.currencyCode, payment.currencySymbol),
+                    )}
+                  </span>
                 </div>
               `
             : nothing}
 
           <!-- Original Payment Info -->
           <div class="payment-info">
-            <h3>Original Payment</h3>
+            <h3>${localizeTerm(this, "merchelloOrders_originalPaymentHeading", "Original Payment")}</h3>
             <div class="info-row">
-              <span>Amount:</span>
+              <span>${localizeTerm(this, "merchelloCommon_amount", "Amount")}:</span>
               <strong>${formatCurrency(payment.amount, payment.currencyCode, payment.currencySymbol)} (${payment.currencyCode})</strong>
             </div>
             ${alreadyRefunded > 0
               ? html`
                   <div class="info-row">
-                    <span>Already Refunded:</span>
+                    <span>${localizeTerm(this, "merchelloOrders_alreadyRefundedLabel", "Already Refunded:")}</span>
                     <span>-${formatCurrency(alreadyRefunded, payment.currencyCode, payment.currencySymbol)}</span>
                   </div>
                 `
@@ -307,7 +344,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             ${isMultiCurrency && payment.amountInStoreCurrency != null && storeCurrencyCode
               ? html`
                   <div class="info-row">
-                    <span>Store Equivalent:</span>
+                    <span>${localizeTerm(this, "merchelloOrders_storeEquivalentLabel", "Store Equivalent:")}</span>
                     <span>≈ ${formatCurrency(payment.amountInStoreCurrency, storeCurrencyCode, storeCurrencySymbol)}</span>
                   </div>
                 `
@@ -315,28 +352,41 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             ${payment.settlementAmount != null && payment.settlementCurrencyCode
               ? html`
                   <div class="info-row">
-                    <span>Gateway Settlement:</span>
+                    <span>${localizeTerm(this, "merchelloOrders_gatewaySettlementLabel", "Gateway Settlement:")}</span>
                     <span>
                       ${formatCurrency(Math.abs(payment.settlementAmount), payment.settlementCurrencyCode)}
                       ${payment.settlementExchangeRate != null
-                        ? ` (rate: ${payment.settlementExchangeRate}${payment.settlementExchangeRateSource ? `, ${payment.settlementExchangeRateSource}` : ""})`
+                        ? ` ${payment.settlementExchangeRateSource
+                            ? localizeTerm(
+                                this,
+                                "merchelloOrders_rateMetaWithSource",
+                                "(rate: %0%, %1%)",
+                                payment.settlementExchangeRate,
+                                payment.settlementExchangeRateSource,
+                              )
+                            : localizeTerm(
+                                this,
+                                "merchelloOrders_rateMeta",
+                                "(rate: %0%)",
+                                payment.settlementExchangeRate,
+                              )}`
                         : ""}
                     </span>
                   </div>
                 `
               : nothing}
             <div class="info-row">
-              <span>Date:</span>
+              <span>${localizeTerm(this, "merchelloCommon_date", "Date")}:</span>
               <span>${formatShortDate(payment.dateCreated)}</span>
             </div>
             <div class="info-row">
-              <span>Method:</span>
-              <span>${payment.paymentMethod ?? "N/A"}</span>
+              <span>${localizeTerm(this, "merchelloOrders_methodLabel", "Method:")}</span>
+              <span>${payment.paymentMethod ?? localizeTerm(this, "merchelloOrders_notAvailable", "N/A")}</span>
             </div>
             ${payment.paymentProviderAlias
               ? html`
                   <div class="info-row">
-                    <span>Provider:</span>
+                    <span>${localizeTerm(this, "merchelloOrders_providerLabel", "Provider:")}</span>
                     <span>${payment.paymentProviderAlias}</span>
                   </div>
                 `
@@ -344,29 +394,37 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             ${payment.transactionId
               ? html`
                   <div class="info-row">
-                    <span>Transaction ID:</span>
+                    <span>${localizeTerm(this, "merchelloOrders_transactionIdLabel", "Transaction ID:")}</span>
                     <span class="mono">${payment.transactionId}</span>
                   </div>
                 `
               : nothing}
             <div class="info-row highlight">
-              <span>Refundable Amount:</span>
+              <span>${localizeTerm(this, "merchelloOrders_refundableAmountLabel", "Refundable Amount:")}</span>
               <strong>${formatCurrency(refundableAmount, payment.currencyCode, payment.currencySymbol)}</strong>
             </div>
             ${payment.canRefundViaProvider && !payment.supportsPartialRefunds
               ? html`
                   <div class="info-row">
-                    <span class="full-refund-only">This provider only supports full refunds</span>
+                    <span class="full-refund-only">
+                      ${localizeTerm(
+                        this,
+                        "merchelloOrders_providerFullRefundOnly",
+                        "This provider only supports full refunds",
+                      )}
+                    </span>
                   </div>
                 `
               : nothing}
             ${preview?.userMaxRefundAmount != null
               ? html`
                   <div class="info-row">
-                    <span>Your Refund Limit:</span>
+                    <span>${localizeTerm(this, "merchelloOrders_yourRefundLimitLabel", "Your Refund Limit:")}</span>
                     <strong>
                       ${formatCurrency(preview.userMaxRefundAmount, previewStoreCurrencyCode, previewStoreCurrencySymbol)}
-                      ${preview.enforceRefundCapPerInvoice ? " (cumulative per invoice)" : " (per refund)"}
+                      ${preview.enforceRefundCapPerInvoice
+                        ? ` ${localizeTerm(this, "merchelloOrders_capCumulativePerInvoice", "(cumulative per invoice)")}`
+                        : ` ${localizeTerm(this, "merchelloOrders_capPerRefund", "(per refund)")}`}
                     </strong>
                   </div>
                 `
@@ -374,7 +432,9 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             ${isMultiCurrency && preview?.requestedAmountInStoreCurrency != null
               ? html`
                   <div class="info-row">
-                    <span>Requested Store Equivalent:</span>
+                    <span>
+                      ${localizeTerm(this, "merchelloOrders_requestedStoreEquivalentLabel", "Requested Store Equivalent:")}
+                    </span>
                     <span>≈ ${formatCurrency(preview.requestedAmountInStoreCurrency, previewStoreCurrencyCode, previewStoreCurrencySymbol)}</span>
                   </div>
                 `
@@ -386,8 +446,15 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                 <div class="provider-warning" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
                   <div class="warning-content">
-                    <strong>Refund limit exceeded</strong>
-                    <p>${preview?.refundLimitExceededReason || "This refund exceeds your user group's configured refund limit."}</p>
+                    <strong>${localizeTerm(this, "merchelloOrders_refundLimitExceededHeading", "Refund limit exceeded")}</strong>
+                    <p>
+                      ${preview?.refundLimitExceededReason ||
+                      localizeTerm(
+                        this,
+                        "merchelloOrders_refundLimitExceededGroupDefault",
+                        "This refund exceeds your user group's configured refund limit.",
+                      )}
+                    </p>
                   </div>
                 </div>
               `
@@ -398,10 +465,17 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
             <uui-form>
               <form id=${REFUND_FORM_ID} @submit=${this._handleSubmit}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="amount" required>Refund Amount (${payment.currencyCode})</uui-label>
+                  <uui-label slot="label" for="amount" required>
+                    ${localizeTerm(this, "merchelloOrders_refundAmountCurrencyLabel", "Refund Amount (%0%)", payment.currencyCode)}
+                  </uui-label>
                   <uui-input
                     id="amount"
-                    label="Refund amount (${payment.currencyCode})"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloOrders_refundAmountCurrencyAriaLabel",
+                      "Refund amount (%0%)",
+                      payment.currencyCode,
+                    )}
                     type="number"
                     min=${currencyStep}
                     max="${refundableAmount}"
@@ -419,31 +493,41 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                   ${exceedsRefundable
                     ? html`
                         <div class="field-error" role="alert">
-                          Amount exceeds the refundable balance of ${formatCurrency(refundableAmount, payment.currencyCode, payment.currencySymbol)}.
+                          ${localizeTerm(
+                            this,
+                            "merchelloOrders_amountExceedsRefundableInline",
+                            "Amount exceeds the refundable balance of %0%.",
+                            formatCurrency(refundableAmount, payment.currencyCode, payment.currencySymbol),
+                          )}
                         </div>
                       `
                     : nothing}
                   <div class="amount-buttons">
                     <uui-button
                       look="secondary"
-                      label="Full Refund"
+                      label=${fullRefundLabel}
                       compact
                       ?disabled=${this._isSaving || this._isPreviewing}
                       @click=${() => this._previewRefund(payment.id)}
                     >
-                      ${this._isPreviewing ? html`<uui-loader-circle></uui-loader-circle>` : "Full Refund"}
+                      ${this._isPreviewing ? html`<uui-loader-circle></uui-loader-circle>` : fullRefundLabel}
                     </uui-button>
                     ${payment.supportsPartialRefunds || this._isManualRefund
                       ? this._quickAmountPercentages.map(
                           (pct) => html`
                             <uui-button
                               look="secondary"
-                              label="${pct}% of remaining refundable amount"
+                              label=${localizeTerm(
+                                this,
+                                "merchelloOrders_percentOfRemainingAriaLabel",
+                                "%0%% of remaining refundable amount",
+                                pct,
+                              )}
                               compact
                               ?disabled=${this._isSaving || this._isPreviewing}
                               @click=${() => this._previewRefund(payment.id, pct)}
                             >
-                              ${pct}% of remaining
+                              ${localizeTerm(this, "merchelloOrders_percentOfRemaining", "%0%% of remaining", pct)}
                             </uui-button>
                           `
                         )
@@ -452,13 +536,19 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="reason" required>Reason for Refund</uui-label>
+                  <uui-label slot="label" for="reason" required>
+                    ${localizeTerm(this, "merchelloOrders_reasonForRefundLabel", "Reason for Refund")}
+                  </uui-label>
                   <uui-textarea
                     id="reason"
-                    label="Reason for refund"
+                    label=${localizeTerm(this, "merchelloOrders_reasonForRefundAriaLabel", "Reason for refund")}
                     .value=${this._reason}
                     maxlength="1000"
-                    placeholder="Enter the reason for this refund..."
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloOrders_reasonForRefundPlaceholder",
+                      "Enter the reason for this refund...",
+                    )}
                     ?disabled=${this._isSaving}
                     required
                     @input=${(e: Event) => {
@@ -466,8 +556,11 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                       this._errorMessage = null;
                     }}
                   ></uui-textarea>
-                  <div class="reason-presets" aria-label="Quick refund reasons">
-                    ${REFUND_REASON_PRESETS.map(
+                  <div
+                    class="reason-presets"
+                    aria-label=${localizeTerm(this, "merchelloOrders_quickRefundReasonsLabel", "Quick refund reasons")}
+                  >
+                    ${this._getRefundReasonPresets().map(
                       (preset) => html`
                         <uui-button
                           type="button"
@@ -494,8 +587,21 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                             <div class="provider-warning" role="status">
                               <uui-icon name="icon-alert"></uui-icon>
                               <div class="warning-content">
-                                <strong>Provider refund not available</strong>
-                                <p>${payment.cannotRefundViaProviderReason || "This payment provider cannot process automatic refunds."}</p>
+                                <strong>
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloOrders_providerRefundUnavailableHeading",
+                                    "Provider refund not available",
+                                  )}
+                                </strong>
+                                <p>
+                                  ${payment.cannotRefundViaProviderReason ||
+                                  localizeTerm(
+                                    this,
+                                    "merchelloOrders_providerRefundUnavailableDefault",
+                                    "This payment provider cannot process automatic refunds.",
+                                  )}
+                                </p>
                               </div>
                             </div>
                           `
@@ -503,25 +609,45 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                       <div class="form-field checkbox-field">
                         <uui-checkbox
                           id="isManualRefund"
-                          label="Manual refund (already processed externally)"
+                          label=${manualRefundCheckboxLabel}
                           ?checked=${this._isManualRefund}
                           ?disabled=${!this._canRefundViaProvider || this._isSaving}
                           @change=${(e: Event) => this._handleManualRefundToggle((e.target as HTMLInputElement).checked)}
                         >
-                          Manual refund (already processed externally)
+                          ${manualRefundCheckboxLabel}
                         </uui-checkbox>
                         <p class="field-description">
                           ${this._canRefundViaProvider
                             ? this._isManualRefund
-                              ? html`Records a ledger-only manual refund. No money will be transferred via ${payment.paymentProviderAlias}.`
-                              : html`Refunds ${formatCurrency(Math.max(0, this._amount), payment.currencyCode, payment.currencySymbol)} directly via ${payment.paymentProviderAlias}.`
-                            : html`Records a manual refund only. You must process the actual refund directly with ${payment.paymentProviderAlias}.`}
+                              ? localizeTerm(
+                                  this,
+                                  "merchelloOrders_manualRefundLedgerOnlyWithProvider",
+                                  "Records a ledger-only manual refund. No money will be transferred via %0%.",
+                                  payment.paymentProviderAlias,
+                                )
+                              : localizeTerm(
+                                  this,
+                                  "merchelloOrders_refundDirectlyViaProvider",
+                                  "Refunds %0% directly via %1%.",
+                                  formatCurrency(Math.max(0, this._amount), payment.currencyCode, payment.currencySymbol),
+                                  payment.paymentProviderAlias,
+                                )
+                            : localizeTerm(
+                                this,
+                                "merchelloOrders_manualRefundProcessExternally",
+                                "Records a manual refund only. You must process the actual refund directly with %0%.",
+                                payment.paymentProviderAlias,
+                              )}
                         </p>
                       </div>
                     `
                   : html`
                       <p class="manual-only-note">
-                        Records a ledger-only manual refund. No automatic funds transfer is triggered.
+                        ${localizeTerm(
+                          this,
+                          "merchelloOrders_manualRefundLedgerOnly",
+                          "Records a ledger-only manual refund. No automatic funds transfer is triggered.",
+                        )}
                       </p>
                     `}
               </form>
@@ -531,12 +657,12 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
         <uui-button
           slot="actions"
-          label="Cancel"
+          label=${cancelLabel}
           look="secondary"
           @click=${this._handleCancel}
           ?disabled=${this._isSaving}
         >
-          Cancel
+          ${cancelLabel}
         </uui-button>
         <uui-button
           slot="actions"
@@ -580,7 +706,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-4);
       font-size: 0.875rem;
@@ -685,7 +811,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-4);
     }

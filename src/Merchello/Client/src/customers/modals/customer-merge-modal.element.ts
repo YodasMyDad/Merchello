@@ -18,6 +18,10 @@ import type {
   CustomerMergeModalValue,
 } from "@customers/modals/customer-merge-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
+
+const MERGE_SOURCE_SLOT = "\uE000";
+const MERGE_TARGET_SLOT = "\uE001";
 
 @customElement("merchello-customer-merge-modal")
 export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
@@ -89,7 +93,9 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
     if (!this.#isConnected) return;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to load selected customer.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloCustomers_failedToLoadSelectedCustomer", "Failed to load selected customer.");
       return;
     }
 
@@ -130,7 +136,11 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
 
     if (this._sourceCustomer.id === this._targetCustomer.id) {
       this._preview = null;
-      this._errorMessage = "Source and target customers must be different records.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloCustomers_sourceAndTargetMustDiffer",
+        "Source and target customers must be different records.",
+      );
       return;
     }
 
@@ -148,7 +158,9 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
 
     if (error || !data) {
       this._preview = null;
-      this._errorMessage = error?.message || "Unable to preview customer merge.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloCustomers_unableToPreviewMerge", "Unable to preview customer merge.");
       return;
     }
 
@@ -201,7 +213,9 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
     this._isMerging = false;
 
     if (error || !data) {
-      this._errorMessage = error?.message || "Failed to merge customers.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloCustomers_failedToMergeCustomers", "Failed to merge customers.");
       return;
     }
 
@@ -218,12 +232,37 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
     return name || customer.email;
   }
 
+  private _renderMergePermanentWarning(sourceEmail: string, targetEmail: string): unknown {
+    const template = localizeTerm(
+      this,
+      "merchelloCustomers_mergePermanentWarning",
+      "Merging permanently deletes the source customer record (%0%) after transferring all history to %1%. This cannot be undone.",
+      MERGE_SOURCE_SLOT,
+      MERGE_TARGET_SLOT,
+    );
+    return template.split(new RegExp(`(${MERGE_SOURCE_SLOT}|${MERGE_TARGET_SLOT})`)).map((part) => {
+      if (part === MERGE_SOURCE_SLOT) {
+        return html`<strong>${sourceEmail}</strong>`;
+      }
+      if (part === MERGE_TARGET_SLOT) {
+        return html`<strong>${targetEmail}</strong>`;
+      }
+      return part;
+    });
+  }
+
   private _renderCustomerCard(role: "source" | "target", customer: CustomerListItemDto | null): unknown {
     const isSource = role === "source";
-    const title = isSource ? "Source customer (absorbed & deleted)" : "Target customer (kept)";
+    const title = isSource
+      ? localizeTerm(this, "merchelloCustomers_sourceCustomerTitle", "Source customer (absorbed & deleted)")
+      : localizeTerm(this, "merchelloCustomers_targetCustomerTitle", "Target customer (kept)");
     const buttonLabel = customer
-      ? `Change ${isSource ? "source" : "target"} customer`
-      : `Select ${isSource ? "source" : "target"} customer`;
+      ? isSource
+        ? localizeTerm(this, "merchelloCustomers_changeSourceCustomer", "Change source customer")
+        : localizeTerm(this, "merchelloCustomers_changeTargetCustomer", "Change target customer")
+      : isSource
+        ? localizeTerm(this, "merchelloCustomers_selectSourceCustomer", "Select source customer")
+        : localizeTerm(this, "merchelloCustomers_selectTargetCustomer", "Select target customer");
 
     return html`
       <div class="picker-card ${isSource ? "source-card" : "target-card"}">
@@ -235,7 +274,9 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
             label=${buttonLabel}
             ?disabled=${this._isMerging}
             @click=${() => this._pickCustomer(role)}>
-            ${customer ? "Change" : "Select"}
+            ${customer
+              ? localizeTerm(this, "merchelloCustomers_change", "Change")
+              : localizeTerm(this, "merchelloCommon_select", "Select")}
           </uui-button>
         </div>
         ${customer
@@ -244,13 +285,22 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                 <strong>${this._getDisplayName(customer)}</strong>
                 <div>${customer.email}</div>
                 <div class="meta-line">
-                  Orders: ${formatNumber(customer.orderCount)}
-                  · Member: ${customer.memberKey ? "Linked" : "Guest"}
-                  · Marketing: ${customer.acceptsMarketing ? "Opted in" : "No"}
+                  ${localizeTerm(
+                    this,
+                    "merchelloCustomers_mergeCardMeta",
+                    "Orders: %0% · Member: %1% · Marketing: %2%",
+                    formatNumber(customer.orderCount),
+                    customer.memberKey
+                      ? localizeTerm(this, "merchelloCustomers_memberLinked", "Linked")
+                      : localizeTerm(this, "merchelloCustomers_memberGuest", "Guest"),
+                    customer.acceptsMarketing
+                      ? localizeTerm(this, "merchelloCustomers_marketingOptedIn", "Opted in")
+                      : localizeTerm(this, "merchelloCommon_no", "No"),
+                  )}
                 </div>
               </div>
             `
-          : html`<p class="hint">No customer selected yet.</p>`}
+          : html`<p class="hint">${localizeTerm(this, "merchelloCustomers_noCustomerSelectedYet", "No customer selected yet.")}</p>`}
       </div>
     `;
   }
@@ -259,7 +309,7 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
     const preview = this._preview;
 
     return html`
-      <umb-body-layout headline="Merge Customers">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloCustomers_mergeCustomers", "Merge customers")}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -270,17 +320,17 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
               `
             : nothing}
 
-          <uui-box headline="1. Choose Customers to Merge">
+          <uui-box headline=${localizeTerm(this, "merchelloCustomers_mergeStepChoose", "1. Choose customers to merge")}>
             <div class="picker-row">
               ${this._renderCustomerCard("source", this._sourceCustomer)}
               <div class="swap-col">
                 <uui-button
                   look="secondary"
                   compact
-                  label="Swap source and target customers"
+                  label=${localizeTerm(this, "merchelloCustomers_swapCustomersLabel", "Swap source and target customers")}
                   ?disabled=${(!this._sourceCustomer && !this._targetCustomer) || this._isMerging}
                   @click=${this._swapCustomers}>
-                  Swap
+                  ${localizeTerm(this, "merchelloCustomers_swap", "Swap")}
                 </uui-button>
               </div>
               ${this._renderCustomerCard("target", this._targetCustomer)}
@@ -291,34 +341,54 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
             ? html`<div class="loading" role="status"><uui-loader></uui-loader></div>`
             : preview
               ? html`
-                  <uui-box headline="2. Transfer &amp; Deduplication Preview">
+                  <uui-box headline=${localizeTerm(this, "merchelloCustomers_mergeStepPreview", "2. Transfer & deduplication preview")}>
                     <div class="counts-grid">
                       <div class="count-card">
                         <span class="count-value">${formatNumber(preview.invoicesToTransfer)}</span>
-                        <span class="count-label">Invoices to Transfer</span>
+                        <span class="count-label">${localizeTerm(this, "merchelloCustomers_invoicesToTransfer", "Invoices to transfer")}</span>
                       </div>
                       <div class="count-card">
                         <span class="count-value">${formatNumber(preview.addressesToTransfer)}</span>
                         <span class="count-label">
-                          Addresses (${formatNumber(preview.duplicateAddressesToSkip)} dupes skipped)
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_addressesDupesSkipped",
+                            "Addresses (%0% duplicates skipped)",
+                            formatNumber(preview.duplicateAddressesToSkip),
+                          )}
                         </span>
                       </div>
                       <div class="count-card">
                         <span class="count-value">${formatNumber(preview.savedPaymentMethodsToTransfer)}</span>
                         <span class="count-label">
-                          Saved Payments (${formatNumber(preview.duplicatePaymentMethodsToSkip)} dupes skipped)
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_savedPaymentsDupesSkipped",
+                            "Saved payments (%0% duplicates skipped)",
+                            formatNumber(preview.duplicatePaymentMethodsToSkip),
+                          )}
                         </span>
                       </div>
                       <div class="count-card">
                         <span class="count-value">${formatNumber(preview.segmentMembershipsToTransfer)}</span>
                         <span class="count-label">
-                          Segments (${formatNumber(preview.duplicateSegmentMembershipsToSkip)} dupes skipped)
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_segmentsDupesSkipped",
+                            "Segments (%0% duplicates skipped)",
+                            formatNumber(preview.duplicateSegmentMembershipsToSkip),
+                          )}
                         </span>
                       </div>
                       <div class="count-card">
                         <span class="count-value">${formatNumber(preview.downloadLinksToTransfer)}</span>
                         <span class="count-label">
-                          Download Links (${formatNumber(preview.downloadLinksToReSignCount)} to re-sign)
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_downloadLinksToReSign",
+                            "Download links (%0% to re-sign)",
+                            formatNumber(preview.downloadLinksToReSignCount),
+                          )}
                         </span>
                       </div>
                       <div class="count-card">
@@ -331,7 +401,13 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                               preview.giftCardsToTransfer,
                           )}
                         </span>
-                        <span class="count-label">Baskets, Returns, Subs &amp; Gift Cards</span>
+                        <span class="count-label">
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_basketsReturnsSubsGiftCards",
+                            "Baskets, returns, subscriptions & gift cards",
+                          )}
+                        </span>
                       </div>
                     </div>
 
@@ -340,7 +416,7 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                           <div class="warning-banner" role="status">
                             <uui-icon name="icon-alert"></uui-icon>
                             <div>
-                              <strong>Merge notices</strong>
+                              <strong>${localizeTerm(this, "merchelloCustomers_mergeNotices", "Merge notices")}</strong>
                               <ul>
                                 ${preview.warnings.map((w) => html`<li>${w}</li>`)}
                               </ul>
@@ -350,45 +426,72 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                       : nothing}
                   </uui-box>
 
-                  <uui-box headline="3. Conflict Resolution">
+                  <uui-box headline=${localizeTerm(this, "merchelloCustomers_mergeStepConflictResolution", "3. Conflict resolution")}>
                     <div class="resolution-grid">
                       ${this._hasMemberConflict
                         ? html`
                             <div class="warning-banner" role="alert">
                               <uui-icon name="icon-alert"></uui-icon>
                               <div>
-                                <strong>Linked Umbraco Member Conflict (Resolution Required)</strong>
+                                <strong>
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloCustomers_memberConflictTitle",
+                                    "Linked Umbraco member conflict (resolution required)",
+                                  )}
+                                </strong>
                                 <p>
-                                  Both customers are linked to different Umbraco Member accounts. Choose which
-                                  MemberKey the surviving customer should keep.
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloCustomers_memberConflictDescription",
+                                    "Both customers are linked to different Umbraco member accounts. Choose which MemberKey the surviving customer should keep.",
+                                  )}
                                 </p>
                               </div>
                             </div>
                             <uui-form-layout-item>
                               <uui-label slot="label" for="merge-member-strategy" required>
-                                Umbraco Member Link
+                                ${localizeTerm(this, "merchelloCustomers_umbracoMemberLink", "Umbraco member link")}
                               </uui-label>
                               <uui-select
                                 id="merge-member-strategy"
-                                label="Umbraco member link resolution"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloCustomers_umbracoMemberLinkResolution",
+                                  "Umbraco member link resolution",
+                                )}
                                 .options=${[
                                   {
-                                    name: "Select resolution...",
+                                    name: localizeTerm(this, "merchelloCustomers_selectResolution", "Select resolution..."),
                                     value: "",
                                     selected: this._memberKeyStrategy === null,
                                   },
                                   {
-                                    name: `Keep target member (${preview.targetCustomer.memberKey})`,
+                                    name: localizeTerm(
+                                      this,
+                                      "merchelloCustomers_keepTargetMember",
+                                      "Keep target member (%0%)",
+                                      preview.targetCustomer.memberKey ?? "",
+                                    ),
                                     value: String(MergeMemberKeyStrategy.KeepTarget),
                                     selected: this._memberKeyStrategy === MergeMemberKeyStrategy.KeepTarget,
                                   },
                                   {
-                                    name: `Use source member (${preview.sourceCustomer.memberKey})`,
+                                    name: localizeTerm(
+                                      this,
+                                      "merchelloCustomers_useSourceMember",
+                                      "Use source member (%0%)",
+                                      preview.sourceCustomer.memberKey ?? "",
+                                    ),
                                     value: String(MergeMemberKeyStrategy.TakeSource),
                                     selected: this._memberKeyStrategy === MergeMemberKeyStrategy.TakeSource,
                                   },
                                   {
-                                    name: "Clear member link on surviving customer",
+                                    name: localizeTerm(
+                                      this,
+                                      "merchelloCustomers_clearMemberLink",
+                                      "Clear member link on surviving customer",
+                                    ),
                                     value: String(MergeMemberKeyStrategy.Clear),
                                     selected: this._memberKeyStrategy === MergeMemberKeyStrategy.Clear,
                                   },
@@ -404,23 +507,41 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                         : nothing}
 
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="merge-marketing-strategy">Marketing Preference</uui-label>
+                        <uui-label slot="label" for="merge-marketing-strategy">
+                          ${localizeTerm(this, "merchelloCustomers_marketingPreference", "Marketing preference")}
+                        </uui-label>
                         <uui-select
                           id="merge-marketing-strategy"
-                          label="Marketing preference resolution"
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCustomers_marketingPreferenceResolution",
+                            "Marketing preference resolution",
+                          )}
                           .options=${[
                             {
-                              name: "Opt in if either customer opted in",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_marketingOptInIfEither",
+                                "Opt in if either customer opted in",
+                              ),
                               value: String(MergeMarketingStrategy.OptInIfEither),
                               selected: this._marketingStrategy === MergeMarketingStrategy.OptInIfEither,
                             },
                             {
-                              name: "Keep target customer's preference",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_marketingKeepTarget",
+                                "Keep target customer's preference",
+                              ),
                               value: String(MergeMarketingStrategy.KeepTarget),
                               selected: this._marketingStrategy === MergeMarketingStrategy.KeepTarget,
                             },
                             {
-                              name: "Use source customer's preference",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_marketingUseSource",
+                                "Use source customer's preference",
+                              ),
                               value: String(MergeMarketingStrategy.TakeSource),
                               selected: this._marketingStrategy === MergeMarketingStrategy.TakeSource,
                             },
@@ -434,18 +555,32 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                       </uui-form-layout-item>
 
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="merge-terms-strategy">Account Terms &amp; Tax Exemption</uui-label>
+                        <uui-label slot="label" for="merge-terms-strategy">
+                          ${localizeTerm(this, "merchelloCustomers_accountTermsAndTaxExemption", "Account terms & tax exemption")}
+                        </uui-label>
                         <uui-select
                           id="merge-terms-strategy"
-                          label="Account terms resolution"
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCustomers_accountTermsResolution",
+                            "Account terms resolution",
+                          )}
                           .options=${[
                             {
-                              name: "Keep target customer's account terms & tax settings",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_accountTermsKeepTarget",
+                                "Keep target customer's account terms & tax settings",
+                              ),
                               value: String(MergeAccountTermsStrategy.KeepTarget),
                               selected: this._accountTermsStrategy === MergeAccountTermsStrategy.KeepTarget,
                             },
                             {
-                              name: "Use source customer's account terms & tax settings",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_accountTermsUseSource",
+                                "Use source customer's account terms & tax settings",
+                              ),
                               value: String(MergeAccountTermsStrategy.TakeSource),
                               selected: this._accountTermsStrategy === MergeAccountTermsStrategy.TakeSource,
                             },
@@ -459,23 +594,41 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                       </uui-form-layout-item>
 
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="merge-notes-strategy">Internal Notes</uui-label>
+                        <uui-label slot="label" for="merge-notes-strategy">
+                          ${localizeTerm(this, "merchelloCustomers_internalNotes", "Internal notes")}
+                        </uui-label>
                         <uui-select
                           id="merge-notes-strategy"
-                          label="Internal notes resolution"
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCustomers_internalNotesResolution",
+                            "Internal notes resolution",
+                          )}
                           .options=${[
                             {
-                              name: "Append source notes beneath target notes",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_notesAppendSource",
+                                "Append source notes beneath target notes",
+                              ),
                               value: String(MergeNotesStrategy.AppendSource),
                               selected: this._notesStrategy === MergeNotesStrategy.AppendSource,
                             },
                             {
-                              name: "Keep target notes only",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_notesKeepTarget",
+                                "Keep target notes only",
+                              ),
                               value: String(MergeNotesStrategy.KeepTarget),
                               selected: this._notesStrategy === MergeNotesStrategy.KeepTarget,
                             },
                             {
-                              name: "Replace with source notes",
+                              name: localizeTerm(
+                                this,
+                                "merchelloCustomers_notesReplaceWithSource",
+                                "Replace with source notes",
+                              ),
                               value: String(MergeNotesStrategy.TakeSource),
                               selected: this._notesStrategy === MergeNotesStrategy.TakeSource,
                             },
@@ -491,15 +644,27 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                       <div class="checkbox-row">
                         <uui-checkbox
                           id="merge-resign-downloads"
-                          label="Re-sign HMAC tokens for migrated digital download links"
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCustomers_reSignDownloadLinks",
+                            "Re-sign HMAC tokens for migrated digital download links",
+                          )}
                           .checked=${this._reSignDownloadLinks}
                           @change=${(e: Event) => {
                             this._reSignDownloadLinks = (e.target as HTMLInputElement).checked;
                           }}>
-                          Re-sign HMAC tokens for migrated digital download links
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_reSignDownloadLinks",
+                            "Re-sign HMAC tokens for migrated digital download links",
+                          )}
                         </uui-checkbox>
                         <p class="hint">
-                          Keeps digital download access working under the target customer ID after migration.
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_reSignDownloadLinksHint",
+                            "Keeps digital download access working under the target customer ID after migration.",
+                          )}
                         </p>
                       </div>
                     </div>
@@ -508,8 +673,10 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                   <div class="warning-banner" role="status">
                     <uui-icon name="icon-alert"></uui-icon>
                     <span>
-                      Merging permanently deletes the source customer record (<strong>${preview.sourceCustomer.email}</strong>)
-                      after transferring all history to <strong>${preview.targetCustomer.email}</strong>. This cannot be undone.
+                      ${this._renderMergePermanentWarning(
+                        preview.sourceCustomer.email,
+                        preview.targetCustomer.email,
+                      )}
                     </span>
                   </div>
                 `
@@ -518,20 +685,22 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
 
         <uui-button
           slot="actions"
-          label="Cancel"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           look="secondary"
           ?disabled=${this._isMerging}
           @click=${this._handleCancel}>
-          Cancel
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"
-          label="Merge Customers"
+          label=${localizeTerm(this, "merchelloCustomers_mergeCustomers", "Merge customers")}
           look="primary"
           color="danger"
           ?disabled=${!this._canExecuteMerge}
           @click=${this._handleMerge}>
-          ${this._isMerging ? "Merging..." : "Merge Customers"}
+          ${this._isMerging
+            ? localizeTerm(this, "merchelloCustomers_merging", "Merging...")
+            : localizeTerm(this, "merchelloCustomers_mergeCustomers", "Merge customers")}
         </uui-button>
       </umb-body-layout>
     `;
@@ -575,7 +744,7 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
         background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
         color: var(--uui-color-text);
         border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-        border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         margin-top: var(--uui-size-space-3);
       }
 

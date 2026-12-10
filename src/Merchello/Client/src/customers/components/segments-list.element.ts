@@ -14,6 +14,7 @@ import "@shared/components/merchello-status-badge.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-segments-list")
 export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
@@ -72,16 +73,24 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
   private async _handleDelete(segment: CustomerSegmentListItemDto): Promise<void> {
     if (segment.isSystemSegment) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Cannot delete", message: "System segments cannot be deleted." }
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_cannotDeleteHeadline", "Cannot delete"),
+          message: localizeTerm(this, "merchelloCustomers_systemSegmentsCannotBeDeleted", "System segments cannot be deleted."),
+        },
       });
       return;
     }
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete segment",
-        content: `Deleting "${segment.name}" removes this segment and cannot be undone.`,
-        confirmLabel: "Delete segment",
+        headline: localizeTerm(this, "merchelloCustomers_deleteSegment", "Delete segment"),
+        content: localizeTerm(
+          this,
+          "merchelloCustomers_deleteSegmentConfirmMessage",
+          'Deleting "%0%" removes this segment and cannot be undone.',
+          segment.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCustomers_deleteSegment", "Delete segment"),
         color: "danger",
       },
     });
@@ -102,19 +111,35 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Delete failed", message: error.message }
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_deleteFailedHeadline", "Delete failed"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Segment deleted", message: `"${segment.name}" has been deleted.` }
+      data: {
+        headline: localizeTerm(this, "merchelloCustomers_segmentDeletedHeadline", "Segment deleted"),
+        message: localizeTerm(this, "merchelloCustomers_segmentDeletedMessage", '"%0%" has been deleted.', segment.name),
+      },
     });
     this._loadSegments();
   }
 
   private _getSegmentTypeBadgeColor(type: string): string {
     return type === "Automated" ? "positive" : "default";
+  }
+
+  private _getSegmentTypeLabel(type: string): string {
+    if (type === "Automated") {
+      return localizeTerm(this, "merchelloCustomers_segmentTypeAutomated", "Automated");
+    }
+    if (type === "Manual") {
+      return localizeTerm(this, "merchelloCustomers_segmentTypeManual", "Manual");
+    }
+    return type;
   }
 
   private _renderLoadingState(): unknown {
@@ -126,8 +151,11 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
-        <uui-button look="secondary" label="Retry loading segments" @click=${() => this._loadSegments()}>
-          Retry
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCustomers_retryLoadingSegments", "Retry loading segments")}
+          @click=${() => this._loadSegments()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -137,8 +165,12 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-users"
-        headline="No segments yet"
-        message="Create segments to group customers for targeted marketing and pricing.">
+        headline=${localizeTerm(this, "merchelloCustomers_noSegmentsYet", "No segments yet")}
+        message=${localizeTerm(
+          this,
+          "merchelloCustomers_noSegmentsYetDescription",
+          "Create segments to group customers for targeted marketing and pricing.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -155,7 +187,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
                 ${segment.name}
               </a>
               ${segment.isSystemSegment
-                ? html`<uui-tag look="secondary" class="system-badge">System</uui-tag>`
+                ? html`<uui-tag look="secondary" class="system-badge">${localizeTerm(this, "merchelloCustomers_systemBadge", "System")}</uui-tag>`
                 : nothing}
             </div>
             ${segment.description
@@ -165,14 +197,16 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
         </uui-table-cell>
         <uui-table-cell>
           <uui-tag color=${this._getSegmentTypeBadgeColor(segment.segmentType)}>
-            ${segment.segmentType}
+            ${this._getSegmentTypeLabel(segment.segmentType)}
           </uui-tag>
         </uui-table-cell>
         <uui-table-cell class="center">${segment.memberCount}</uui-table-cell>
         <uui-table-cell>
           <merchello-status-badge
             cssClass=${segment.isActive ? "positive" : "default"}
-            label=${segment.isActive ? "Active" : "Inactive"}>
+            label=${segment.isActive
+              ? localizeTerm(this, "merchelloStatus_active", "Active")
+              : localizeTerm(this, "merchelloStatus_inactive", "Inactive")}>
           </merchello-status-badge>
         </uui-table-cell>
         <uui-table-cell>${formatShortDate(segment.dateCreated)}</uui-table-cell>
@@ -181,7 +215,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
             <uui-button
               look="secondary"
               compact
-              label=${`Edit ${segment.name}`}
+              label=${localizeTerm(this, "merchelloCustomers_editNamedItem", "Edit %0%", segment.name)}
               href=${getSegmentDetailHref(segment.id)}>
               <uui-icon name="icon-edit"></uui-icon>
             </uui-button>
@@ -191,7 +225,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
                     look="secondary"
                     color="danger"
                     compact
-                    label=${`Delete ${segment.name}`}
+                    label=${localizeTerm(this, "merchelloCustomers_deleteNamedItem", "Delete %0%", segment.name)}
                     ?disabled=${isDeleting}
                     @click=${() => this._handleDelete(segment)}>
                     ${isDeleting
@@ -211,12 +245,12 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
       <div class="table-container">
         <uui-table class="segments-table">
           <uui-table-head>
-            <uui-table-head-cell>Name</uui-table-head-cell>
-            <uui-table-head-cell>Type</uui-table-head-cell>
-            <uui-table-head-cell class="center">Members</uui-table-head-cell>
-            <uui-table-head-cell>Status</uui-table-head-cell>
-            <uui-table-head-cell>Created</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
+            <uui-table-head-cell class="center">${localizeTerm(this, "merchelloCustomers_members", "Members")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_created", "Created")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._segments.map((s) => this._renderSegmentRow(s))}
         </uui-table>
@@ -250,8 +284,8 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
                         look="primary"
                         color="positive"
                         href=${getSegmentCreateHref()}
-                        label="Create Segment">
-                        Create Segment
+                        label=${localizeTerm(this, "merchelloCustomers_createSegment", "Create segment")}>
+                        ${localizeTerm(this, "merchelloCustomers_createSegment", "Create segment")}
                       </uui-button>
                     `
                   : nothing}
@@ -320,7 +354,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

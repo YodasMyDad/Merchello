@@ -4,6 +4,8 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { CollectionModalData, CollectionModalValue } from "@collections/modals/collection-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
+import "@localization/components/simple-translation-panel.element.js";
 
 const COLLECTION_FORM_ID = "MerchelloCollectionForm";
 
@@ -45,7 +47,7 @@ export class MerchelloCollectionModalElement extends UmbModalBaseElement<
     const errors: Record<string, string> = {};
 
     if (!this._name.trim()) {
-      errors.name = "Collection name is required";
+      errors.name = localizeTerm(this, "merchelloCollections_nameRequired", "Collection name is required");
     }
 
     this._errors = errors;
@@ -65,7 +67,9 @@ export class MerchelloCollectionModalElement extends UmbModalBaseElement<
       // Update existing collection
       const collectionId = this.data?.collection?.id;
       if (!collectionId) {
-        this._errors = { general: "Collection ID is missing" };
+        this._errors = {
+          general: localizeTerm(this, "merchelloCollections_idMissing", "Collection ID is missing"),
+        };
         this._isSaving = false;
         return;
       }
@@ -106,9 +110,15 @@ export class MerchelloCollectionModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const headline = this._isEditMode ? "Edit Collection" : "Add Collection";
-    const saveLabel = this._isEditMode ? "Save Changes" : "Create Collection";
-    const submitLabel = this._isSaving ? "Saving..." : saveLabel;
+    const headline = this._isEditMode
+      ? localizeTerm(this, "merchelloCollections_editHeadline", "Edit collection")
+      : localizeTerm(this, "merchelloCollections_addCollection", "Add collection");
+    const saveLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+      : localizeTerm(this, "merchelloCollections_createCollection", "Create collection");
+    const submitLabel = this._isSaving
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : saveLabel;
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -126,27 +136,49 @@ export class MerchelloCollectionModalElement extends UmbModalBaseElement<
             <uui-form>
               <form id=${COLLECTION_FORM_ID} @submit=${this._handleSave}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="collection-name" required>Collection Name</uui-label>
+                  <uui-label slot="label" for="collection-name" required>
+                    ${localizeTerm(this, "merchelloCollections_nameLabel", "Collection name")}
+                  </uui-label>
                   <uui-input
                     id="collection-name"
                     name="collectionName"
-                    label="Collection name"
+                    label=${localizeTerm(this, "merchelloCollections_nameLabel", "Collection name")}
                     maxlength="500"
                     required
-                    placeholder="e.g., Summer Sale"
+                    placeholder=${localizeTerm(this, "merchelloCollections_namePlaceholder", "e.g., Summer Sale")}
                     .value=${this._name}
                     @input=${this._handleNameInput}>
                   </uui-input>
-                  <span class="hint">Use a clear, short name to identify this collection.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloCollections_nameHint",
+                      "Use a clear, short name to identify this collection.",
+                    )}
+                  </span>
                   ${this._errors.name ? html`<span class="error" role="alert">${this._errors.name}</span>` : nothing}
                 </uui-form-layout-item>
               </form>
             </uui-form>
           </uui-box>
+
+          ${this._isEditMode && this.data?.collection?.id
+            ? html`
+                <merchello-simple-translation-panel
+                  entityType="collection"
+                  .entityId=${this.data.collection.id}
+                  .defaultName=${this._name}
+                ></merchello-simple-translation-panel>
+              `
+            : nothing}
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"

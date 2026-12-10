@@ -19,4 +19,6 @@ public class MerchelloStorefrontHeadViewModel
     public bool IncludeStyles { get; init; } = true;
     public IReadOnlyList<string> ScriptUrls { get; init; } = [];
     public string StylesheetUrl { get; init; } = "/App_Plugins/Merchello/css/widgets.css";
+    public string Culture { get; init; } = "en";
+    public string Direction { get; init; } = "ltr";
 }

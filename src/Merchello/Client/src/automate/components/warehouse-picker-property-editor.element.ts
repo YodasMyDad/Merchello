@@ -13,6 +13,7 @@ import type {
   UmbPropertyEditorUiElement,
 } from "@umbraco-cms/backoffice/property-editor";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import { automatePickerStyles } from "@automate/styles/automate-picker.styles.js";
 import {
@@ -46,13 +47,13 @@ export class MerchelloAutomateWarehousePickerElement
   private _allowEmpty = true;
 
   @state()
-  private _emptyLabel = "Any warehouse";
+  private _emptyLabel = "";
 
   #isConnected = false;
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
     this._allowEmpty = readBooleanConfig(config, "allowEmpty", true);
-    this._emptyLabel = readStringConfig(config, "emptyLabel", "Any warehouse");
+    this._emptyLabel = readStringConfig(config, "emptyLabel", "");
   }
 
   override connectedCallback(): void {
@@ -78,7 +79,13 @@ export class MerchelloAutomateWarehousePickerElement
     this._isLoading = false;
 
     if (error) {
-      this._errorMessage = error.message || "Unable to load Merchello warehouses.";
+      this._errorMessage =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloAutomate_unableToLoadWarehouses",
+          "Unable to load Merchello warehouses.",
+        );
       return;
     }
 
@@ -103,7 +110,7 @@ export class MerchelloAutomateWarehousePickerElement
       return html`
         <div class="picker-loading" role="status" aria-live="polite">
           <uui-loader-circle></uui-loader-circle>
-          <span>Loading warehouses...</span>
+          <span>${localizeTerm(this, "merchelloAutomate_loadingWarehouses", "Loading warehouses...")}</span>
         </div>
       `;
     }
@@ -115,10 +122,10 @@ export class MerchelloAutomateWarehousePickerElement
           <uui-button
             compact
             look="secondary"
-            label="Retry loading warehouses"
+            label=${localizeTerm(this, "merchelloAutomate_retryLoadingWarehouses", "Retry loading warehouses")}
             @click=${() => void this.#loadWarehouses()}
           >
-            Retry
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
@@ -137,20 +144,26 @@ export class MerchelloAutomateWarehousePickerElement
       items,
       currentValue: this.value,
       allowEmpty: this._allowEmpty,
-      emptyLabel: this._emptyLabel,
-      placeholderLabel: "Select a warehouse...",
+      emptyLabel:
+        this._emptyLabel ||
+        localizeTerm(this, "merchelloAutomate_anyWarehouse", "Any warehouse"),
+      placeholderLabel: localizeTerm(this, "merchelloAutomate_selectWarehouse", "Select a warehouse..."),
     });
 
     return html`
       <div class="picker-container">
         <uui-select
-          label="Merchello warehouse"
+          label=${localizeTerm(this, "merchelloAutomate_warehouseLabel", "Merchello warehouse")}
           .options=${options}
           ?disabled=${this.readonly}
           @change=${this.#onSelectionChange}
         ></uui-select>
         ${this._warehouses.length === 0
-          ? html`<p class="picker-hint">No Merchello warehouses configured yet.</p>`
+          ? html`<p class="picker-hint">${localizeTerm(
+              this,
+              "merchelloAutomate_noWarehouses",
+              "No Merchello warehouses configured yet.",
+            )}</p>`
           : nothing}
       </div>
     `;

@@ -887,84 +887,116 @@ public class StorefrontCatalogService(
         };
     }
 
-    public async Task<List<CatalogCollectionDto>> GetCollectionsAsync(CancellationToken ct = default)
+    public Task<List<CatalogCollectionDto>> GetCollectionsAsync(CancellationToken ct = default) =>
+        GetCollectionsAsync(culture: null, ct);
+
+    public async Task<List<CatalogCollectionDto>> GetCollectionsAsync(string? culture, CancellationToken ct = default)
     {
+        var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
         var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
         if (cacheService != null)
         {
+            var suffix = string.IsNullOrEmpty(normalizedCulture)
+                ? "collections"
+                : $"collections:{normalizedCulture.ToLowerInvariant()}";
             var cacheKey = storeId == Guid.Empty
-                ? $"{Constants.CacheKeys.CatalogPrefix}collections"
-                : Caching.StoreCacheKeyHelper.BuildKey(storeId, "catalog", "collections");
+                ? $"{Constants.CacheKeys.CatalogPrefix}{suffix}"
+                : Caching.StoreCacheKeyHelper.BuildKey(storeId, "catalog", suffix);
             string[] tags = storeId == Guid.Empty
-                ? [Constants.CacheTags.Catalog]
-                : [Constants.CacheTags.Catalog, Caching.StoreCacheKeyHelper.BuildStoreTag(storeId)];
+                ? [Constants.CacheTags.Catalog, Constants.CacheTags.Translations]
+                : [Constants.CacheTags.Catalog, Constants.CacheTags.Translations, Caching.StoreCacheKeyHelper.BuildStoreTag(storeId)];
             return await cacheService.GetOrCreateAsync(
                 cacheKey,
-                LoadCollectionsAsync,
+                token => LoadCollectionsAsync(normalizedCulture, token),
                 CatalogCacheTtl,
                 tags,
                 ct) ?? [];
         }
 
-        return await LoadCollectionsAsync(ct);
+        return await LoadCollectionsAsync(normalizedCulture, ct);
     }
 
-    private async Task<List<CatalogCollectionDto>> LoadCollectionsAsync(CancellationToken ct)
+    private async Task<List<CatalogCollectionDto>> LoadCollectionsAsync(string? normalizedCulture, CancellationToken ct)
     {
         var allowedProductIds = await ResolveAllowedProductIdsAsync(ct);
         var nowUtc = DateTime.UtcNow;
+        var neutralCulture = normalizedCulture?.Split('-')[0];
+        var neutralPrefix = neutralCulture != null ? neutralCulture + "-" : null;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var rows = await scope.ExecuteWithContextAsync(async db =>
+        var (rows, localizedNames) = await scope.ExecuteWithContextAsync(async db =>
         {
-            if (allowedProductIds is { Count: 0 })
-            {
-                return await db.ProductCollections
+            var collectionRows = allowedProductIds is { Count: 0 }
+                ? await db.ProductCollections
                     .AsNoTracking()
                     .Select(c => new { c.Id, c.Name, ProductCount = 0 })
-                    .ToListAsync(ct);
-            }
+                    .ToListAsync(ct)
+                : allowedProductIds != null
+                    ? await db.ProductCollections
+                        .AsNoTracking()
+                        .Select(c => new
+                        {
+                            c.Id,
+                            c.Name,
+                            ProductCount = c.Products.Count(pr =>
+                                pr.Status == ProductStatus.Active &&
+                                (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                                (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
+                                allowedProductIds.Contains(pr.Id))
+                        })
+                        .ToListAsync(ct)
+                    : await db.ProductCollections
+                        .AsNoTracking()
+                        .Select(c => new
+                        {
+                            c.Id,
+                            c.Name,
+                            ProductCount = c.Products.Count(pr =>
+                                pr.Status == ProductStatus.Active &&
+                                (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                                (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
+                        })
+                        .ToListAsync(ct);
 
-            if (allowedProductIds != null)
+            Dictionary<Guid, string> translatedNames = [];
+            if (!string.IsNullOrWhiteSpace(normalizedCulture) && collectionRows.Count > 0)
             {
-                var allowedList = allowedProductIds.ToList();
-                return await db.ProductCollections
+                var ids = collectionRows.Select(c => c.Id).ToList();
+                var trRows = await db.ProductCollectionTranslations
                     .AsNoTracking()
-                    .Select(c => new
-                    {
-                        c.Id,
-                        c.Name,
-                        ProductCount = c.Products.Count(pr =>
-                            pr.Status == ProductStatus.Active &&
-                            (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                            (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
-                            allowedList.Contains(pr.Id))
-                    })
+                    .Where(t => ids.Contains(t.ProductCollectionId) &&
+                                (t.Culture == normalizedCulture ||
+                                 t.Culture == neutralCulture ||
+                                 (neutralPrefix != null && t.Culture.StartsWith(neutralPrefix))))
                     .ToListAsync(ct);
+
+                foreach (var group in trRows.GroupBy(t => t.ProductCollectionId))
+                {
+                    var winner = group.FirstOrDefault(t =>
+                            string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                        ?? group.First();
+                    if (!string.IsNullOrWhiteSpace(winner.Name))
+                    {
+                        translatedNames[group.Key] = winner.Name;
+                    }
+                }
             }
 
-            return await db.ProductCollections
-                .AsNoTracking()
-                .Select(c => new
-                {
-                    c.Id,
-                    c.Name,
-                    ProductCount = c.Products.Count(pr =>
-                        pr.Status == ProductStatus.Active &&
-                        (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                        (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
-                })
-                .ToListAsync(ct);
+            return (collectionRows, translatedNames);
         });
         scope.Complete();
 
         return rows
-            .Select(c => new CatalogCollectionDto
+            .Select(c =>
             {
-                Id = c.Id,
-                Name = c.Name ?? string.Empty,
-                Slug = slugHelper.GenerateSlug(c.Name ?? c.Id.ToString("N")),
-                ProductCount = c.ProductCount
+                var displayName = localizedNames.GetValueOrDefault(c.Id) ?? c.Name ?? string.Empty;
+                return new CatalogCollectionDto
+                {
+                    Id = c.Id,
+                    Name = displayName,
+                    Slug = slugHelper.GenerateSlug(c.Name ?? c.Id.ToString("N")),
+                    ProductCount = c.ProductCount
+                };
             })
             .OrderBy(c => c.Name)
             .ToList();
@@ -975,7 +1007,7 @@ public class StorefrontCatalogService(
         CatalogQueryParameters parameters,
         CancellationToken ct = default)
     {
-        var collections = await GetCollectionsAsync(ct);
+        var collections = await GetCollectionsAsync(parameters.Culture, ct);
         var match = Guid.TryParse(collectionSlugOrId, out var id)
             ? collections.FirstOrDefault(c => c.Id == id)
             : collections.FirstOrDefault(c =>
@@ -1064,30 +1096,71 @@ public class StorefrontCatalogService(
             .ToList();
     }
 
-    public async Task<List<CatalogFilterGroupDto>> GetFiltersAsync(CancellationToken ct = default)
+    public Task<List<CatalogFilterGroupDto>> GetFiltersAsync(CancellationToken ct = default) =>
+        GetFiltersAsync(culture: null, ct);
+
+    public async Task<List<CatalogFilterGroupDto>> GetFiltersAsync(string? culture, CancellationToken ct = default)
     {
+        var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
         if (cacheService != null)
         {
+            var suffix = string.IsNullOrEmpty(normalizedCulture)
+                ? "filters"
+                : $"filters:{normalizedCulture.ToLowerInvariant()}";
             return await cacheService.GetOrCreateAsync(
-                $"{Constants.CacheKeys.CatalogPrefix}filters",
-                LoadFiltersAsync,
+                $"{Constants.CacheKeys.CatalogPrefix}{suffix}",
+                token => LoadFiltersAsync(normalizedCulture, token),
                 CatalogCacheTtl,
-                [Constants.CacheTags.Catalog],
+                [Constants.CacheTags.Catalog, Constants.CacheTags.Translations],
                 ct) ?? [];
         }
 
-        return await LoadFiltersAsync(ct);
+        return await LoadFiltersAsync(normalizedCulture, ct);
     }
 
-    private async Task<List<CatalogFilterGroupDto>> LoadFiltersAsync(CancellationToken ct)
+    private async Task<List<CatalogFilterGroupDto>> LoadFiltersAsync(string? normalizedCulture, CancellationToken ct)
     {
+        var neutralCulture = normalizedCulture?.Split('-')[0];
+        var neutralPrefix = neutralCulture != null ? neutralCulture + "-" : null;
+
         using var scope = efCoreScopeProvider.CreateScope();
-        var groups = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductFilterGroups
+        var (groups, filterTranslations) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var loadedGroups = await db.ProductFilterGroups
                 .AsNoTracking()
                 .Include(g => g.Filters)
                 .OrderBy(g => g.SortOrder)
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+
+            Dictionary<Guid, string> translatedNames = [];
+            if (!string.IsNullOrWhiteSpace(normalizedCulture) && loadedGroups.Count > 0)
+            {
+                var filterIds = loadedGroups.SelectMany(g => g.Filters).Select(f => f.Id).Distinct().ToList();
+                if (filterIds.Count > 0)
+                {
+                    var trRows = await db.ProductFilterTranslations
+                        .AsNoTracking()
+                        .Where(t => filterIds.Contains(t.ProductFilterId) &&
+                                    (t.Culture == normalizedCulture ||
+                                     t.Culture == neutralCulture ||
+                                     (neutralPrefix != null && t.Culture.StartsWith(neutralPrefix))))
+                        .ToListAsync(ct);
+
+                    foreach (var group in trRows.GroupBy(t => t.ProductFilterId))
+                    {
+                        var winner = group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                            ?? group.First();
+                        if (!string.IsNullOrWhiteSpace(winner.Name))
+                        {
+                            translatedNames[group.Key] = winner.Name;
+                        }
+                    }
+                }
+            }
+
+            return (loadedGroups, translatedNames);
+        });
         scope.Complete();
 
         return groups.Select(g => new CatalogFilterGroupDto
@@ -1100,7 +1173,7 @@ public class StorefrontCatalogService(
                 .Select(f => new CatalogFilterValueDto
                 {
                     Id = f.Id,
-                    Name = f.Name ?? string.Empty,
+                    Name = filterTranslations.GetValueOrDefault(f.Id) ?? f.Name ?? string.Empty,
                     HexColour = f.HexColour,
                     SortOrder = f.SortOrder
                 })
@@ -1217,6 +1290,8 @@ public class StorefrontCatalogService(
             });
         }
 
+        var facets = await LocalizeSearchFacetsAsync(searchResult.Facets, parameters.Culture, ct);
+
         return new CatalogSearchResultDto
         {
             ProviderKey = searchResult.ProviderKey,
@@ -1228,8 +1303,139 @@ public class StorefrontCatalogService(
             CurrencyCode = pricingCtx.TargetCurrencyCode,
             CurrencySymbol = pricingCtx.CurrencySymbol,
             Items = items,
-            Facets = searchResult.Facets
+            Facets = facets
         };
+    }
+
+    private async Task<List<SearchFacetGroup>> LocalizeSearchFacetsAsync(
+        List<SearchFacetGroup> facets,
+        string? culture,
+        CancellationToken ct)
+    {
+        var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
+        if (string.IsNullOrWhiteSpace(normalizedCulture) || facets.Count == 0)
+        {
+            return facets;
+        }
+
+        var collectionIds = new HashSet<Guid>();
+        var filterIds = new HashSet<Guid>();
+
+        foreach (var group in facets)
+        {
+            if (string.Equals(group.Key, "collection", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var val in group.Values)
+                {
+                    if (Guid.TryParse(val.Key, out var id)) collectionIds.Add(id);
+                }
+            }
+            else if (group.Key.StartsWith("filter:", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var val in group.Values)
+                {
+                    if (Guid.TryParse(val.Key, out var id)) filterIds.Add(id);
+                }
+            }
+        }
+
+        if (collectionIds.Count == 0 && filterIds.Count == 0)
+        {
+            return facets;
+        }
+
+        var neutralCulture = normalizedCulture.Split('-')[0];
+        var neutralPrefix = neutralCulture + "-";
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var (collectionNames, filterNames) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            Dictionary<Guid, string> collMap = [];
+            if (collectionIds.Count > 0)
+            {
+                var ids = collectionIds.ToList();
+                var rows = await db.ProductCollectionTranslations
+                    .AsNoTracking()
+                    .Where(t => ids.Contains(t.ProductCollectionId) &&
+                                (t.Culture == normalizedCulture ||
+                                 t.Culture == neutralCulture ||
+                                 t.Culture.StartsWith(neutralPrefix)))
+                    .ToListAsync(ct);
+
+                foreach (var grp in rows.GroupBy(t => t.ProductCollectionId))
+                {
+                    var winner = grp.FirstOrDefault(t =>
+                            string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                        ?? grp.First();
+                    if (!string.IsNullOrWhiteSpace(winner.Name))
+                    {
+                        collMap[grp.Key] = winner.Name;
+                    }
+                }
+            }
+
+            Dictionary<Guid, string> filterMap = [];
+            if (filterIds.Count > 0)
+            {
+                var ids = filterIds.ToList();
+                var rows = await db.ProductFilterTranslations
+                    .AsNoTracking()
+                    .Where(t => ids.Contains(t.ProductFilterId) &&
+                                (t.Culture == normalizedCulture ||
+                                 t.Culture == neutralCulture ||
+                                 t.Culture.StartsWith(neutralPrefix)))
+                    .ToListAsync(ct);
+
+                foreach (var grp in rows.GroupBy(t => t.ProductFilterId))
+                {
+                    var winner = grp.FirstOrDefault(t =>
+                            string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                        ?? grp.First();
+                    if (!string.IsNullOrWhiteSpace(winner.Name))
+                    {
+                        filterMap[grp.Key] = winner.Name;
+                    }
+                }
+            }
+
+            return (collMap, filterMap);
+        });
+        scope.Complete();
+
+        if (collectionNames.Count == 0 && filterNames.Count == 0)
+        {
+            return facets;
+        }
+
+        return facets.Select(group => new SearchFacetGroup
+        {
+            Key = group.Key,
+            Label = group.Label,
+            Values = group.Values.Select(val =>
+            {
+                var localizedLabel = val.Label;
+                if (Guid.TryParse(val.Key, out var id))
+                {
+                    if (string.Equals(group.Key, "collection", StringComparison.OrdinalIgnoreCase) &&
+                        collectionNames.TryGetValue(id, out var collName))
+                    {
+                        localizedLabel = collName;
+                    }
+                    else if (group.Key.StartsWith("filter:", StringComparison.OrdinalIgnoreCase) &&
+                             filterNames.TryGetValue(id, out var filterName))
+                    {
+                        localizedLabel = filterName;
+                    }
+                }
+
+                return new SearchFacetValue
+                {
+                    Key = val.Key,
+                    Label = localizedLabel,
+                    Count = val.Count
+                };
+            }).ToList()
+        }).ToList();
     }
 
     public async Task<List<string>> SuggestAsync(

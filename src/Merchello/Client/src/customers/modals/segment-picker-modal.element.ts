@@ -5,6 +5,7 @@ import type { SegmentPickerModalData, SegmentPickerModalValue } from "@customers
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-segment-picker-modal")
 export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
@@ -111,7 +112,9 @@ export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
   }
 
   private _getSelectionLabel(segment: CustomerSegmentListItemDto): string {
-    return `${this._isMultiSelect ? "Select" : "Choose"} segment ${segment.name}`;
+    return this._isMultiSelect
+      ? localizeTerm(this, "merchelloCustomers_selectSegmentNamed", "Select segment %0%", segment.name)
+      : localizeTerm(this, "merchelloCustomers_chooseSegmentNamed", "Choose segment %0%", segment.name);
   }
 
   private _renderSelectionCell(segment: CustomerSegmentListItemDto): unknown {
@@ -181,7 +184,11 @@ export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
     }
 
     if (this._segments.length === 0) {
-      return html`<p class="empty-state">No active segments are available.</p>`;
+      return html`
+        <p class="empty-state">
+          ${localizeTerm(this, "merchelloCustomers_noActiveSegmentsAvailable", "No active segments are available.")}
+        </p>
+      `;
     }
 
     return html`
@@ -191,7 +198,7 @@ export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
             ${this._isMultiSelect
               ? html`
                   <uui-checkbox
-                    aria-label="Select all segments"
+                    aria-label=${localizeTerm(this, "merchelloCustomers_selectAllSegments", "Select all segments")}
                     .checked=${this._isAllVisibleSelected}
                     .indeterminate=${this._isPartiallySelected}
                     @change=${() => this._toggleSelectAll()}>
@@ -199,8 +206,8 @@ export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
                 `
               : nothing}
           </uui-table-head-cell>
-          <uui-table-head-cell>Segment</uui-table-head-cell>
-          <uui-table-head-cell class="center">Members</uui-table-head-cell>
+          <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_segment", "Segment")}</uui-table-head-cell>
+          <uui-table-head-cell class="center">${localizeTerm(this, "merchelloCustomers_members", "Members")}</uui-table-head-cell>
         </uui-table-head>
         ${this._segments.map((segment) => this._renderSegmentRow(segment))}
       </uui-table>
@@ -209,28 +216,36 @@ export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
 
   private _getPrimaryActionLabel(): string {
     if (this._isMultiSelect) {
-      return `Add selected (${this._selectedCount})`;
+      return localizeTerm(this, "merchelloCustomers_addSelectedCount", "Add selected (%0%)", this._selectedCount);
     }
 
-    return "Select segment";
+    return localizeTerm(this, "merchelloCustomers_selectSegment", "Select segment");
   }
 
   override render() {
     return html`
-      <umb-body-layout headline="Select customer segments">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloCustomers_selectCustomerSegments", "Select customer segments")}>
         <div id="main">
           <uui-box>
-            <p class="hint">Only active segments are shown.</p>
+            <p class="hint">${localizeTerm(this, "merchelloCustomers_onlyActiveSegmentsShown", "Only active segments are shown.")}</p>
             <div class="results-header">
-              <span class="results-count">${this._segments.length} available</span>
-              <span class="selected-count">${this._selectedCount} selected</span>
+              <span class="results-count">
+                ${localizeTerm(this, "merchelloCustomers_availableCount", "%0% available", this._segments.length)}
+              </span>
+              <span class="selected-count">
+                ${localizeTerm(this, "merchelloCommon_itemsSelected", "%0% selected", this._selectedCount)}
+              </span>
             </div>
             <div class="results-container">${this._renderContent()}</div>
           </uui-box>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"

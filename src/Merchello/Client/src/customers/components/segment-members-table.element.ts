@@ -9,6 +9,8 @@ import type { SegmentMemberDto } from "@customers/types/segment.types.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_CUSTOMER_PICKER_MODAL } from "@customers/modals/customer-picker-modal.token.js";
+import { formatShortDate } from "@shared/utils/formatting.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 
@@ -117,16 +119,23 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
 
       if (error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Add failed", message: error.message }
+          data: {
+            headline: localizeTerm(this, "merchelloCustomers_addFailedHeadline", "Add failed"),
+            message: error.message,
+          },
         });
         return;
       }
 
+      const addedCount = result.selectedCustomerIds.length;
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Members added",
-          message: `${result.selectedCustomerIds.length} customer(s) added to the segment.`
-        }
+          headline: localizeTerm(this, "merchelloCustomers_membersAddedHeadline", "Members added"),
+          message:
+            addedCount === 1
+              ? localizeTerm(this, "merchelloCustomers_memberAddedSingular", "%0% customer added to the segment.", addedCount)
+              : localizeTerm(this, "merchelloCustomers_memberAddedPlural", "%0% customers added to the segment.", addedCount),
+        },
       });
 
       this._loadMembers();
@@ -139,9 +148,14 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Remove member",
-        content: `Remove ${displayName} from this segment. You can add them again later.`,
-        confirmLabel: "Remove member",
+        headline: localizeTerm(this, "merchelloCustomers_removeMember", "Remove member"),
+        content: localizeTerm(
+          this,
+          "merchelloCustomers_removeMemberConfirmMessage",
+          "Remove %0% from this segment. You can add them again later.",
+          displayName,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCustomers_removeMember", "Remove member"),
         color: "danger",
       },
     });
@@ -165,13 +179,19 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Remove failed", message: error.message }
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_removeFailedHeadline", "Remove failed"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Member removed", message: "Customer has been removed from the segment." }
+      data: {
+        headline: localizeTerm(this, "merchelloCustomers_memberRemovedHeadline", "Member removed"),
+        message: localizeTerm(this, "merchelloCustomers_memberRemovedMessage", "Customer has been removed from the segment."),
+      },
     });
 
     this._loadMembers();
@@ -196,15 +216,6 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
     };
   }
 
-  private _formatDate(dateString: string): string {
-    const date = new Date(dateString);
-    return date.toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  }
-
   private _renderLoadingState(): unknown {
     return html`<div class="loading"><uui-loader></uui-loader></div>`;
   }
@@ -222,14 +233,18 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
     return html`
       <merchello-empty-state
         icon="icon-users"
-        headline="No members yet"
-        message="Add customers to this segment to start grouping them.">
+        headline=${localizeTerm(this, "merchelloCustomers_noMembersYet", "No members yet")}
+        message=${localizeTerm(
+          this,
+          "merchelloCustomers_noMembersYetDescription",
+          "Add customers to this segment to start grouping them.",
+        )}>
         <uui-button
           slot="action"
           look="primary"
-          label="Add customers"
+          label=${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
           @click=${this._handleAddMembers}>
-          Add customers
+          ${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
         </uui-button>
       </merchello-empty-state>
     `;
@@ -238,20 +253,21 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   private _renderMemberRow(member: SegmentMemberDto): unknown {
     const isRemoving = this._removingIds.has(member.customerId);
     const displayName = member.customerName || member.customerEmail;
+    const notAvailable = localizeTerm(this, "merchelloCustomers_notAvailable", "N/A");
 
     return html`
       <uui-table-row>
         <uui-table-cell>
-          <span class="member-name">${member.customerName || "N/A"}</span>
+          <span class="member-name">${member.customerName || notAvailable}</span>
         </uui-table-cell>
         <uui-table-cell>${member.customerEmail}</uui-table-cell>
-        <uui-table-cell>${this._formatDate(member.dateAdded)}</uui-table-cell>
-        <uui-table-cell>${member.notes || "N/A"}</uui-table-cell>
+        <uui-table-cell>${formatShortDate(member.dateAdded)}</uui-table-cell>
+        <uui-table-cell>${member.notes || notAvailable}</uui-table-cell>
         <uui-table-cell>
           <uui-button
             look="secondary"
             compact
-            label=${`Remove ${displayName}`}
+            label=${localizeTerm(this, "merchelloCustomers_removeNamedItem", "Remove %0%", displayName)}
             ?disabled=${isRemoving}
             @click=${() => this._handleRemoveMember(member)}>
             ${isRemoving
@@ -268,11 +284,11 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
       <div class="table-container">
         <uui-table class="members-table">
           <uui-table-head>
-            <uui-table-head-cell>Name</uui-table-head-cell>
-            <uui-table-head-cell>Email</uui-table-head-cell>
-            <uui-table-head-cell>Added</uui-table-head-cell>
-            <uui-table-head-cell>Notes</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_added", "Added")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_notes", "Notes")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._members.map((member) => this._renderMemberRow(member))}
         </uui-table>
@@ -299,10 +315,10 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
         <div class="header-actions">
           <uui-button
             look="primary"
-            label="Add customers"
+            label=${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
             @click=${this._handleAddMembers}>
             <uui-icon name="icon-add"></uui-icon>
-            Add customers
+            ${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
           </uui-button>
         </div>
 
@@ -360,7 +376,7 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
 
       .actions-header {
         width: 80px;
-        text-align: right;
+        text-align: end;
       }
 
       .loading {

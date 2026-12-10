@@ -14,6 +14,7 @@ import {
   kgToDisplayWeight,
   type MeasurementSystem,
 } from "@shared/utils/measurement.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // ============================================
 // Event Types
@@ -118,7 +119,13 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
         ? html`
             <div class="inherited-notice">
               <uui-icon name="icon-link"></uui-icon>
-              <span>These packages are inherited from the product. Enable override above to customize.</span>
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_packagesInheritedNotice",
+                  "These packages are inherited from the product. Enable override above to customise.",
+                )}
+              </span>
             </div>
           `
         : nothing}
@@ -132,21 +139,27 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
         : html`
             <div class="empty-state">
               <uui-icon name="icon-box"></uui-icon>
-              <p>No packages configured</p>
-              <p class="hint">Add a package to enable shipping rate calculations with carriers like FedEx, UPS, and DHL</p>
+              <p>${localizeTerm(this, "merchelloProducts_noPackagesConfigured", "No packages configured")}</p>
+              <p class="hint">
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_addPackageHint",
+                  "Add a package to enable shipping rate calculations with carriers like FedEx, UPS, and DHL",
+                )}
+              </p>
             </div>
           `}
 
       ${this.editable
         ? html`
             <uui-button
-              label="Add package"
+              label=${localizeTerm(this, "merchelloProducts_addPackage", "Add Package")}
               look="placeholder"
               class="add-package-button"
               ?disabled=${this.disableAdd}
               @click=${this._addPackage}>
               <uui-icon name="icon-add"></uui-icon>
-              Add Package
+              ${localizeTerm(this, "merchelloProducts_addPackage", "Add Package")}
             </uui-button>
           `
         : nothing}
@@ -160,23 +173,25 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
     const dimensionText =
       pkg.lengthCm != null && pkg.widthCm != null && pkg.heightCm != null
         ? formatDimensions(pkg.lengthCm, pkg.widthCm, pkg.heightCm, this._measurementSystem)
-        : "No dimensions";
+        : localizeTerm(this, "merchelloProducts_noDimensions", "No dimensions");
 
     // Read-only view for inherited packages
     if (!this.editable) {
       return html`
         <div class="package-card readonly">
           <div class="package-header">
-            <span class="package-number">Package ${index + 1}</span>
-            <span class="badge badge-muted">Inherited</span>
+            <span class="package-number">
+              ${localizeTerm(this, "merchelloProducts_packageNumber", "Package %0%", index + 1)}
+            </span>
+            <span class="badge badge-muted">${localizeTerm(this, "merchelloProducts_inherited", "Inherited")}</span>
           </div>
           <div class="package-details">
             <div class="package-stat">
-              <span class="label">Weight</span>
+              <span class="label">${localizeTerm(this, "merchelloCommon_weight", "Weight")}</span>
               <span class="value">${formatWeight(pkg.weight, this._measurementSystem)}</span>
             </div>
             <div class="package-stat">
-              <span class="label">Dimensions</span>
+              <span class="label">${localizeTerm(this, "merchelloProducts_dimensions", "Dimensions")}</span>
               <span class="value">${dimensionText}</span>
             </div>
           </div>
@@ -193,21 +208,25 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
     return html`
       <div class="package-card">
         <div class="package-header">
-          <span class="package-number">Package ${index + 1}</span>
+          <span class="package-number">
+            ${localizeTerm(this, "merchelloProducts_packageNumber", "Package %0%", index + 1)}
+          </span>
           <uui-button
             compact
             look="secondary"
             color="danger"
-            label="Remove package"
+            label=${localizeTerm(this, "merchelloProducts_removePackage", "Remove package")}
             @click=${() => this._removePackage(index)}>
             <uui-icon name="icon-trash"></uui-icon>
           </uui-button>
         </div>
         <div class="package-fields">
           <div class="field-group">
-            <label>Weight (${weightUnit}) *</label>
+            <label>
+              ${localizeTerm(this, "merchelloProducts_weightWithUnitRequired", "Weight (%0%) *", weightUnit)}
+            </label>
             <uui-input
-              label="Weight in ${weightUnit}"
+              label=${localizeTerm(this, "merchelloProducts_weightInUnit", "Weight in %0%", weightUnit)}
               type="number"
               step="0.01"
               min="0"
@@ -223,9 +242,9 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
             </uui-input>
           </div>
           <div class="field-group">
-            <label>Length (${lengthUnit})</label>
+            <label>${localizeTerm(this, "merchelloProducts_lengthWithUnit", "Length (%0%)", lengthUnit)}</label>
             <uui-input
-              label="Length in ${lengthUnit}"
+              label=${localizeTerm(this, "merchelloProducts_lengthInUnit", "Length in %0%", lengthUnit)}
               type="number"
               step="0.1"
               min="0"
@@ -238,9 +257,9 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
             </uui-input>
           </div>
           <div class="field-group">
-            <label>Width (${lengthUnit})</label>
+            <label>${localizeTerm(this, "merchelloProducts_widthWithUnit", "Width (%0%)", lengthUnit)}</label>
             <uui-input
-              label="Width in ${lengthUnit}"
+              label=${localizeTerm(this, "merchelloProducts_widthInUnit", "Width in %0%", lengthUnit)}
               type="number"
               step="0.1"
               min="0"
@@ -253,9 +272,9 @@ export class MerchelloProductPackagesElement extends UmbElementMixin(LitElement)
             </uui-input>
           </div>
           <div class="field-group">
-            <label>Height (${lengthUnit})</label>
+            <label>${localizeTerm(this, "merchelloProducts_heightWithUnit", "Height (%0%)", lengthUnit)}</label>
             <uui-input
-              label="Height in ${lengthUnit}"
+              label=${localizeTerm(this, "merchelloProducts_heightInUnit", "Height in %0%", lengthUnit)}
               type="number"
               step="0.1"
               min="0"

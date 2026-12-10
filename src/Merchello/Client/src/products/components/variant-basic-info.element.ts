@@ -4,6 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import type { ProductVariantDto } from "@products/types/product.types.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Shared component for editing variant basic info fields.
@@ -110,11 +111,11 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
     return html`
       <div class="margin-summary ${isNegative ? "negative" : ""}">
         <span>
-          <strong>Profit:</strong> ${formatCurrency(profit)}
+          <strong>${localizeTerm(this, "merchelloProducts_profitLabel", "Profit:")}</strong> ${formatCurrency(profit)}
         </span>
         <span class="margin-divider" aria-hidden="true">·</span>
         <span>
-          <strong>Margin:</strong> ${formatNumber(marginPercent, 1)}%
+          <strong>${localizeTerm(this, "merchelloProducts_marginLabel", "Margin:")}</strong> ${formatNumber(marginPercent, 1)}%
         </span>
       </div>
     `;
@@ -135,13 +136,17 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
       <umb-property-dataset
         .value=${this._getDatasetValue()}
         @change=${this._handleDatasetChange}>
-        <uui-box headline="Identification">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_identification", "Identification")}>
           ${this.showVariantName
             ? html`
                 <umb-property
                   alias="name"
-                  label="Variant Name"
-                  description="If empty, generated from option values"
+                  label=${localizeTerm(this, "merchelloProducts_variantName", "Variant Name")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloProducts_variantNameDescription",
+                    "If empty, generated from option values",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
                   .config=${[{ alias: "maxChars", value: 500 }]}>
                 </umb-property>
@@ -150,8 +155,12 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
 
           <umb-property
             alias="sku"
-            label="SKU"
-            description="Stock Keeping Unit - unique product identifier"
+            label=${localizeTerm(this, "merchelloCommon_sku", "SKU")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_skuDescription",
+              "Stock Keeping Unit - unique product identifier",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             .config=${[{ alias: "maxChars", value: 150 }]}
             .validation=${{ mandatory: true }}>
@@ -159,34 +168,50 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
 
           <umb-property
             alias="gtin"
-            label="GTIN/Barcode"
-            description="Global Trade Item Number (EAN/UPC)"
+            label=${localizeTerm(this, "merchelloProducts_gtinBarcode", "GTIN/Barcode")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_gtinDescription",
+              "Global Trade Item Number (EAN/UPC)",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             .config=${[{ alias: "maxChars", value: 150 }]}>
           </umb-property>
 
           <umb-property
             alias="supplierSku"
-            label="Supplier SKU"
-            description="Your supplier's product code"
+            label=${localizeTerm(this, "merchelloProducts_supplierSku", "Supplier SKU")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_supplierSkuDescription",
+              "Your supplier's product code",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             .config=${[{ alias: "maxChars", value: 150 }]}>
           </umb-property>
 
           <umb-property
             alias="hsCode"
-            label="HS Code"
-            description="Harmonized System code for customs/tariff classification"
+            label=${localizeTerm(this, "merchelloProducts_hsCode", "HS Code")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_hsCodeDescription",
+              "Harmonised System code for customs/tariff classification",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
             .config=${[{ alias: "maxChars", value: 10 }]}>
           </umb-property>
         </uui-box>
 
-        <uui-box headline="Pricing">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_pricing", "Pricing")}>
           <umb-property
             alias="price"
-            label="Price"
-            description="Customer-facing price (excluding tax)"
+            label=${localizeTerm(this, "merchelloCommon_price", "Price")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_priceDescription",
+              "Customer-facing price (excluding tax)",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
             .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}
             .validation=${{ mandatory: true }}>
@@ -194,8 +219,12 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
 
           <umb-property
             alias="costOfGoods"
-            label="Cost of Goods"
-            description="Your cost for profit margin calculation"
+            label=${localizeTerm(this, "merchelloProducts_costOfGoods", "Cost of Goods")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_costOfGoodsDescription",
+              "Your cost for profit margin calculation",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
             .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}>
           </umb-property>
@@ -204,8 +233,8 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
 
           <umb-property
             alias="onSale"
-            label="On Sale"
-            description="Enable sale pricing"
+            label=${localizeTerm(this, "merchelloProducts_onSale", "On Sale")}
+            description=${localizeTerm(this, "merchelloProducts_onSaleDescription", "Enable sale pricing")}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
 
@@ -213,8 +242,12 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
             ? html`
                 <umb-property
                   alias="previousPrice"
-                  label="Previous Price (Was)"
-                  description="Original price to show discount"
+                  label=${localizeTerm(this, "merchelloProducts_previousPriceWas", "Previous Price (Was)")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloProducts_previousPriceDescription",
+                    "Original price to show discount",
+                  )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
                   .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}>
                 </umb-property>
@@ -222,18 +255,26 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
             : nothing}
         </uui-box>
 
-        <uui-box headline="Availability">
+        <uui-box headline=${localizeTerm(this, "merchelloProducts_availability", "Availability")}>
           <umb-property
             alias="availableForPurchase"
-            label="Visible on Website"
-            description="Show on storefront and allow adding to cart"
+            label=${localizeTerm(this, "merchelloProducts_visibleOnWebsite", "Visible on Website")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_visibleOnWebsiteDescription",
+              "Show on storefront and allow adding to basket",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
 
           <umb-property
             alias="canPurchase"
-            label="Allow Purchase"
-            description="Enable checkout (used for stock/inventory validation)"
+            label=${localizeTerm(this, "merchelloProducts_allowPurchase", "Allow Purchase")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_allowPurchaseDescription",
+              "Enable checkout (used for stock/inventory validation)",
+            )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
         </uui-box>

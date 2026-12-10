@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@email/components/email-list.element.js"),
     weight: 100,
     meta: {
-      label: "Emails",
+      label: "#merchello_emails",
       pathname: "list",
       icon: "icon-mailbox",
     },

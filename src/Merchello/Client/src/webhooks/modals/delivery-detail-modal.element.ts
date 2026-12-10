@@ -9,6 +9,7 @@ import type {
 import { OutboundDeliveryStatus } from "@webhooks/types/webhooks.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-delivery-detail-modal")
 export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
@@ -29,7 +30,11 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   private async _loadDelivery(): Promise<void> {
     const deliveryId = this.data?.deliveryId;
     if (!deliveryId) {
-      this._errorMessage = "No delivery ID provided";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloWebhooks_noDeliveryIdProvided",
+        "No delivery ID provided",
+      );
       this._isLoading = false;
       return;
     }
@@ -99,7 +104,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   }
 
   private _formatDate(dateStr: string | null): string {
-    if (!dateStr) return "N/A";
+    if (!dateStr) return localizeTerm(this, "merchelloWebhooks_notAvailable", "N/A");
     const date = new Date(dateStr);
     return date.toLocaleString();
   }
@@ -127,7 +132,11 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
     return html`
       <div class="loading-container">
         <uui-loader></uui-loader>
-        <span>Loading delivery details...</span>
+        <span>${localizeTerm(
+          this,
+          "merchelloWebhooks_loadingDeliveryDetails",
+          "Loading delivery details...",
+        )}</span>
       </div>
     `;
   }
@@ -137,64 +146,70 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
 
     return html`
       <span class="status-badge ${this._delivery.statusCssClass}">
-        ${this._delivery.statusDisplay}
+        ${localizeStatusLabel(this, this._delivery.statusDisplay, this._delivery.statusCssClass)}
       </span>
     `;
   }
 
   private _renderDeliveryInfo(): unknown {
     if (!this._delivery) return nothing;
+    const notAvailable = localizeTerm(this, "merchelloWebhooks_notAvailable", "N/A");
 
     return html`
       <div class="info-section">
-        <h4>Delivery Information</h4>
+        <h4>${localizeTerm(this, "merchelloWebhooks_deliveryInfoHeadline", "Delivery Information")}</h4>
         <div class="info-grid">
           <div class="info-row">
-            <span class="info-label">Status:</span>
+            <span class="info-label">${localizeTerm(this, "merchelloCommon_status", "Status")}:</span>
             <span class="info-value">${this._renderStatusBadge()}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">Target URL:</span>
-            <span class="info-value url">${this._delivery.targetUrl ?? "N/A"}</span>
+            <span class="info-label">${localizeTerm(this, "merchelloWebhooks_targetUrlLabel", "Target URL")}:</span>
+            <span class="info-value url">${this._delivery.targetUrl ?? notAvailable}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">Topic:</span>
+            <span class="info-label">${localizeTerm(this, "merchelloWebhooks_colTopic", "Topic")}:</span>
             <span class="info-value">${this._delivery.topic}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">Response Code:</span>
+            <span class="info-label">${localizeTerm(this, "merchelloWebhooks_responseCodeLabel", "Response Code")}:</span>
             <span class="info-value ${this._getStatusCodeClass()}">
-              ${this._delivery.responseStatusCode ?? "N/A"}
+              ${this._delivery.responseStatusCode ?? notAvailable}
             </span>
           </div>
           <div class="info-row">
-            <span class="info-label">Duration:</span>
-            <span class="info-value">${this._delivery.durationMs}ms</span>
+            <span class="info-label">${localizeTerm(this, "merchelloWebhooks_colDuration", "Duration")}:</span>
+            <span class="info-value">${localizeTerm(
+              this,
+              "merchelloWebhooks_msValue",
+              "%0%ms",
+              this._delivery.durationMs,
+            )}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">Attempt:</span>
+            <span class="info-label">${localizeTerm(this, "merchelloWebhooks_colAttempt", "Attempt")}:</span>
             <span class="info-value">#${this._delivery.attemptNumber}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">Created:</span>
+            <span class="info-label">${localizeTerm(this, "merchelloCommon_created", "Created")}:</span>
             <span class="info-value">${this._formatDate(this._delivery.dateCreated)}</span>
           </div>
           ${this._delivery.dateSent
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Last Attempt:</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloWebhooks_lastAttemptLabel", "Last Attempt")}:</span>
                   <span class="info-value">${this._formatDate(this._delivery.dateSent)}</span>
                 </div>
               `
             : nothing}
           <div class="info-row">
-            <span class="info-label">Completed:</span>
+            <span class="info-label">${localizeTerm(this, "merchelloWebhooks_completedLabel", "Completed")}:</span>
             <span class="info-value">${this._formatDate(this._delivery.dateCompleted)}</span>
           </div>
           ${this._delivery.nextRetryUtc
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Next Retry:</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloWebhooks_nextRetryLabel", "Next Retry")}:</span>
                   <span class="info-value">${this._formatDate(this._delivery.nextRetryUtc)}</span>
                 </div>
               `
@@ -202,7 +217,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
           ${this._delivery.entityType
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Entity:</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloWebhooks_entityLabel", "Entity")}:</span>
                   <span class="info-value">${this._delivery.entityType} (${this._delivery.entityId})</span>
                 </div>
               `
@@ -225,7 +240,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
 
     return html`
       <div class="error-section">
-        <h4>Error Details</h4>
+        <h4>${localizeTerm(this, "merchelloWebhooks_errorDetailsHeadline", "Error Details")}</h4>
         <div class="error-content">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._delivery.errorMessage}</span>
@@ -240,11 +255,11 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
 
     return html`
       <div class="data-section">
-        <h4>Request</h4>
+        <h4>${localizeTerm(this, "merchelloWebhooks_requestHeadline", "Request")}</h4>
         ${hasHeaders
           ? html`
               <div class="data-block">
-                <span class="data-label">Headers:</span>
+                <span class="data-label">${localizeTerm(this, "merchelloWebhooks_headersLabel", "Headers")}:</span>
                 <pre class="data-content">${this._formatHeaders(this._delivery!.requestHeaders)}</pre>
               </div>
             `
@@ -252,7 +267,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
         ${this._delivery?.requestBody
           ? html`
               <div class="data-block">
-                <span class="data-label">Body:</span>
+                <span class="data-label">${localizeTerm(this, "merchelloWebhooks_bodyLabel", "Body")}:</span>
                 <pre class="data-content">${this._formatJson(this._delivery.requestBody)}</pre>
               </div>
             `
@@ -267,11 +282,11 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
 
     return html`
       <div class="data-section">
-        <h4>Response</h4>
+        <h4>${localizeTerm(this, "merchelloWebhooks_responseHeadline", "Response")}</h4>
         ${hasHeaders
           ? html`
               <div class="data-block">
-                <span class="data-label">Headers:</span>
+                <span class="data-label">${localizeTerm(this, "merchelloWebhooks_headersLabel", "Headers")}:</span>
                 <pre class="data-content">${this._formatHeaders(this._delivery!.responseHeaders)}</pre>
               </div>
             `
@@ -279,7 +294,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
         ${this._delivery?.responseBody
           ? html`
               <div class="data-block">
-                <span class="data-label">Body:</span>
+                <span class="data-label">${localizeTerm(this, "merchelloWebhooks_bodyLabel", "Body")}:</span>
                 <pre class="data-content">${this._formatJson(this._delivery.responseBody)}</pre>
               </div>
             `
@@ -289,8 +304,14 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   }
 
   override render() {
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
     return html`
-      <umb-body-layout headline="Delivery Details">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloWebhooks_deliveryDetailsHeadline",
+          "Delivery Details",
+        )}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -311,8 +332,8 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
               `}
         </div>
 
-        <uui-button slot="actions" type="button" label="Close" look="secondary" @click=${this._handleClose}>
-          Close
+        <uui-button slot="actions" type="button" label=${closeLabel} look="secondary" @click=${this._handleClose}>
+          ${closeLabel}
         </uui-button>
         ${this._canRetry()
           ? html`
@@ -321,12 +342,14 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
                 type="button"
                 look="primary"
                 color="positive"
-                label="Retry Delivery"
+                label=${localizeTerm(this, "merchelloWebhooks_retryDeliveryAria", "Retry Delivery")}
                 .state=${this._isRetrying ? "waiting" : undefined}
                 ?disabled=${this._isRetrying}
                 @click=${this._handleRetry}>
                 <uui-icon name="icon-refresh"></uui-icon>
-                ${this._isRetrying ? "Retrying..." : "Retry"}
+                ${this._isRetrying
+                  ? localizeTerm(this, "merchelloWebhooks_retryingLabel", "Retrying...")
+                  : localizeTerm(this, "merchelloCommon_retry", "Retry")}
               </uui-button>
             `
           : nothing}

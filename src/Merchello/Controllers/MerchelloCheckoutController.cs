@@ -837,6 +837,10 @@ public class MerchelloCheckoutController(
     {
         var checkoutSettings = runtimeSettings.Checkout;
         var merchelloSettings = runtimeSettings.Merchello;
+        var (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(null, ct);
+
+        string Localize(Dictionary<string, string> strings, string key, string fallback) =>
+            strings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
 
         if (rateLimiter != null)
         {
@@ -850,9 +854,11 @@ public class MerchelloCheckoutController(
                     checkoutSettings,
                     merchelloSettings.Store,
                     "rate-limited",
-                    "Too many attempts",
-                    "Please wait a moment and try opening your recovery link again.")
+                    Localize(recoveryStrings, "checkout.recoveryRateLimitedHeading", "Too many attempts"),
+                    Localize(recoveryStrings, "checkout.recoveryRateLimitedMessage", "Please wait a moment and try opening your recovery link again."))
                 {
+                    Culture = recoveryCulture,
+                    LocalizedStrings = recoveryStrings,
                     StoreKey = ActiveStoreKey,
                     StoreHomeUrl = StoreHomeUrl,
                     CheckoutBaseUrl = CheckoutBaseUrl,
@@ -868,9 +874,11 @@ public class MerchelloCheckoutController(
                 checkoutSettings,
                 merchelloSettings.Store,
                 "invalid",
-                "Cart recovery unavailable",
-                "We couldn't restore your cart right now. Please return to the store to continue shopping.")
+                Localize(recoveryStrings, "checkout.recoveryUnavailableHeading", "Basket recovery unavailable"),
+                Localize(recoveryStrings, "checkout.recoveryUnavailableMessage", "We couldn't restore your basket right now. Please return to the store to continue shopping."))
             {
+                Culture = recoveryCulture,
+                LocalizedStrings = recoveryStrings,
                 StoreKey = ActiveStoreKey,
                 StoreHomeUrl = StoreHomeUrl,
                 CheckoutBaseUrl = CheckoutBaseUrl,
@@ -884,7 +892,7 @@ public class MerchelloCheckoutController(
             var message = recoveryResult.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
             logger.LogInformation("Checkout recovery link failed: {Message}", message);
 
-            var (code, heading, customerMessage) = ClassifyRecoveryFailure(message);
+            var (code, heading, customerMessage) = ClassifyRecoveryFailure(message, recoveryStrings);
             return View(ResolveCheckoutViewName("Checkout/RecoveryStatus"), new CheckoutRecoveryStatusViewModel(
                 checkoutSettings,
                 merchelloSettings.Store,
@@ -892,6 +900,8 @@ public class MerchelloCheckoutController(
                 heading,
                 customerMessage)
             {
+                Culture = recoveryCulture,
+                LocalizedStrings = recoveryStrings,
                 StoreKey = ActiveStoreKey,
                 StoreHomeUrl = StoreHomeUrl,
                 CheckoutBaseUrl = CheckoutBaseUrl,
@@ -900,6 +910,12 @@ public class MerchelloCheckoutController(
         }
 
         var basket = recoveryResult.ResultObject;
+        if (!string.IsNullOrWhiteSpace(basket.Culture) &&
+            !string.Equals(basket.Culture, recoveryCulture, StringComparison.OrdinalIgnoreCase))
+        {
+            (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(basket.Culture, ct);
+        }
+
         var currentMember = await memberManager.GetCurrentMemberAsync();
         var isOwnerAuthenticated = false;
         if (basket.CustomerId.HasValue && currentMember != null)
@@ -965,45 +981,51 @@ public class MerchelloCheckoutController(
         if (unavailableCount > 0)
         {
             recoveryWarnings.Add(unavailableCount == 1
-                ? "1 item in your cart is currently out of stock or unavailable for your region."
-                : $"{unavailableCount} items in your cart are currently out of stock or unavailable for your region.");
+                ? Localize(recoveryStrings, "checkout.recoveryUnavailableItemSingle", "1 item in your basket is currently out of stock or unavailable for your region.")
+                : Localize(recoveryStrings, "checkout.recoveryUnavailableItemsPlural", "{0} items in your basket are currently out of stock or unavailable for your region.")
+                    .Replace("{0}", unavailableCount.ToString(CultureInfo.InvariantCulture)));
         }
 
         var notice = isUnownedCustomerBasket
-            ? "Your saved cart has been restored. Sign in to use your saved shipping and billing details."
-            : "Welcome back! Your saved cart has been restored.";
+            ? Localize(recoveryStrings, "checkout.recoveryRestoredGuestNotice", "Your saved basket has been restored. Sign in to use your saved shipping and billing details.")
+            : Localize(recoveryStrings, "checkout.recoveryRestoredNotice", "Welcome back! Your saved basket has been restored.");
 
         SetRecoveryNoticeCookie(notice, recoveryWarnings, merchelloSettings);
 
         return Redirect(StoreRoutingHelper.BuildCheckoutUrl(HttpContext, "information"));
     }
 
-    private static (string Code, string Heading, string Message) ClassifyRecoveryFailure(string message)
+    private static (string Code, string Heading, string Message) ClassifyRecoveryFailure(
+        string message,
+        Dictionary<string, string> localizedStrings)
     {
+        string Localize(string key, string fallback) =>
+            localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+
         if (message.Contains("expired", StringComparison.OrdinalIgnoreCase))
         {
             return ("expired",
-                "This recovery link has expired",
-                "For your security, cart recovery links expire automatically. You can return to the store to start a new order.");
+                Localize("checkout.recoveryExpiredHeading", "This recovery link has expired"),
+                Localize("checkout.recoveryExpiredMessage", "For your security, basket recovery links expire automatically. You can return to the store to start a new order."));
         }
 
         if (message.Contains("completed", StringComparison.OrdinalIgnoreCase))
         {
             return ("already-completed",
-                "This order has already been completed",
-                "Good news — the checkout associated with this link has already been completed.");
+                Localize("checkout.recoveryCompletedHeading", "This order has already been completed"),
+                Localize("checkout.recoveryCompletedMessage", "Good news — the checkout associated with this link has already been completed."));
         }
 
         if (message.Contains("no longer exists", StringComparison.OrdinalIgnoreCase))
         {
             return ("basket-missing",
-                "Your saved cart is no longer available",
-                "The items from this saved cart are no longer available. Return to the store to browse our products.");
+                Localize("checkout.recoveryMissingHeading", "Your saved basket is no longer available"),
+                Localize("checkout.recoveryMissingMessage", "The items from this saved basket are no longer available. Return to the store to browse our products."));
         }
 
         return ("invalid",
-            "Recovery link not found",
-            "We couldn't find a saved cart matching this link. Please check the link in your email or return to the store.");
+            Localize("checkout.recoveryNotFoundHeading", "Recovery link not found"),
+            Localize("checkout.recoveryNotFoundMessage", "We couldn't find a saved basket matching this link. Please check the link in your email or return to the store."));
     }
 
     private void SetRecoveryNoticeCookie(string notice, List<string> warnings, MerchelloSettings merchelloSettings)

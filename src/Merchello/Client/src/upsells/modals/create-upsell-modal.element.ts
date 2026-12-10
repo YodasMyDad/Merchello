@@ -8,6 +8,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { UpsellDisplayLocation } from "@upsells/types/upsell.types.js";
 import type { CreateUpsellModalData, CreateUpsellModalValue } from "@upsells/modals/create-upsell-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-create-upsell-modal")
 export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
@@ -48,7 +49,7 @@ export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
   private _handleSubmit(event: Event): void {
     event.preventDefault();
     if (!this._name.trim()) {
-      this._validationError = "Upsell name is required.";
+      this._validationError = localizeTerm(this, "merchelloUpsells_validationUpsellNameRequired", "Upsell name is required.");
       return;
     }
 
@@ -79,14 +80,17 @@ export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
       return;
     }
 
     if (data?.id) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Upsell created", message: `"${trimmedName}" has been created` },
+        data: {
+          headline: localizeTerm(this, "merchelloUpsells_createdHeadline", "Upsell created"),
+          message: localizeTerm(this, "merchelloUpsells_createdQuotedMessage", "\"%0%\" has been created", trimmedName),
+        },
       });
       this.value = { id: data.id };
       this._submitModal();
@@ -95,19 +99,19 @@ export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
 
   override render() {
     return html`
-      <uui-dialog-layout headline="Create Upsell">
+      <uui-dialog-layout headline=${localizeTerm(this, "merchelloUpsells_createUpsellHeadline", "Create Upsell")}>
         <uui-form>
           <form id=${this._formId} @submit=${this._handleSubmit}>
             <uui-form-layout-item>
-              <uui-label slot="label" for="upsell-name" required>Name</uui-label>
+              <uui-label slot="label" for="upsell-name" required>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-label>
               <uui-input
                 id="upsell-name"
                 name="upsell-name"
                 ${umbFocus()}
                 .value=${this._name}
                 @input=${this._handleNameInput}
-                placeholder="e.g. Accessories Upsell"
-                label="Upsell name"
+                placeholder=${localizeTerm(this, "merchelloUpsells_createNamePlaceholder", "e.g. Accessories Upsell")}
+                label=${localizeTerm(this, "merchelloUpsells_upsellName", "Upsell name")}
                 required
               ></uui-input>
               ${this._validationError
@@ -116,14 +120,14 @@ export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
             </uui-form-layout-item>
 
             <uui-form-layout-item>
-              <uui-label slot="label" for="upsell-heading">Heading</uui-label>
+              <uui-label slot="label" for="upsell-heading">${localizeTerm(this, "merchelloUpsells_heading", "Heading")}</uui-label>
               <uui-input
                 id="upsell-heading"
                 name="upsell-heading"
                 .value=${this._heading}
                 @input=${this._handleHeadingInput}
-                placeholder="e.g. Frequently bought together"
-                label="Upsell heading"
+                placeholder=${localizeTerm(this, "merchelloUpsells_createHeadingPlaceholder", "e.g. Frequently bought together")}
+                label=${localizeTerm(this, "merchelloUpsells_upsellHeading", "Upsell heading")}
               ></uui-input>
             </uui-form-layout-item>
           </form>
@@ -132,20 +136,22 @@ export class MerchelloCreateUpsellModalElement extends UmbModalBaseElement<
         <uui-button
           slot="actions"
           look="secondary"
-          label="Cancel"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           @click=${this._handleClose}
           ?disabled=${this._isSaving}
-        >Cancel</uui-button>
+        >${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}</uui-button>
         <uui-button
           slot="actions"
           form=${this._formId}
           type="submit"
           look="primary"
           color="positive"
-          label="Create"
+          label=${localizeTerm(this, "merchelloCommon_create", "Create")}
           ?disabled=${this._isSaving || !this._name.trim()}
         >
-          ${this._isSaving ? "Creating..." : "Create"}
+          ${this._isSaving
+            ? localizeTerm(this, "merchelloCommon_creating", "Creating...")
+            : localizeTerm(this, "merchelloCommon_create", "Create")}
         </uui-button>
       </uui-dialog-layout>
     `;

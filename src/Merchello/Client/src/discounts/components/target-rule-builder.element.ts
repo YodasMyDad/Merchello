@@ -12,39 +12,66 @@ import { MERCHELLO_SUPPLIER_PICKER_MODAL } from "@suppliers/modals/supplier-pick
 import { MERCHELLO_WAREHOUSE_PICKER_MODAL } from "@warehouses/modals/warehouse-picker-modal.token.js";
 import { MERCHELLO_FILTER_PICKER_MODAL } from "@filters/modals/filter-picker-modal.token.js";
 import { isSimpleMode } from "@api/store-settings.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
-/** Target type options for the dropdown */
-const TARGET_TYPE_OPTIONS = [
-  { value: DiscountTargetType.AllProducts, label: "All products" },
-  { value: DiscountTargetType.SpecificProducts, label: "Specific products" },
-  { value: DiscountTargetType.Collections, label: "Specific collections" },
-  { value: DiscountTargetType.ProductFilters, label: "Product filters" },
-  { value: DiscountTargetType.ProductTypes, label: "Product types" },
-  { value: DiscountTargetType.Suppliers, label: "Suppliers" },
-  { value: DiscountTargetType.Warehouses, label: "Warehouses" },
-];
+/** Get localized label for a target type */
+function getTargetTypeLabel(host: object | undefined, targetType: DiscountTargetType): string {
+  switch (targetType) {
+    case DiscountTargetType.AllProducts:
+      return localizeTerm(host, "merchelloDiscounts_targetAllProducts", "All products");
+    case DiscountTargetType.SpecificProducts:
+      return localizeTerm(host, "merchelloDiscounts_targetSpecificProducts", "Specific products");
+    case DiscountTargetType.Collections:
+      return localizeTerm(host, "merchelloDiscounts_targetSpecificCollections", "Specific collections");
+    case DiscountTargetType.ProductFilters:
+      return localizeTerm(host, "merchelloDiscounts_targetProductFilters", "Product filters");
+    case DiscountTargetType.ProductTypes:
+      return localizeTerm(host, "merchelloDiscounts_targetProductTypes", "Product types");
+    case DiscountTargetType.Suppliers:
+      return localizeTerm(host, "merchello_suppliers", "Suppliers");
+    case DiscountTargetType.Warehouses:
+      return localizeTerm(host, "merchello_warehouses", "Warehouses");
+    default:
+      return localizeTerm(host, "merchelloCommon_unknown", "Unknown");
+  }
+}
 
 /** Get select options for target type dropdown with selected state */
-function getTargetTypeSelectOptions(currentValue: DiscountTargetType): Array<{ name: string; value: string; selected: boolean }> {
+function getTargetTypeSelectOptions(
+  host: object | undefined,
+  currentValue: DiscountTargetType,
+): Array<{ name: string; value: string; selected: boolean }> {
   const simpleMode = isSimpleMode();
-  return TARGET_TYPE_OPTIONS
-    .filter((opt) =>
-      !simpleMode ||
-      opt.value === currentValue ||
-      (opt.value !== DiscountTargetType.Suppliers && opt.value !== DiscountTargetType.Warehouses),
+  return [
+    DiscountTargetType.AllProducts,
+    DiscountTargetType.SpecificProducts,
+    DiscountTargetType.Collections,
+    DiscountTargetType.ProductFilters,
+    DiscountTargetType.ProductTypes,
+    DiscountTargetType.Suppliers,
+    DiscountTargetType.Warehouses,
+  ]
+    .filter(
+      (value) =>
+        !simpleMode ||
+        value === currentValue ||
+        (value !== DiscountTargetType.Suppliers && value !== DiscountTargetType.Warehouses),
     )
-    .map((opt) => ({
-      name: opt.label,
-      value: String(opt.value),
-      selected: opt.value === currentValue,
+    .map((value) => ({
+      name: getTargetTypeLabel(host, value),
+      value: String(value),
+      selected: value === currentValue,
     }));
 }
 
 /** Get select options for include/exclude action with selected state */
-function getActionSelectOptions(isExclusion: boolean): Array<{ name: string; value: string; selected: boolean }> {
+function getActionSelectOptions(
+  host: object | undefined,
+  isExclusion: boolean,
+): Array<{ name: string; value: string; selected: boolean }> {
   return [
-    { name: "Include these products", value: "include", selected: !isExclusion },
-    { name: "Exclude these products", value: "exclude", selected: isExclusion },
+    { name: localizeTerm(host, "merchelloDiscounts_includeProducts", "Include these products"), value: "include", selected: !isExclusion },
+    { name: localizeTerm(host, "merchelloDiscounts_excludeProducts", "Exclude these products"), value: "exclude", selected: isExclusion },
   ];
 }
 
@@ -148,7 +175,7 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
   }
 
   private _getTargetTypeLabel(targetType: DiscountTargetType): string {
-    return TARGET_TYPE_OPTIONS.find((opt) => opt.value === targetType)?.label ?? "Unknown";
+    return getTargetTypeLabel(this, targetType);
   }
 
   private async _openProductPicker(index: number, rule: DiscountTargetRuleEdit): Promise<void> {
@@ -300,19 +327,19 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
   private _getPickerButtonLabel(targetType: DiscountTargetType): string {
     switch (targetType) {
       case DiscountTargetType.SpecificProducts:
-        return "Select products";
+        return localizeTerm(this, "merchelloCommon_selectProducts", "Select products");
       case DiscountTargetType.Collections:
-        return "Select collections";
+        return localizeTerm(this, "merchelloDiscounts_selectCollections", "Select collections");
       case DiscountTargetType.ProductFilters:
-        return "Select product filters";
+        return localizeTerm(this, "merchelloDiscounts_selectProductFilters", "Select product filters");
       case DiscountTargetType.ProductTypes:
-        return "Select product types";
+        return localizeTerm(this, "merchelloDiscounts_selectProductTypes", "Select product types");
       case DiscountTargetType.Suppliers:
-        return "Select suppliers";
+        return localizeTerm(this, "merchelloDiscounts_selectSuppliers", "Select suppliers");
       case DiscountTargetType.Warehouses:
-        return "Select warehouses";
+        return localizeTerm(this, "merchelloDiscounts_selectWarehouses", "Select warehouses");
       default:
-        return "Select items";
+        return localizeTerm(this, "merchelloDiscounts_selectItems", "Select items");
     }
   }
 
@@ -348,8 +375,8 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
         <div class="rule-header">
           <div class="rule-type">
             ${rule.isExclusion
-              ? html`<uui-tag look="secondary" color="danger">Exclude</uui-tag>`
-              : html`<uui-tag look="secondary" color="positive">Include</uui-tag>`}
+              ? html`<uui-tag look="secondary" color="danger">${localizeTerm(this, "merchelloDiscounts_exclude", "Exclude")}</uui-tag>`
+              : html`<uui-tag look="secondary" color="positive">${localizeTerm(this, "merchelloDiscounts_include", "Include")}</uui-tag>`}
             <span>${this._getTargetTypeLabel(rule.targetType)}</span>
           </div>
           ${!this.readonly
@@ -358,13 +385,19 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
                   <uui-button
                     look="secondary"
                     compact
-                    label=${isEditing ? "Done" : "Edit"}
+                    label=${isEditing ? localizeTerm(this, "merchelloCommon_done", "Done") : localizeTerm(this, "merchelloCommon_edit", "Edit")}
                     @click=${() => (this._editingRule = isEditing ? undefined : { index, rule })}
                   >
-                    ${isEditing ? "Done" : "Edit"}
+                    ${isEditing ? localizeTerm(this, "merchelloCommon_done", "Done") : localizeTerm(this, "merchelloCommon_edit", "Edit")}
                   </uui-button>
-                  <uui-button look="secondary" color="danger" compact label="Remove" @click=${() => this._handleRemoveRule(index)}>
-                    Remove
+                  <uui-button
+                    look="secondary"
+                    color="danger"
+                    compact
+                    label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                    @click=${() => this._handleRemoveRule(index)}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   </uui-button>
                 </div>
               `
@@ -375,21 +408,21 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
           ? html`
               <div class="rule-edit-form">
                 <uui-form-layout-item>
-                  <uui-label slot="label">Rule Type</uui-label>
+                  <uui-label slot="label">${localizeTerm(this, "merchelloDiscounts_ruleType", "Rule Type")}</uui-label>
                   <uui-select
-                    label="Rule type"
-                    .options=${getTargetTypeSelectOptions(rule.targetType)}
+                    label=${localizeTerm(this, "merchelloDiscounts_ruleType", "Rule Type")}
+                    .options=${getTargetTypeSelectOptions(this, rule.targetType)}
                     @change=${(e: Event) =>
                       this._handleTargetTypeChange(index, (e.target as HTMLSelectElement).value as DiscountTargetType)}
                   ></uui-select>
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label">Action</uui-label>
+                  <uui-label slot="label">${localizeTerm(this, "merchelloDiscounts_action", "Action")}</uui-label>
                   <uui-select
-                    label="Action"
+                    label=${localizeTerm(this, "merchelloDiscounts_action", "Action")}
                     ?disabled=${rule.targetType === DiscountTargetType.AllProducts}
-                    .options=${getActionSelectOptions(rule.isExclusion)}
+                    .options=${getActionSelectOptions(this, rule.isExclusion)}
                     @change=${(e: Event) =>
                       this._handleUpdateRule(index, { isExclusion: (e.target as HTMLSelectElement).value === "exclude" })}
                   ></uui-select>
@@ -412,18 +445,18 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
                                       <uui-icon slot="icon" name=${this._getIconForTargetType(rule.targetType)}></uui-icon>
                                       <uui-action-bar slot="actions">
                                         <uui-button
-                                          label="Remove ${name}"
+                                          label=${localizeTerm(this, "merchelloDiscounts_removeItem", "Remove %0%", name)}
                                           @click=${(e: Event) => {
                                             e.stopPropagation();
                                             this._removeTargetItemById(index, rule, id);
-                                          }}>Remove</uui-button>
+                                          }}>${localizeTerm(this, "merchelloCommon_remove", "Remove")}</uui-button>
                                       </uui-action-bar>
                                     </uui-ref-node>
                                   `;
                                 })}
                               </uui-ref-list>
                             `
-                          : html`<small class="no-selection">No items selected</small>`}
+                          : html`<small class="no-selection">${localizeTerm(this, "merchelloDiscounts_noItemsSelected", "No items selected")}</small>`}
                       </div>
                     `
                   : nothing}
@@ -432,10 +465,14 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
           : html`
               <div class="rule-summary">
                 ${rule.targetType === DiscountTargetType.AllProducts
-                  ? html`<span>Applies to all products</span>`
+                  ? html`<span>${localizeTerm(this, "merchelloDiscounts_appliesToAllProducts", "Applies to all products")}</span>`
                   : html`
                       <span>
-                        ${hasSelection ? `${rule.targetIds?.length} item(s) selected` : "No items selected"}
+                        ${hasSelection
+                          ? rule.targetIds?.length === 1
+                            ? localizeTerm(this, "merchelloDiscounts_itemsSelectedSingular", "%0% item selected", rule.targetIds.length)
+                            : localizeTerm(this, "merchelloDiscounts_itemsSelectedPlural", "%0% items selected", rule.targetIds?.length ?? 0)
+                          : localizeTerm(this, "merchelloDiscounts_noItemsSelected", "No items selected")}
                       </span>
                     `}
               </div>
@@ -448,15 +485,23 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     return html`
       <div class="target-rule-builder">
         <div class="builder-header">
-          <span class="builder-title">Target Rules</span>
-          <span class="builder-description">Define which products this discount applies to</span>
+          <span class="builder-title">${localizeTerm(this, "merchelloDiscounts_targetRules", "Target Rules")}</span>
+          <span class="builder-description">
+            ${localizeTerm(this, "merchelloDiscounts_targetRulesDescription", "Define which products this discount applies to")}
+          </span>
         </div>
 
         ${this.rules.length === 0
           ? html`
               <div class="empty-state">
                 <uui-icon name="icon-filter"></uui-icon>
-                <p>No target rules defined. By default, the discount applies to all products.</p>
+                <p>
+                  ${localizeTerm(
+                    this,
+                    "merchelloDiscounts_noTargetRules",
+                    "No target rules defined. By default, the discount applies to all products.",
+                  )}
+                </p>
               </div>
             `
           : html`
@@ -467,9 +512,13 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
 
         ${!this.readonly
           ? html`
-              <uui-button look="secondary" label="Add target rule" @click=${this._handleAddRule}>
+              <uui-button
+                look="secondary"
+                label=${localizeTerm(this, "merchelloDiscounts_addTargetRule", "Add target rule")}
+                @click=${this._handleAddRule}
+              >
                 <uui-icon name="icon-add"></uui-icon>
-                Add target rule
+                ${localizeTerm(this, "merchelloDiscounts_addTargetRule", "Add target rule")}
               </uui-button>
             `
           : nothing}
@@ -536,11 +585,11 @@ export class MerchelloTargetRuleBuilderElement extends UmbElementMixin(LitElemen
     }
 
     .rule-card.inclusion {
-      border-left: 3px solid var(--uui-color-positive);
+      border-inline-start: 3px solid var(--uui-color-positive);
     }
 
     .rule-card.exclusion {
-      border-left: 3px solid var(--uui-color-danger);
+      border-inline-start: 3px solid var(--uui-color-danger);
     }
 
     .rule-header {

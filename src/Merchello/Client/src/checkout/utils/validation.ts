@@ -1,4 +1,7 @@
 import type { AddressDto } from "../types/checkout.types.js";
+import type { CheckoutTranslator } from "./formatting.js";
+
+const defaultTranslate: CheckoutTranslator = (_key, fallback) => fallback;
 
 export const MIN_POSTAL_CODE_LENGTH = 3;
 
@@ -88,32 +91,33 @@ export function mergeAddressDto(
 export function validateAddressFields(
   prefix: "shipping" | "billing",
   address: AddressDto,
-  options: { requirePhone: boolean; requireRegion: boolean },
+  options: { requirePhone: boolean; requireRegion: boolean; t?: CheckoutTranslator },
 ): Record<string, string> {
+  const t = options.t ?? defaultTranslate;
   const errors: Record<string, string> = {};
 
   if (!address.countryCode?.trim()) {
-    errors[`${prefix}.countryCode`] = "Please select a country.";
+    errors[`${prefix}.countryCode`] = t("checkout.countryRequired", "Please select a country.");
   }
   if (!address.name?.trim()) {
-    errors[`${prefix}.name`] = "Full name is required.";
+    errors[`${prefix}.name`] = t("checkout.fullNameRequired", "Full name is required.");
   }
   if (!address.addressOne?.trim()) {
-    errors[`${prefix}.addressOne`] = "Street address is required.";
+    errors[`${prefix}.addressOne`] = t("checkout.streetAddressRequired", "Street address is required.");
   }
   if (!address.townCity?.trim()) {
-    errors[`${prefix}.townCity`] = "City is required.";
+    errors[`${prefix}.townCity`] = t("checkout.cityRequired", "City is required.");
   }
   if (options.requireRegion && !address.regionCode?.trim() && !address.countyState?.trim()) {
-    errors[`${prefix}.regionCode`] = "State or region is required.";
+    errors[`${prefix}.regionCode`] = t("checkout.regionRequired", "State or region is required.");
   }
   if (isPostalCodeRequired(address.countryCode) && !address.postalCode?.trim()) {
-    errors[`${prefix}.postalCode`] = "Postal code is required.";
+    errors[`${prefix}.postalCode`] = t("checkout.postalCodeRequired", "Postal code is required.");
   }
   if (options.requirePhone && !address.phone?.trim()) {
-    errors[`${prefix}.phone`] = "Phone number is required.";
+    errors[`${prefix}.phone`] = t("checkout.phoneRequired", "Phone number is required.");
   } else if (address.phone?.trim() && !isValidPhone(address.phone)) {
-    errors[`${prefix}.phone`] = "Please enter a valid phone number.";
+    errors[`${prefix}.phone`] = t("checkout.invalidPhone", "Please enter a valid phone number.");
   }
 
   return errors;

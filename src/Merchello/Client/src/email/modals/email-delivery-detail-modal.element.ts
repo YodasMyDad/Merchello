@@ -12,6 +12,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/merchello-status-badge.element.js";
 
 @customElement("merchello-email-delivery-detail-modal")
@@ -42,7 +43,11 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
 
   private async _loadDetail(): Promise<void> {
     if (!this.data?.deliveryId) {
-      this._errorMessage = "No delivery ID provided.";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloEmail_noDeliveryIdProvided",
+        "No delivery ID provided.",
+      );
       this._isLoading = false;
       return;
     }
@@ -55,7 +60,13 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
 
     this._isLoading = false;
     if (error || !data) {
-      this._errorMessage = error?.message || "Unable to load delivery details.";
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(
+          this,
+          "merchelloEmail_unableToLoadDeliveryDetails",
+          "Unable to load delivery details.",
+        );
       return;
     }
 
@@ -72,7 +83,16 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
 
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Retry failed", message: error?.message || "Could not retry email delivery." },
+        data: {
+          headline: localizeTerm(this, "merchelloEmail_retryFailedHeadline", "Retry failed"),
+          message:
+            error?.message ||
+            localizeTerm(
+              this,
+              "merchelloEmail_couldNotRetryDelivery",
+              "Could not retry email delivery.",
+            ),
+        },
       });
       return;
     }
@@ -81,7 +101,14 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
     this.value = { retried: true };
     this.modalContext?.setValue({ retried: true });
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Delivery queued", message: "Email delivery has been re-queued for sending." },
+      data: {
+        headline: localizeTerm(this, "merchelloEmail_deliveryQueuedHeadline", "Delivery queued"),
+        message: localizeTerm(
+          this,
+          "merchelloEmail_deliveryRequeuedFull",
+          "Email delivery has been re-queued for sending.",
+        ),
+      },
     });
 
     await this._loadDetail();
@@ -100,9 +127,20 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
 
   override render() {
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
+    const retryDeliveryLabel = localizeTerm(
+      this,
+      "merchelloEmail_retryDeliveryButton",
+      "Retry Delivery",
+    );
 
     return html`
-      <umb-body-layout headline="Email Delivery Details">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloEmail_deliveryDetailsHeadline",
+          "Email Delivery Details",
+        )}>
         <div id="main">
           ${this._isLoading
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
@@ -115,35 +153,44 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                 `
               : this._detail
                 ? html`
-                    <uui-box headline="Delivery Summary">
+                    <uui-box
+                      headline=${localizeTerm(
+                        this,
+                        "merchelloEmail_deliverySummaryHeadline",
+                        "Delivery Summary",
+                      )}>
                       <div class="summary-grid">
                         <div class="summary-row">
-                          <span class="label">Status</span>
+                          <span class="label">${localizeTerm(this, "merchelloCommon_status", "Status")}</span>
                           <merchello-status-badge
                             .cssClass=${this._detail.statusCssClass}
-                            .label=${this._detail.statusDisplay}>
+                            .label=${localizeStatusLabel(
+                              this,
+                              this._detail.statusDisplay,
+                              this._detail.statusCssClass,
+                            )}>
                           </merchello-status-badge>
                         </div>
                         <div class="summary-row">
-                          <span class="label">Topic</span>
+                          <span class="label">${localizeTerm(this, "merchelloEmail_colTopic", "Topic")}</span>
                           <span class="mono">${this._detail.topic}</span>
                         </div>
                         <div class="summary-row">
-                          <span class="label">Attempts</span>
+                          <span class="label">${localizeTerm(this, "merchelloEmail_colAttempts", "Attempts")}</span>
                           <span class="tabular">${this._detail.attemptNumber}</span>
                         </div>
                         <div class="summary-row">
-                          <span class="label">Created</span>
+                          <span class="label">${localizeTerm(this, "merchelloCommon_created", "Created")}</span>
                           <span>${this._formatDate(this._detail.dateCreated)}</span>
                         </div>
                         <div class="summary-row">
-                          <span class="label">Sent</span>
+                          <span class="label">${localizeTerm(this, "merchelloStatus_sent", "Sent")}</span>
                           <span>${this._formatDate(this._detail.dateSent)}</span>
                         </div>
                         ${this._detail.nextRetryUtc
                           ? html`
                               <div class="summary-row">
-                                <span class="label">Next Retry</span>
+                                <span class="label">${localizeTerm(this, "merchelloEmail_nextRetryLabel", "Next Retry")}</span>
                                 <span>${this._formatDate(this._detail.nextRetryUtc)}</span>
                               </div>
                             `
@@ -151,8 +198,13 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                         ${this._detail.durationMs > 0
                           ? html`
                               <div class="summary-row">
-                                <span class="label">Duration</span>
-                                <span class="tabular">${this._detail.durationMs} ms</span>
+                                <span class="label">${localizeTerm(this, "merchelloEmail_durationLabel", "Duration")}</span>
+                                <span class="tabular">${localizeTerm(
+                                  this,
+                                  "merchelloEmail_durationMs",
+                                  "%0% ms",
+                                  this._detail.durationMs,
+                                )}</span>
                               </div>
                             `
                           : nothing}
@@ -160,26 +212,27 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                       ${this._detail.errorMessage
                         ? html`
                             <div class="delivery-error" role="alert">
-                              <strong>Error:</strong> ${this._detail.errorMessage}
+                              <strong>${localizeTerm(this, "merchelloEmail_errorPrefix", "Error:")}</strong>
+                              ${this._detail.errorMessage}
                             </div>
                           `
                         : nothing}
                     </uui-box>
 
-                    <uui-box headline="Headers">
+                    <uui-box headline=${localizeTerm(this, "merchelloEmail_headersHeadline", "Headers")}>
                       <div class="summary-grid">
                         <div class="summary-row">
-                          <span class="label">From</span>
+                          <span class="label">${localizeTerm(this, "merchelloEmail_fromLabel", "From")}</span>
                           <span>${this._detail.emailFrom || "—"}</span>
                         </div>
                         <div class="summary-row">
-                          <span class="label">To</span>
+                          <span class="label">${localizeTerm(this, "merchelloEmail_toLabel", "To")}</span>
                           <span>${this._detail.emailRecipients || "—"}</span>
                         </div>
                         ${this._detail.replyTo
                           ? html`
                               <div class="summary-row">
-                                <span class="label">Reply-To</span>
+                                <span class="label">${localizeTerm(this, "merchelloEmail_replyToLabel", "Reply-To")}</span>
                                 <span>${this._detail.replyTo}</span>
                               </div>
                             `
@@ -187,7 +240,7 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                         ${this._detail.cc
                           ? html`
                               <div class="summary-row">
-                                <span class="label">CC</span>
+                                <span class="label">${localizeTerm(this, "merchelloEmail_ccLabel", "CC")}</span>
                                 <span>${this._detail.cc}</span>
                               </div>
                             `
@@ -195,19 +248,19 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                         ${this._detail.bcc
                           ? html`
                               <div class="summary-row">
-                                <span class="label">BCC</span>
+                                <span class="label">${localizeTerm(this, "merchelloEmail_bccLabel", "BCC")}</span>
                                 <span>${this._detail.bcc}</span>
                               </div>
                             `
                           : nothing}
                         <div class="summary-row">
-                          <span class="label">Subject</span>
+                          <span class="label">${localizeTerm(this, "merchelloEmail_subjectLabel", "Subject")}</span>
                           <span class="subject">${this._detail.emailSubject || "—"}</span>
                         </div>
                         ${this._detail.attachmentNames.length > 0
                           ? html`
                               <div class="summary-row">
-                                <span class="label">Attachments</span>
+                                <span class="label">${localizeTerm(this, "merchelloEmail_attachmentsHeadline", "Attachments")}</span>
                                 <span>${this._detail.attachmentNames.join(", ")}</span>
                               </div>
                             `
@@ -215,28 +268,50 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                       </div>
                     </uui-box>
 
-                    <uui-box headline="Rendered Body">
+                    <uui-box
+                      headline=${localizeTerm(
+                        this,
+                        "merchelloEmail_renderedBodyHeadline",
+                        "Rendered Body",
+                      )}>
                       ${this._detail.isBodyRedacted
                         ? html`
                             <div class="redacted-notice">
                               <uui-icon name="icon-lock"></uui-icon>
-                              <span>Email body was redacted after delivery for security (sensitive token/link topic).</span>
+                              <span>
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloEmail_bodyRedactedNotice",
+                                  "Email body was redacted after delivery for security (sensitive token/link topic).",
+                                )}
+                              </span>
                             </div>
                           `
                         : this._detail.emailBody
                           ? html`
                               <div class="body-frame-container">
-                                <iframe sandbox="" .srcdoc=${this._detail.emailBody} title="Delivered Email Body"></iframe>
+                                <iframe
+                                  sandbox=""
+                                  .srcdoc=${this._detail.emailBody}
+                                  title=${localizeTerm(
+                                    this,
+                                    "merchelloEmail_deliveredEmailBodyTitle",
+                                    "Delivered Email Body",
+                                  )}></iframe>
                               </div>
                             `
-                          : html`<p class="empty-body">No rendered email body is stored for this delivery.</p>`}
+                          : html`<p class="empty-body">${localizeTerm(
+                              this,
+                              "merchelloEmail_noRenderedBodyStored",
+                              "No rendered email body is stored for this delivery.",
+                            )}</p>`}
                     </uui-box>
                   `
                 : nothing}
         </div>
 
-        <uui-button slot="actions" look="secondary" label="Close" @click=${this._handleClose}>
-          Close
+        <uui-button slot="actions" look="secondary" label=${closeLabel} @click=${this._handleClose}>
+          ${closeLabel}
         </uui-button>
         ${canWriteSettings && this._detail?.canRetry
           ? html`
@@ -244,11 +319,13 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                 slot="actions"
                 look="primary"
                 color="positive"
-                label="Retry Delivery"
+                label=${retryDeliveryLabel}
                 ?disabled=${this._isRetrying}
                 @click=${this._handleRetry}>
                 <uui-icon name="icon-refresh"></uui-icon>
-                ${this._isRetrying ? "Retrying..." : "Retry Delivery"}
+                ${this._isRetrying
+                  ? localizeTerm(this, "merchelloEmail_retryingLabel", "Retrying...")
+                  : retryDeliveryLabel}
               </uui-button>
             `
           : nothing}

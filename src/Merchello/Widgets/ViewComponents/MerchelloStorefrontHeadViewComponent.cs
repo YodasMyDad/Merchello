@@ -1,3 +1,5 @@
+using System.Globalization;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Widgets.Models;
@@ -15,7 +17,8 @@ namespace Merchello.Widgets.ViewComponents;
 public class MerchelloStorefrontHeadViewComponent(
     IStorefrontContextService storefrontContext,
     ICompositeViewEngine? viewEngine = null,
-    IStoreContext? storeContext = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    IStoreContext? storeContext = null,
+    ICheckoutLocalizationService? checkoutLocalizationService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
     private const string DefaultBundleScript = "/App_Plugins/Merchello/js/storefront/widgets.js";
 
@@ -53,6 +56,12 @@ public class MerchelloStorefrontHeadViewComponent(
             scriptList = [DefaultBundleScript];
         }
 
+        var cultureName = string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
+            ? "en"
+            : CultureInfo.CurrentUICulture.Name;
+        var isRtl = checkoutLocalizationService?.IsRightToLeft(cultureName)
+            ?? CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft;
+
         var model = new MerchelloStorefrontHeadViewModel
         {
             Currency = currency,
@@ -65,6 +74,8 @@ public class MerchelloStorefrontHeadViewComponent(
             IncludeScripts = includeScripts,
             IncludeStyles = includeStyles,
             ScriptUrls = includeScripts ? (scriptList ?? []) : [],
+            Culture = cultureName,
+            Direction = isRtl ? "rtl" : "ltr",
         };
 
         return View(ResolveWidgetViewPath("StorefrontHead", viewName), model);

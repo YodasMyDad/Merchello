@@ -67,7 +67,7 @@
             checkboxText = Model.Settings.OrderTerms?.CheckboxText ?? "",
             checkboxRequired = Model.Settings.OrderTerms?.CheckboxRequired ?? false
         },
-        storeName = Model.Store.Name ?? "Store",
+        storeName = Model.Store.Name ?? (Model.LocalizedStrings.TryGetValue("checkout.store", out var storeFallback) && !string.IsNullOrWhiteSpace(storeFallback) ? storeFallback : "Store"),
         storeEmail = Model.Store.Email,
         storePhone = Model.Store.Phone,
         storeKey = Model.StoreKey,

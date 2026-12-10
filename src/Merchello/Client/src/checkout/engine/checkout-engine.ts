@@ -452,11 +452,15 @@ export class CheckoutEngine extends EventTarget {
 
   /**
    * Resolves a localized checkout UI string injected by ICheckoutLocalizationService,
-   * falling back cleanly to the English default string.
+   * falling back cleanly to the English default string and substituting {0}, {1}, ... placeholders.
    */
-  public t(key: string, fallback: string): string {
-    const value = this._state.strings?.[key];
-    return typeof value === "string" && value.trim().length > 0 ? value : fallback;
+  public t(key: string, fallback: string, ...args: Array<string | number>): string {
+    const raw = this._state.strings?.[key];
+    let result = typeof raw === "string" && raw.trim().length > 0 ? raw : fallback;
+    for (let i = 0; i < args.length; i++) {
+      result = result.split(`{${i}}`).join(String(args[i]));
+    }
+    return result;
   }
 
   public formatPayButtonLabel(totalLabel: string): string {
@@ -743,7 +747,7 @@ export class CheckoutEngine extends EventTarget {
     const email = this._state.email.trim();
     if (!isValidEmail(email)) {
       if (email.length > 0) {
-        this._setError("email", "Please enter a valid email address.");
+        this._setError("email", this.t("checkout.invalidEmail", "Please enter a valid email address."));
       }
       return;
     }
@@ -809,7 +813,9 @@ export class CheckoutEngine extends EventTarget {
     const email = this._state.email.trim();
     const password = this._state.signInPassword;
     if (!isValidEmail(email) || !password) {
-      this._patch({ signInError: "Please enter both your email address and password." });
+      this._patch({
+        signInError: this.t("checkout.enterEmailAndPassword", "Please enter both your email address and password."),
+      });
       return;
     }
 
@@ -819,7 +825,7 @@ export class CheckoutEngine extends EventTarget {
       if (!res.success) {
         this._patch({
           isSigningIn: false,
-          signInError: res.errorMessage || "Invalid email or password.",
+          signInError: res.errorMessage || this.t("checkout.invalidEmailOrPassword", "Invalid email or password."),
           showForgotPasswordHint: res.showForgotPassword !== false,
         });
         return;
@@ -840,11 +846,11 @@ export class CheckoutEngine extends EventTarget {
       if (this.selectedPaymentMethod?.methodAlias?.toLowerCase() === "purchaseorder") {
         await this._checkPurchaseOrderCreditStatus();
       }
-      this.announce("Signed in successfully.");
+      this.announce(this.t("checkout.signedInAnnouncement", "Signed in successfully."));
     } catch {
       this._patch({
         isSigningIn: false,
-        signInError: "Unable to sign in right now. Please try again.",
+        signInError: this.t("checkout.signInError", "Unable to sign in right now. Please try again."),
       });
     }
   }
@@ -876,7 +882,7 @@ export class CheckoutEngine extends EventTarget {
         createAccount: this._state.hasDigitalProducts || this.hasSubscriptionItems,
       });
       await this.refreshStateFromServer();
-      this.announce("Signed out.");
+      this.announce(this.t("checkout.signedOutAnnouncement", "Signed out."));
     } catch (error) {
       console.error("[CheckoutEngine] Sign out failed:", error);
     }
@@ -929,7 +935,11 @@ export class CheckoutEngine extends EventTarget {
         this._patch({
           isValidatingPassword: false,
           isPasswordValid: false,
-          passwordErrors: [result.errorMessage || result.message || "Unable to validate password requirements."],
+          passwordErrors: [
+            result.errorMessage ||
+              result.message ||
+              this.t("checkout.passwordValidationError", "Unable to validate password requirements."),
+          ],
         });
         return false;
       }
@@ -946,7 +956,7 @@ export class CheckoutEngine extends EventTarget {
       this._patch({
         isValidatingPassword: false,
         isPasswordValid: false,
-        passwordErrors: ["Unable to validate password requirements."],
+        passwordErrors: [this.t("checkout.passwordValidationError", "Unable to validate password requirements.")],
       });
       return false;
     }
@@ -968,7 +978,9 @@ export class CheckoutEngine extends EventTarget {
   public async sendForgotPasswordEmail(): Promise<void> {
     const email = this._state.email.trim();
     if (!isValidEmail(email)) {
-      this._patch({ forgotPasswordError: "Please enter a valid email address first." });
+      this._patch({
+        forgotPasswordError: this.t("checkout.enterValidEmailFirst", "Please enter a valid email address first."),
+      });
       return;
     }
 
@@ -978,12 +990,15 @@ export class CheckoutEngine extends EventTarget {
       this._patch({
         isForgotPasswordLoading: false,
         isForgotPasswordSuccess: result.success !== false,
-        forgotPasswordError: result.success === false ? result.message || "Unable to send reset email." : "",
+        forgotPasswordError:
+          result.success === false
+            ? result.message || this.t("checkout.unableSendResetEmail", "Unable to send reset email.")
+            : "",
       });
     } catch {
       this._patch({
         isForgotPasswordLoading: false,
-        forgotPasswordError: "Unable to send reset email. Please try again.",
+        forgotPasswordError: this.t("checkout.unableSendResetEmailRetry", "Unable to send reset email. Please try again."),
       });
     }
   }
@@ -1204,7 +1219,7 @@ export class CheckoutEngine extends EventTarget {
           [key]: {
             ...this._state[key],
             isLoading: false,
-            error: response.errorMessage || "Unable to resolve address.",
+            error: response.errorMessage || this.t("checkout.addressLookupResolveError", "Unable to resolve address."),
           },
         });
         return;
@@ -1248,7 +1263,10 @@ export class CheckoutEngine extends EventTarget {
         [key]: {
           ...this._state[key],
           isLoading: false,
-          error: "Address lookup failed. Please enter your address manually.",
+          error: this.t(
+            "checkout.addressLookupFailedManual",
+            "Address lookup failed. Please enter your address manually.",
+          ),
         },
       });
     }
@@ -1357,7 +1375,10 @@ export class CheckoutEngine extends EventTarget {
           shippingSelections: partialSelections,
           shippingError: hasItemShippingErrors
             ? null
-            : extractDetailedError(response, "Unable to calculate shipping options."),
+            : extractDetailedError(
+                response,
+                this.t("checkout.calculateShippingError", "Unable to calculate shipping options."),
+              ),
           ...(response.basket ? { basket: response.basket } : {}),
           ...(typeof response.currencyDecimalPlaces === "number"
             ? { currencyDecimalPlaces: response.currencyDecimalPlaces }
@@ -1416,7 +1437,7 @@ export class CheckoutEngine extends EventTarget {
         phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isShippingLoading: false,
         showSlowShippingMessage: false,
-        shippingError: "Unable to load shipping options. Please try again.",
+        shippingError: this.t("checkout.loadShippingError", "Unable to load shipping options. Please try again."),
       });
     } finally {
       if (requestId === this._shippingRequestId && this._slowShippingTimer !== null) {
@@ -1463,7 +1484,9 @@ export class CheckoutEngine extends EventTarget {
     const option = group?.shippingOptions.find((o) => o.selectionKey === selectedKey);
 
     if (option && isoDate) {
-      const dateError = validateDeliveryDateSelection(isoDate, option);
+      const dateError = validateDeliveryDateSelection(isoDate, option, new Date(), (k, fb, ...a) =>
+        this.t(k, fb, ...a),
+      );
       if (dateError) {
         this._setError(`deliveryDate.${groupId}`, dateError);
         return;
@@ -1514,16 +1537,17 @@ export class CheckoutEngine extends EventTarget {
       if (!response.success) {
         this._patch({
           isApplyingGiftCard: false,
-          giftCardError: response.errorMessage || "Invalid or inapplicable gift card.",
+          giftCardError: response.errorMessage || this.t("checkout.giftCardInvalid", "Invalid or inapplicable gift card."),
         });
         return;
       }
 
+      const appliedMsg = this.t("checkout.giftCardApplied", "Gift card applied.");
       this._patch({
         isApplyingGiftCard: false,
         giftCardCodeInput: "",
         giftCardPinInput: "",
-        giftCardSuccess: "Gift card applied.",
+        giftCardSuccess: appliedMsg,
         appliedGiftCards: response.appliedGiftCards ?? [],
         giftCardTotal: response.giftCardTotal ?? 0,
         formattedGiftCardTotal: response.formattedGiftCardTotal ?? "",
@@ -1534,11 +1558,11 @@ export class CheckoutEngine extends EventTarget {
 
       this._syncExpressConfigAmounts();
       this._invalidatePaymentSessionAndScheduleReinit();
-      this.announce("Gift card applied.");
+      this.announce(appliedMsg);
     } catch {
       this._patch({
         isApplyingGiftCard: false,
-        giftCardError: "Unable to apply gift card right now.",
+        giftCardError: this.t("checkout.giftCardApplyError", "Unable to apply gift card right now."),
       });
     }
   }
@@ -1554,7 +1578,7 @@ export class CheckoutEngine extends EventTarget {
       if (!response.success) {
         this._patch({
           removingGiftCardId: null,
-          giftCardError: response.errorMessage || "Unable to remove gift card.",
+          giftCardError: response.errorMessage || this.t("checkout.giftCardRemoveError", "Unable to remove gift card."),
         });
         return;
       }
@@ -1572,11 +1596,11 @@ export class CheckoutEngine extends EventTarget {
 
       this._syncExpressConfigAmounts();
       this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
-      this.announce("Gift card removed.");
+      this.announce(this.t("checkout.giftCardRemoved", "Gift card removed."));
     } catch {
       this._patch({
         removingGiftCardId: null,
-        giftCardError: "Unable to remove gift card right now.",
+        giftCardError: this.t("checkout.giftCardRemoveRetryError", "Unable to remove gift card right now."),
       });
     }
   }
@@ -1674,7 +1698,8 @@ export class CheckoutEngine extends EventTarget {
       if (!response.success) {
         this._patch({
           isApplyingDiscount: false,
-          discountError: response.message || warnings[0] || "Invalid or inapplicable discount code.",
+          discountError:
+            response.message || warnings[0] || this.t("checkout.discountInvalid", "Invalid or inapplicable discount code."),
           discountWarnings: warnings.length > 1 ? warnings.slice(1) : [],
           ...(response.basket ? { basket: response.basket } : {}),
         });
@@ -1691,7 +1716,11 @@ export class CheckoutEngine extends EventTarget {
         const warningMessage =
           warnings[0] ||
           response.message ||
-          `Discount code "${normalizedCode}" could not be applied with your current discounts.`;
+          this.t(
+            "checkout.discountCodeNotCombined",
+            'Discount code "{0}" could not be applied with your current discounts.',
+            normalizedCode,
+          );
         this._patch({
           isApplyingDiscount: false,
           discountError: warningMessage,
@@ -1704,10 +1733,11 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
+      const appliedSuccess = this.t("checkout.discountCodeApplied", 'Discount code "{0}" applied.', normalizedCode);
       this._patch({
         isApplyingDiscount: false,
         discountCodeInput: "",
-        discountSuccess: `Discount code "${normalizedCode}" applied.`,
+        discountSuccess: appliedSuccess,
         discountWarnings: warnings,
         ...(response.basket ? { basket: response.basket } : {}),
       });
@@ -1723,11 +1753,11 @@ export class CheckoutEngine extends EventTarget {
         discount_value: discountValue,
         currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
       });
-      this.announce(`Discount code ${code} applied.`);
+      this.announce(appliedSuccess);
     } catch {
       this._patch({
         isApplyingDiscount: false,
-        discountError: "Unable to apply discount code right now.",
+        discountError: this.t("checkout.discountApplyRetryError", "Unable to apply discount code right now."),
       });
     }
   }
@@ -1745,7 +1775,7 @@ export class CheckoutEngine extends EventTarget {
       if (!response.success) {
         this._patch({
           removingDiscountId: null,
-          discountError: response.message || "Unable to remove discount.",
+          discountError: response.message || this.t("checkout.discountRemoveError", "Unable to remove discount."),
           ...(warnings.length > 0 ? { discountWarnings: warnings } : {}),
         });
         return;
@@ -1767,11 +1797,11 @@ export class CheckoutEngine extends EventTarget {
         discount_id: target.id,
         currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
       });
-      this.announce("Discount removed.");
+      this.announce(this.t("checkout.discountRemoved", "Discount removed."));
     } catch {
       this._patch({
         removingDiscountId: null,
-        discountError: "Unable to remove discount right now.",
+        discountError: this.t("checkout.discountRemoveRetryError", "Unable to remove discount right now."),
       });
     }
   }
@@ -1791,7 +1821,7 @@ export class CheckoutEngine extends EventTarget {
           paymentError:
             maybeError?.errorMessage ||
             maybeError?.message ||
-            "Unable to load payment methods. Please refresh the page.",
+            this.t("checkout.loadPaymentMethodsError", "Unable to load payment methods. Please refresh the page."),
         });
         return;
       }
@@ -1828,7 +1858,7 @@ export class CheckoutEngine extends EventTarget {
     } catch {
       this._patch({
         isPaymentLoading: false,
-        paymentError: "Unable to load payment methods. Please refresh the page.",
+        paymentError: this.t("checkout.loadPaymentMethodsError", "Unable to load payment methods. Please refresh the page."),
       });
     }
   }
@@ -2019,7 +2049,7 @@ export class CheckoutEngine extends EventTarget {
         this._patch({
           phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
           isPaymentFormInitializing: false,
-          paymentError: session.errorMessage || "Unable to initialize payment form.",
+          paymentError: session.errorMessage || this.t("checkout.initializePaymentError", "Unable to initialize payment form."),
         });
         return null;
       }
@@ -2048,7 +2078,7 @@ export class CheckoutEngine extends EventTarget {
             this._patch({
               phase: "idle",
               isPaymentFormInitializing: false,
-              paymentError: err.message || "Payment form setup failed.",
+              paymentError: err.message || this.t("checkout.paymentFormSetupFailed", "Payment form setup failed."),
             });
           }
         },
@@ -2062,7 +2092,10 @@ export class CheckoutEngine extends EventTarget {
       if (requestId !== this._paymentInitRequestId || this._isSubmittingOrRedirecting()) {
         return null;
       }
-      const message = error instanceof Error ? error.message : "Unable to initialize payment form.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : this.t("checkout.initializePaymentError", "Unable to initialize payment form.");
       this._patch({
         phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isPaymentFormInitializing: false,
@@ -2092,7 +2125,12 @@ export class CheckoutEngine extends EventTarget {
 
   public async openTermsModal(key: string): Promise<void> {
     const cleanKey = key.replace(/[^a-zA-Z]/g, "").toLowerCase() || "terms";
-    const title = cleanKey === "privacy" ? "Privacy Policy" : cleanKey === "terms" ? "Terms & Conditions" : cleanKey.charAt(0).toUpperCase() + cleanKey.slice(1);
+    const title =
+      cleanKey === "privacy"
+        ? this.t("checkout.privacyPolicy", "Privacy Policy")
+        : cleanKey === "terms"
+          ? this.t("checkout.termsAndConditions", "Terms & Conditions")
+          : cleanKey.charAt(0).toUpperCase() + cleanKey.slice(1);
 
     this._patch({
       isTermsModalOpen: true,
@@ -2116,7 +2154,7 @@ export class CheckoutEngine extends EventTarget {
 
       const html = response.success && response.html
         ? sanitizeRichHtml(response.html)
-        : `<p class="text-gray-500">${escapeHtml(response.message || "No content available.")}</p>`;
+        : `<p class="text-gray-500">${escapeHtml(response.message || this.t("checkout.noPolicyContent", "No content available."))}</p>`;
 
       if (response.success && response.html) {
         this._termsCache.set(cleanKey, html);
@@ -2127,7 +2165,7 @@ export class CheckoutEngine extends EventTarget {
       if (isAbortError(error)) return;
       this._patch({
         isTermsLoading: false,
-        termsModalHtml: `<p class="text-red-600">Unable to load policy content. Please try again.</p>`,
+        termsModalHtml: `<p class="text-red-600">${escapeHtml(this.t("checkout.loadPolicyError", "Unable to load policy content. Please try again."))}</p>`,
       });
     }
   }
@@ -2143,7 +2181,7 @@ export class CheckoutEngine extends EventTarget {
 
   public dismissInterstitial(): void {
     this._patch({ isInterstitialDismissed: true, paymentError: null });
-    this.announce("Continuing to checkout.");
+    this.announce(this.t("checkout.continuingToCheckout", "Continuing to checkout."));
 
     const activeMethod = this.selectedPaymentMethod;
     if (activeMethod && !this._state.paymentSession && this.canInitializePaymentForm(activeMethod)) {
@@ -2262,7 +2300,7 @@ export class CheckoutEngine extends EventTarget {
       if (!result.success) {
         this._patch({
           removingLineItemId: null,
-          generalError: result.message || "Unable to remove item from your order.",
+          generalError: result.message || this.t("checkout.removeItemOrderError", "Unable to remove item from your order."),
         });
         return;
       }
@@ -2295,11 +2333,11 @@ export class CheckoutEngine extends EventTarget {
       this._invalidatePaymentSessionAndScheduleReinit();
 
       this._patch({ removingLineItemId: null });
-      this.announce("Item removed from your order.");
+      this.announce(this.t("checkout.itemRemovedAnnouncement", "Item removed from your order."));
     } catch {
       this._patch({
         removingLineItemId: null,
-        generalError: "Unable to remove item from your order.",
+        generalError: this.t("checkout.removeItemOrderError", "Unable to remove item from your order."),
       });
     }
   }
@@ -2314,7 +2352,7 @@ export class CheckoutEngine extends EventTarget {
       : product.productId;
 
     if (!productIdToAdd) {
-      this.announce("Please select an option before adding.");
+      this.announce(this.t("checkout.selectOptionBeforeAdding", "Please select an option before adding."));
       return;
     }
 
@@ -2335,7 +2373,7 @@ export class CheckoutEngine extends EventTarget {
       if (!addResult.success) {
         this._patch({
           addingUpsellProductId: null,
-          generalError: addResult.message || "Unable to add item to your order.",
+          generalError: addResult.message || this.t("checkout.addItemOrderError", "Unable to add item to your order."),
         });
         return;
       }
@@ -2361,11 +2399,11 @@ export class CheckoutEngine extends EventTarget {
       this._invalidatePaymentSessionAndScheduleReinit();
 
       this._patch({ addingUpsellProductId: null });
-      this.announce(`${product.name} added to your order.`);
+      this.announce(this.t("checkout.itemAddedAnnouncement", "{0} added to your order.", product.name));
     } catch {
       this._patch({
         addingUpsellProductId: null,
-        generalError: "Unable to add item to your order.",
+        generalError: this.t("checkout.addItemOrderError", "Unable to add item to your order."),
       });
     }
   }
@@ -2377,21 +2415,29 @@ export class CheckoutEngine extends EventTarget {
   public validateForSubmit(): boolean {
     const errors: Record<string, string> = {};
     const s = this._state;
+    const translate = (k: string, fb: string, ...a: Array<string | number>): string => this.t(k, fb, ...a);
 
     if (!isValidEmail(s.email)) {
-      errors.email = "Please enter a valid email address.";
+      errors.email = this.t("checkout.invalidEmail", "Please enter a valid email address.");
     }
 
     if ((s.hasDigitalProducts || this.hasSubscriptionItems) && !s.isLoggedIn) {
       if (!s.newAccountPassword) {
         errors.password = this.hasSubscriptionItems
-          ? "An account password is required to manage recurring subscriptions."
-          : "An account password is required for digital products.";
+          ? this.t(
+              "checkout.passwordRequiredSubscription",
+              "An account password is required to manage recurring subscriptions.",
+            )
+          : this.t("checkout.passwordRequiredDigital", "An account password is required for digital products.");
       } else if (!s.isPasswordValid) {
-        errors.password = s.passwordErrors[0] || "Please enter a password that meets all requirements.";
+        errors.password =
+          s.passwordErrors[0] ||
+          this.t("checkout.passwordRequirementsError", "Please enter a password that meets all requirements.");
       }
     } else if (s.createAccount && !s.isLoggedIn && s.newAccountPassword && !s.isPasswordValid) {
-      errors.password = s.passwordErrors[0] || "Please enter a password that meets all requirements.";
+      errors.password =
+        s.passwordErrors[0] ||
+        this.t("checkout.passwordRequirementsError", "Please enter a password that meets all requirements.");
     }
 
     if (s.requiresShipping) {
@@ -2400,6 +2446,7 @@ export class CheckoutEngine extends EventTarget {
         validateAddressFields("shipping", s.shippingAddress, {
           requirePhone: s.billingSameAsShipping && s.isBillingPhoneRequired,
           requireRegion: s.shippingRegions.length > 0,
+          t: translate,
         }),
       );
 
@@ -2409,6 +2456,7 @@ export class CheckoutEngine extends EventTarget {
           validateAddressFields("billing", s.billingAddress, {
             requirePhone: s.isBillingPhoneRequired,
             requireRegion: s.billingRegions.length > 0,
+            t: translate,
           }),
         );
       }
@@ -2418,7 +2466,7 @@ export class CheckoutEngine extends EventTarget {
         const option = group.shippingOptions.find((o) => o.selectionKey === selectedKey);
         const chosenDate = s.deliveryDates[group.groupId];
         if (option?.allowsDeliveryDateSelection && chosenDate) {
-          const dateError = validateDeliveryDateSelection(chosenDate, option);
+          const dateError = validateDeliveryDateSelection(chosenDate, option, new Date(), translate);
           if (dateError) {
             errors[`deliveryDate.${group.groupId}`] = dateError;
           }
@@ -2430,27 +2478,43 @@ export class CheckoutEngine extends EventTarget {
         validateAddressFields("billing", s.billingAddress, {
           requirePhone: s.isBillingPhoneRequired,
           requireRegion: s.billingRegions.length > 0,
+          t: translate,
         }),
       );
     }
 
     if (s.orderTerms.showCheckbox && s.orderTerms.checkboxRequired && !s.acceptedTerms) {
-      errors.acceptedTerms = "You must agree to the terms and conditions to place your order.";
+      errors.acceptedTerms = this.t(
+        "checkout.termsRequiredError",
+        "You must agree to the terms and conditions to place your order.",
+      );
     }
 
     if (this.hasSubscriptionItems && !s.acceptedRecurringBilling) {
-      errors.acceptedRecurringBilling = "You must authorize recurring subscription billing to place this order.";
+      errors.acceptedRecurringBilling = this.t(
+        "checkout.recurringBillingRequired",
+        "You must authorise recurring subscription billing to place this order.",
+      );
     }
 
     let generalError = "";
     if (this.hasStockErrors) {
-      generalError = "One or more items in your order are out of stock or unavailable. Please remove them to continue.";
+      generalError = this.t(
+        "checkout.outOfStockSubmitError",
+        "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
+      );
     } else if (!this.allItemsShippable) {
-      generalError = "One or more items cannot be shipped to your selected address.";
+      generalError = this.t(
+        "checkout.unshippableSubmitError",
+        "One or more items cannot be shipped to your selected address.",
+      );
     } else if (!this.allShippingSelected) {
-      generalError = "Please select a shipping method for every shipment.";
+      generalError = this.t(
+        "checkout.selectShippingEveryShipment",
+        "Please select a shipping method for every shipment.",
+      );
     } else if (!this.isZeroTotalOrder && !this.selectedPaymentMethod && !this.selectedSavedMethod) {
-      generalError = "Please select a payment method.";
+      generalError = this.t("checkout.selectPaymentMethod", "Please select a payment method.");
     }
 
     this._patch({ errors, generalError });
@@ -2471,8 +2535,10 @@ export class CheckoutEngine extends EventTarget {
       const errorCount = Object.keys(this._state.errors).length;
       this.announce(
         errorCount > 0
-          ? `Please fix ${errorCount} form error${errorCount === 1 ? "" : "s"} before continuing.`
-          : this._state.generalError || "Please complete all required fields.",
+          ? errorCount === 1
+            ? this.t("checkout.fixFormErrorSingle", "Please fix 1 form error before continuing.")
+            : this.t("checkout.fixFormErrorsPlural", "Please fix {0} form errors before continuing.", errorCount)
+          : this._state.generalError || this.t("checkout.completeRequiredFields", "Please complete all required fields."),
       );
       return;
     }
@@ -2490,7 +2556,7 @@ export class CheckoutEngine extends EventTarget {
       generalError: "",
       paymentError: null,
     });
-    this.announce("Processing your order...");
+    this.announce(this.t("checkout.processingYourOrder", "Processing your order..."));
 
     let inPaymentStage = false;
     try {
@@ -2520,7 +2586,7 @@ export class CheckoutEngine extends EventTarget {
           }
           this._patch({ errors: { ...this._state.errors, ...mappedErrors } });
         }
-        throw new Error(extractDetailedError(addressResult, "Unable to save addresses."));
+        throw new Error(extractDetailedError(addressResult, this.t("checkout.saveAddressesError", "Unable to save addresses.")));
       }
 
       // 2. Persist shipping selections & delivery dates (for physical orders)
@@ -2534,7 +2600,9 @@ export class CheckoutEngine extends EventTarget {
           this._patch({ discountWarnings: shippingResult.warnings });
         }
         if (!shippingResult.success) {
-          throw new Error(extractDetailedError(shippingResult, "Unable to save shipping selections."));
+          throw new Error(
+            extractDetailedError(shippingResult, this.t("checkout.saveShippingError", "Unable to save shipping selections.")),
+          );
         }
       }
 
@@ -2551,7 +2619,7 @@ export class CheckoutEngine extends EventTarget {
         }
 
         if (!freeResult.success) {
-          throw new Error(freeResult.errorMessage || "Unable to complete free order.");
+          throw new Error(freeResult.errorMessage || this.t("checkout.completeFreeOrderError", "Unable to complete free order."));
         }
 
         const resolvedInvoiceId = freeResult.invoiceId || this._state.invoiceId || "";
@@ -2609,7 +2677,7 @@ export class CheckoutEngine extends EventTarget {
         }
 
         if (!savedResult.success) {
-          throw new Error(savedResult.errorMessage || savedResult.error || "Payment failed.");
+          throw new Error(savedResult.errorMessage || savedResult.error || this.t("checkout.paymentFailedMessage", "Payment failed."));
         }
 
         const resolvedInvoiceId = savedResult.invoiceId || this._state.invoiceId || "";
@@ -2621,7 +2689,7 @@ export class CheckoutEngine extends EventTarget {
       // 4. Standard Payment Method flow
       const method = this.selectedPaymentMethod;
       if (!method) {
-        throw new Error("Please select a payment method.");
+        throw new Error(this.t("checkout.selectPaymentMethod", "Please select a payment method."));
       }
 
       const activeSession = this._state.paymentSession;
@@ -2644,14 +2712,14 @@ export class CheckoutEngine extends EventTarget {
           acceptedRecurringBilling: this._state.acceptedRecurringBilling,
         });
         if (!session.success) {
-          throw new Error(session.errorMessage || "Unable to initiate payment.");
+          throw new Error(session.errorMessage || this.t("checkout.initiatePaymentError", "Unable to initiate payment."));
         }
         this._patch({ paymentSession: session, invoiceId: session.invoiceId ?? null });
       }
 
       if (session.integrationType === IntegrationType.Redirect) {
         if (!session.redirectUrl) {
-          throw new Error("No payment redirect URL returned by provider.");
+          throw new Error(this.t("checkout.noRedirectUrlError", "No payment redirect URL returned by provider."));
         }
         this._patch({ phase: "redirecting" });
         safeRedirect(session.redirectUrl, { allowExternal: true });
@@ -2673,7 +2741,9 @@ export class CheckoutEngine extends EventTarget {
 
       if (!paymentResult.success) {
         const msg =
-          paymentResult.errorMessage || paymentResult.error || "Payment failed. Please check your details and try again.";
+          paymentResult.errorMessage ||
+          paymentResult.error ||
+          this.t("checkout.paymentFailedCheckDetails", "Payment failed. Please check your details and try again.");
         if (paymentResult.isFieldValidationError) {
           this._patch({ phase: "idle", generalError: "", paymentError: null });
           this.announce(msg);
@@ -2688,7 +2758,10 @@ export class CheckoutEngine extends EventTarget {
         { allowExternal: true },
       );
     } catch (error) {
-      const message = error instanceof Error ? error.message : "An error occurred processing your order.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : this.t("checkout.processOrderError", "An error occurred processing your order.");
       this._patch({
         phase: "idle",
         generalError: inPaymentStage ? "" : message,
@@ -3067,7 +3140,10 @@ export class CheckoutEngine extends EventTarget {
         };
       }
 
-      const errorMessage = result.errorMessage || result.message || "Express payment failed. Please try again.";
+      const errorMessage =
+        result.errorMessage ||
+        result.message ||
+        this.t("checkout.expressPaymentFailed", "Express payment failed. Please try again.");
       this._expressError = errorMessage;
       this._patch({ generalError: errorMessage });
       return { success: false, errorMessage };
@@ -3075,7 +3151,10 @@ export class CheckoutEngine extends EventTarget {
       if (requestId !== this._expressRequestId) {
         return { success: false, stale: true };
       }
-      const errorMessage = error instanceof Error ? error.message : "An error occurred processing your express payment.";
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : this.t("checkout.expressPaymentError", "An error occurred processing your express payment.");
       this._expressError = errorMessage;
       this._patch({ generalError: errorMessage });
       return { success: false, errorMessage };
@@ -3103,7 +3182,10 @@ export class CheckoutEngine extends EventTarget {
 
       if (!response.success) {
         this._patch({
-          shippingError: extractDetailedError(response, "Unable to update shipping selection."),
+          shippingError: extractDetailedError(
+            response,
+            this.t("checkout.updateShippingSelectionError", "Unable to update shipping selection."),
+          ),
         });
         return;
       }
@@ -3128,7 +3210,9 @@ export class CheckoutEngine extends EventTarget {
         this._invalidatePaymentSessionAndScheduleReinit();
       }
     } catch {
-      this._patch({ shippingError: "Unable to save shipping selection. Please try again." });
+      this._patch({
+        shippingError: this.t("checkout.saveShippingSelectionError", "Unable to save shipping selection. Please try again."),
+      });
     }
   }
 
@@ -3162,7 +3246,10 @@ export class CheckoutEngine extends EventTarget {
           suggestions: response.suggestions ?? [],
           isOpen: (response.suggestions ?? []).length > 0,
           activeIndex: -1,
-          error: response.success === false ? response.errorMessage || "Address lookup unavailable." : "",
+          error:
+            response.success === false
+              ? response.errorMessage || this.t("checkout.addressLookupUnavailable", "Address lookup unavailable.")
+              : "",
         },
       });
     } catch (error) {
@@ -3173,7 +3260,7 @@ export class CheckoutEngine extends EventTarget {
           isLoading: false,
           suggestions: [],
           isOpen: false,
-          error: "Address lookup failed.",
+          error: this.t("checkout.addressLookupFailed", "Address lookup failed."),
         },
       });
     }

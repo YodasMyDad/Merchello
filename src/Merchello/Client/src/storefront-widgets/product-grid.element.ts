@@ -7,10 +7,15 @@ import {
   createWidgetInstanceId,
   defineCustomElement,
   dispatchMerchelloEvent,
+  fetchWidgetLocalization,
+  formatWidgetString,
   getMonogram,
   resolveProductUrl,
   resolveSafeImageUrl,
   resolveStoreKey,
+  resolveWidgetCulture,
+  resolveWidgetDirection,
+  shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
 
 export interface GridProductItem {
@@ -82,12 +87,17 @@ export class MerchelloProductGridElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _loading = true;
   @state() private _errorMessage = "";
   @state() private _addError = "";
   @state() private _items: GridProductItem[] = [];
   @state() private _addingProductId: string | null = null;
   @state() private _addedProductId: string | null = null;
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private readonly _originId = createWidgetInstanceId("product-grid");
   private _initialized = false;
@@ -118,7 +128,22 @@ export class MerchelloProductGridElement extends LitElement {
     super.connectedCallback();
     window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
     window.addEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
+    void this._loadLocalization();
     void this.refresh();
+  }
+
+  private async _loadLocalization(): Promise<void> {
+    this._dir = resolveWidgetDirection(this.culture);
+    if (!shouldFetchWidgetLocalization(this.culture)) return;
+    const res = await fetchWidgetLocalization(this.storefrontApiBase, this.culture, resolveStoreKey(this.storeKey), this.credentials);
+    if (res) {
+      this._strings = res.strings;
+      this._dir = res.direction;
+    }
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
   }
 
   override disconnectedCallback(): void {
@@ -140,7 +165,10 @@ export class MerchelloProductGridElement extends LitElement {
       this._initialized = true;
       return;
     }
-    const reloadProps = ["collectionSlug", "collectionId", "productType", "query", "sortBy", "pageSize", "inStockOnly", "storeKey"];
+    if (changed.has("culture")) {
+      void this._loadLocalization();
+    }
+    const reloadProps = ["collectionSlug", "collectionId", "productType", "query", "sortBy", "pageSize", "inStockOnly", "storeKey", "culture"];
     if (reloadProps.some((p) => changed.has(p)) && this.isConnected) {
       void this.refresh();
     }
@@ -166,6 +194,8 @@ export class MerchelloProductGridElement extends LitElement {
     if (this.query?.trim()) params.set("q", this.query.trim());
     if (this.inStockOnly) params.set("inStockOnly", "true");
     if (this.productType?.trim()) params.set("productTypeAlias", this.productType.trim());
+    const culture = resolveWidgetCulture(this.culture);
+    if (culture) params.set("culture", culture);
 
     let url: string;
     if (this.collectionSlug?.trim()) {
@@ -184,7 +214,10 @@ export class MerchelloProductGridElement extends LitElement {
         return;
       }
       if (!res.ok) {
-        this._errorMessage = res.status === 404 ? "Collection not found." : "Unable to load products.";
+        this._errorMessage =
+          res.status === 404
+            ? this._t("widget.collectionNotFound", "Collection not found.")
+            : this._t("widget.unableToLoadProducts", "Unable to load products.");
         this._items = [];
         return;
       }
@@ -198,7 +231,7 @@ export class MerchelloProductGridElement extends LitElement {
         return;
       }
       if (requestId === this._refreshRequestId) {
-        this._errorMessage = "Network error loading products.";
+        this._errorMessage = this._t("widget.networkErrorLoadProducts", "Network error loading products.");
         this._items = [];
       }
     } finally {
@@ -271,29 +304,32 @@ export class MerchelloProductGridElement extends LitElement {
 
   private _renderPrice(item: GridProductItem): string {
     if (item.formattedMinPrice && item.minPrice !== item.maxPrice) {
-      return `From ${item.formattedMinPrice}`;
+      return this._t("widget.fromPrice", "From {0}", item.formattedMinPrice);
     }
     return item.formattedMinPrice || "";
   }
 
   override render() {
     if (this._loading) {
-      return html`<p class="status">Loading products...</p>`;
+      return html`<p class="status" dir=${this._dir}>${this._t("widget.loadingProducts", "Loading products...")}</p>`;
     }
 
     if (this._errorMessage) {
-      return html`<p class="status error" role="alert">${this._errorMessage}</p>`;
+      return html`<p class="status error" dir=${this._dir} role="alert">${this._errorMessage}</p>`;
     }
 
     if (this._items.length === 0) {
-      return html`<p class="status" part="empty">${this.emptyMessage}</p>`;
+      const emptyText = this.hasAttribute("empty-message")
+        ? this.emptyMessage
+        : this._t("widget.noProductsAvailable", this.emptyMessage);
+      return html`<p class="status" part="empty" dir=${this._dir}>${emptyText}</p>`;
     }
 
     const colCount = Math.min(6, Math.max(1, Math.floor(this.columns || 4)));
 
     return html`
-      ${this._addError ? html`<p class="status error" role="alert">${this._addError}</p>` : nothing}
-      <div class="grid" part="grid" style="--merchello-grid-columns: ${colCount}">
+      ${this._addError ? html`<p class="status error" dir=${this._dir} role="alert">${this._addError}</p>` : nothing}
+      <div class="grid" part="grid" dir=${this._dir} style="--merchello-grid-columns: ${colCount}">
         ${this._items.map((item) => {
           const href = resolveProductUrl(item.rootUrl, this.storePrefix);
           const img = resolveSafeImageUrl(item.imageUrl);
@@ -309,10 +345,10 @@ export class MerchelloProductGridElement extends LitElement {
                   ? html`<img src=${img} alt=${item.name} loading="lazy" decoding="async" />`
                   : html`<div class="placeholder" aria-hidden="true"><span>${getMonogram(item.name)}</span></div>`}
                 <div class="badges">
-                  ${item.isDigitalProduct ? html`<span class="badge">Digital</span>` : nothing}
-                  ${item.isSubscriptionProduct ? html`<span class="badge">Subscription</span>` : nothing}
-                  ${item.isBundle ? html`<span class="badge">Bundle</span>` : nothing}
-                  ${!item.inStock ? html`<span class="badge badge-muted">Out of Stock</span>` : nothing}
+                  ${item.isDigitalProduct ? html`<span class="badge">${this._t("widget.badgeDigital", "Digital")}</span>` : nothing}
+                  ${item.isSubscriptionProduct ? html`<span class="badge">${this._t("widget.badgeSubscription", "Subscription")}</span>` : nothing}
+                  ${item.isBundle ? html`<span class="badge">${this._t("widget.badgeBundle", "Bundle")}</span>` : nothing}
+                  ${!item.inStock ? html`<span class="badge badge-muted">${this._t("widget.outOfStock", "Out of Stock")}</span>` : nothing}
                 </div>
               </div>
 
@@ -323,7 +359,7 @@ export class MerchelloProductGridElement extends LitElement {
                 </h3>
                 <div class="price" part="price">
                   <span>${this._renderPrice(item)}</span>
-                  ${item.pricesIncludeTax ? html`<span class="tax-note">inc. tax</span>` : nothing}
+                  ${item.pricesIncludeTax ? html`<span class="tax-note">${this._t("widget.incTax", "inc. tax")}</span>` : nothing}
                 </div>
 
                 ${this.showAddToCart
@@ -336,11 +372,15 @@ export class MerchelloProductGridElement extends LitElement {
                           ?disabled=${isAdding}
                           @click=${() => void this._quickAdd(item)}
                         >
-                          ${isAdding ? "Adding..." : isAdded ? "Added!" : "Add to Cart"}
+                          ${isAdding
+                            ? this._t("widget.adding", "Adding...")
+                            : isAdded
+                              ? this._t("widget.added", "Added!")
+                              : this._t("widget.addToCart", "Add to Cart")}
                         </button>
                       `
                     : href
-                      ? html`<a class="action-btn action-outline" part="button" href=${href}>${hasMultipleVariants ? "Select Options" : "View Product"}</a>`
+                      ? html`<a class="action-btn action-outline" part="button" href=${href}>${hasMultipleVariants ? this._t("widget.selectOptions", "Select Options") : this._t("widget.viewProduct", "View Product")}</a>`
                       : nothing
                   : nothing}
               </div>
@@ -393,7 +433,7 @@ export class MerchelloProductGridElement extends LitElement {
       font-weight: 700;
       color: var(--merchello-muted, #6b7280);
     }
-    .badges { position: absolute; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .badges { position: absolute; inset-block-start: 10px; inset-inline-start: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
     .badge {
       padding: 3px 8px;
       border-radius: 999px;

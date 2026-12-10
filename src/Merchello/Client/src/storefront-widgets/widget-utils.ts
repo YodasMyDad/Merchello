@@ -36,6 +36,214 @@ export interface MerchelloStoreWindowConfig {
   homeUrl?: string | null;
   basketUrl?: string | null;
   checkoutUrl?: string | null;
+  culture?: string | null;
+  direction?: "ltr" | "rtl" | null;
+  strings?: Record<string, string> | null;
+}
+
+const RTL_LANGUAGE_CODES = new Set([
+  "ar",
+  "arc",
+  "dv",
+  "fa",
+  "ha",
+  "he",
+  "iw",
+  "khw",
+  "ks",
+  "ku",
+  "ps",
+  "sd",
+  "ug",
+  "ur",
+  "yi",
+]);
+
+export interface WidgetLocalizationResult {
+  culture: string;
+  direction: "ltr" | "rtl";
+  strings: Record<string, string>;
+}
+
+let cachedFetchRef: typeof fetch | null = null;
+const localizationCache = new Map<string, Promise<WidgetLocalizationResult | null>>();
+
+export function isRtlCulture(culture?: string | null): boolean {
+  const normalized = culture?.trim().toLowerCase();
+  if (!normalized) return false;
+  const base = normalized.split(/[-_]/)[0];
+  return RTL_LANGUAGE_CODES.has(base);
+}
+
+export function resolveWidgetCulture(explicit?: string | null): string {
+  const trimmedExplicit = explicit?.trim();
+  if (trimmedExplicit) return trimmedExplicit;
+
+  const fromWindow = getWindowStoreConfig()?.culture?.trim();
+  if (fromWindow) return fromWindow;
+
+  if (typeof document !== "undefined") {
+    const docLang = document.documentElement?.lang?.trim();
+    if (docLang) return docLang;
+  }
+
+  return "";
+}
+
+export function resolveWidgetDirection(
+  culture?: string | null,
+  explicitDirection?: string | null,
+): "ltr" | "rtl" {
+  const normalizedDir = explicitDirection?.trim().toLowerCase();
+  if (normalizedDir === "rtl" || normalizedDir === "ltr") {
+    return normalizedDir;
+  }
+
+  const resolvedCulture = resolveWidgetCulture(culture);
+  if (resolvedCulture) {
+    return isRtlCulture(resolvedCulture) ? "rtl" : "ltr";
+  }
+
+  const windowDir = getWindowStoreConfig()?.direction?.trim().toLowerCase();
+  if (windowDir === "rtl" || windowDir === "ltr") {
+    return windowDir;
+  }
+
+  if (typeof document !== "undefined") {
+    const docDir = document.documentElement?.dir?.trim().toLowerCase();
+    if (docDir === "rtl" || docDir === "ltr") {
+      return docDir;
+    }
+  }
+
+  return "ltr";
+}
+
+export function formatWidgetString(
+  strings: Record<string, string>,
+  key: string,
+  fallback: string,
+  ...args: Array<string | number>
+): string {
+  const raw = strings[key];
+  let result = typeof raw === "string" && raw.trim().length > 0 ? raw : fallback;
+  for (let i = 0; i < args.length; i++) {
+    result = result.split(`{${i}}`).join(String(args[i]));
+  }
+  return result;
+}
+
+export function shouldFetchWidgetLocalization(explicitCulture?: string | null): boolean {
+  if (explicitCulture?.trim()) return true;
+  const windowCulture = getWindowStoreConfig()?.culture?.trim();
+  if (windowCulture) {
+    const lc = windowCulture.toLowerCase();
+    return lc !== "en" && lc !== "en-gb";
+  }
+  if (typeof document !== "undefined") {
+    const docLang = document.documentElement?.lang?.trim();
+    if (docLang) {
+      const lc = docLang.toLowerCase();
+      return lc !== "en" && lc !== "en-gb";
+    }
+  }
+  return false;
+}
+
+export function resolveStorefrontLocalizationBase(apiBase: string): string {
+  const base = apiBase.replace(/\/+$/, "");
+  if (/\/storefront\/catalog$/i.test(base)) {
+    return base.replace(/\/catalog$/i, "");
+  }
+  if (/\/account$/i.test(base)) {
+    return base.replace(/\/account$/i, "/storefront");
+  }
+  if (/\/checkout(?:\/.*)?$/i.test(base)) {
+    return base.replace(/\/checkout(?:\/.*)?$/i, "/storefront");
+  }
+  if (/\/storefront$/i.test(base)) {
+    return base;
+  }
+  return "/api/merchello/storefront";
+}
+
+export async function fetchWidgetLocalization(
+  apiBase: string,
+  explicitCulture: string | null | undefined,
+  storeKey: string | null,
+  credentials: RequestCredentials,
+): Promise<WidgetLocalizationResult | null> {
+  const targetCulture = resolveWidgetCulture(explicitCulture);
+  const windowConfig = getWindowStoreConfig();
+  if (
+    windowConfig?.strings &&
+    typeof windowConfig.strings === "object" &&
+    !Array.isArray(windowConfig.strings) &&
+    (!explicitCulture?.trim() ||
+      explicitCulture.trim().toLowerCase() === windowConfig.culture?.trim().toLowerCase())
+  ) {
+    return {
+      culture: targetCulture || windowConfig.culture || "en",
+      direction: resolveWidgetDirection(targetCulture, windowConfig.direction),
+      strings: windowConfig.strings,
+    };
+  }
+
+  if (cachedFetchRef !== globalThis.fetch) {
+    cachedFetchRef = globalThis.fetch;
+    localizationCache.clear();
+  }
+
+  const storefrontBase = resolveStorefrontLocalizationBase(apiBase);
+  const query = targetCulture ? `?culture=${encodeURIComponent(targetCulture)}` : "";
+  const url = `${storefrontBase}/localization${query}`;
+  const cacheKey = `${url}::${storeKey ?? ""}::${credentials}`;
+
+  const existing = localizationCache.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  const task = (async (): Promise<WidgetLocalizationResult | null> => {
+    try {
+      const res = await fetch(url, buildRequestInit(storeKey, credentials));
+      if (!res.ok) return null;
+      const data = (await res.json().catch(() => null)) as {
+        culture?: unknown;
+        direction?: unknown;
+        isRtl?: unknown;
+        strings?: unknown;
+      } | null;
+      if (
+        !data ||
+        typeof data !== "object" ||
+        !data.strings ||
+        typeof data.strings !== "object" ||
+        Array.isArray(data.strings)
+      ) {
+        return null;
+      }
+      const resolvedCulture = typeof data.culture === "string" && data.culture.trim() ? data.culture.trim() : targetCulture;
+      const explicitDir =
+        typeof data.direction === "string"
+          ? data.direction
+          : data.isRtl === true
+            ? "rtl"
+            : data.isRtl === false
+              ? "ltr"
+              : undefined;
+      return {
+        culture: resolvedCulture || "en",
+        direction: resolveWidgetDirection(resolvedCulture, explicitDir),
+        strings: data.strings as Record<string, string>,
+      };
+    } catch {
+      return null;
+    }
+  })();
+
+  localizationCache.set(cacheKey, task);
+  return task;
 }
 
 interface MerchelloWindow extends Window {
