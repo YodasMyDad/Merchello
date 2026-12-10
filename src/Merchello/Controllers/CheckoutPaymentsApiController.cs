@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Payments.Dtos;
@@ -32,6 +33,10 @@ public class CheckoutPaymentsApiController(
 {
     private const int MaxPaymentRequestsPerMinute = 30;
     private static readonly TimeSpan PaymentRateLimitWindow = TimeSpan.FromMinutes(1);
+    private static readonly JsonSerializerOptions HtmlSafeJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.Default
+    };
     [HttpGet("payment-methods")]
     [ProducesResponseType<IReadOnlyCollection<PaymentMethodDto>>(StatusCodes.Status200OK)]
     public Task<IReadOnlyCollection<PaymentMethodDto>> GetPaymentMethods(CancellationToken cancellationToken = default) =>
@@ -258,28 +263,7 @@ public class CheckoutPaymentsApiController(
     [Produces("text/html")]
     public async Task<IActionResult> WorldPayThreeDsReturn(CancellationToken cancellationToken = default)
     {
-        var websiteUrl = merchelloSettings?.Value.Store.WebsiteUrl;
-        if (storeSettingsService != null)
-        {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
-            {
-                websiteUrl = runtime.Merchello.Store.WebsiteUrl;
-            }
-        }
-
-        string? configuredOrigin = null;
-        if (!string.IsNullOrWhiteSpace(websiteUrl) &&
-            Uri.TryCreate(websiteUrl.Trim(), UriKind.Absolute, out var uri) &&
-            (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
-        {
-            configuredOrigin = uri.GetLeftPart(UriPartial.Authority);
-        }
-
-        var configuredOriginJson = configuredOrigin != null
-            ? JsonSerializer.Serialize(configuredOrigin)
-            : "null";
+        var configuredOriginJson = await ResolveConfiguredStoreOriginJsonAsync(cancellationToken);
 
         var html = $$"""
             <!DOCTYPE html>
@@ -307,6 +291,97 @@ public class CheckoutPaymentsApiController(
             """;
 
         return Content(html, "text/html; charset=utf-8");
+    }
+
+    /// <summary>
+    /// Opayo 3D Secure v2 ACS challenge iframe return endpoint (notificationURL).
+    /// Receives the ACS POSTed cRes/cres value and forwards it via postMessage to the parent checkout window
+    /// (same-origin and configured Store.WebsiteUrl origin for headless SPAs).
+    /// </summary>
+    [HttpPost("opayo/3ds-return")]
+    [HttpGet("opayo/3ds-return")]
+    [AllowAnonymous]
+    [ApiExplorerSettings(IgnoreApi = true)]
+    [Produces("text/html")]
+    public async Task<IActionResult> OpayoThreeDsReturn(CancellationToken cancellationToken = default)
+    {
+        string? cRes = null;
+        if (Request.HasFormContentType)
+        {
+            var form = await Request.ReadFormAsync(cancellationToken);
+            cRes = form["cres"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(cRes))
+            {
+                cRes = form["cRes"].FirstOrDefault();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(cRes))
+        {
+            cRes = Request.Query["cres"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(cRes))
+            {
+                cRes = Request.Query["cRes"].FirstOrDefault();
+            }
+        }
+
+        var trimmedCRes = string.IsNullOrWhiteSpace(cRes) ? null : cRes.Trim();
+        var cResJson = JsonSerializer.Serialize(trimmedCRes, HtmlSafeJsonOptions);
+        var configuredOriginJson = await ResolveConfiguredStoreOriginJsonAsync(cancellationToken);
+
+        var html = $$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head><meta charset="utf-8" /><title>Verification Complete</title></head>
+            <body>
+            <script>
+            (function () {
+              try {
+                if (window.parent && window.parent !== window) {
+                  var targets = [window.location.origin];
+                  var configuredOrigin = {{configuredOriginJson}};
+                  if (configuredOrigin && targets.indexOf(configuredOrigin) === -1) {
+                    targets.push(configuredOrigin);
+                  }
+                  var payload = { type: "opayo-3ds-challenge-complete", cRes: {{cResJson}} };
+                  for (var i = 0; i < targets.length; i++) {
+                    window.parent.postMessage(payload, targets[i]);
+                  }
+                }
+              } catch (_) {}
+            })();
+            </script>
+            </body>
+            </html>
+            """;
+
+        return Content(html, "text/html; charset=utf-8");
+    }
+
+    private async Task<string> ResolveConfiguredStoreOriginJsonAsync(CancellationToken cancellationToken)
+    {
+        var websiteUrl = merchelloSettings?.Value.Store.WebsiteUrl;
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
+            {
+                websiteUrl = runtime.Merchello.Store.WebsiteUrl;
+            }
+        }
+
+        string? configuredOrigin = null;
+        if (!string.IsNullOrWhiteSpace(websiteUrl) &&
+            Uri.TryCreate(websiteUrl.Trim(), UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            configuredOrigin = uri.GetLeftPart(UriPartial.Authority);
+        }
+
+        return configuredOrigin != null
+            ? JsonSerializer.Serialize(configuredOrigin, HtmlSafeJsonOptions)
+            : "null";
     }
 
     [HttpGet("payment-options")]

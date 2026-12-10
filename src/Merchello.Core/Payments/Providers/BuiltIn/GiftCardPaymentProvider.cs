@@ -50,15 +50,12 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.InvoiceId == Guid.Empty)
-        {
-            return Task.FromResult(PaymentSessionResult.Failed("Invoice ID is required."));
-        }
+        var sessionReference = request.InvoiceId == Guid.Empty ? Guid.NewGuid() : request.InvoiceId;
 
         return Task.FromResult(new PaymentSessionResult
         {
             Success = true,
-            SessionId = $"gc-{request.InvoiceId:N}",
+            SessionId = $"gc-{sessionReference:N}",
             IntegrationType = PaymentIntegrationType.DirectForm,
             FormFields = [],
             ProviderAlias = Metadata.Alias,

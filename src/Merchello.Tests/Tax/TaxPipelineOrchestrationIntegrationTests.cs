@@ -1,23 +1,34 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Tests.Tax.Providers;
+using Merchello.Tests.Tax.Services;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Xunit;
@@ -195,6 +206,200 @@ public class TaxPipelineOrchestrationIntegrationTests : IClassFixture<ServiceTes
         editResult.Success.ShouldBeFalse();
         editResult.ErrorMessage.ShouldNotBeNull();
         editResult.ErrorMessage.ShouldContain("Deterministic provider failure.");
+    }
+
+    [Fact]
+    public async Task CalculateBasketAndCreateOrder_DestinationMode_ForwardsWarehouseOriginAddressToExternalProvider()
+    {
+        var capturingProvider = new CapturingTaxProvider();
+        var registered = new RegisteredTaxProvider(
+            capturingProvider,
+            new TaxProviderSetting { ProviderKey = capturingProvider.Metadata.Alias, IsEnabled = true },
+            configuration: null);
+        _fixture.TaxProviderManagerMock
+            .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registered);
+        _fixture.TaxProviderManagerMock
+            .Setup(x => x.GetShippingTaxConfigurationAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ShippingTaxConfigurationResult.ProviderCalculated());
+
+        var (warehouse, _, product) = await CreateShippingScenarioAsync(productPrice: 100m, countryCode: "GB");
+        var trackedWarehouse = await _fixture.DbContext.Warehouses.SingleAsync(w => w.Id == warehouse.Id);
+        trackedWarehouse.Address.PostalCode = "EC1A 1BB";
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var basket = await CreateBasketAsync("GB", "USD", (product, 1));
+        capturingProvider.LastRequest.ShouldNotBeNull();
+        capturingProvider.LastRequest!.OriginAddress.ShouldNotBeNull();
+        capturingProvider.LastRequest.OriginAddress!.CountryCode.ShouldBe("GB");
+        capturingProvider.LastRequest.OriginAddress.PostalCode.ShouldBe("EC1A 1BB");
+
+        var address = CreateAddress("GB", "origin-wire@example.com");
+        var checkoutSession = await BuildCheckoutSessionAsync(basket, address);
+        var createResult = await _invoiceService.CreateOrderFromBasketAsync(basket, checkoutSession);
+        createResult.Success.ShouldBeTrue();
+        capturingProvider.LastRequest.OriginAddress.ShouldNotBeNull();
+        capturingProvider.LastRequest.OriginAddress!.PostalCode.ShouldBe("EC1A 1BB");
+    }
+
+    [Fact]
+    public async Task CalculateBasketAndCreateOrder_TaxExemptUnderGrossPricing_StripsHomeVatBeforeCallingExternalProvider()
+    {
+        var settings = _fixture.GetService<IOptions<MerchelloSettings>>().Value;
+        var prevPricesIncludeTax = settings.PricesIncludeTax;
+        var prevShippingPricesIncludeTax = settings.ShippingPricesIncludeTax;
+        var prevHomeCountry = settings.HomeTaxCountryCode;
+        var prevDefaultCountry = settings.DefaultShippingCountry;
+        var prevCurrency = settings.StoreCurrencyCode;
+
+        try
+        {
+            settings.PricesIncludeTax = true;
+            settings.ShippingPricesIncludeTax = true;
+            settings.HomeTaxCountryCode = "GB";
+            settings.DefaultShippingCountry = "GB";
+            settings.StoreCurrencyCode = "GBP";
+
+            var capturingProvider = new CapturingTaxProvider();
+            var registered = new RegisteredTaxProvider(
+                capturingProvider,
+                new TaxProviderSetting { ProviderKey = capturingProvider.Metadata.Alias, IsEnabled = true },
+                configuration: null);
+            _fixture.TaxProviderManagerMock
+                .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(registered);
+            _fixture.TaxProviderManagerMock
+                .Setup(x => x.GetShippingTaxConfigurationAsync("GB", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ShippingTaxConfigurationResult.FixedRate(20m));
+
+            var (warehouse, _, product) = await CreateShippingScenarioAsync(productPrice: 120m, countryCode: "GB");
+            var dataBuilder = _fixture.CreateDataBuilder();
+            var exemptCustomer = dataBuilder.CreateCustomer("gross-exempt-ext@example.com", "B2B", "Buyer");
+            exemptCustomer.TaxExempt = true;
+            exemptCustomer.TaxExemptionNumber = "GB123456789";
+            exemptCustomer.MemberKey = Guid.NewGuid();
+            await dataBuilder.SaveChangesAsync();
+            _fixture.DbContext.ChangeTracker.Clear();
+
+            var basket = _checkoutService.CreateBasket("GBP");
+            basket.CustomerId = exemptCustomer.Id;
+            basket.BillingAddress = CreateAddress("GB", exemptCustomer.Email);
+            basket.ShippingAddress = CreateAddress("GB", exemptCustomer.Email);
+            basket.LineItems.Add(_checkoutService.CreateLineItem(product, 1));
+
+            await _checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = "GB",
+                ShippingAmountOverride = 12.00m
+            });
+
+            capturingProvider.LastRequest.ShouldNotBeNull();
+            capturingProvider.LastRequest!.IsTaxExempt.ShouldBeTrue();
+            capturingProvider.LastRequest.PricesIncludeTax.ShouldBeFalse();
+            capturingProvider.LastRequest.ShippingPricesIncludeTax.ShouldBeFalse();
+            capturingProvider.LastRequest.LineItems.ShouldHaveSingleItem();
+            capturingProvider.LastRequest.LineItems[0].Amount.ShouldBe(100.00m);
+            capturingProvider.LastRequest.ShippingAmount.ShouldBe(10.00m);
+
+            var checkoutSession = await BuildCheckoutSessionAsync(basket, CreateAddress("GB", exemptCustomer.Email));
+            var createResult = await _invoiceService.CreateOrderFromBasketAsync(basket, checkoutSession);
+            createResult.Success.ShouldBeTrue();
+            capturingProvider.LastRequest.PricesIncludeTax.ShouldBeFalse();
+            capturingProvider.LastRequest.ShippingPricesIncludeTax.ShouldBeFalse();
+            capturingProvider.LastRequest.LineItems[0].Amount.ShouldBe(100.00m);
+            // Shipping option fixedCost is 6.00 gross @ 20% VAT -> 5.00 net
+            capturingProvider.LastRequest.ShippingAmount.ShouldBe(5.00m);
+        }
+        finally
+        {
+            settings.PricesIncludeTax = prevPricesIncludeTax;
+            settings.ShippingPricesIncludeTax = prevShippingPricesIncludeTax;
+            settings.HomeTaxCountryCode = prevHomeCountry;
+            settings.DefaultShippingCountry = prevDefaultCountry;
+            settings.StoreCurrencyCode = prevCurrency;
+        }
+    }
+
+    [Fact]
+    public async Task CreateOrderAndManualOrder_NonDefaultStore_StampsStoreIdBeforeValidationNotifications()
+    {
+        var secondaryStoreId = Guid.NewGuid();
+        var (warehouse, _, product) = await CreateShippingScenarioAsync(productPrice: 50m, countryCode: "GB");
+
+        Guid? invoiceSavingStoreId = null;
+        Guid? orderCreatingStoreId = null;
+        Guid? orderSavingStoreId = null;
+
+        var mockPublisher = new Mock<IMerchelloNotificationPublisher>();
+        mockPublisher
+            .Setup(p => p.PublishCancelableAsync(It.IsAny<InvoiceSavingNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<InvoiceSavingNotification, CancellationToken>((n, _) => invoiceSavingStoreId = n.Invoice.StoreId)
+            .ReturnsAsync(false);
+        mockPublisher
+            .Setup(p => p.PublishCancelableAsync(It.IsAny<OrderCreatingNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<OrderCreatingNotification, CancellationToken>((n, _) => orderCreatingStoreId = n.Order.StoreId)
+            .ReturnsAsync(false);
+        mockPublisher
+            .Setup(p => p.PublishCancelableAsync(It.IsAny<OrderSavingNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<OrderSavingNotification, CancellationToken>((n, _) => orderSavingStoreId = n.Order.StoreId)
+            .ReturnsAsync(false);
+
+        var storeContext = _fixture.GetService<IStoreContext>();
+        var customInvoiceService = ActivatorUtilities.CreateInstance<InvoiceService>(_fixture.ServiceProvider, mockPublisher.Object);
+
+        using (storeContext.BeginScope(secondaryStoreId, "secondary-store", isDefaultStore: false))
+        {
+            var basket = await CreateBasketAsync("GB", "USD", (product, 1));
+            basket.StoreId = secondaryStoreId;
+            var address = CreateAddress("GB", "store-stamp@example.com");
+            var checkoutSession = await BuildCheckoutSessionAsync(basket, address);
+
+            var basketOrderResult = await customInvoiceService.CreateOrderFromBasketAsync(basket, checkoutSession);
+            basketOrderResult.Success.ShouldBeTrue();
+            invoiceSavingStoreId.ShouldBe(secondaryStoreId);
+            orderCreatingStoreId.ShouldBe(secondaryStoreId);
+            orderSavingStoreId.ShouldBe(secondaryStoreId);
+
+            // Reset and verify CreateManualOrderAsync stamps StoreId before notifications as well
+            invoiceSavingStoreId = null;
+            orderCreatingStoreId = null;
+            orderSavingStoreId = null;
+
+            var manualResult = await customInvoiceService.CreateManualOrderAsync(
+                new CreateManualOrderDto
+                {
+                    BillingAddress = new AddressDto
+                    {
+                        Name = "Manual Buyer",
+                        Email = "manual-stamp@example.com",
+                        AddressOne = "1 High St",
+                        TownCity = "London",
+                        PostalCode = "SW1A 1AA",
+                        CountryCode = "GB"
+                    },
+                    CustomItems =
+                    [
+                        new AddCustomItemDto
+                        {
+                            Name = "Custom Service",
+                            Sku = "MANUAL-1",
+                            Price = 25m,
+                            Quantity = 1,
+                            TaxGroupId = null,
+                            IsPhysicalProduct = false
+                        }
+                    ]
+                },
+                authorId: Guid.NewGuid(),
+                authorName: "Test Admin");
+
+            manualResult.Success.ShouldBeTrue();
+            invoiceSavingStoreId.ShouldBe(secondaryStoreId);
+            orderCreatingStoreId.ShouldBe(secondaryStoreId);
+            orderSavingStoreId.ShouldBe(secondaryStoreId);
+        }
     }
 
     private async Task ConfigureExternalProviderAsync(

@@ -71,7 +71,7 @@ function createOverview(overrides: Partial<McpOverviewDto> = {}): McpOverviewDto
     pendingProposalsCount: 0,
     supportedScopes: [
       {
-        name: "store:read",
+        name: "setup:read",
         description: "Read store configuration and diagnostics.",
         isWriteScope: false,
         requiredPermissions: ["Merchello.Settings.Read"],
@@ -222,7 +222,7 @@ describe("mcp settings tab and api key modal", () => {
             clientName: "Claude.ai",
             userKey: "user-1",
             userName: "admin",
-            scopes: ["store:read", "catalog:read"],
+            scopes: ["setup:read", "catalog:read"],
             accessTokenPrefix: "mch_at_1",
             accessTokenExpiresAtUtc: "2026-12-08T00:00:00Z",
             refreshTokenExpiresAtUtc: "2027-01-01T00:00:00Z",
@@ -260,7 +260,7 @@ describe("mcp settings tab and api key modal", () => {
           keyPrefix: "mch_live_sec",
           userKey: "user-1",
           userName: "admin",
-          scopes: ["store:read"],
+          scopes: ["setup:read"],
           rateLimitPerMinute: 60,
           expiresAtUtc: null,
           lastUsedAtUtc: null,

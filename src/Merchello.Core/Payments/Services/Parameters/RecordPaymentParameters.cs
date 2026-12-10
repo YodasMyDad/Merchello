@@ -23,6 +23,14 @@ public class RecordPaymentParameters
     public required string TransactionId { get; init; }
 
     /// <summary>
+    /// Optional original authorization transaction ID when a capture webhook reports a distinct capture
+    /// transaction ID (e.g., PayPal PAYMENT.CAPTURE.COMPLETED or Buckaroo Capture push), allowing the
+    /// existing Authorized payment to transition to Captured and adopt the new capture transaction ID
+    /// instead of creating a duplicate payment record.
+    /// </summary>
+    public string? OriginalTransactionId { get; init; }
+
+    /// <summary>
     /// Optional idempotency key to deduplicate payment records.
     /// </summary>
     public string? IdempotencyKey { get; init; }

@@ -1,9 +1,11 @@
 import { LitElement, html, css, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
   buildRequestInit,
+  createWidgetInstanceId,
+  defineCustomElement,
   dispatchMerchelloEvent,
   resolveStoreKey,
 } from "./widget-utils.js";
@@ -19,7 +21,6 @@ export interface SwitcherCurrency {
   decimalPlaces: number;
 }
 
-@customElement("merchello-country-switcher")
 export class MerchelloCountrySwitcherElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/storefront";
@@ -48,26 +49,146 @@ export class MerchelloCountrySwitcherElement extends LitElement {
   @state() private _loading = false;
   @state() private _errorMessage = "";
 
+  private readonly _originId = createWidgetInstanceId("country-switcher");
+  private readonly _listboxId = `${this._originId}-listbox`;
+  private _refreshScheduled = false;
+  private _scheduledRefreshToken = 0;
+  private _refreshRequestId = 0;
+  private _refreshAbortController: AbortController | null = null;
+
+  private _scheduleRefresh(): void {
+    if (this._refreshScheduled) return;
+    this._refreshScheduled = true;
+    const token = ++this._scheduledRefreshToken;
+    queueMicrotask(() => {
+      if (token !== this._scheduledRefreshToken) return;
+      this._refreshScheduled = false;
+      if (this.isConnected) {
+        void this.refresh();
+      }
+    });
+  }
+
+  private _focusOptionAt(index: number): void {
+    const options = Array.from(this.shadowRoot?.querySelectorAll<HTMLButtonElement>(".option") ?? []);
+    if (options.length === 0) return;
+    const bounded = ((index % options.length) + options.length) % options.length;
+    options[bounded]?.focus();
+  }
+
+  private _openMenu(initialIndex?: number): void {
+    if (this._open) return;
+    this._open = true;
+    void this.updateComplete.then(() => {
+      if (!this._open || this._countries.length === 0) return;
+      if (initialIndex !== undefined) {
+        this._focusOptionAt(initialIndex);
+        return;
+      }
+      const activeIdx = this._countries.findIndex(
+        (c) => c.code.toUpperCase() === this._currentCode.toUpperCase(),
+      );
+      this._focusOptionAt(activeIdx >= 0 ? activeIdx : 0);
+    });
+  }
+
+  private _closeMenu(restoreFocus = false): void {
+    if (!this._open) return;
+    this._open = false;
+    if (restoreFocus) {
+      void this.updateComplete.then(() => {
+        this.shadowRoot?.querySelector<HTMLButtonElement>(".trigger")?.focus();
+      });
+    }
+  }
+
+  private _handleTriggerKeyDown(e: KeyboardEvent): void {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!this._open) {
+        this._openMenu();
+      } else {
+        this._focusOptionAt(0);
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!this._open) {
+        this._openMenu(Math.max(0, this._countries.length - 1));
+      } else {
+        this._focusOptionAt(Math.max(0, this._countries.length - 1));
+      }
+    } else if (e.key === "Home" && this._open) {
+      e.preventDefault();
+      this._focusOptionAt(0);
+    } else if (e.key === "End" && this._open) {
+      e.preventDefault();
+      this._focusOptionAt(Math.max(0, this._countries.length - 1));
+    }
+  }
+
+  private _handleMenuKeyDown(e: KeyboardEvent): void {
+    const options = Array.from(this.shadowRoot?.querySelectorAll<HTMLButtonElement>(".option") ?? []);
+    if (options.length === 0) return;
+    const activeEl = this.shadowRoot?.activeElement as HTMLButtonElement | null;
+    const currentIdx = activeEl ? options.indexOf(activeEl) : -1;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      this._focusOptionAt(currentIdx < 0 ? 0 : currentIdx + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      this._focusOptionAt(currentIdx <= 0 ? options.length - 1 : currentIdx - 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      this._focusOptionAt(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      this._focusOptionAt(options.length - 1);
+    } else if (e.key === "Tab") {
+      this._closeMenu(false);
+    }
+  }
+
   private readonly _onDocumentClick = (e: MouseEvent): void => {
     if (!this._open) return;
     const path = e.composedPath();
     if (!path.includes(this)) {
-      this._open = false;
+      this._closeMenu(false);
     }
   };
 
   private readonly _onKeyDown = (e: KeyboardEvent): void => {
     if (e.key === "Escape" && this._open) {
-      this._open = false;
+      e.preventDefault();
+      this._closeMenu(true);
     }
   };
 
   private readonly _onExternalCountryChanged = (e: Event): void => {
-    const customEvent = e as CustomEvent<{ source?: string }>;
-    if (customEvent.detail?.source === "country-switcher") {
+    const customEvent = e as CustomEvent<{
+      source?: string;
+      originId?: string;
+      countryCode?: string;
+      countryName?: string;
+      currencyCode?: string;
+      currencySymbol?: string;
+    }>;
+    if (customEvent.detail?.originId && customEvent.detail.originId === this._originId) {
       return;
     }
-    void this.refresh();
+    if (customEvent.detail?.countryCode) {
+      this._currentCode = customEvent.detail.countryCode;
+      if (customEvent.detail.countryName) {
+        this._currentName = customEvent.detail.countryName;
+      }
+      if (customEvent.detail.currencyCode) {
+        this._currencyCode = customEvent.detail.currencyCode;
+      }
+      if (customEvent.detail.currencySymbol) {
+        this._currencySymbol = customEvent.detail.currencySymbol;
+      }
+    }
+    this._scheduleRefresh();
   };
 
   override connectedCallback(): void {
@@ -83,31 +204,49 @@ export class MerchelloCountrySwitcherElement extends LitElement {
     document.removeEventListener("click", this._onDocumentClick);
     window.removeEventListener("keydown", this._onKeyDown);
     window.removeEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onExternalCountryChanged);
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
+    this._refreshAbortController?.abort();
+    this._refreshAbortController = null;
   }
 
   public async refresh(): Promise<void> {
+    this._refreshScheduled = false;
+    this._scheduledRefreshToken += 1;
+    const requestId = ++this._refreshRequestId;
+    this._refreshAbortController?.abort();
+    const controller = new AbortController();
+    this._refreshAbortController = controller;
+
     this._loading = true;
     this._errorMessage = "";
     try {
       const res = await fetch(
         `${this.apiBase.replace(/\/+$/, "")}/shipping/countries`,
-        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials),
+        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, { signal: controller.signal }),
       );
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) return;
       if (!res.ok) return;
       const data = (await res.json()) as {
         countries?: SwitcherCountry[];
         current?: SwitcherCountry;
         currency?: SwitcherCurrency;
       };
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) return;
       this._countries = data.countries ?? [];
       this._currentCode = data.current?.code ?? "";
       this._currentName = data.current?.name ?? "";
       this._currencyCode = data.currency?.currencyCode ?? "";
       this._currencySymbol = data.currency?.currencySymbol ?? "";
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
       // Silent initial load failure
     } finally {
-      this._loading = false;
+      if (requestId === this._refreshRequestId) {
+        this._loading = false;
+      }
     }
   }
 
@@ -149,6 +288,7 @@ export class MerchelloCountrySwitcherElement extends LitElement {
 
       dispatchMerchelloEvent(MERCHELLO_EVENTS.COUNTRY_CHANGED, {
         source: "country-switcher",
+        originId: this._originId,
         countryCode: this._currentCode,
         countryName: this._currentName,
         currencyCode: this._currencyCode,
@@ -156,11 +296,14 @@ export class MerchelloCountrySwitcherElement extends LitElement {
       });
       dispatchMerchelloEvent(MERCHELLO_EVENTS.CURRENCY_CHANGED, {
         source: "country-switcher",
+        originId: this._originId,
         currencyCode: this._currencyCode,
         currencySymbol: this._currencySymbol,
       });
       dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
         source: "country-switcher",
+        originId: this._originId,
+        action: "locale",
       });
 
       if (this.reloadOnChange) {
@@ -189,8 +332,16 @@ export class MerchelloCountrySwitcherElement extends LitElement {
           ?disabled=${this._loading && this._countries.length === 0}
           aria-haspopup="listbox"
           aria-expanded=${this._open ? "true" : "false"}
+          aria-controls=${this._open ? this._listboxId : nothing}
           aria-label="Shipping country: ${this._currentName || "Select country"}${this._currencyCode ? `, currency ${this._currencyCode}` : ""}"
-          @click=${() => (this._open = !this._open)}
+          @click=${() => {
+            if (this._open) {
+              this._closeMenu(false);
+            } else {
+              this._openMenu();
+            }
+          }}
+          @keydown=${(e: KeyboardEvent) => this._handleTriggerKeyDown(e)}
         >
           <svg class="globe" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <circle cx="12" cy="12" r="9.5" />
@@ -204,7 +355,14 @@ export class MerchelloCountrySwitcherElement extends LitElement {
 
         ${this._open
           ? html`
-              <div class="menu" part="menu" role="listbox" aria-label="Shipping country and currency">
+              <div
+                id=${this._listboxId}
+                class="menu"
+                part="menu"
+                role="listbox"
+                aria-label="Shipping country and currency"
+                @keydown=${(e: KeyboardEvent) => this._handleMenuKeyDown(e)}
+              >
                 <div class="menu-header">Shipping Country &amp; Currency</div>
                 ${this._errorMessage ? html`<div class="error" role="alert">${this._errorMessage}</div>` : nothing}
                 ${this._countries.length === 0
@@ -321,17 +479,23 @@ export class MerchelloCountrySwitcherElement extends LitElement {
       text-align: left;
       cursor: pointer;
     }
-    .option:hover { background: var(--merchello-surface-subtle, #f3f4f6); }
+    .option:hover, .option:focus-visible { background: var(--merchello-surface-subtle, #f3f4f6); outline: none; }
     .option.is-active {
       background: var(--merchello-accent, #111827);
       color: var(--merchello-accent-contrast, #ffffff);
       font-weight: 600;
+    }
+    .option.is-active:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: -2px;
     }
     .code { opacity: 0.7; font-size: 0.78rem; }
     .empty, .error { padding: 8px 14px; font-size: 0.84rem; color: var(--merchello-muted, #6b7280); }
     .error { color: var(--merchello-danger, #b91c1c); }
   `;
 }
+
+defineCustomElement("merchello-country-switcher", MerchelloCountrySwitcherElement);
 
 declare global {
   interface HTMLElementTagNameMap {

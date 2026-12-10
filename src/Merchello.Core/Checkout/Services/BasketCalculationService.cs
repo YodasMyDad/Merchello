@@ -21,6 +21,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
@@ -111,19 +112,19 @@ public class BasketCalculationService(
         basket.IsTaxEstimated = false;
         basket.TaxEstimationReason = null;
 
-        // Resolve effective tax country/region (Origin vs Destination)
+        // Resolve warehouse ship-from origin address for external tax providers and origin-based tax calculation
         var taxSource = effectiveSettings.TaxCalculationSource;
-        Address? originAddress = null;
+        var originAddress = await ResolveOriginTaxAddressAsync(
+            runtimeSettings?.DefaultWarehouseId,
+            effectiveSettings,
+            cancellationToken,
+            fallbackToDefaultCountry: taxSource == TaxCalculationSource.Origin);
         var taxCountryCode = resolvedCountryCode;
         var taxStateCode = stateCode;
-        if (taxSource == TaxCalculationSource.Origin)
+        if (taxSource == TaxCalculationSource.Origin && !string.IsNullOrWhiteSpace(originAddress?.CountryCode))
         {
-            originAddress = await ResolveOriginTaxAddressAsync(runtimeSettings?.DefaultWarehouseId, effectiveSettings, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(originAddress?.CountryCode))
-            {
-                taxCountryCode = originAddress.CountryCode;
-                taxStateCode = originAddress.CountyState?.RegionCode;
-            }
+            taxCountryCode = originAddress.CountryCode;
+            taxStateCode = originAddress.CountyState?.RegionCode;
         }
 
         // Resolve location-specific tax rates for basket line items
@@ -385,18 +386,30 @@ public class BasketCalculationService(
             effectivePaymentMethodAlias,
             cancellationToken);
 
-        // When EnableCrossBorderDynamicVat is enabled with gross catalog/shipping prices, strip embedded home VAT
-        // before calling external providers so Avalara/StripeTax/TaxJar calculate destination tax on the true base net
-        // (matching our customer charge and provider tax ledger).
-        var stripHomeVatForExternalProvider = enableCrossBorderDynamicVat && (pricesIncludeTax || shippingPricesIncludeTax);
+        // When EnableCrossBorderDynamicVat or IsTaxExempt is active with gross catalog/shipping prices, strip embedded
+        // home VAT before calling external providers so Avalara/StripeTax/TaxJar calculate destination tax or record
+        // exempt net sales matching the true base net charged to the customer.
+        var stripHomeVatForExternalProvider = (enableCrossBorderDynamicVat || isTaxExempt) && (pricesIncludeTax || shippingPricesIncludeTax);
         var providerLineItems = stripHomeVatForExternalProvider && pricesIncludeTax
             ? StripEmbeddedHomeVatFromTaxableLineItems(taxableLineItems, homeTaxRatesByGroup, homeTaxRate, currencyCode)
             : taxableLineItems;
         var effectiveHomeShippingRate = ResolveEffectiveHomeShippingRate(
             basket.LineItems, homeTaxRatesByGroup, homeTaxRate, pricesIncludeTax);
-        var providerShippingAmount = stripHomeVatForExternalProvider && shippingPricesIncludeTax && effectiveHomeShippingRate > 0m && effectiveNetTaxableShipping > 0m
-            ? currencyService.Round(effectiveNetTaxableShipping / (1m + (effectiveHomeShippingRate / 100m)), currencyCode)
+        var providerShippingBase = isTaxExempt && shippingPricesIncludeTax
+            ? netTaxableShippingForProvider
             : effectiveNetTaxableShipping;
+        var providerShippingAmount = stripHomeVatForExternalProvider && shippingPricesIncludeTax && effectiveHomeShippingRate > 0m && providerShippingBase > 0m
+            ? currencyService.Round(providerShippingBase / (1m + (effectiveHomeShippingRate / 100m)), currencyCode)
+            : providerShippingBase;
+        Dictionary<string, string>? taxExtendedData = null;
+        if (protectedData.TryGetValue(TaxLifecycleExtendedDataKeys.TaxJarExemptionType, out var taxJarExemptionType) &&
+            !string.IsNullOrWhiteSpace(taxJarExemptionType))
+        {
+            taxExtendedData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [TaxLifecycleExtendedDataKeys.TaxJarExemptionType] = taxJarExemptionType.Trim()
+            };
+        }
 
         var orchestrationResult = taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
@@ -418,7 +431,8 @@ public class BasketCalculationService(
                     PricesIncludeTax = pricesIncludeTax && !stripHomeVatForExternalProvider,
                     ShippingPricesIncludeTax = shippingPricesIncludeTax && !stripHomeVatForExternalProvider,
                     HomeTaxRate = homeTaxRate,
-                    HomeTaxRatesByGroup = homeTaxRatesByGroup
+                    HomeTaxRatesByGroup = homeTaxRatesByGroup,
+                    ExtendedData = taxExtendedData
                 },
                 cancellationToken)
             : TaxOrchestrationResult.Centralized();
@@ -539,8 +553,11 @@ public class BasketCalculationService(
             basket.Total = currencyService.Round(
                 basket.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + effectiveNetShipping + paymentFee,
                 currencyCode);
-            basket.EffectiveShippingTaxRate = !isTaxExempt && providerShippingAmount > 0
-                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / providerShippingAmount) * 100m, 4)
+            var shippingRateDenominator = shippingPricesIncludeTax && !stripHomeVatForExternalProvider
+                ? providerShippingAmount - orchestrationResult.ProviderResult.ShippingTax
+                : providerShippingAmount;
+            basket.EffectiveShippingTaxRate = !isTaxExempt && shippingRateDenominator > 0m
+                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / shippingRateDenominator) * 100m, 4)
                 : null;
             basket.IsTaxEstimated = orchestrationResult.ProviderResult.IsEstimated;
             basket.TaxEstimationReason = orchestrationResult.ProviderResult.IsEstimated
@@ -953,7 +970,8 @@ public class BasketCalculationService(
     private async Task<Address?> ResolveOriginTaxAddressAsync(
         Guid? defaultWarehouseId,
         MerchelloSettings effectiveSettings,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool fallbackToDefaultCountry = true)
     {
         if (warehouseService != null)
         {
@@ -974,7 +992,7 @@ public class BasketCalculationService(
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry))
+        if (fallbackToDefaultCountry && !string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry))
         {
             return new Address { CountryCode = effectiveSettings.DefaultShippingCountry };
         }

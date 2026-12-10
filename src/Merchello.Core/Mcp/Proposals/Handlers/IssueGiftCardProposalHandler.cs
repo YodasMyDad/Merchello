@@ -59,7 +59,36 @@ public class IssueGiftCardProposalHandler(IGiftCardService giftCardService) : IM
 
         if (!string.IsNullOrWhiteSpace(payload.CurrencyCode))
         {
-            payload.CurrencyCode = payload.CurrencyCode.Trim().ToUpperInvariant();
+            var trimmedCurrency = payload.CurrencyCode.Trim();
+            if (trimmedCurrency.Length != 3 || !trimmedCurrency.All(char.IsAsciiLetter))
+            {
+                result.AddErrorMessage("currencyCode must be a valid 3-letter ISO currency code (e.g. USD, EUR, GBP).");
+                return Task.FromResult(result);
+            }
+            payload.CurrencyCode = trimmedCurrency.ToUpperInvariant();
+        }
+        else
+        {
+            payload.CurrencyCode = null;
+        }
+
+        if (payload.IssuedToCustomerId.HasValue && payload.IssuedToCustomerId.Value == Guid.Empty)
+        {
+            result.AddErrorMessage("issuedToCustomerId must be a valid non-empty UUID when provided.");
+            return Task.FromResult(result);
+        }
+
+        if (payload.ExpirationDate.HasValue)
+        {
+            var normalizedExpiry = payload.ExpirationDate.Value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(payload.ExpirationDate.Value, DateTimeKind.Utc)
+                : payload.ExpirationDate.Value.ToUniversalTime();
+            if (normalizedExpiry <= DateTime.UtcNow)
+            {
+                result.AddErrorMessage("expirationDate must be in the future.");
+                return Task.FromResult(result);
+            }
+            payload.ExpirationDate = normalizedExpiry;
         }
 
         var currencyLabel = string.IsNullOrWhiteSpace(payload.CurrencyCode) ? "store currency" : payload.CurrencyCode;
@@ -70,9 +99,63 @@ public class IssueGiftCardProposalHandler(IGiftCardService giftCardService) : IM
                 Entity = "GiftCard",
                 Field = "Issuance",
                 Operation = "create",
-                NewValue = $"{currencyLabel} {payload.InitialBalance:0.00} ({payload.CardType}, reloadable={payload.IsReloadable}, activateImmediately={payload.ActivateImmediately})"
+                NewValue = $"{currencyLabel} {payload.InitialBalance:0.00} ({payload.CardType}, reloadable={payload.IsReloadable}, activateImmediately={payload.ActivateImmediately}, generatePin={payload.GeneratePin})"
+            },
+            new()
+            {
+                Entity = "GiftCard",
+                Field = "GeneratePin",
+                Operation = "create",
+                NewValue = payload.GeneratePin.ToString()
             }
         };
+
+        if (!string.IsNullOrWhiteSpace(payload.RecipientName) || !string.IsNullOrWhiteSpace(payload.RecipientEmail))
+        {
+            var recipientParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(payload.RecipientName)) recipientParts.Add($"Name={payload.RecipientName.Trim()}");
+            if (!string.IsNullOrWhiteSpace(payload.RecipientEmail)) recipientParts.Add($"Email={payload.RecipientEmail.Trim()}");
+            changes.Add(new McpProposalChangeItem
+            {
+                Entity = "GiftCard",
+                Field = "Recipient",
+                Operation = "create",
+                NewValue = string.Join(", ", recipientParts)
+            });
+        }
+
+        if (payload.IssuedToCustomerId.HasValue)
+        {
+            changes.Add(new McpProposalChangeItem
+            {
+                Entity = "GiftCard",
+                Field = "IssuedToCustomerId",
+                Operation = "create",
+                NewValue = payload.IssuedToCustomerId.Value.ToString("D")
+            });
+        }
+
+        if (payload.ExpirationDate.HasValue)
+        {
+            changes.Add(new McpProposalChangeItem
+            {
+                Entity = "GiftCard",
+                Field = "ExpirationDate",
+                Operation = "create",
+                NewValue = payload.ExpirationDate.Value.ToString("O")
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(payload.BatchNumber))
+        {
+            changes.Add(new McpProposalChangeItem
+            {
+                Entity = "GiftCard",
+                Field = "BatchNumber",
+                Operation = "create",
+                NewValue = payload.BatchNumber.Trim()
+            });
+        }
 
         var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
         var snapshotHash = McpCryptoHelper.ComputeSha256Hex(payloadJson);

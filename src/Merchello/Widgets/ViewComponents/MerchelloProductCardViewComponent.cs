@@ -1,5 +1,7 @@
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Products.Extensions;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -32,7 +34,11 @@ public class MerchelloProductCardViewComponent(
     IMediaService? mediaService = null,
     MediaUrlGeneratorCollection? mediaUrlGenerators = null,
     ICompositeViewEngine? viewEngine = null,
-    IStoreContext? storeContext = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    IStoreContext? storeContext = null,
+    IPriceResolutionService? priceResolutionService = null,
+    ICheckoutMemberService? checkoutMemberService = null,
+    ICustomerSegmentService? customerSegmentService = null,
+    ICustomerService? customerService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
     public async Task<IViewComponentResult> InvokeAsync(
         Product product,
@@ -50,12 +56,13 @@ public class MerchelloProductCardViewComponent(
     {
         ArgumentNullException.ThrowIfNull(product);
 
-        var resolvedDisplayContext = displayContext ?? await storefrontContext.GetDisplayContextAsync(RequestAborted);
+        var ct = RequestAborted;
+        var resolvedDisplayContext = displayContext ?? await storefrontContext.GetDisplayContextAsync(ct);
 
         var rawImage = preloadedImageGuid;
         if (!hasPreloadedImage)
         {
-            var imageDict = await productService.GetProductImagesAsync([product.Id], RequestAborted);
+            var imageDict = await productService.GetProductImagesAsync([product.Id], ct);
             rawImage = imageDict.GetValueOrDefault(product.Id);
         }
 
@@ -69,14 +76,31 @@ public class MerchelloProductCardViewComponent(
 
         if (string.IsNullOrEmpty(imageUrl) && !string.IsNullOrWhiteSpace(fallbackImageUrl))
         {
-            imageUrl = fallbackImageUrl.Trim();
+            imageUrl = StorefrontMediaUrlResolver.Resolve(
+                fallbackImageUrl,
+                mediaCache,
+                mediaService,
+                mediaUrlGenerators,
+                width: 600,
+                height: 600);
         }
 
-        var displayPrice = await product.GetDisplayPriceAsync(
+        var memberContext = priceResolutionService != null
+            ? await StorefrontWidgetPriceResolver.ResolveMemberContextAsync(
+                checkoutMemberService,
+                customerSegmentService,
+                customerService,
+                ct)
+            : null;
+
+        var displayPrice = await StorefrontWidgetPriceResolver.ResolveDisplayPriceAsync(
+            product,
             resolvedDisplayContext,
             taxService,
             currencyService,
-            RequestAborted);
+            priceResolutionService,
+            memberContext,
+            ct: ct);
 
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,
@@ -100,6 +124,28 @@ public class MerchelloProductCardViewComponent(
             }
         }
 
+        var variantCount = product.ProductRoot?.Products?.Count ?? 0;
+        var productTypeName = product.ProductRoot?.ProductType?.Name;
+        if (showAddToCart && variantCount <= 1 && product.ProductRootId != Guid.Empty)
+        {
+            var loadedRoot = await productService.GetProductRoot(
+                product.ProductRootId,
+                includeProducts: true,
+                cancellationToken: ct);
+            if (loadedRoot != null)
+            {
+                if (loadedRoot.Products != null)
+                {
+                    variantCount = Math.Max(variantCount, loadedRoot.Products.Count);
+                }
+
+                if (string.IsNullOrEmpty(productTypeName))
+                {
+                    productTypeName = loadedRoot.ProductType?.Name;
+                }
+            }
+        }
+
         var pathPrefix = ResolvePathPrefix();
         var productUrl = BuildProductUrl(
             pathPrefix,
@@ -108,6 +154,8 @@ public class MerchelloProductCardViewComponent(
             product.Id);
 
         var normalizedHeadingTag = headingTag is "h2" or "h3" or "h4" ? headingTag : "h3";
+        var isOnSale = product.OnSale ||
+            (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount);
 
         var model = new MerchelloProductCardViewModel
         {
@@ -115,13 +163,13 @@ public class MerchelloProductCardViewComponent(
             ProductRootId = product.ProductRootId,
             Name = product.ProductRoot?.RootName ?? product.Name ?? "Product",
             Sku = product.Sku,
-            ProductTypeName = product.ProductRoot?.ProductType?.Name,
+            ProductTypeName = productTypeName,
             IsDigitalProduct = product.ProductRoot?.IsDigitalProduct ?? false,
             IsSubscriptionProduct = product.ProductRoot?.IsSubscriptionProduct ?? false,
             IsBundle = product.IsBundle,
-            OnSale = product.OnSale,
+            OnSale = isOnSale,
             CanPurchase = product.AvailableForPurchase && product.CanPurchase,
-            HasMultipleVariants = (product.ProductRoot?.Products?.Count ?? 0) > 1,
+            HasMultipleVariants = variantCount > 1,
             DiscountPercentage = discountPercentage,
             ImageUrl = imageUrl,
             ProductUrl = productUrl,

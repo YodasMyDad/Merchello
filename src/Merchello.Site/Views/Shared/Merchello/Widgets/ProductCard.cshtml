@@ -1,3 +1,4 @@
+@using System.Globalization
 @model MerchelloProductCardViewModel
 @*
     Starter Site override of Merchello's built-in ProductCard Razor widget
@@ -114,7 +115,25 @@
                 }
                 @if (Model.ShowTaxNote && dp.IncludesTax)
                 {
-                    <span class="product-card-tax-note">inc. @dp.TaxRate.ToString("0.##")% VAT</span>
+                    <span class="product-card-tax-note">inc. @dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture)% tax</span>
+                }
+            </div>
+        }
+
+        @if (Model.ShowAddToCart)
+        {
+            <div class="product-card-actions">
+                @if (!Model.HasMultipleVariants && Model.CanPurchase)
+                {
+                    <merchello-add-to-cart product-id="@Model.ProductId"
+                                           open-cart="@(Model.OpenCartOnAdd ? "true" : "false")"
+                                           store-key="@Model.StoreKey"></merchello-add-to-cart>
+                }
+                else
+                {
+                    <a href="@Model.ProductUrl" class="btn btn-outline-dark btn-sm w-100">
+                        @(Model.HasMultipleVariants ? "Select Options" : "View Product")
+                    </a>
                 }
             </div>
         }

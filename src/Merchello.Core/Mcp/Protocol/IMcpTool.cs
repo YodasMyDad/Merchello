@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core.Mcp.Security;
 
 namespace Merchello.Core.Mcp.Protocol;
 
@@ -24,6 +25,8 @@ public interface IMcpTool
     bool MatchAnyPermission => false;
 
     bool IsStageTool { get; }
+
+    bool ReadOnlyHint => !IsStageTool && !McpScopes.IsWriteScope(RequiredScope);
 
     bool IdempotentHint => !IsStageTool;
 

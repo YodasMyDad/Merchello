@@ -27,6 +27,11 @@ internal static class StorefrontMediaUrlResolver
 
         var trimmed = rawImage.Trim();
 
+        if (trimmed.Contains('\\'))
+        {
+            return null;
+        }
+
         if (trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal))
         {
             return trimmed;

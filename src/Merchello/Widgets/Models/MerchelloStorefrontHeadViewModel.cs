@@ -13,7 +13,7 @@ public class MerchelloStorefrontHeadViewModel
     public string? StoreKey { get; init; }
     public string PathPrefix { get; init; } = string.Empty;
     public string HomeUrl { get; init; } = "/";
-    public string BasketUrl { get; init; } = "/basket";
+    public string? BasketUrl { get; init; }
     public string CheckoutUrl { get; init; } = "/checkout";
     public bool IncludeScripts { get; init; } = true;
     public bool IncludeStyles { get; init; } = true;

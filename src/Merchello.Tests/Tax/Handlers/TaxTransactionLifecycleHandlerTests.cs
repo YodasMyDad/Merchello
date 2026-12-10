@@ -2,13 +2,18 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Handlers;
@@ -16,6 +21,8 @@ using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Warehouses.Models;
+using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -256,6 +263,483 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
                 CancellationToken.None));
     }
 
+    [Fact]
+    public async Task InvoiceCancelled_WhenFullyRefunded_SkipsVoidAndMarksVoidedWithoutDoubleCredit()
+    {
+        var invoice = await SeedInvoiceAsync(
+            "avalara",
+            initialTxId: "INV-FULL-REF",
+            recordedTxId: "INV-FULL-REF",
+            total: 110m,
+            tax: 10m);
+
+        var paidPayment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = 110m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment,
+            CurrencyCode = "USD"
+        };
+        var refundPayment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = -110m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Refund,
+            CurrencyCode = "USD"
+        };
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var persisted = await db.Invoices.SingleAsync(i => i.Id == invoice.Id);
+            var updatedExtendedData = new Dictionary<string, object>(persisted.ExtendedData)
+            {
+                [Constants.ExtendedDataKeys.TaxProviderRefundedPaymentIds] =
+                    System.Text.Json.JsonSerializer.Serialize(new[] { refundPayment.Id.ToString("N") })
+            };
+            persisted.ExtendedData = updatedExtendedData;
+            db.Payments.AddRange(paidPayment, refundPayment);
+            await db.SaveChangesAsync();
+        }
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("avalara");
+        var realPaymentService = _fixture.GetService<IPaymentService>();
+
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            realPaymentService,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        await handler.HandleAsync(new InvoiceCancelledNotification(invoice, "Cancelled after full refund", 1), CancellationToken.None);
+
+        lifecycleProvider.VoidRequests.ShouldBeEmpty();
+        lifecycleProvider.RefundRequests.ShouldBeEmpty();
+
+        await using var verifyDb = _fixture.CreateDbContext();
+        var reloaded = await verifyDb.Invoices.SingleAsync(i => i.Id == invoice.Id);
+        reloaded.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.TaxProviderVoidedAtUtc).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task InvoiceCancelled_WhenPartiallyRefunded_SendsCancelRemainderRefundInsteadOfVoidIdempotently()
+    {
+        var invoice = await SeedInvoiceAsync(
+            "stripe-tax",
+            initialTxId: "taxcalc_partial_1",
+            recordedTxId: "tax_txn_partial_1",
+            total: 110m,
+            tax: 10m);
+
+        var paidPayment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = 110m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment,
+            CurrencyCode = "USD"
+        };
+        var partialRefund = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = -55m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.PartialRefund,
+            CurrencyCode = "USD"
+        };
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var persisted = await db.Invoices.SingleAsync(i => i.Id == invoice.Id);
+            var updatedExtendedData = new Dictionary<string, object>(persisted.ExtendedData)
+            {
+                [Constants.ExtendedDataKeys.TaxProviderRefundedPaymentIds] =
+                    System.Text.Json.JsonSerializer.Serialize(new[] { partialRefund.Id.ToString("N") })
+            };
+            persisted.ExtendedData = updatedExtendedData;
+            db.Payments.AddRange(paidPayment, partialRefund);
+            await db.SaveChangesAsync();
+        }
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax");
+        var realPaymentService = _fixture.GetService<IPaymentService>();
+
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            realPaymentService,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        await handler.HandleAsync(new InvoiceCancelledNotification(invoice, "Cancel remainder", 1), CancellationToken.None);
+        // Replay to confirm full idempotency
+        await handler.HandleAsync(new InvoiceCancelledNotification(invoice, "Cancel remainder", 1), CancellationToken.None);
+
+        lifecycleProvider.VoidRequests.ShouldBeEmpty();
+        lifecycleProvider.RefundRequests.ShouldHaveSingleItem();
+        var cancelRefund = lifecycleProvider.RefundRequests[0];
+        cancelRefund.OriginalTransactionId.ShouldBe("tax_txn_partial_1");
+        cancelRefund.RefundReference.ShouldBe($"{invoice.InvoiceNumber}-cancel-rem");
+        cancelRefund.RefundAmount.ShouldBe(55m);
+        cancelRefund.RefundTaxAmount.ShouldBe(5m);
+        cancelRefund.IsFullRefund.ShouldBeFalse();
+        cancelRefund.HasPriorRefunds.ShouldBeTrue();
+
+        await using var verifyDb = _fixture.CreateDbContext();
+        var reloaded = await verifyDb.Invoices.SingleAsync(i => i.Id == invoice.Id);
+        reloaded.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.TaxProviderVoidedAtUtc).ShouldBeTrue();
+        reloaded.ExtendedData[Constants.ExtendedDataKeys.TaxProviderRefundedPaymentIds]
+            .UnwrapJsonElement()!.ToString()!.ShouldContain(invoice.Id.ToString("N"));
+    }
+
+    [Fact]
+    public async Task PaymentCreated_WhenDefaultStoreInvoiceUnderSecondaryAmbientStore_ScopesToDefaultStore()
+    {
+        var invoice = await SeedInvoiceAsync("avalara", "INV-DEFAULT-STORE", total: 100m, tax: 8m, storeId: null);
+        var lifecycleProvider = new StubLifecycleTaxProvider("avalara");
+
+        var paymentServiceMock = new Mock<IPaymentService>();
+        paymentServiceMock
+            .Setup(x => x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+
+        var secondaryStoreId = Guid.NewGuid();
+        var scopeDisposed = false;
+        var storeContextMock = new Mock<IStoreContext>();
+        storeContextMock.SetupGet(s => s.CurrentStoreId).Returns(secondaryStoreId);
+        storeContextMock.SetupGet(s => s.IsDefaultStore).Returns(false);
+        storeContextMock.SetupGet(s => s.IsAllStoresScope).Returns(false);
+        storeContextMock
+            .Setup(s => s.BeginScope(Guid.Empty, StoreContext.DefaultStoreKey, true))
+            .Returns(new DisposableAction(() => scopeDisposed = true));
+
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            paymentServiceMock.Object,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance,
+            storeContextMock.Object);
+
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment
+            {
+                Id = Guid.NewGuid(),
+                InvoiceId = invoice.Id,
+                Amount = 100m,
+                PaymentSuccess = true,
+                PaymentType = PaymentType.Payment
+            }),
+            CancellationToken.None);
+
+        storeContextMock.Verify(s => s.BeginScope(Guid.Empty, StoreContext.DefaultStoreKey, true), Times.Once);
+        scopeDisposed.ShouldBeTrue();
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task PaymentCreated_GrossPricingWithDiscountsFreeShippingGiftCardAndPaymentFee_ReconcilesTaxExclusiveCommit()
+    {
+        // UK Gross store (20% VAT):
+        // Product £120 gross with -£24 order discount -> £96 gross (£80 net + £16 VAT)
+        // Shipping £12 gross with -£6 FreeShipping -> £6 gross (£5 net + £1 VAT)
+        // GiftCard £25 (non-taxable, excluded from provider)
+        // PaymentFee £3 + £0.60 PaymentFeeTax (excluded from provider)
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("London WH", "GB");
+        warehouse.Address.AddressOne = "10 Warehouse Rd";
+        warehouse.Address.TownCity = "London";
+        warehouse.Address.PostalCode = "EC1A 1BB";
+        var customer = builder.CreateCustomer($"gross-{Guid.NewGuid():N}@example.com", "Gross", "Buyer");
+        var invoice = builder.CreateInvoice(customer.Email, 130.60m, customer);
+        invoice.PricesIncludeTax = true;
+        invoice.CurrencyCode = "GBP";
+        invoice.SubTotal = 145.00m; // £120 product + £25 gift card
+        invoice.Discount = 30.00m; // £24 order + £6 free shipping
+        invoice.AdjustedSubTotal = 121.00m; // £96 product + £25 gift card
+        invoice.PaymentFee = 3.00m;
+        invoice.Tax = 17.60m; // £16 product + £1 shipping + £0.60 payment fee tax
+        invoice.Total = 130.60m;
+        invoice.ShippingAddress = new Address
+        {
+            AddressOne = "10 Downing St",
+            TownCity = "London",
+            PostalCode = "SW1A 1AA",
+            CountryCode = "GB"
+        };
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderAlias] = "taxjar";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderTransactionId] = invoice.InvoiceNumber;
+        invoice.ExtendedData[Constants.ExtendedDataKeys.EffectiveShippingTaxRate] = 20m;
+        invoice.ExtendedData[TaxLifecycleExtendedDataKeys.TaxJarExemptionType] = "wholesale";
+
+        var order = builder.CreateOrder(invoice, warehouse, shippingOption: null, OrderStatus.ReadyToFulfill);
+        order.ShippingCost = 12.00m;
+        order.LineItems =
+        [
+            new LineItem
+            {
+                Id = Guid.NewGuid(),
+                OrderId = order.Id,
+                Sku = "UK-WIDGET",
+                Name = "UK Widget",
+                Quantity = 1,
+                Amount = 120.00m,
+                IsTaxable = true,
+                TaxRate = 20m,
+                LineItemType = LineItemType.Product
+            },
+            new LineItem
+            {
+                Id = Guid.NewGuid(),
+                OrderId = order.Id,
+                Sku = "DISC-ORDER",
+                Name = "Order Discount",
+                Quantity = 1,
+                Amount = -24.00m,
+                IsTaxable = false,
+                LineItemType = LineItemType.Discount,
+                ExtendedData = new Dictionary<string, object>
+                {
+                    [Constants.ExtendedDataKeys.DiscountValueType] = nameof(DiscountValueType.FixedAmount),
+                    [Constants.ExtendedDataKeys.DiscountValue] = 24.00m
+                }
+            },
+            new LineItem
+            {
+                Id = Guid.NewGuid(),
+                OrderId = order.Id,
+                Sku = "DISC-SHIP",
+                Name = "Half Off Shipping",
+                Quantity = 1,
+                Amount = -6.00m,
+                IsTaxable = false,
+                LineItemType = LineItemType.Discount,
+                ExtendedData = new Dictionary<string, object>
+                {
+                    [Constants.ExtendedDataKeys.DiscountCategory] = nameof(DiscountCategory.FreeShipping)
+                }
+            },
+            new LineItem
+            {
+                Id = Guid.NewGuid(),
+                OrderId = order.Id,
+                Sku = "GIFT-25",
+                Name = "Gift Card",
+                Quantity = 1,
+                Amount = 25.00m,
+                IsTaxable = false,
+                LineItemType = LineItemType.GiftCard
+            },
+            new LineItem
+            {
+                Id = Guid.NewGuid(),
+                OrderId = order.Id,
+                Sku = "PAYFEE-CARD",
+                Name = "Card Surcharge",
+                Quantity = 1,
+                Amount = 3.00m,
+                IsTaxable = true,
+                TaxRate = 20m,
+                LineItemType = LineItemType.PaymentFee
+            }
+        ];
+
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("taxjar");
+        var paymentServiceMock = new Mock<IPaymentService>();
+        paymentServiceMock
+            .Setup(x => x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings
+                {
+                    PricesIncludeTax = true,
+                    ShippingPricesIncludeTax = true
+                }
+            });
+
+        var warehouseServiceMock = new Mock<IWarehouseService>();
+        warehouseServiceMock
+            .Setup(w => w.GetWarehouseByIdAsync(warehouse.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(warehouse);
+
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            paymentServiceMock.Object,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance,
+            storeContext: null,
+            storeSettingsService: storeSettingsMock.Object,
+            warehouseService: warehouseServiceMock.Object);
+
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment
+            {
+                Id = Guid.NewGuid(),
+                InvoiceId = invoice.Id,
+                Amount = 130.60m,
+                PaymentSuccess = true,
+                PaymentType = PaymentType.Payment
+            }),
+            CancellationToken.None);
+
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem();
+        var commit = lifecycleProvider.CommitRequests[0];
+        commit.SubTotal.ShouldBe(80.00m);
+        commit.ShippingAmount.ShouldBe(5.00m);
+        commit.TotalTax.ShouldBe(17.00m); // £16 product + £1 shipping (payment fee tax £0.60 excluded)
+        commit.OriginAddress.ShouldNotBeNull();
+        commit.OriginAddress!.PostalCode.ShouldBe("EC1A 1BB");
+        commit.ExtendedData.ShouldNotBeNull();
+        commit.ExtendedData![TaxLifecycleExtendedDataKeys.TaxJarExemptionType].ShouldBe("wholesale");
+
+        commit.LineItems.ShouldHaveSingleItem();
+        commit.LineItems[0].UnitPrice.ShouldBe(100.00m);
+        commit.LineItems[0].Discount.ShouldBe(20.00m);
+        commit.LineItems[0].TaxAmount.ShouldBe(16.00m);
+    }
+
+    [Fact]
+    public async Task PaymentRefunded_WhenInvoiceIncludesGiftCardAndPaymentFee_CapsPartialRefundToProviderCoveredTotal()
+    {
+        // Product $100 + $10 tax = $110 provider-covered; GiftCard $50 + PaymentFee $5 = $165 total.
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("US WH", "US");
+        warehouse.Address.PostalCode = "94111";
+        var customer = builder.CreateCustomer($"cap-{Guid.NewGuid():N}@example.com", "Cap", "Tester");
+        var invoice = builder.CreateInvoice(customer.Email, 165m, customer);
+        invoice.CurrencyCode = "USD";
+        invoice.SubTotal = 150m;
+        invoice.AdjustedSubTotal = 150m;
+        invoice.PaymentFee = 5m;
+        invoice.Tax = 10m;
+        invoice.Total = 165m;
+        invoice.ShippingAddress = new Address { CountryCode = "US", PostalCode = "90001" };
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderAlias] = "stripe-tax";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId] = "tax_txn_cap_1";
+
+        var order = builder.CreateOrder(invoice, warehouse, shippingOption: null, OrderStatus.ReadyToFulfill);
+        order.ShippingCost = 0m;
+        order.LineItems =
+        [
+            new LineItem
+            {
+                Id = Guid.NewGuid(),
+                OrderId = order.Id,
+                Sku = "PROD-100",
+                Name = "Product",
+                Quantity = 1,
+                Amount = 100m,
+                IsTaxable = true,
+                TaxRate = 10m,
+                LineItemType = LineItemType.Product
+            },
+            new LineItem
+            {
+                Id = Guid.NewGuid(),
+                OrderId = order.Id,
+                Sku = "GC-50",
+                Name = "Gift Card",
+                Quantity = 1,
+                Amount = 50m,
+                IsTaxable = false,
+                LineItemType = LineItemType.GiftCard
+            }
+        ];
+
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax");
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            Mock.Of<IPaymentService>(),
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        var originalPayment = new Payment { Id = Guid.NewGuid(), InvoiceId = invoice.Id, Amount = 165m, PaymentSuccess = true };
+        var refundPayment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = -120m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.PartialRefund
+        };
+
+        await handler.HandleAsync(new PaymentRefundedNotification(originalPayment, refundPayment), CancellationToken.None);
+
+        lifecycleProvider.RefundRequests.ShouldHaveSingleItem();
+        var req = lifecycleProvider.RefundRequests[0];
+        req.ProviderCoveredTotal.ShouldBe(110m);
+        req.RefundAmount.ShouldBe(110m);
+        req.IsFullRefund.ShouldBeTrue();
+        req.RefundTaxAmount.ShouldBe(10m);
+        req.OriginAddress.ShouldNotBeNull();
+        req.OriginAddress!.PostalCode.ShouldBe("94111");
+    }
+
+    [Fact]
+    public async Task PaymentCreated_WhenCallerTokenCancelledAfterProviderCommit_StillPersistsMetadata()
+    {
+        var invoice = await SeedInvoiceAsync("stripe-tax", "taxcalc_ct_1", total: 110m, tax: 10m);
+        using var cts = new CancellationTokenSource();
+        var lifecycleProvider = new StubLifecycleTaxProvider(
+            "stripe-tax",
+            recordedTxId: "tax_txn_ct_1",
+            onCommit: () => cts.Cancel());
+
+        var paymentServiceMock = new Mock<IPaymentService>();
+        paymentServiceMock
+            .Setup(x => x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            paymentServiceMock.Object,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment
+            {
+                Id = Guid.NewGuid(),
+                InvoiceId = invoice.Id,
+                Amount = 110m,
+                PaymentSuccess = true,
+                PaymentType = PaymentType.Payment
+            }),
+            cts.Token);
+
+        await using var db = _fixture.CreateDbContext();
+        var reloaded = await db.Invoices.SingleAsync(i => i.Id == invoice.Id);
+        reloaded.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc).ShouldBeTrue();
+        reloaded.ExtendedData[Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId]
+            .UnwrapJsonElement()!.ToString().ShouldBe("tax_txn_ct_1");
+    }
+
     private async Task<Invoice> SeedInvoiceAsync(
         string providerAlias,
         string initialTxId,
@@ -319,7 +803,8 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
     private sealed class StubLifecycleTaxProvider(
         string alias,
         string? recordedTxId = null,
-        bool throwOnCommit = false) : TaxProviderBase, ITaxTransactionLifecycleProvider
+        bool throwOnCommit = false,
+        Action? onCommit = null) : TaxProviderBase, ITaxTransactionLifecycleProvider
     {
         public List<TaxTransactionCommitRequest> CommitRequests { get; } = [];
         public List<TaxTransactionVoidRequest> VoidRequests { get; } = [];
@@ -343,6 +828,7 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
             CancellationToken cancellationToken = default)
         {
             CommitRequests.Add(request);
+            onCommit?.Invoke();
             if (throwOnCommit)
             {
                 throw new InvalidOperationException("Simulated provider outage");

@@ -1,5 +1,7 @@
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Products.Extensions;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
@@ -36,7 +38,12 @@ public class MerchelloProductGridViewComponent(
     IMediaService? mediaService = null,
     MediaUrlGeneratorCollection? mediaUrlGenerators = null,
     ICompositeViewEngine? viewEngine = null,
-    IStoreContext? storeContext = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    IStoreContext? storeContext = null,
+    IPriceResolutionService? priceResolutionService = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICheckoutMemberService? checkoutMemberService = null,
+    ICustomerSegmentService? customerSegmentService = null,
+    ICustomerService? customerService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
     public async Task<IViewComponentResult> InvokeAsync(
         IEnumerable<Product>? products = null,
@@ -61,7 +68,13 @@ public class MerchelloProductGridViewComponent(
     {
         var ct = RequestAborted;
         var limit = Math.Clamp(take, 1, 48);
+        var hasExplicitProducts = products != null;
         var resolvedProducts = products?.ToList() ?? await LoadProductsAsync(collectionId, collectionSlug, bestSellers, limit, orderBy, ct);
+
+        if (hasExplicitProducts && showAddToCart && resolvedProducts.Count > 0)
+        {
+            resolvedProducts = await HydrateMissingSiblingVariantsAsync(resolvedProducts, ct);
+        }
 
         var resolvedContext = displayContext ?? await storefrontContext.GetDisplayContextAsync(ct);
 
@@ -78,6 +91,15 @@ public class MerchelloProductGridViewComponent(
         {
             imageMap = [];
         }
+
+        var memberContext = priceResolutionService != null && resolvedProducts.Count > 0
+            ? await StorefrontWidgetPriceResolver.ResolveMemberContextAsync(
+                checkoutMemberService,
+                customerSegmentService,
+                customerService,
+                ct)
+            : null;
+        var taxRateCache = new Dictionary<Guid, decimal>();
 
         var pathPrefix = ResolvePathPrefix();
         var resolvedStoreKey = ResolveStoreKey();
@@ -97,10 +119,24 @@ public class MerchelloProductGridViewComponent(
 
             if (string.IsNullOrEmpty(imageUrl) && fallbackImageResolver != null)
             {
-                imageUrl = fallbackImageResolver(product);
+                imageUrl = StorefrontMediaUrlResolver.Resolve(
+                    fallbackImageResolver(product),
+                    mediaCache,
+                    mediaService,
+                    mediaUrlGenerators,
+                    width: 600,
+                    height: 600);
             }
 
-            var displayPrice = await product.GetDisplayPriceAsync(resolvedContext, taxService, currencyService, ct);
+            var displayPrice = await StorefrontWidgetPriceResolver.ResolveDisplayPriceAsync(
+                product,
+                resolvedContext,
+                taxService,
+                currencyService,
+                priceResolutionService,
+                memberContext,
+                taxRateCache,
+                ct);
             var formattedPrice = currencyService.FormatWithSymbol(
                 displayPrice.Amount,
                 displayPrice.CurrencySymbol,
@@ -128,6 +164,9 @@ public class MerchelloProductGridViewComponent(
                 preferVariantUrl && !product.Default && !string.IsNullOrEmpty(product.Url) ? product.Url : null,
                 product.Id);
 
+            var isOnSale = product.OnSale ||
+                (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount);
+
             cards.Add(new MerchelloProductCardViewModel
             {
                 ProductId = product.Id,
@@ -138,7 +177,7 @@ public class MerchelloProductGridViewComponent(
                 IsDigitalProduct = product.ProductRoot?.IsDigitalProduct ?? false,
                 IsSubscriptionProduct = product.ProductRoot?.IsSubscriptionProduct ?? false,
                 IsBundle = product.IsBundle,
-                OnSale = product.OnSale,
+                OnSale = isOnSale,
                 CanPurchase = product.AvailableForPurchase && product.CanPurchase,
                 HasMultipleVariants = (product.ProductRoot?.Products?.Count ?? 0) > 1,
                 DiscountPercentage = discountPercentage,
@@ -179,12 +218,37 @@ public class MerchelloProductGridViewComponent(
     {
         if (bestSellers && reportingService != null)
         {
+            var nowUtc = DateTime.UtcNow;
+            HashSet<Guid>? allowedProductIds = null;
+            if (multiStoreService != null &&
+                StoreContext != null &&
+                !StoreContext.IsAllStoresScope &&
+                StoreContext.CurrentStoreId != Guid.Empty)
+            {
+                allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(StoreContext.CurrentStoreId, ct);
+                if (allowedProductIds is { Count: 0 })
+                {
+                    return [];
+                }
+            }
+
             var rawBestSellers = await reportingService.GetBestSellersAsync(take: limit * 3, cancellationToken: ct);
             var deduplicated = rawBestSellers
-                .Where(p => p.AvailableForPurchase && p.CanPurchase)
+                .Where(p => p.AvailableForPurchase &&
+                            p.CanPurchase &&
+                            p.ProductRoot is { Status: ProductStatus.Active } root &&
+                            (root.PublishAtUtc == null || root.PublishAtUtc <= nowUtc) &&
+                            (root.UnpublishAtUtc == null || root.UnpublishAtUtc > nowUtc) &&
+                            (allowedProductIds == null || allowedProductIds.Contains(p.ProductRootId)))
                 .DistinctBy(p => p.ProductRootId)
                 .Take(limit)
                 .ToList();
+
+            // Batch-hydrate best-sellers so ProductRoot.Products (sibling variants) and ProductRoot.ProductType are populated.
+            if (deduplicated.Count > 0)
+            {
+                deduplicated = await HydrateBestSellerProductsAsync(deduplicated, ct);
+            }
 
             if (deduplicated.Count >= limit)
             {
@@ -198,15 +262,20 @@ public class MerchelloProductGridViewComponent(
                 AmountPerPage = limit * 2,
                 OrderBy = orderBy,
                 AvailabilityFilter = ProductAvailabilityFilter.Available,
+                PublishedOnly = true,
+                IncludeSiblingVariants = true,
                 NoTracking = true
             }, ct);
 
-            foreach (var item in backfill.Items)
+            if (backfill?.Items != null)
             {
-                if (deduplicated.Count >= limit) break;
-                if (seenRoots.Add(item.ProductRootId))
+                foreach (var item in backfill.Items)
                 {
-                    deduplicated.Add(item);
+                    if (deduplicated.Count >= limit) break;
+                    if (seenRoots.Add(item.ProductRootId))
+                    {
+                        deduplicated.Add(item);
+                    }
                 }
             }
 
@@ -239,12 +308,80 @@ public class MerchelloProductGridViewComponent(
             CollectionIds = resolvedCollectionId.HasValue ? [resolvedCollectionId.Value] : null,
             OrderBy = orderBy,
             AvailabilityFilter = ProductAvailabilityFilter.Available,
+            PublishedOnly = true,
+            IncludeSiblingVariants = true,
             NoTracking = true
         }, ct);
 
-        return page.Items
+        return (page?.Items ?? [])
             .DistinctBy(p => p.ProductRootId)
             .Take(limit)
+            .ToList();
+    }
+
+    private async Task<List<Product>> HydrateBestSellerProductsAsync(List<Product> bestSellers, CancellationToken ct)
+    {
+        var ids = bestSellers.Select(p => p.Id).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return bestSellers;
+        }
+
+        var hydrated = await productService.QueryProducts(new ProductQueryParameters
+        {
+            ProductIds = ids,
+            AllVariants = true,
+            IncludeSiblingVariants = true,
+            PublishedOnly = true,
+            CurrentPage = 1,
+            AmountPerPage = ids.Count,
+            NoTracking = true
+        }, ct);
+
+        var hydratedItems = hydrated?.Items?.ToList();
+        if (hydratedItems is not { Count: > 0 })
+        {
+            return bestSellers;
+        }
+
+        var byId = hydratedItems.ToDictionary(p => p.Id);
+        return bestSellers
+            .Select(p => byId.GetValueOrDefault(p.Id, p))
+            .ToList();
+    }
+
+    private async Task<List<Product>> HydrateMissingSiblingVariantsAsync(List<Product> products, CancellationToken ct)
+    {
+        var productIdsNeedingHydration = products
+            .Where(p => p.Id != Guid.Empty && (p.ProductRoot?.Products?.Count ?? 0) <= 1)
+            .Select(p => p.Id)
+            .Distinct()
+            .ToList();
+
+        if (productIdsNeedingHydration.Count == 0)
+        {
+            return products;
+        }
+
+        var hydrated = await productService.QueryProducts(new ProductQueryParameters
+        {
+            ProductIds = productIdsNeedingHydration,
+            AllVariants = true,
+            IncludeSiblingVariants = true,
+            CurrentPage = 1,
+            AmountPerPage = productIdsNeedingHydration.Count,
+            NoTracking = true
+        }, ct);
+
+        var hydratedItems = hydrated?.Items?.ToList();
+        if (hydratedItems is not { Count: > 0 })
+        {
+            return products;
+        }
+
+        var byId = hydratedItems.ToDictionary(p => p.Id);
+        return products
+            .Select(p => byId.GetValueOrDefault(p.Id, p))
             .ToList();
     }
 }

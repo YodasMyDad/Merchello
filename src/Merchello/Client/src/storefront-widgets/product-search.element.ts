@@ -1,9 +1,11 @@
 import { LitElement, html, css, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
   buildRequestInit,
+  createWidgetInstanceId,
+  defineCustomElement,
   getMonogram,
   resolveProductUrl,
   resolveSafeImageUrl,
@@ -26,7 +28,6 @@ export interface SearchProductSummary {
   productTypeName?: string | null;
 }
 
-@customElement("merchello-product-search")
 export class MerchelloProductSearchElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/storefront/catalog";
@@ -67,8 +68,16 @@ export class MerchelloProductSearchElement extends LitElement {
   @state() private _activeIndex = -1;
   @state() private _errorMessage = "";
 
+  private readonly _instanceId = createWidgetInstanceId("merchello-search");
+  private readonly _listboxId = `${this._instanceId}-listbox`;
   private _debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private _abortController: AbortController | null = null;
+  private _localeRefreshScheduled = false;
+  private _localeRefreshToken = 0;
+
+  private _optionId(index: number): string {
+    return `${this._instanceId}-option-${index}`;
+  }
 
   private readonly _onDocumentClick = (e: MouseEvent): void => {
     if (!this._open) return;
@@ -79,9 +88,18 @@ export class MerchelloProductSearchElement extends LitElement {
   };
 
   private readonly _onLocaleChanged = (): void => {
-    if (this._query.trim().length >= this.minChars && this._open) {
-      void this.search(this._query);
+    if (this._query.trim().length < this.minChars || !this._open || this._localeRefreshScheduled) {
+      return;
     }
+    this._localeRefreshScheduled = true;
+    const token = ++this._localeRefreshToken;
+    queueMicrotask(() => {
+      if (token !== this._localeRefreshToken) return;
+      this._localeRefreshScheduled = false;
+      if (this.isConnected && this._open && this._query.trim().length >= this.minChars) {
+        void this.search(this._query);
+      }
+    });
   };
 
   override connectedCallback(): void {
@@ -100,6 +118,8 @@ export class MerchelloProductSearchElement extends LitElement {
       clearTimeout(this._debounceTimer);
       this._debounceTimer = null;
     }
+    this._localeRefreshScheduled = false;
+    this._localeRefreshToken += 1;
     this._abortController?.abort();
   }
 
@@ -125,12 +145,21 @@ export class MerchelloProductSearchElement extends LitElement {
     }
 
     this._open = true;
+    this._loading = true;
+    this._errorMessage = "";
     this._debounceTimer = setTimeout(() => {
+      this._debounceTimer = null;
       void this.search(trimmed);
     }, Math.max(0, this.debounceMs));
   }
 
   public async search(queryText: string): Promise<void> {
+    if (this._debounceTimer) {
+      clearTimeout(this._debounceTimer);
+      this._debounceTimer = null;
+    }
+    this._localeRefreshScheduled = false;
+    this._localeRefreshToken += 1;
     const trimmed = queryText.trim();
     if (trimmed.length < this.minChars) return;
 
@@ -198,12 +227,17 @@ export class MerchelloProductSearchElement extends LitElement {
   }
 
   private _clear(): void {
+    if (this._debounceTimer) {
+      clearTimeout(this._debounceTimer);
+      this._debounceTimer = null;
+    }
     this._abortController?.abort();
     this._query = "";
     this._results = [];
     this._suggestions = [];
     this._totalCount = 0;
     this._errorMessage = "";
+    this._loading = false;
     this._open = false;
     this._activeIndex = -1;
   }
@@ -280,6 +314,10 @@ export class MerchelloProductSearchElement extends LitElement {
             role="combobox"
             aria-autocomplete="list"
             aria-expanded=${this._open ? "true" : "false"}
+            aria-controls=${this._open && this._results.length > 0 ? this._listboxId : nothing}
+            aria-activedescendant=${this._open && this._activeIndex >= 0 && this._activeIndex < this._results.length
+              ? this._optionId(this._activeIndex)
+              : nothing}
             aria-label=${this.placeholder}
             placeholder=${this.placeholder}
             .value=${this._query}
@@ -335,7 +373,7 @@ export class MerchelloProductSearchElement extends LitElement {
                         ${this._results.length === 0
                           ? html`<div class="status" part="empty">No products found for "${this._query.trim()}".</div>`
                           : html`
-                              <ul class="results" part="results" role="listbox">
+                              <ul id=${this._listboxId} class="results" part="results" role="listbox">
                                 ${this._results.map((item, idx) => {
                                   const href = resolveProductUrl(item.rootUrl, this.storePrefix);
                                   const img = resolveSafeImageUrl(item.imageUrl);
@@ -359,7 +397,7 @@ export class MerchelloProductSearchElement extends LitElement {
                                   `;
 
                                   return html`
-                                    <li role="option" aria-selected=${isActive ? "true" : "false"}>
+                                    <li id=${this._optionId(idx)} role="option" aria-selected=${isActive ? "true" : "false"}>
                                       ${href
                                         ? html`<a class="item ${isActive ? "is-active" : ""}" part="item" href=${href}>${content}</a>`
                                         : html`<div class="item ${isActive ? "is-active" : ""}" part="item">${content}</div>`}
@@ -432,9 +470,10 @@ export class MerchelloProductSearchElement extends LitElement {
     .dropdown {
       position: absolute;
       top: calc(100% + 6px);
-      left: 0;
-      right: 0;
-      min-width: min(340px, 90vw);
+      left: var(--merchello-search-dropdown-left, 0);
+      right: var(--merchello-search-dropdown-right, auto);
+      width: max(100%, min(340px, 90vw));
+      max-width: 90vw;
       background: var(--merchello-bg, #ffffff);
       border: 1px solid var(--merchello-border, #e5e7eb);
       border-radius: var(--merchello-radius, 12px);
@@ -504,6 +543,8 @@ export class MerchelloProductSearchElement extends LitElement {
     .view-all:hover { background: var(--merchello-surface-subtle, #f9fafb); }
   `;
 }
+
+defineCustomElement("merchello-product-search", MerchelloProductSearchElement);
 
 declare global {
   interface HTMLElementTagNameMap {

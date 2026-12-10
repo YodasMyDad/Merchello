@@ -9,15 +9,20 @@
         storeCode = Model.Currency.StoreCurrencyCode
     }).Replace("</", "<\\/", StringComparison.Ordinal);
 
-    var storePayload = JsonSerializer.Serialize(new
+    var storeData = new Dictionary<string, object?>
     {
-        storeId = Model.StoreId,
-        storeKey = Model.StoreKey,
-        pathPrefix = Model.PathPrefix,
-        homeUrl = Model.HomeUrl,
-        basketUrl = Model.BasketUrl,
-        checkoutUrl = Model.CheckoutUrl
-    }).Replace("</", "<\\/", StringComparison.Ordinal);
+        ["storeId"] = Model.StoreId,
+        ["storeKey"] = Model.StoreKey,
+        ["pathPrefix"] = Model.PathPrefix,
+        ["homeUrl"] = Model.HomeUrl,
+        ["checkoutUrl"] = Model.CheckoutUrl
+    };
+    if (!string.IsNullOrWhiteSpace(Model.BasketUrl))
+    {
+        storeData["basketUrl"] = Model.BasketUrl;
+    }
+
+    var storePayload = JsonSerializer.Serialize(storeData).Replace("</", "<\\/", StringComparison.Ordinal);
 }
 @if (!string.IsNullOrWhiteSpace(Model.StoreKey))
 {

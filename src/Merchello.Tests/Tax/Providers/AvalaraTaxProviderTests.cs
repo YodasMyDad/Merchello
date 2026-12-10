@@ -516,7 +516,7 @@ public class AvalaraTaxProviderTests
     }
 
     [Fact]
-    public async Task CalculateOrderTaxAsync_InternationalVatId_SetsBusinessIdentificationNoInsteadOfExemptionNo()
+    public async Task CalculateOrderTaxAsync_TaxExemptInternationalVatId_SetsBothBusinessIdentificationNoAndExemptionNo()
     {
         using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
             HttpStatusCode.OK,
@@ -542,6 +542,45 @@ public class AvalaraTaxProviderTests
             ReferenceNumber = "INV-EU-1",
             IsEstimate = false,
             IsTaxExempt = true,
+            TaxExemptionNumber = "DE123456789",
+            LineItems = [new TaxableLineItem { Sku = "SAAS-1", Name = "B2B License", Amount = 100m, Quantity = 1 }]
+        });
+
+        result.Success.ShouldBeTrue();
+
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        var inner = doc.RootElement.GetProperty("createTransactionModel");
+        inner.GetProperty("businessIdentificationNo").GetString().ShouldBe("DE123456789");
+        inner.GetProperty("exemptionNo").GetString().ShouldBe("DE123456789");
+    }
+
+    [Fact]
+    public async Task CalculateOrderTaxAsync_NonExemptInternationalVatId_SetsOnlyBusinessIdentificationNo()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 30031,
+              "code": "INV-EU-2",
+              "status": "Saved",
+              "type": "SalesInvoice",
+              "totalTax": 0.00,
+              "lines": [
+                { "lineNumber": "1", "itemCode": "SAAS-1", "taxCode": "P0000000", "taxableAmount": 100.00, "tax": 0.00 }
+              ]
+            }
+            """)));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("DE", null, "10115", "Berlin", "Friedrichstr 1"),
+            CurrencyCode = "EUR",
+            ReferenceNumber = "INV-EU-2",
+            IsEstimate = false,
+            IsTaxExempt = false,
             TaxExemptionNumber = "DE123456789",
             LineItems = [new TaxableLineItem { Sku = "SAAS-1", Name = "B2B License", Amount = 100m, Quantity = 1 }]
         });
@@ -763,6 +802,28 @@ public class AvalaraTaxProviderTests
         harness.Handler.Requests[0].Uri.AbsolutePath.ShouldBe("/api/v2/companies/ACME/transactions/INV-5001/commit");
         using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
         doc.RootElement.GetProperty("commit").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CommitTransactionAsync_WhenTransactionIdNullOrWhitespace_ReturnsNotApplicableWithoutHttpCall()
+    {
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-NO-AVALARA-DOC",
+            TransactionId = null,
+            CurrencyCode = "USD",
+            ShippingAddress = CreateAddress("US", "CA")
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Skipped.ShouldBeTrue();
+        harness.Handler.Requests.ShouldBeEmpty();
     }
 
     [Fact]

@@ -39,7 +39,7 @@ public class MerchelloStorefrontHeadViewComponent(
 
         var resolvedBasketUrl = !string.IsNullOrWhiteSpace(basketUrl)
             ? basketUrl.Trim()
-            : (string.IsNullOrEmpty(resolvedPrefix) ? "/basket" : $"{resolvedPrefix}/basket");
+            : null;
 
         var resolvedCheckoutUrl = ResolveCheckoutUrl(checkoutUrl, resolvedPrefix);
 

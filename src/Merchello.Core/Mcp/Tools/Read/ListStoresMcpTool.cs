@@ -55,10 +55,9 @@ public class ListStoresMcpTool(
 
         var stores = await multiStoreService.GetAllStoresAsync(includeInactive, ct);
         var user = await userService.GetAsync(context.Auth.UserKey);
-        if (user != null)
-        {
-            stores = permissionEvaluator.FilterAccessibleStores(user, stores).ToList();
-        }
+        stores = user != null
+            ? permissionEvaluator.FilterAccessibleStores(user, stores).ToList()
+            : [];
 
         var currentStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
         return McpToolResult.Ok(new
@@ -66,7 +65,7 @@ public class ListStoresMcpTool(
             isMultiStoreActive = stores.Count > 1,
             currentStoreId,
             currentStoreKey = storeContext?.CurrentStoreKey ?? "default",
-            hint = "Send header 'X-Merchello-Store: <storeKey>' (or query '?storeId=<storeKey>') on /merchello/mcp to target another accessible store.",
+            hint = "MCP credentials are pinned to their issuing store. To target another accessible store, connect with a credential minted for that store and send header 'X-Merchello-Store: <storeKey>' on /merchello/mcp.",
             stores = stores.Select(s => new
             {
                 id = s.Id,

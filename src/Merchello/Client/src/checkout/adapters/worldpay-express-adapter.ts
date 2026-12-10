@@ -177,7 +177,7 @@ async function renderApplePay(
     let lastContact: ApplePayContactLike | undefined;
 
     const paymentRequest: Record<string, unknown> = {
-      countryCode: String(sdkConfig.countryCode || config.country || "GB"),
+      countryCode: String(sdkConfig.countryCode || config.countryCode || config.country || "GB"),
       currencyCode: effectiveCurrency,
       merchantCapabilities: ["supports3DS"],
       supportedNetworks: ["visa", "masterCard", "amex", "discover"],
@@ -216,7 +216,7 @@ async function renderApplePay(
       lastContact = event.shippingContact;
       const quote = await requestExpressQuote(
         {
-          countryCode: (event.shippingContact.countryCode ?? config.country ?? "GB").toUpperCase(),
+          countryCode: (event.shippingContact.countryCode ?? config.countryCode ?? config.country ?? "GB").toUpperCase(),
           regionCode: event.shippingContact.administrativeArea ?? null,
           postalCode: event.shippingContact.postalCode ?? null,
           townCity: event.shippingContact.locality ?? null,
@@ -253,7 +253,7 @@ async function renderApplePay(
       selectedShippingKey = event.shippingMethod.identifier;
       const quote = await requestExpressQuote(
         {
-          countryCode: (lastContact?.countryCode ?? config.country ?? "GB").toUpperCase(),
+          countryCode: (lastContact?.countryCode ?? config.countryCode ?? config.country ?? "GB").toUpperCase(),
           regionCode: lastContact?.administrativeArea ?? null,
           postalCode: lastContact?.postalCode ?? null,
           townCity: lastContact?.locality ?? null,
@@ -263,11 +263,15 @@ async function renderApplePay(
         checkout,
       );
 
+      const isQuoteValid = quote.success && quote.isShippable;
       session.completeShippingMethodSelection({
-        status: quote.success && quote.isShippable ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
+        status: isQuoteValid ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
         newTotal: {
           label: storeLabel,
-          amount: formatFixedSdkAmount(quote.total ?? config.amount, quote.decimalPlaces ?? decimals),
+          amount: formatFixedSdkAmount(
+            isQuoteValid ? quote.total : config.amount,
+            isQuoteValid ? quote.decimalPlaces : decimals,
+          ),
         },
       });
     };
@@ -345,7 +349,7 @@ async function renderGooglePay(
         const optId = intermediate.shippingOptionData?.id;
         const quote = await requestExpressQuote(
           {
-            countryCode: (addr?.countryCode ?? config.country ?? "GB").toUpperCase(),
+            countryCode: (addr?.countryCode ?? config.countryCode ?? config.country ?? "GB").toUpperCase(),
             regionCode: addr?.administrativeArea ?? null,
             postalCode: addr?.postalCode ?? null,
             townCity: addr?.locality ?? null,
@@ -453,7 +457,7 @@ async function renderGooglePay(
             totalPriceStatus: "FINAL",
             totalPrice: formatFixedSdkAmount(config.amount, decimals),
             currencyCode: effectiveCurrency,
-            countryCode: String(sdkConfig.countryCode || config.country || "GB"),
+            countryCode: String(sdkConfig.countryCode || config.countryCode || config.country || "GB"),
           },
           merchantInfo,
           emailRequired: true,

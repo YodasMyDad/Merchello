@@ -4,7 +4,7 @@
     <script type="module" src="/App_Plugins/Merchello/js/storefront/product-availability.js"></script>
 }
 <merchello-product-availability class="@Model.CssClass"
-                                product-id="@Model.ProductId"
+                                product-id="@(Model.ProductId == Guid.Empty ? null : Model.ProductId.ToString())"
                                 quantity="@Model.Quantity"
                                 show-stock-count="@(Model.ShowStockCount ? "true" : "false")"
                                 api-base="@Model.ApiBase"

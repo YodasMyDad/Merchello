@@ -17,6 +17,9 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
     private const string SensitiveNotice =
         "Sensitive fields (isSensitive=true) cannot be passed through MCP chat. Use stage_provider_handoff to configure non-sensitive fields and hand the merchant a secure Backoffice link for secret entry.";
 
+    private const string SearchProviderNotice =
+        "Sensitive fields (isSensitive=true) cannot be passed through MCP chat. Search providers are configured directly in Umbraco Backoffice under Merchello > Settings > Search (not via stage_provider_handoff).";
+
     public async Task<object> ListAvailableProvidersAsync(string category, CancellationToken ct = default)
     {
         var cat = NormalizeCategory(category);
@@ -446,7 +449,7 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             displayName,
             webhookUrl,
             setupInstructions,
-            securityNote = SensitiveNotice,
+            securityNote = cat == "search" ? SearchProviderNotice : SensitiveNotice,
             fields = fieldList.Select(f => new
             {
                 key = f.Key,

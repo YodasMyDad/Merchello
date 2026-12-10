@@ -14,6 +14,7 @@ using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
+using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Models;
@@ -41,6 +42,7 @@ using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -78,6 +80,10 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             new TestPaymentProviderMcpTool(
                 _fixture.GetService<IPaymentProviderManager>(),
                 _fixture.GetService<IMerchelloStoreSettingsService>()),
+            new SimulatePaymentWebhookMcpTool(
+                _fixture.GetService<IPaymentProviderManager>(),
+                _fixture.GetService<IMerchelloStoreSettingsService>()),
+            new ListToolCollectionsMcpTool(_fixture.ServiceProvider),
             new ListMarketsMcpTool(_fixture.GetService<IMarketService>()),
             new ListLanguagesMcpTool(_fixture.GetService<ICatalogLocalizationService>()),
             new StageManageMarketMcpTool(Mock.Of<IMcpProposalService>()),
@@ -98,7 +104,7 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             baseAuth, "https://shop.example.com", "req-2", "2027-01-01");
         initFuture.NegotiatedProtocolVersion.ShouldBe(McpProtocolConstants.LatestProtocolVersion);
 
-        // 2. Full tool annotations include title, idempotentHint, and openWorldHint (true on test_payment_provider)
+        // 2. Full tool annotations include accurate readOnlyHint / idempotentHint / openWorldHint
         var listAll = await dispatcher.DispatchAsync(
             """{"jsonrpc":"2.0","id":3,"method":"tools/list"}""",
             baseAuth, "https://shop.example.com", "req-3", "2025-11-25");
@@ -109,10 +115,19 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             testProviderTool.GetProperty("title").GetString().ShouldBe("Test Payment Provider");
             var ann = testProviderTool.GetProperty("annotations");
             ann.GetProperty("title").GetString().ShouldBe("Test Payment Provider");
-            ann.GetProperty("readOnlyHint").GetBoolean().ShouldBeTrue();
+            ann.GetProperty("readOnlyHint").GetBoolean().ShouldBeFalse();
             ann.GetProperty("destructiveHint").GetBoolean().ShouldBeFalse();
-            ann.GetProperty("idempotentHint").GetBoolean().ShouldBeTrue();
+            ann.GetProperty("idempotentHint").GetBoolean().ShouldBeFalse();
             ann.GetProperty("openWorldHint").GetBoolean().ShouldBeTrue();
+
+            var simulateTool = toolArray.Single(t => t.GetProperty("name").GetString() == "simulate_payment_webhook");
+            simulateTool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean().ShouldBeFalse();
+            simulateTool.GetProperty("annotations").GetProperty("idempotentHint").GetBoolean().ShouldBeFalse();
+
+            var listMarketsTool = toolArray.Single(t => t.GetProperty("name").GetString() == "list_markets");
+            listMarketsTool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean().ShouldBeTrue();
+            listMarketsTool.GetProperty("annotations").GetProperty("idempotentHint").GetBoolean().ShouldBeTrue();
+            listMarketsTool.GetProperty("annotations").GetProperty("openWorldHint").GetBoolean().ShouldBeFalse();
 
             var stageMarketTool = toolArray.Single(t => t.GetProperty("name").GetString() == "stage_manage_market");
             stageMarketTool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean().ShouldBeFalse();
@@ -155,9 +170,47 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
                 .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToList();
             names.ShouldContain("list_languages");
             names.ShouldContain("list_markets");
+            names.ShouldContain("list_tool_collections"); // introspection tool stays available across all workflow modes
             names.ShouldNotContain("stage_product_translation"); // stripped by readonly=true
             names.ShouldNotContain("stage_manage_market"); // stripped by readonly=true
-            names.ShouldNotContain("test_payment_provider"); // providers collection not in localization mode
+            names.ShouldNotContain("test_payment_provider"); // providers collection not in localization mode AND non-readonly
+            names.ShouldNotContain("simulate_payment_webhook");
+        }
+
+        // Readonly mode without collection filters STILL strips test_payment_provider and simulate_payment_webhook
+        var readOnlyModeAuth = baseAuth.WithToolFilter(McpToolFilter.Parse(modes: ["readonly"]));
+        var readOnlyList = await dispatcher.DispatchAsync(
+            """{"jsonrpc":"2.0","id":60,"method":"tools/list"}""",
+            readOnlyModeAuth, "https://shop.example.com", "req-60", "2025-11-25");
+        using (var doc = JsonDocument.Parse(readOnlyList.JsonBody!))
+        {
+            var names = doc.RootElement.GetProperty("result").GetProperty("tools")
+                .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToList();
+            names.ShouldContain("list_tool_collections");
+            names.ShouldContain("list_markets");
+            names.ShouldNotContain("test_payment_provider");
+            names.ShouldNotContain("simulate_payment_webhook");
+            names.ShouldNotContain("stage_manage_market");
+        }
+
+        foreach (var nonReadOnlyTool in new[] { "test_payment_provider", "simulate_payment_webhook" })
+        {
+            var deniedProbe = await dispatcher.DispatchAsync(
+                $$"""{"jsonrpc":"2.0","id":61,"method":"tools/call","params":{"name":"{{nonReadOnlyTool}}","arguments":{} } }""",
+                readOnlyModeAuth, "https://shop.example.com", "req-61", "2025-11-25");
+            using var doc = JsonDocument.Parse(deniedProbe.JsonBody!);
+            doc.RootElement.GetProperty("error").GetProperty("code").GetInt32().ShouldBe(McpProtocolConstants.Forbidden);
+        }
+
+        // list_tool_collections remains callable under non-setup modes (catalog, operations, marketing, localization)
+        foreach (var mode in new[] { "catalog", "operations", "marketing", "localization" })
+        {
+            var modeAuth = baseAuth.WithToolFilter(McpToolFilter.Parse(modes: [mode]));
+            var modeCall = await dispatcher.DispatchAsync(
+                """{"jsonrpc":"2.0","id":62,"method":"tools/call","params":{"name":"list_tool_collections","arguments":{}}}""",
+                modeAuth, "https://shop.example.com", "req-62", "2025-11-25");
+            using var doc = JsonDocument.Parse(modeCall.JsonBody!);
+            doc.RootElement.TryGetProperty("error", out _).ShouldBeFalse($"list_tool_collections must be callable in mode '{mode}'.");
         }
 
         // Calling a filtered-out tool returns Forbidden (-32003)
@@ -546,6 +599,485 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
         // Store B still has its own independent 1/day quota
         activeStoreId = storeB;
         (await dispatcher.DispatchAsync(call, auth, "https://shop.example.com", "r3", "2025-11-25")).HttpStatusCode.ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task ManagePriceListProposalHandler_PartialUpdatePreservesExistingFieldsCurrencyAndAssignments_AndCreateRequiresCurrency()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("Standard", 20m);
+        var productType = builder.CreateProductType("Goods", "goods");
+        var root = builder.CreateProductRoot("Espresso Machine", taxGroup, productType);
+        var variant = builder.CreateProduct("Espresso Standard", root, price: 500m);
+        await builder.SaveChangesAsync();
+
+        var priceListService = _fixture.GetService<IPriceListService>();
+        var admin = CreateUser(Guid.NewGuid(), "pl-admin", MerchelloPermissions.All.ToArray());
+        var proposalService = CreateProposalService([new ManagePriceListProposalHandler(priceListService)]);
+        var stageCtx = new McpProposalStageContext
+        {
+            CredentialKind = "api_key",
+            CredentialId = Guid.NewGuid().ToString("D"),
+            UserKey = admin.Key,
+            UserName = admin.Username!,
+            BaseUrl = "https://shop.example.com"
+        };
+
+        // Create WITHOUT currencyCode must fail (never silently default to USD)
+        var missingCurrency = await proposalService.StageAsync(
+            McpActionKind.ManagePriceList,
+            stageCtx,
+            JsonDocument.Parse("""{"name":"Missing Currency"}""").RootElement);
+        missingCurrency.Success.ShouldBeFalse();
+
+        // Create with null entries must not NRE
+        var startUtc = DateTime.UtcNow.AddDays(1);
+        var endUtc = DateTime.UtcNow.AddDays(30);
+        var memberGroupKey = Guid.NewGuid();
+        var created = await priceListService.CreatePriceListAsync(new CreatePriceListDto
+        {
+            Name = "EU Wholesale",
+            CurrencyCode = "EUR",
+            Priority = 50,
+            IsActive = false,
+            PricesIncludeTax = true,
+            StartsAtUtc = startUtc,
+            EndsAtUtc = endUtc,
+            Assignments =
+            [
+                new PriceListAssignmentInputDto
+                {
+                    AssignmentType = PriceListAssignmentType.MemberGroup,
+                    MemberGroupKey = memberGroupKey,
+                    MemberGroupName = "VIP"
+                }
+            ]
+        });
+        created.Success.ShouldBeTrue();
+        var existingId = created.ResultObject!.Id;
+
+        // Partial update supplying ONLY id + one entry (without currencyCode) must preserve ALL existing fields & inherit EUR on entry
+        var partialUpdate = await proposalService.StageAsync(
+            McpActionKind.ManagePriceList,
+            stageCtx,
+            JsonDocument.Parse($$"""{"id":"{{existingId}}","entries":[{"productId":"{{variant.Id}}","price":425.00}]}""").RootElement);
+        partialUpdate.Success.ShouldBeTrue();
+
+        var exec = await proposalService.ExecuteAsync(partialUpdate.ResultObject!.Id, null, admin, "https://shop.example.com");
+        exec.Succeeded.ShouldBeTrue();
+
+        var reloaded = await priceListService.GetPriceListByIdAsync(existingId);
+        reloaded.ShouldNotBeNull();
+        reloaded!.Name.ShouldBe("EU Wholesale");
+        reloaded.CurrencyCode.ShouldBe("EUR");
+        reloaded.Priority.ShouldBe(50);
+        reloaded.IsActive.ShouldBeFalse();
+        reloaded.PricesIncludeTax.ShouldBe(true);
+        reloaded.StartsAtUtc.ShouldNotBeNull();
+        reloaded.EndsAtUtc.ShouldNotBeNull();
+        reloaded.Assignments.Count.ShouldBe(1);
+        reloaded.Entries.Count.ShouldBe(1);
+        reloaded.Entries.Single().CurrencyCode.ShouldBe("EUR");
+        reloaded.Entries.Single().Price.ShouldBe(425.00m);
+
+        // Partial update changing priority/isActive & explicitly clearing startsAtUtc: null emits complete Preview.Changes
+        var fieldUpdate = await proposalService.StageAsync(
+            McpActionKind.ManagePriceList,
+            stageCtx,
+            JsonDocument.Parse($$"""{"id":"{{existingId}}","priority":10,"isActive":true,"startsAtUtc":null,"entries":null}""").RootElement);
+        fieldUpdate.Success.ShouldBeTrue();
+        var changedFields = fieldUpdate.ResultObject!.Preview!.Changes.Select(c => c.Field).ToList();
+        changedFields.ShouldContain("Priority");
+        changedFields.ShouldContain("IsActive");
+        changedFields.ShouldContain("StartsAtUtc");
+
+        var fieldExec = await proposalService.ExecuteAsync(fieldUpdate.ResultObject.Id, null, admin, "https://shop.example.com");
+        fieldExec.Succeeded.ShouldBeTrue();
+        var reloaded2 = await priceListService.GetPriceListByIdAsync(existingId);
+        reloaded2!.Priority.ShouldBe(10);
+        reloaded2.IsActive.ShouldBeTrue();
+        reloaded2.StartsAtUtc.ShouldBeNull();
+        reloaded2.CurrencyCode.ShouldBe("EUR");
+        reloaded2.Assignments.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ProductTranslationProposalHandler_PartialUpdatePreservesFieldsAndOptions_AndRespectsExactCulture()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("Standard", 20m);
+        var productType = builder.CreateProductType("Goods", "goods");
+        var root = builder.CreateProductRoot("Coffee Grinder", taxGroup, productType);
+        builder.CreateProduct("Grinder Default", root, price: 99m);
+        await builder.SaveChangesAsync();
+
+        var localizationService = _fixture.GetService<ICatalogLocalizationService>();
+        var productService = _fixture.GetService<IProductService>();
+        var optionId = Guid.NewGuid();
+        var optionValueId = Guid.NewGuid();
+
+        var seedSave = await localizationService.SaveProductRootTranslationAsync(new ProductRootTranslationDto
+        {
+            ProductRootId = root.Id,
+            Culture = "fr-FR",
+            RootName = "Moulin Initial",
+            RootUrl = "moulin-initial",
+            PageTitle = "Titre SEO",
+            MetaDescription = "Meta FR",
+            Description = "Description FR",
+            ElementPropertyDataJson = """{"tagline":"Precision"}""",
+            OptionTranslations = [new OptionTranslationItemDto { ProductOptionId = optionId, Name = "Couleur" }],
+            OptionValueTranslations = [new OptionValueTranslationItemDto { ProductOptionValueId = optionValueId, Name = "Noir", FullName = "Noir Mat" }]
+        });
+        seedSave.Success.ShouldBeTrue();
+
+        var admin = CreateUser(Guid.NewGuid(), "loc-admin", MerchelloPermissions.All.ToArray());
+        var proposalService = CreateProposalService([new ProductTranslationProposalHandler(localizationService, productService)]);
+        var stageCtx = new McpProposalStageContext
+        {
+            CredentialKind = "api_key",
+            CredentialId = Guid.NewGuid().ToString("D"),
+            UserKey = admin.Key,
+            UserName = admin.Username!,
+            BaseUrl = "https://shop.example.com"
+        };
+
+        // Partial fr-FR update modifying ONLY rootName must preserve description, SEO, ElementPropertyDataJson, and option/value translations
+        var partialFr = await proposalService.StageAsync(
+            McpActionKind.ProductTranslation,
+            stageCtx,
+            JsonDocument.Parse($$"""{"productRootId":"{{root.Id}}","culture":"fr-FR","rootName":"Moulin Modifie","optionTranslations":null,"optionValueTranslations":null}""").RootElement);
+        partialFr.Success.ShouldBeTrue();
+        partialFr.ResultObject!.Preview!.Changes.ShouldHaveSingleItem().Operation.ShouldBe("update");
+
+        var execFr = await proposalService.ExecuteAsync(partialFr.ResultObject.Id, null, admin, "https://shop.example.com");
+        execFr.Succeeded.ShouldBeTrue();
+
+        var reloadedFr = await localizationService.GetProductRootTranslationAsync(root.Id, "fr-FR");
+        reloadedFr.ShouldNotBeNull();
+        reloadedFr!.RootName.ShouldBe("Moulin Modifie");
+        reloadedFr.PageTitle.ShouldBe("Titre SEO");
+        reloadedFr.MetaDescription.ShouldBe("Meta FR");
+        reloadedFr.Description.ShouldBe("Description FR");
+        reloadedFr.ElementPropertyDataJson.ShouldBe("""{"tagline":"Precision"}""");
+        reloadedFr.OptionTranslations.ShouldHaveSingleItem().Name.ShouldBe("Couleur");
+        reloadedFr.OptionValueTranslations.ShouldHaveSingleItem().Name.ShouldBe("Noir");
+
+        // Staging fr-CA must treat as CREATE (not neutral-culture fallback update of fr-FR)
+        var createFrCa = await proposalService.StageAsync(
+            McpActionKind.ProductTranslation,
+            stageCtx,
+            JsonDocument.Parse($$"""{"productRootId":"{{root.Id}}","culture":"fr-CA","rootName":"Moulin Quebec"}""").RootElement);
+        createFrCa.Success.ShouldBeTrue();
+        createFrCa.ResultObject!.Preview!.Changes.ShouldHaveSingleItem().Operation.ShouldBe("create");
+        createFrCa.ResultObject.Preview.Changes[0].OldValue.ShouldBeNull();
+
+        var execFrCa = await proposalService.ExecuteAsync(createFrCa.ResultObject.Id, null, admin, "https://shop.example.com");
+        execFrCa.Succeeded.ShouldBeTrue();
+
+        var reloadedFrCa = await localizationService.GetProductRootTranslationAsync(root.Id, "fr-CA");
+        reloadedFrCa.ShouldNotBeNull();
+        reloadedFrCa!.Culture.ShouldBe("fr-CA");
+        reloadedFrCa.RootName.ShouldBe("Moulin Quebec");
+        reloadedFrCa.Description.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ManageMarketProposalHandler_PartialUpdatePreservesFields_AndRejectsInvalidCountryCodes()
+    {
+        var marketService = _fixture.GetService<IMarketService>();
+        var admin = CreateUser(Guid.NewGuid(), "mkt-admin", MerchelloPermissions.All.ToArray());
+        var proposalService = CreateProposalService([new ManageMarketProposalHandler(marketService)]);
+        var stageCtx = new McpProposalStageContext
+        {
+            CredentialKind = "api_key",
+            CredentialId = Guid.NewGuid().ToString("D"),
+            UserKey = admin.Key,
+            UserName = admin.Username!,
+            BaseUrl = "https://shop.example.com"
+        };
+
+        // Invalid country codes rejected at StageAsync
+        foreach (var badCode in new[] { "USA", "12", "U1", "" })
+        {
+            var bad = await proposalService.StageAsync(
+                McpActionKind.ManageMarket,
+                stageCtx,
+                JsonDocument.Parse($$"""{"name":"Bad Market","currencyCode":"EUR","countryCodes":["{{badCode}}"]}""").RootElement);
+            bad.Success.ShouldBeFalse($"Country code '{badCode}' must be rejected.");
+        }
+
+        // Seed full market
+        var seeded = await marketService.CreateMarketAsync(new CreateMarketDto
+        {
+            Name = "DACH",
+            CurrencyCode = "EUR",
+            DefaultCulture = "de-DE",
+            PricesIncludeTax = true,
+            ShippingPricesIncludeTax = true,
+            PercentageAdjustment = 5m,
+            RoundingRule = MarketRoundingRule.Dot99,
+            IsDefault = false,
+            IsActive = true,
+            SortOrder = 7,
+            CountryCodes = ["DE", "AT", "CH"]
+        });
+        seeded.Success.ShouldBeTrue();
+        var marketId = seeded.ResultObject!.Id;
+
+        // Partial update modifying ONLY percentageAdjustment must preserve all other fields
+        var partial = await proposalService.StageAsync(
+            McpActionKind.ManageMarket,
+            stageCtx,
+            JsonDocument.Parse($$"""{"id":"{{marketId}}","percentageAdjustment":12.5}""").RootElement);
+        partial.Success.ShouldBeTrue();
+        partial.ResultObject!.Preview!.Changes.ShouldHaveSingleItem().Field.ShouldBe("PercentageAdjustment");
+
+        var exec = await proposalService.ExecuteAsync(partial.ResultObject.Id, null, admin, "https://shop.example.com");
+        exec.Succeeded.ShouldBeTrue();
+
+        var reloaded = await marketService.GetMarketByIdAsync(marketId);
+        reloaded.ShouldNotBeNull();
+        reloaded!.Name.ShouldBe("DACH");
+        reloaded.CurrencyCode.ShouldBe("EUR");
+        reloaded.DefaultCulture.ShouldBe("de-DE");
+        reloaded.PricesIncludeTax.ShouldBe(true);
+        reloaded.ShippingPricesIncludeTax.ShouldBe(true);
+        reloaded.PercentageAdjustment.ShouldBe(12.5m);
+        reloaded.RoundingRule.ShouldBe(MarketRoundingRule.Dot99);
+        reloaded.IsDefault.ShouldBeFalse();
+        reloaded.IsActive.ShouldBeTrue();
+        reloaded.SortOrder.ShouldBe(7);
+        reloaded.Countries.Select(c => c.CountryCode).OrderBy(c => c).ShouldBe(["AT", "CH", "DE"]);
+    }
+
+    [Fact]
+    public async Task DraftOrderGiftCardAndBundleProposals_ValidateInputsPreventOverflowAndEmitRichPreviews()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("Standard", 10m);
+        var productType = builder.CreateProductType("Hardware", "hardware");
+        var root = builder.CreateProductRoot("Bundle Base", taxGroup, productType);
+        var bundleVariant = builder.CreateProduct("Bundle SKU", root, price: 50m);
+        var compVariant = builder.CreateProduct("Component SKU", root, price: 20m);
+        await builder.SaveChangesAsync();
+
+        var admin = CreateUser(Guid.NewGuid(), "val-admin", MerchelloPermissions.All.ToArray());
+        var proposalService = CreateProposalService(
+        [
+            new CreateDraftOrderProposalHandler(_fixture.GetService<IDraftOrderService>()),
+            new IssueGiftCardProposalHandler(_fixture.GetService<IGiftCardService>()),
+            new ProductBundleProposalHandler(_fixture.GetService<IProductBundleService>())
+        ]);
+        var stageCtx = new McpProposalStageContext
+        {
+            CredentialKind = "api_key",
+            CredentialId = Guid.NewGuid().ToString("D"),
+            UserKey = admin.Key,
+            UserName = admin.Username!,
+            BaseUrl = "https://shop.example.com"
+        };
+
+        // DraftOrder validation guards
+        (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
+            JsonDocument.Parse("""{"lineItems":null}""").RootElement)).Success.ShouldBeFalse();
+        (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
+            JsonDocument.Parse("""{"currencyCode":"US","lineItems":[{"name":"A","quantity":1,"unitPrice":10}]}""").RootElement)).Success.ShouldBeFalse();
+        (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
+            JsonDocument.Parse("""{"shippingAmount":-5,"lineItems":[{"name":"A","quantity":1,"unitPrice":10}]}""").RootElement)).Success.ShouldBeFalse();
+        (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
+            JsonDocument.Parse("""{"discountAmount":-1,"lineItems":[{"name":"A","quantity":1,"unitPrice":10}]}""").RootElement)).Success.ShouldBeFalse();
+        (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
+            JsonDocument.Parse("""{"lineItems":[{"name":"Overflow","quantity":1000000,"unitPrice":999999999999}]}""").RootElement)).Success.ShouldBeFalse();
+
+        // DraftOrder rich preview changes
+        var draftStaged = await proposalService.StageAsync(
+            McpActionKind.CreateDraftOrder,
+            stageCtx,
+            JsonDocument.Parse("""{"customerEmail":"quote@b2b.example","purchaseOrder":"PO-777","currencyCode":"GBP","taxExempt":true,"shippingName":"Courier","shippingAmount":15,"discountAmount":25,"discountDescription":"B2B","lineItems":[{"name":"Widget","quantity":2,"unitPrice":100}]}""").RootElement);
+        draftStaged.Success.ShouldBeTrue();
+        var draftFields = draftStaged.ResultObject!.Preview!.Changes.Select(c => c.Field).ToList();
+        draftFields.ShouldContain("Customer");
+        draftFields.ShouldContain("PurchaseOrder");
+        draftFields.ShouldContain("TaxExempt");
+        draftFields.ShouldContain("Shipping");
+        draftFields.ShouldContain("Discount");
+        draftFields.ShouldContain("Widget");
+
+        // GiftCard validation guards & rich preview changes
+        (await proposalService.StageAsync(McpActionKind.IssueGiftCard, stageCtx,
+            JsonDocument.Parse("""{"initialBalance":25,"currencyCode":"123"}""").RootElement)).Success.ShouldBeFalse();
+        (await proposalService.StageAsync(McpActionKind.IssueGiftCard, stageCtx,
+            JsonDocument.Parse("""{"initialBalance":25,"expirationDate":"2020-01-01T00:00:00Z"}""").RootElement)).Success.ShouldBeFalse();
+
+        var futureExpiry = DateTime.UtcNow.AddMonths(6).ToString("O");
+        var custId = Guid.NewGuid();
+        var gcStaged = await proposalService.StageAsync(
+            McpActionKind.IssueGiftCard,
+            stageCtx,
+            JsonDocument.Parse($$"""{"initialBalance":75,"currencyCode":"USD","generatePin":true,"issuedToCustomerId":"{{custId}}","recipientName":"Alex","recipientEmail":"alex@example.com","expirationDate":"{{futureExpiry}}"}""").RootElement);
+        gcStaged.Success.ShouldBeTrue();
+        var gcFields = gcStaged.ResultObject!.Preview!.Changes.Select(c => c.Field).ToList();
+        gcFields.ShouldContain("Recipient");
+        gcFields.ShouldContain("IssuedToCustomerId");
+        gcFields.ShouldContain("ExpirationDate");
+        gcFields.ShouldContain("GeneratePin");
+
+        // ProductBundle null components guard & rich preview
+        (await proposalService.StageAsync(McpActionKind.ProductBundle, stageCtx,
+            JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":true,"components":null}""").RootElement)).Success.ShouldBeFalse();
+        (await proposalService.StageAsync(McpActionKind.ProductBundle, stageCtx,
+            JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":false,"components":null}""").RootElement)).Success.ShouldBeTrue();
+        (await proposalService.StageAsync(McpActionKind.ProductBundle, stageCtx,
+            JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":true,"components":[{"componentProductId":"{{compVariant.Id}}","quantity":200000}]}""").RootElement)).Success.ShouldBeFalse();
+
+        var bundleStaged = await proposalService.StageAsync(
+            McpActionKind.ProductBundle,
+            stageCtx,
+            JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":true,"components":[{"componentProductId":"{{compVariant.Id}}","quantity":2}]}""").RootElement);
+        bundleStaged.Success.ShouldBeTrue();
+        bundleStaged.ResultObject!.Preview!.Changes.ShouldContain(c => c.Entity == "ProductBundleComponent" && c.Field == compVariant.Id.ToString("D"));
+    }
+
+    [Fact]
+    public async Task ListProposalsAndRecentProposalsResource_FilterBeforePaginationSoOlderAuthorizedProposalsStayVisible()
+    {
+        var proposalFactory = new McpActionProposalFactory();
+        var baseTime = DateTime.UtcNow.AddHours(-2);
+
+        // Insert 3 older Catalog proposals followed by 25 newer Orders proposals
+        var rows = new List<McpActionProposal>();
+        for (var i = 0; i < 3; i++)
+        {
+            var p = proposalFactory.Create(new CreateMcpActionProposalParameters
+            {
+                ActionKind = McpActionKind.ManagePriceList,
+                Title = $"Catalog Proposal {i}",
+                Summary = "Catalog change",
+                PayloadJson = "{}",
+                PreviewJson = """{"changes":[],"affectedCount":1}""",
+                SnapshotHash = $"h-cat-{i}",
+                RequiredPermissionsJson = JsonSerializer.Serialize(new[] { MerchelloPermissions.Catalog.Write }),
+                ReviewPath = "/umbraco",
+                CredentialKind = "api_key",
+                CredentialId = "k1",
+                ExpiresAtUtc = DateTime.UtcNow.AddHours(1)
+            });
+            p.DateCreatedUtc = baseTime.AddMinutes(i);
+            rows.Add(p);
+        }
+
+        for (var i = 0; i < 25; i++)
+        {
+            var p = proposalFactory.Create(new CreateMcpActionProposalParameters
+            {
+                ActionKind = McpActionKind.IssueGiftCard,
+                Title = $"Orders Proposal {i}",
+                Summary = "Orders change",
+                PayloadJson = "{}",
+                PreviewJson = """{"changes":[],"affectedCount":1}""",
+                SnapshotHash = $"h-ord-{i}",
+                RequiredPermissionsJson = JsonSerializer.Serialize(new[] { MerchelloPermissions.Orders.Write }),
+                ReviewPath = "/umbraco",
+                CredentialKind = "api_key",
+                CredentialId = "k1",
+                ExpiresAtUtc = DateTime.UtcNow.AddHours(1)
+            });
+            p.DateCreatedUtc = baseTime.AddMinutes(10 + i);
+            rows.Add(p);
+        }
+
+        _fixture.DbContext.McpActionProposals.AddRange(rows);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var proposalService = CreateProposalService([]);
+        var catalogOnlyCtx = CreateExecCtx(
+            scopes: [McpScopes.McpRead, McpScopes.CatalogRead],
+            permissions: [MerchelloPermissions.Catalog.Read]);
+
+        // list_proposals page 1 with pageSize 2 MUST return 2 catalog items with totalItems=3, totalPages=2
+        var page1 = await new ListProposalsMcpTool(proposalService).ExecuteAsync(
+            catalogOnlyCtx,
+            JsonDocument.Parse("""{"page":1,"pageSize":2}""").RootElement);
+        page1.IsError.ShouldBeFalse();
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(page1.Data)))
+        {
+            doc.RootElement.GetProperty("totalItems").GetInt32().ShouldBe(3);
+            doc.RootElement.GetProperty("totalPages").GetInt32().ShouldBe(2);
+            doc.RootElement.GetProperty("items").GetArrayLength().ShouldBe(2);
+        }
+
+        // page 2 returns the 3rd catalog item
+        var page2 = await new ListProposalsMcpTool(proposalService).ExecuteAsync(
+            catalogOnlyCtx,
+            JsonDocument.Parse("""{"page":2,"pageSize":2}""").RootElement);
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(page2.Data)))
+        {
+            doc.RootElement.GetProperty("totalItems").GetInt32().ShouldBe(3);
+            doc.RootElement.GetProperty("items").GetArrayLength().ShouldBe(1);
+        }
+
+        // merchello://store/recent-proposals ALSO filters before Take(20) so all 3 older Catalog proposals are visible!
+        var (dispatcher, _) = CreateDispatcher([], allowWriteProposals: false);
+        var recentResp = await dispatcher.DispatchAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"merchello://store/recent-proposals"}}""",
+            catalogOnlyCtx.Auth, "https://shop.example.com", "rec-1", "2025-11-25");
+        using (var doc = JsonDocument.Parse(recentResp.JsonBody!))
+        {
+            var text = doc.RootElement.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString()!;
+            using var content = JsonDocument.Parse(text);
+            content.RootElement.GetProperty("proposals").GetArrayLength().ShouldBe(3);
+            text.ShouldNotContain("Orders Proposal");
+        }
+    }
+
+    [Fact]
+    public async Task McpOverviewServiceAndProviderInspector_EmitNonDefaultStoreHeadersAndSearchSecurityNote()
+    {
+        var euStoreId = Guid.NewGuid();
+        var storeContextMock = new Mock<IStoreContext>();
+        storeContextMock.SetupGet(s => s.CurrentStoreId).Returns(euStoreId);
+        storeContextMock.SetupGet(s => s.CurrentStoreKey).Returns("eu-store");
+        storeContextMock.SetupGet(s => s.IsDefaultStore).Returns(false);
+        storeContextMock.Setup(s => s.GetScopeFilter()).Returns(new StoreScopeFilter(false, false, euStoreId));
+
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock.Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                Mcp = new MerchelloStoreMcpSettings { Enabled = true, PublicBaseUrl = "https://shop.example.com" }
+            });
+        var optsMock = new Mock<IOptionsMonitor<McpOptions>>();
+        optsMock.SetupGet(o => o.CurrentValue).Returns(new McpOptions { AllowEnable = true });
+
+        var overviewService = new McpOverviewService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            storeSettingsMock.Object,
+            _fixture.GetService<IMerchelloPermissionEvaluator>(),
+            optsMock.Object,
+            storeContextMock.Object);
+
+        var admin = CreateUser(Guid.NewGuid(), "ov-admin", MerchelloPermissions.All.ToArray());
+        var overview = await overviewService.GetOverviewAsync(admin, "https", "shop.example.com", null);
+
+        overview.QuickConnectSnippets.CursorJson.ShouldContain("X-Merchello-Store");
+        overview.QuickConnectSnippets.CursorJson.ShouldContain("eu-store");
+        overview.QuickConnectSnippets.VsCodeJson.ShouldContain("X-Merchello-Store");
+        overview.QuickConnectSnippets.VsCodeJson.ShouldContain("eu-store");
+        overview.QuickConnectSnippets.PairedUmbracoMcpJson.ShouldContain("X-Merchello-Store");
+        overview.QuickConnectSnippets.ClaudeCodeCommand.ShouldContain("X-Merchello-Store: eu-store");
+        overview.QuickConnectSnippets.ClaudeDesktopJson.ShouldContain("X-Merchello-Store:eu-store");
+        overview.QuickConnectSnippets.FilteringHint.ShouldContain("pinned to their issuing store");
+
+        var inspector = new McpProviderInspectorService(_fixture.ServiceProvider);
+        var (found, details, _, _) = await inspector.GetProviderFieldsAsync("search", "database", "https://shop.example.com");
+        found.ShouldBeTrue();
+        var detailsJson = JsonSerializer.Serialize(details);
+        using var detailsDoc = JsonDocument.Parse(detailsJson);
+        var securityNote = detailsDoc.RootElement.GetProperty("securityNote").GetString();
+        securityNote.ShouldNotBeNull();
+        securityNote.ShouldContain("Settings > Search");
+        securityNote.ShouldContain("not via stage_provider_handoff");
     }
 
     private (McpJsonRpcDispatcher Dispatcher, AuthenticatedMcpContext Auth) CreateDispatcher(

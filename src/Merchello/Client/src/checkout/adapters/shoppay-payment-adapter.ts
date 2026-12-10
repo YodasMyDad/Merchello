@@ -366,6 +366,9 @@ async function handlePaymentConfirmationRequested(
         methodAlias: session.methodAlias || "shoppay",
         idempotencyKey: currentIdempotencyKey,
         paymentMethodData,
+        formData: {
+          locale: resolvePaymentLocale(config),
+        },
         savePaymentMethod: vault.savePaymentMethod,
         setAsDefaultMethod: vault.setAsDefaultMethod,
         acceptedTerms: consentCtx?.acceptedTerms,

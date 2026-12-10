@@ -58,6 +58,7 @@ public class McpResourceProvider(
         "metaDescription",
         "pageTitle",
         "fileName",
+        "originalFileName",
         "sku",
         "gtin",
         "supplierSku",
@@ -72,7 +73,15 @@ public class McpResourceProvider(
         "purchaseOrder",
         "notes",
         "message",
-        "sourceColumn"
+        "sourceColumn",
+        "oldValue",
+        "newValue",
+        "warnings",
+        "skipped",
+        "headers",
+        "value",
+        "sampleMessage",
+        "entityKey"
     };
 
     public const string StoreOverviewUri = "merchello://store/overview";
@@ -187,7 +196,19 @@ public class McpResourceProvider(
             "Inspect the live status, diff preview, and Backoffice review link of a staged AI proposal by UUID.",
             "application/json",
             [McpScopes.McpRead],
-            [MerchelloPermissions.Settings.Read, MerchelloPermissions.Catalog.Read, MerchelloPermissions.Orders.Read, MerchelloPermissions.Discounts.Read, MerchelloPermissions.Providers.Manage]),
+            [
+                MerchelloPermissions.Settings.Read,
+                MerchelloPermissions.Settings.Write,
+                MerchelloPermissions.Catalog.Read,
+                MerchelloPermissions.Catalog.Write,
+                MerchelloPermissions.Orders.Read,
+                MerchelloPermissions.Orders.Write,
+                MerchelloPermissions.Discounts.Read,
+                MerchelloPermissions.Discounts.Write,
+                MerchelloPermissions.Providers.Manage,
+                MerchelloPermissions.Customers.Read,
+                MerchelloPermissions.Customers.Write
+            ]),
         new(
             DataSyncSessionTemplateUri,
             "DataSync Import Session",
@@ -234,7 +255,7 @@ public class McpResourceProvider(
                 CatalogSummaryUri => await BuildCatalogSummaryAsync(ct),
                 RecentProposalsUri => await BuildRecentProposalsAsync(auth, baseUrl, ct),
                 StoresUri => await BuildAccessibleStoresAsync(auth, ct),
-                MarketsAndPricingUri => await BuildMarketsAndPricingAsync(ct),
+                MarketsAndPricingUri => await BuildMarketsAndPricingAsync(auth, ct),
                 _ => new { }
             };
 
@@ -254,9 +275,17 @@ public class McpResourceProvider(
         return (true, true, mimeType, json, null);
     }
 
-    private static bool IsAuthorized(McpResourceDefinition def, AuthenticatedMcpContext auth) =>
-        auth.HasAnyScope(def.RequiredAnyScopes) &&
-        def.RequiredAnyPermissions.Any(auth.HasPermission);
+    private static bool IsAuthorized(McpResourceDefinition def, AuthenticatedMcpContext auth)
+    {
+        if (string.Equals(def.Uri, MarketsAndPricingUri, StringComparison.OrdinalIgnoreCase))
+        {
+            return (auth.HasScope(McpScopes.SetupRead) && auth.HasPermission(MerchelloPermissions.Settings.Read)) ||
+                   (auth.HasScope(McpScopes.CatalogRead) && auth.HasPermission(MerchelloPermissions.Catalog.Read));
+        }
+
+        return auth.HasAnyScope(def.RequiredAnyScopes) &&
+               def.RequiredAnyPermissions.Any(auth.HasPermission);
+    }
 
     private static bool IsTemplateAuthorized(McpResourceTemplateDefinition def, AuthenticatedMcpContext auth) =>
         auth.HasAnyScope(def.RequiredAnyScopes) &&
@@ -652,12 +681,45 @@ public class McpResourceProvider(
         var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
         var rows = await scope.ExecuteWithContextAsync(async db =>
-            await db.McpActionProposals
+        {
+            var query = db.McpActionProposals
                 .AsNoTracking()
-                .ApplyStoreScope(storeContext, p => p.StoreId)
+                .ApplyStoreScope(storeContext, p => p.StoreId);
+
+            var distinctPermJsons = await query
+                .Select(p => p.RequiredPermissionsJson)
+                .Distinct()
+                .ToListAsync(ct);
+
+            var includeNull = distinctPermJsons.Any(j => j == null && CanViewProposal(null, auth));
+            var allowedJsons = distinctPermJsons
+                .Where(j => j != null && CanViewProposal(j, auth))
+                .Cast<string>()
+                .ToList();
+
+            if (!includeNull && allowedJsons.Count == 0)
+            {
+                return new List<McpActionProposal>();
+            }
+
+            if (includeNull && allowedJsons.Count > 0)
+            {
+                query = query.Where(p => p.RequiredPermissionsJson == null || allowedJsons.Contains(p.RequiredPermissionsJson));
+            }
+            else if (includeNull)
+            {
+                query = query.Where(p => p.RequiredPermissionsJson == null);
+            }
+            else
+            {
+                query = query.Where(p => p.RequiredPermissionsJson != null && allowedJsons.Contains(p.RequiredPermissionsJson));
+            }
+
+            return await query
                 .OrderByDescending(p => p.DateCreatedUtc)
                 .Take(20)
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+        });
         scope.Complete();
 
         var proposals = rows
@@ -717,10 +779,13 @@ public class McpResourceProvider(
         if (userService != null && permissionEvaluator != null)
         {
             var user = await userService.GetAsync(auth.UserKey);
-            if (user != null)
-            {
-                allStores = permissionEvaluator.FilterAccessibleStores(user, allStores).ToList();
-            }
+            allStores = user != null
+                ? permissionEvaluator.FilterAccessibleStores(user, allStores).ToList()
+                : [];
+        }
+        else
+        {
+            allStores = [];
         }
 
         var currentStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
@@ -729,7 +794,7 @@ public class McpResourceProvider(
             isMultiStoreActive = allStores.Count > 1,
             currentStoreId,
             currentStoreKey = storeContext?.CurrentStoreKey ?? "default",
-            hint = "Pass header 'X-Merchello-Store: <storeKey>' (or query '?storeId=<storeKey>') on /merchello/mcp to target a specific store.",
+            hint = "MCP credentials are pinned to their issuing store. To target another accessible store, connect with a credential minted for that store and send header 'X-Merchello-Store: <storeKey>' on /merchello/mcp.",
             stores = allStores.Select(s => new
             {
                 id = s.Id,
@@ -749,10 +814,15 @@ public class McpResourceProvider(
         };
     }
 
-    private async Task<object> BuildMarketsAndPricingAsync(CancellationToken ct)
+    private async Task<object> BuildMarketsAndPricingAsync(AuthenticatedMcpContext auth, CancellationToken ct)
     {
-        var marketService = serviceProvider.GetService<IMarketService>();
-        var priceListService = serviceProvider.GetService<IPriceListService>();
+        var canReadMarkets = auth.HasScope(McpScopes.SetupRead) &&
+            auth.HasPermission(MerchelloPermissions.Settings.Read);
+        var canReadPriceLists = auth.HasScope(McpScopes.CatalogRead) &&
+            auth.HasPermission(MerchelloPermissions.Catalog.Read);
+
+        var marketService = canReadMarkets ? serviceProvider.GetService<IMarketService>() : null;
+        var priceListService = canReadPriceLists ? serviceProvider.GetService<IPriceListService>() : null;
 
         var markets = marketService != null
             ? (await marketService.GetMarketsAsync(includeInactive: true, ct)).Select(m => new
@@ -915,16 +985,17 @@ public class McpResourceProvider(
 
         if (TryExtractGuidAfterPrefix(uri, "merchello://proposals/", out var proposalId))
         {
-            var proposalService = serviceProvider.GetService<IMcpProposalService>();
-            var proposal = proposalService != null ? await proposalService.GetProposalAsync(proposalId, ct) : null;
-            if (proposal == null)
+            var proposalTemplate = TemplateDefinitions.First(t => t.UriTemplate == ProposalTemplateUri);
+            if (!IsTemplateAuthorized(proposalTemplate, auth))
             {
-                return (false, true, null, null, $"Proposal '{proposalId}' was not found.");
+                return (true, false, null, null, "Insufficient scope or permissions to read AI action proposal resources.");
             }
 
-            if (!McpProposalAccessHelper.CanReadProposal(proposal.RequiredPermissions, auth))
+            var proposalService = serviceProvider.GetService<IMcpProposalService>();
+            var proposal = proposalService != null ? await proposalService.GetProposalAsync(proposalId, ct) : null;
+            if (proposal == null || !McpProposalAccessHelper.CanReadProposal(proposal.RequiredPermissions, auth))
             {
-                return (true, false, null, null, "Insufficient permissions to read this AI action proposal.");
+                return (false, true, null, null, $"Proposal '{proposalId}' was not found.");
             }
 
             var cleanBase = baseUrl.TrimEnd('/');

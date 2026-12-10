@@ -12,6 +12,7 @@ import {
   getCustomerContext,
   loadScript,
   renderAdapterError,
+  resolveAbsoluteCheckoutApiUrl,
 } from "./_shared.js";
 
 interface OpayoSdkConfiguration {
@@ -44,36 +45,33 @@ interface OpayoDropInInstance {
   destroy?(): void;
 }
 
-interface OpayoCardIdentifierResponse {
-  cardIdentifier?: string;
-  errors?: Array<{
-    clientMessage?: string;
-    description?: string;
-  }>;
-}
-
 interface OpayoThreeDsMessageData {
   cRes?: string;
   cres?: string;
   type?: string;
 }
 
+interface OpayoWindowConfig {
+  restHost?: string;
+  restBaseURL?: string;
+  [key: string]: unknown;
+}
+
 declare global {
   interface Window {
-    OpayoConfig?: {
-      restHost: string;
-      restBaseURL: string;
-    };
+    OpayoConfig?: OpayoWindowConfig;
     opayoCheckout?: (options: OpayoDropInOptions) => OpayoDropInInstance;
   }
 }
 
+const OPAYO_TOKENIZE_TIMEOUT_MS = 20_000;
+
 let currentSession: PaymentSessionResultDto | null = null;
 let currentContainer: HTMLElement | null = null;
 let currentMerchantSessionKey = "";
-let currentRestBaseUrl = "";
 let dropInInstance: OpayoDropInInstance | null = null;
 let pendingDropInTokenResolver: ((result: PaymentTokenizeResult) => void) | null = null;
+let pendingDropInTimeoutId: number | null = null;
 let challengeCleanup: (() => void) | null = null;
 
 function setError(message: string): void {
@@ -111,87 +109,38 @@ function collectBrowserDetails(): Record<string, string> {
   };
 }
 
-function normalizeExpiryMmYy(raw: string): string {
-  const digits = raw.replace(/\D/g, "");
-  if (digits.length === 4) {
-    return digits;
+function clearPendingDropInTokenize(): ((result: PaymentTokenizeResult) => void) | null {
+  if (pendingDropInTimeoutId !== null) {
+    window.clearTimeout(pendingDropInTimeoutId);
+    pendingDropInTimeoutId = null;
   }
-  if (digits.length === 6) {
-    // MMYYYY -> MMYY
-    return `${digits.slice(0, 2)}${digits.slice(4, 6)}`;
-  }
-  return digits;
+  const resolver = pendingDropInTokenResolver;
+  pendingDropInTokenResolver = null;
+  return resolver;
 }
 
-function buildFallbackCardForm(container: HTMLElement): void {
-  container.replaceChildren();
+function normalizeOpayoRestHost(rawHost: string | undefined, isTestMode: boolean | undefined): string {
+  const defaultHost = isTestMode === false
+    ? "https://live.opayo.eu.elavon.com/"
+    : "https://sandbox.opayo.eu.elavon.com/";
+  const trimmed = (rawHost ?? "").trim();
+  if (!trimmed) {
+    return defaultHost;
+  }
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return withScheme.endsWith("/") ? withScheme : `${withScheme}/`;
+}
 
-  const wrapper = document.createElement("div");
-  wrapper.id = "opayo-card-form";
-  wrapper.className = "space-y-3";
-
-  const createInputGroup = (
-    id: string,
-    labelText: string,
-    placeholder: string,
-    autoComplete: string,
-    inputMode: string,
-    maxLength: number,
-  ): HTMLElement => {
-    const group = document.createElement("div");
-    const label = document.createElement("label");
-    label.htmlFor = id;
-    label.className = "checkout-label-compact";
-    label.textContent = labelText;
-
-    const input = document.createElement("input");
-    input.id = id;
-    input.name = id;
-    input.type = "text";
-    input.className = "checkout-input-compact";
-    input.placeholder = placeholder;
-    input.setAttribute("autocomplete", autoComplete);
-    input.inputMode = inputMode;
-    input.maxLength = maxLength;
-    input.required = true;
-    input.setAttribute("aria-label", labelText);
-
-    group.append(label, input);
-    return group;
-  };
-
-  const nameGroup = createInputGroup(
-    "opayo-cardholder-name",
-    "Cardholder name",
-    "Name on card",
-    "cc-name",
-    "text",
-    45,
-  );
-  const numberGroup = createInputGroup(
-    "opayo-card-number",
-    "Card number",
-    "1234 5678 9012 3456",
-    "cc-number",
-    "numeric",
-    23,
-  );
-
-  const row = document.createElement("div");
-  row.className = "grid grid-cols-2 gap-3";
-  row.append(
-    createInputGroup("opayo-card-expiry", "Expiry date", "MM/YY", "cc-exp", "numeric", 7),
-    createInputGroup("opayo-card-cvv", "Security code", "CVV", "cc-csc", "numeric", 4),
-  );
-
-  const errorsEl = document.createElement("div");
-  errorsEl.id = "opayo-errors";
-  errorsEl.className = "text-red-600 text-sm hidden";
-  errorsEl.setAttribute("role", "alert");
-  errorsEl.setAttribute("aria-live", "polite");
-
-  wrapper.append(nameGroup, numberGroup, row, errorsEl);
-  container.appendChild(wrapper);
+function applyOpayoConfigInPlace(restHost: string, restBaseUrl: string): void {
+  if (!window.OpayoConfig || typeof window.OpayoConfig !== "object") {
+    window.OpayoConfig = {
+      restHost,
+      restBaseURL: restBaseUrl,
+    };
+  } else {
+    window.OpayoConfig.restHost = restHost;
+    window.OpayoConfig.restBaseURL = restBaseUrl;
+  }
 }
 
 function buildDropInContainer(container: HTMLElement): void {
@@ -212,77 +161,6 @@ function buildDropInContainer(container: HTMLElement): void {
 
   wrapper.append(dropInMount, errorsEl);
   container.appendChild(wrapper);
-}
-
-async function tokenizeViaRestApi(): Promise<PaymentTokenizeResult> {
-  if (!currentContainer || !currentMerchantSessionKey || !currentRestBaseUrl) {
-    const msg = "Opayo payment form is not initialized.";
-    return { success: false, error: msg, errorMessage: msg };
-  }
-
-  const cardholderInput = currentContainer.querySelector<HTMLInputElement>("#opayo-cardholder-name");
-  const numberInput = currentContainer.querySelector<HTMLInputElement>("#opayo-card-number");
-  const expiryInput = currentContainer.querySelector<HTMLInputElement>("#opayo-card-expiry");
-  const cvvInput = currentContainer.querySelector<HTMLInputElement>("#opayo-card-cvv");
-
-  const cardholderName = (cardholderInput?.value ?? "").trim();
-  const cardNumber = (numberInput?.value ?? "").replace(/\s+/g, "");
-  const expiryDate = normalizeExpiryMmYy(expiryInput?.value ?? "");
-  const securityCode = (cvvInput?.value ?? "").replace(/\D/g, "");
-
-  if (!cardholderName) {
-    const msg = "Please enter the cardholder name.";
-    return { success: false, error: msg, errorMessage: msg };
-  }
-  if (cardNumber.length < 12 || cardNumber.length > 19 || !/^\d+$/.test(cardNumber)) {
-    const msg = "Please enter a valid card number.";
-    return { success: false, error: msg, errorMessage: msg };
-  }
-  if (!/^(0[1-9]|1[0-2])\d{2}$/.test(expiryDate)) {
-    const msg = "Please enter a valid expiry date (MM/YY).";
-    return { success: false, error: msg, errorMessage: msg };
-  }
-  if (securityCode.length < 3 || securityCode.length > 4) {
-    const msg = "Please enter a valid security code.";
-    return { success: false, error: msg, errorMessage: msg };
-  }
-
-  const endpoint = `${currentRestBaseUrl.replace(/\/+$/, "")}/card-identifiers`;
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 30000);
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${currentMerchantSessionKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        cardDetails: {
-          cardholderName,
-          cardNumber,
-          expiryDate,
-          securityCode,
-        },
-      }),
-      signal: controller.signal,
-    });
-  } finally {
-    window.clearTimeout(timeoutId);
-  }
-
-  const payload = (await response.json().catch(() => null)) as OpayoCardIdentifierResponse | null;
-  if (!response.ok || !payload?.cardIdentifier) {
-    const firstErr = payload?.errors?.[0];
-    const msg =
-      firstErr?.clientMessage ||
-      firstErr?.description ||
-      "Card verification failed. Please check your card details and try again.";
-    return { success: false, error: msg, errorMessage: msg };
-  }
-
-  return { success: true, nonce: payload.cardIdentifier };
 }
 
 function showThreeDsChallengeModal(acsUrl: string, creq: string): Promise<string> {
@@ -306,6 +184,14 @@ function showThreeDsChallengeModal(acsUrl: string, creq: string): Promise<string
     }
 
     const allowedOrigins = new Set<string>([window.location.origin, expectedOrigin]);
+    try {
+      const apiReturnOrigin = new URL(
+        resolveAbsoluteCheckoutApiUrl("/api/merchello/checkout/opayo/3ds-return"),
+      ).origin;
+      allowedOrigins.add(apiReturnOrigin);
+    } catch {
+      // Ignore invalid apiBaseUrl override
+    }
 
     const overlay = document.createElement("div");
     overlay.id = "opayo-3ds-overlay";
@@ -434,54 +320,47 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
         throw new Error("Opayo merchant session key not provided.");
       }
 
-      const defaultHost = sdkConfig.isTestMode === false
-        ? "live.opayo.eu.elavon.com"
-        : "sandbox.opayo.eu.elavon.com";
-      const restHost = (sdkConfig.restHost || defaultHost).trim();
-      const restBaseUrl = (sdkConfig.restBaseUrl || `https://${restHost}/api/v1`).trim();
+      const restHost = normalizeOpayoRestHost(sdkConfig.restHost, sdkConfig.isTestMode);
+      const restBaseUrl = (sdkConfig.restBaseUrl || `${restHost.replace(/\/+$/, "")}/api/v1`).trim();
 
       currentMerchantSessionKey = merchantSessionKey;
-      currentRestBaseUrl = restBaseUrl;
 
-      window.OpayoConfig = {
-        restHost,
-        restBaseURL: restBaseUrl,
-      };
+      // Mutate window.OpayoConfig in place before and after loading the Opayo SDK so existing SDK properties are never clobbered.
+      applyOpayoConfigInPlace(restHost, restBaseUrl);
 
       if (session.javaScriptSdkUrl) {
-        try {
-          await loadScript(session.javaScriptSdkUrl);
-        } catch {
-          // Fall back to direct REST card-identifiers tokenization form if Drop-in script fails to load
-        }
+        await loadScript(session.javaScriptSdkUrl);
       }
 
-      if (typeof window.opayoCheckout === "function") {
-        buildDropInContainer(container);
-        dropInInstance = window.opayoCheckout({
-          merchantSessionKey,
-          containerSelector: "#opayo-dropin-container",
-          onTokenise: (result: OpayoDropInTokenizeResult) => {
-            const resolver = pendingDropInTokenResolver;
-            pendingDropInTokenResolver = null;
-            if (!resolver) {
-              return;
-            }
-            if (result.success && result.cardIdentifier) {
-              resolver({ success: true, nonce: result.cardIdentifier });
-            } else {
-              const msg =
-                result.error?.errorMessage ||
-                result.error?.message ||
-                "Card tokenization failed.";
-              resolver({ success: false, error: msg, errorMessage: msg });
-            }
-          },
-        });
-        dropInInstance.form();
-      } else {
-        buildFallbackCardForm(container);
+      applyOpayoConfigInPlace(restHost, restBaseUrl);
+
+      if (typeof window.opayoCheckout !== "function") {
+        throw new Error(
+          "Opayo secure card fields could not be initialized. Please refresh the page or choose another payment method.",
+        );
       }
+
+      buildDropInContainer(container);
+      dropInInstance = window.opayoCheckout({
+        merchantSessionKey,
+        containerSelector: "#opayo-dropin-container",
+        onTokenise: (result: OpayoDropInTokenizeResult) => {
+          const resolver = clearPendingDropInTokenize();
+          if (!resolver) {
+            return;
+          }
+          if (result.success && result.cardIdentifier) {
+            resolver({ success: true, nonce: result.cardIdentifier });
+          } else {
+            const msg =
+              result.error?.errorMessage ||
+              result.error?.message ||
+              "Card tokenization failed.";
+            resolver({ success: false, error: msg, errorMessage: msg });
+          }
+        },
+      });
+      dropInInstance.form();
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Failed to initialize Opayo payment form.";
       renderAdapterError(container, msg);
@@ -490,25 +369,37 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
   },
 
   async tokenize(): Promise<PaymentTokenizeResult> {
-    if (!currentMerchantSessionKey) {
+    if (!currentMerchantSessionKey || !dropInInstance) {
       const msg = "Opayo payment form is not initialized.";
       return { success: false, error: msg, errorMessage: msg };
     }
 
-    if (dropInInstance) {
-      return new Promise<PaymentTokenizeResult>((resolve) => {
-        pendingDropInTokenResolver = resolve;
-        try {
-          dropInInstance!.tokenise();
-        } catch (error) {
-          pendingDropInTokenResolver = null;
-          const msg = error instanceof Error ? error.message : "Card tokenization failed.";
-          resolve({ success: false, error: msg, errorMessage: msg });
-        }
-      });
+    const previousResolver = clearPendingDropInTokenize();
+    if (previousResolver) {
+      const cancelledMsg = "Card tokenization superseded by a new attempt.";
+      previousResolver({ success: false, error: cancelledMsg, errorMessage: cancelledMsg });
     }
 
-    return tokenizeViaRestApi();
+    return new Promise<PaymentTokenizeResult>((resolve) => {
+      pendingDropInTokenResolver = resolve;
+      pendingDropInTimeoutId = window.setTimeout(() => {
+        const timedOutResolver = clearPendingDropInTokenize();
+        if (timedOutResolver) {
+          const msg = "Card tokenization timed out. Please check your card details and try again.";
+          timedOutResolver({ success: false, error: msg, errorMessage: msg });
+        }
+      }, OPAYO_TOKENIZE_TIMEOUT_MS);
+
+      try {
+        dropInInstance!.tokenise();
+      } catch (error) {
+        const failedResolver = clearPendingDropInTokenize();
+        const msg = error instanceof Error ? error.message : "Card tokenization failed.";
+        if (failedResolver) {
+          failedResolver({ success: false, error: msg, errorMessage: msg });
+        }
+      }
+    });
   },
 
   async submit(invoiceId: string, options: PaymentSubmitOptions = {}): Promise<ProcessPaymentResultDto> {
@@ -532,7 +423,7 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
         merchantSessionKey: currentMerchantSessionKey,
         sessionId: currentMerchantSessionKey,
         ...collectBrowserDetails(),
-        notificationURL: options.returnUrl || window.location.href,
+        notificationURL: resolveAbsoluteCheckoutApiUrl("/api/merchello/checkout/opayo/3ds-return"),
       };
 
       if (billing) {
@@ -648,9 +539,8 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
 
   teardown(): void {
     challengeCleanup?.();
-    if (pendingDropInTokenResolver) {
-      const resolver = pendingDropInTokenResolver;
-      pendingDropInTokenResolver = null;
+    const resolver = clearPendingDropInTokenize();
+    if (resolver) {
       const msg = "Payment form was closed.";
       resolver({ success: false, error: msg, errorMessage: msg });
     }
@@ -666,7 +556,6 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
     currentContainer = null;
     currentSession = null;
     currentMerchantSessionKey = "";
-    currentRestBaseUrl = "";
   },
 };
 

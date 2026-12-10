@@ -86,4 +86,9 @@ public class TaxTransactionCommitRequest
     /// Line items included in the invoice.
     /// </summary>
     public List<TaxTransactionLifecycleLineItem> LineItems { get; init; } = [];
+
+    /// <summary>
+    /// Optional provider-specific extended data (for example <c>taxjar:exemption_type</c>).
+    /// </summary>
+    public Dictionary<string, string>? ExtendedData { get; init; }
 }

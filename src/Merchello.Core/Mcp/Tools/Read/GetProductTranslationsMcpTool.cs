@@ -3,10 +3,14 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Settings.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Tools.Read;
 
-public class GetProductTranslationsMcpTool(ICatalogLocalizationService localizationService) : IMcpTool
+public class GetProductTranslationsMcpTool(
+    ICatalogLocalizationService localizationService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpTool
 {
     public string Name => "get_product_translations";
     public string Description => "Gets translated cultures for a product root and optionally fetches the localized name, URL slug, SEO metadata, description, and option/value labels for a specific culture.";
@@ -27,6 +31,15 @@ public class GetProductTranslationsMcpTool(ICatalogLocalizationService localizat
         if (!productRootId.HasValue)
         {
             return McpToolResult.Error("invalid_params", "A valid productRootId UUID is required.");
+        }
+
+        if (multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowedRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+            if (allowedRootIds != null && !allowedRootIds.Contains(productRootId.Value))
+            {
+                return McpToolResult.Error("not_found", $"Product root '{productRootId}' was not found.");
+            }
         }
 
         var culture = McpToolJsonHelper.GetOptionalString(arguments, "culture");

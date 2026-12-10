@@ -1252,6 +1252,53 @@ public class RevolutPaymentProviderTests
         disputeResult.TransactionId!.StartsWith("rev_disp_", StringComparison.Ordinal).ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task CapturePaymentAsync_AndOrderCompletedWebhook_PreferCapturedAmountOverFullAuthorizedOrderAmount()
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/capture", StringComparison.Ordinal))
+            {
+                return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {
+                      "id": "rev_ord_partial_cap",
+                      "state": "completed",
+                      "amount": 5000,
+                      "captured_amount": 1500,
+                      "currency": "GBP"
+                    }
+                    """));
+            }
+
+            return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "rev_ord_partial_cap",
+                  "state": "completed",
+                  "amount": 5000,
+                  "captured_amount": 1500,
+                  "currency": "GBP",
+                  "merchant_order_data": { "reference": "{{invoiceId}}" }
+                }
+                """));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var captureResult = await provider.CapturePaymentAsync("rev_ord_partial_cap", 15.00m, "GBP");
+        captureResult.Success.ShouldBeTrue();
+        captureResult.AmountCaptured.ShouldBe(15.00m);
+
+        var webhookResult = await provider.ProcessWebhookAsync(
+            """{"event":"ORDER_COMPLETED","order_id":"rev_ord_partial_cap"}""",
+            new Dictionary<string, string>());
+        webhookResult.Success.ShouldBeTrue();
+        webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        webhookResult.Amount.ShouldBe(15.00m);
+        webhookResult.InvoiceId.ShouldBe(invoiceId);
+    }
+
     private sealed class StubHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {

@@ -58,6 +58,7 @@ using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Tax.Models;
 using Merchello.Core.Shipping.Services.Parameters;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
@@ -1582,6 +1583,15 @@ public class InvoiceService(
 
             ApplyPricingRateToStoreAmounts(newInvoice, orders);
 
+            // Stamp active StoreId onto invoice and child orders before validation notifications
+            // so handlers see the true StoreId on non-default stores (null on unpersisted default store).
+            var stampStoreId = basket.StoreId ?? storeContext?.GetStampStoreId();
+            newInvoice.StoreId ??= stampStoreId;
+            foreach (var o in orders)
+            {
+                o.StoreId ??= newInvoice.StoreId;
+            }
+
             // Publish InvoiceSavingNotification - handlers can validate/modify or cancel
             var invoiceSavingNotification = new InvoiceSavingNotification(newInvoice);
             if (await notificationPublisher.PublishCancelableAsync(invoiceSavingNotification, cancellationToken))
@@ -1702,8 +1712,7 @@ public class InvoiceService(
                 }
             }
 
-            // Stamp active StoreId onto invoice and child orders (null on unpersisted default store)
-            var stampStoreId = basket.StoreId ?? storeContext?.GetStampStoreId();
+            // Ensure any orders modified or added by notification handlers inherit invoice.StoreId
             newInvoice.StoreId ??= stampStoreId;
             foreach (var o in orders)
             {
@@ -3970,19 +3979,20 @@ public class InvoiceService(
         var shippingAddress = invoice.ShippingAddress ?? new Address();
         var countryCode = shippingAddress.CountryCode;
         var stateCode = shippingAddress.CountyState?.RegionCode;
-        Address? originAddress = null;
+        var originWarehouseId = orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId
+            ?? runtimeSettings?.DefaultWarehouseId;
+        var originAddress = await ResolveOriginWarehouseAddressAsync(
+            originWarehouseId,
+            effectiveSettings,
+            db,
+            ct,
+            fallbackToDefaultCountry: taxSource == TaxCalculationSource.Origin);
         var taxCountryCode = countryCode;
         var taxStateCode = stateCode;
-        if (taxSource == TaxCalculationSource.Origin)
+        if (taxSource == TaxCalculationSource.Origin && !string.IsNullOrWhiteSpace(originAddress?.CountryCode))
         {
-            var originWarehouseId = orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId
-                ?? runtimeSettings?.DefaultWarehouseId;
-            originAddress = await ResolveOriginWarehouseAddressAsync(originWarehouseId, effectiveSettings, db, ct);
-            if (!string.IsNullOrWhiteSpace(originAddress?.CountryCode))
-            {
-                taxCountryCode = originAddress.CountryCode;
-                taxStateCode = originAddress.CountyState?.RegionCode;
-            }
+            taxCountryCode = originAddress.CountryCode;
+            taxStateCode = originAddress.CountyState?.RegionCode;
         }
 
         var isTaxExempt = IsInvoiceTaxExempt(invoice);
@@ -4039,17 +4049,22 @@ public class InvoiceService(
             }
         }
 
-        // Under EnableCrossBorderDynamicVat with gross pricing, strip embedded home VAT before calling external providers
-        // so Avalara/StripeTax/TaxJar calculate destination tax on the true base net (matching our invoice total).
-        var stripHomeVatForExternalProvider = enableCrossBorderDynamicVat && (pricesIncludeTax || shippingPricesIncludeTax);
+        // Under EnableCrossBorderDynamicVat or IsTaxExempt with gross pricing, strip embedded home VAT before calling
+        // external providers so Avalara/StripeTax/TaxJar calculate destination tax or record exempt net sales matching
+        // the true base net charged on the invoice.
+        var stripHomeVatForExternalProvider = (enableCrossBorderDynamicVat || isTaxExempt) && (pricesIncludeTax || shippingPricesIncludeTax);
         var providerLineItems = stripHomeVatForExternalProvider && pricesIncludeTax
             ? StripEmbeddedHomeVatFromTaxableLineItems(taxableLineItems, homeTaxRatesByGroup, homeTaxRate, currencyCode)
             : taxableLineItems;
         var effectiveHomeShippingRate = ResolveEffectiveHomeShippingRate(
             allLineItems, homeTaxRatesByGroup, homeTaxRate, pricesIncludeTax);
-        var providerShippingAmount = stripHomeVatForExternalProvider && shippingPricesIncludeTax && effectiveHomeShippingRate > 0m && effectiveNetTaxableShipping > 0m
-            ? currencyService.Round(effectiveNetTaxableShipping / (1m + (effectiveHomeShippingRate / 100m)), currencyCode)
+        var providerShippingBase = isTaxExempt && shippingPricesIncludeTax
+            ? netTaxableShippingForProvider
             : effectiveNetTaxableShipping;
+        var providerShippingAmount = stripHomeVatForExternalProvider && shippingPricesIncludeTax && effectiveHomeShippingRate > 0m && providerShippingBase > 0m
+            ? currencyService.Round(providerShippingBase / (1m + (effectiveHomeShippingRate / 100m)), currencyCode)
+            : providerShippingBase;
+        var taxExtendedData = ExtractTaxProviderExtendedData(invoice);
 
         var orchestrationResult = taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
@@ -4072,7 +4087,8 @@ public class InvoiceService(
                     PricesIncludeTax = pricesIncludeTax && !stripHomeVatForExternalProvider,
                     ShippingPricesIncludeTax = shippingPricesIncludeTax && !stripHomeVatForExternalProvider,
                     HomeTaxRate = homeTaxRate,
-                    HomeTaxRatesByGroup = homeTaxRatesByGroup
+                    HomeTaxRatesByGroup = homeTaxRatesByGroup,
+                    ExtendedData = taxExtendedData
                 },
                 ct)
             : TaxOrchestrationResult.Centralized();
@@ -4178,8 +4194,11 @@ public class InvoiceService(
                 invoice.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + effectiveNetShipping + baseResult.PaymentFee,
                 currencyCode);
 
-            decimal? effectiveShippingTaxRate = !isTaxExempt && providerShippingAmount > 0
-                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / providerShippingAmount) * 100m, 4)
+            var shippingRateDenominator = shippingPricesIncludeTax && !stripHomeVatForExternalProvider
+                ? providerShippingAmount - orchestrationResult.ProviderResult.ShippingTax
+                : providerShippingAmount;
+            decimal? effectiveShippingTaxRate = !isTaxExempt && shippingRateDenominator > 0m
+                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / shippingRateDenominator) * 100m, 4)
                 : null;
             SetEffectiveShippingTaxRate(invoice, effectiveShippingTaxRate);
             SetInvoiceTaxMetadata(
@@ -4188,6 +4207,27 @@ public class InvoiceService(
                 orchestrationResult.ProviderResult.TransactionId,
                 orchestrationResult.ProviderResult.IsEstimated,
                 orchestrationResult.ProviderResult.EstimationReason);
+            var giftCardTotal = currencyService.Round(
+                allLineItems
+                    .Where(li => li.LineItemType == LineItemType.GiftCard)
+                    .Sum(li => Math.Max(0m, li.Amount * Math.Max(1, li.Quantity))),
+                currencyCode);
+            var providerNetShipping = stripHomeVatForExternalProvider && shippingPricesIncludeTax
+                ? providerShippingAmount
+                : (shippingPricesIncludeTax
+                    ? Math.Max(0m, currencyService.Round(providerShippingAmount - providerShippingTax, currencyCode))
+                    : providerShippingAmount);
+            var providerNetSubTotal = pricesIncludeTax
+                ? Math.Max(0m, currencyService.Round(invoice.AdjustedSubTotal - giftCardTotal - providerLineTax, currencyCode))
+                : Math.Max(0m, currencyService.Round(invoice.AdjustedSubTotal - giftCardTotal, currencyCode));
+            var providerCoveredTotal = currencyService.Round(providerNetSubTotal + providerNetShipping + providerTotalTax, currencyCode);
+            SetInvoiceTaxLifecycleMetadata(
+                invoice,
+                shippingPricesIncludeTax,
+                providerTotalTax,
+                providerShippingTax,
+                providerNetShipping,
+                providerCoveredTotal);
             return null;
         }
 
@@ -4240,6 +4280,7 @@ public class InvoiceService(
             transactionId: null,
             isEstimated: orchestrationResult.IsEstimated,
             estimationReason: orchestrationResult.EstimationReason);
+        SetInvoiceTaxLifecycleMetadata(invoice, shippingPricesIncludeTax);
 
         return null;
     }
@@ -4512,7 +4553,8 @@ public class InvoiceService(
         Guid? warehouseId,
         MerchelloSettings effectiveSettings,
         MerchelloDbContext? db,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool fallbackToDefaultCountry = true)
     {
         if (warehouseId.HasValue && warehouseId.Value != Guid.Empty)
         {
@@ -4556,12 +4598,79 @@ public class InvoiceService(
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry))
+        if (fallbackToDefaultCountry && !string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry))
         {
             return new Address { CountryCode = effectiveSettings.DefaultShippingCountry };
         }
 
         return null;
+    }
+
+    private static Dictionary<string, string>? ExtractTaxProviderExtendedData(Invoice invoice)
+    {
+        if (invoice.ExtendedData == null ||
+            !invoice.ExtendedData.TryGetValue(TaxLifecycleExtendedDataKeys.TaxJarExemptionType, out var raw))
+        {
+            return null;
+        }
+
+        var value = raw?.UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [TaxLifecycleExtendedDataKeys.TaxJarExemptionType] = value.Trim()
+        };
+    }
+
+    private static void SetInvoiceTaxLifecycleMetadata(
+        Invoice invoice,
+        bool shippingPricesIncludeTax,
+        decimal? providerTotalTax = null,
+        decimal? providerShippingTax = null,
+        decimal? providerNetShipping = null,
+        decimal? providerCoveredTotal = null)
+    {
+        invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ShippingPricesIncludeTax] = shippingPricesIncludeTax;
+
+        if (providerTotalTax.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderTotalTax] = providerTotalTax.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderTotalTax);
+        }
+
+        if (providerShippingTax.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderShippingTax] = providerShippingTax.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderShippingTax);
+        }
+
+        if (providerNetShipping.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderNetShipping] = providerNetShipping.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderNetShipping);
+        }
+
+        if (providerCoveredTotal.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderCoveredTotal] = providerCoveredTotal.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderCoveredTotal);
+        }
     }
 
     /// <summary>
@@ -4857,6 +4966,15 @@ public class InvoiceService(
                             invoice.Orders = [];
                         }
 
+                        // Stamp active StoreId onto invoice and child orders before validation notifications
+                        // so handlers see the true StoreId on non-default stores (null on unpersisted default store).
+                        var manualStoreId = storeContext?.GetStampStoreId();
+                        invoice.StoreId ??= manualStoreId;
+                        foreach (var o in attemptOrders)
+                        {
+                            o.StoreId ??= invoice.StoreId;
+                        }
+
                         var invoiceSavingNotification = new InvoiceSavingNotification(invoice);
                         if (await notificationPublisher.PublishCancelableAsync(invoiceSavingNotification, cancellationToken))
                         {
@@ -4881,7 +4999,6 @@ public class InvoiceService(
                             }
                         }
 
-                        var manualStoreId = storeContext?.GetStampStoreId();
                         invoice.StoreId ??= manualStoreId;
                         foreach (var o in attemptOrders)
                         {

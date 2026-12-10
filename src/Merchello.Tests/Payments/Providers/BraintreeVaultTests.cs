@@ -289,21 +289,96 @@ public class BraintreeVaultTests
         gatewayMock.SetupGet(g => g.PaymentMethod).Returns(pmGatewayMock.Object);
         _provider.SetGatewayForTesting(gatewayMock.Object);
 
+        var customerId = Guid.NewGuid();
+        var expectedBraintreeCustomerId = BraintreePaymentProvider.GetBraintreeCustomerId(customerId);
         var result = await _provider.ConfirmVaultSetupAsync(new VaultConfirmRequest
         {
-            CustomerId = Guid.NewGuid(),
+            CustomerId = customerId,
             SetupSessionId = "vault_sess_1",
             PaymentMethodToken = "venmo_nonce_1",
-            ProviderCustomerId = "merch_cust_1",
+            ProviderCustomerId = expectedBraintreeCustomerId,
             SetAsDefault = true
         });
 
         result.Success.ShouldBeTrue();
         result.ProviderMethodId.ShouldBe("venmo_tok_99");
+        result.ProviderCustomerId.ShouldBe(expectedBraintreeCustomerId);
         result.DisplayLabel.ShouldBe("Venmo - @jdoe");
         result.ExtendedData!["username"].ShouldBe("jdoe");
         capturedRequest.ShouldNotBeNull();
-        capturedRequest!.Options.VerificationMerchantAccountId.ShouldBe("store_usd_acct");
+        capturedRequest!.CustomerId.ShouldBe(expectedBraintreeCustomerId);
+        capturedRequest.Options.VerificationMerchantAccountId.ShouldBe("store_usd_acct");
+    }
+
+    [Fact]
+    public async Task ConfirmVaultSetupAsync_WithMismatchedProviderCustomerId_RejectsIdorWithoutCallingGateway()
+    {
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv"
+        }, isTestMode: true));
+
+        var pmGatewayMock = new Mock<IPaymentMethodGateway>();
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.PaymentMethod).Returns(pmGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var attackerCustomerId = Guid.NewGuid();
+        var victimCustomerId = Guid.NewGuid();
+        var victimBraintreeId = BraintreePaymentProvider.GetBraintreeCustomerId(victimCustomerId);
+
+        var result = await _provider.ConfirmVaultSetupAsync(new VaultConfirmRequest
+        {
+            CustomerId = attackerCustomerId,
+            SetupSessionId = "vault_sess_idor",
+            PaymentMethodToken = "nonce_123",
+            ProviderCustomerId = victimBraintreeId
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage!.ShouldContain("does not match");
+        pmGatewayMock.Verify(p => p.CreateAsync(It.IsAny<PaymentMethodRequest>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmVaultSetupAsync_WithNullProviderCustomerId_UsesServerDerivedCustomerId()
+    {
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv"
+        }, isTestMode: true));
+
+        PaymentMethodRequest? capturedRequest = null;
+        var venmo = new TestVenmoAccount("venmo_tok_derived", "alice", "uid_alice", "Venmo Account");
+        var pmGatewayMock = new Mock<IPaymentMethodGateway>();
+        pmGatewayMock
+            .Setup(p => p.CreateAsync(It.IsAny<PaymentMethodRequest>()))
+            .Callback<PaymentMethodRequest>(r => capturedRequest = r)
+            .ReturnsAsync(new ResultImpl<PaymentMethod>(venmo));
+
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.PaymentMethod).Returns(pmGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var customerId = Guid.NewGuid();
+        var expectedBraintreeCustomerId = BraintreePaymentProvider.GetBraintreeCustomerId(customerId);
+
+        var result = await _provider.ConfirmVaultSetupAsync(new VaultConfirmRequest
+        {
+            CustomerId = customerId,
+            SetupSessionId = "vault_sess_derived",
+            PaymentMethodToken = "nonce_derived",
+            ProviderCustomerId = null
+        });
+
+        result.Success.ShouldBeTrue();
+        result.ProviderCustomerId.ShouldBe(expectedBraintreeCustomerId);
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest!.CustomerId.ShouldBe(expectedBraintreeCustomerId);
     }
 
     [Fact]

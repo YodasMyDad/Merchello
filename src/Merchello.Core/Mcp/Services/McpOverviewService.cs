@@ -80,6 +80,28 @@ public class McpOverviewService(
             })
             .ToList();
 
+        var nonDefaultStoreKey = storeContext is { IsDefaultStore: false } &&
+            !string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
+            ? storeContext.CurrentStoreKey.Trim()
+            : null;
+
+        var httpHeaders = new Dictionary<string, string>
+        {
+            ["Authorization"] = "Bearer mch_live_YOUR_API_KEY"
+        };
+        if (nonDefaultStoreKey != null)
+        {
+            httpHeaders["X-Merchello-Store"] = nonDefaultStoreKey;
+        }
+
+        var claudeDesktopArgs = nonDefaultStoreKey != null
+            ? new[] { "-y", "mcp-remote", mcpEndpointUrl, "--header", $"X-Merchello-Store:{nonDefaultStoreKey}" }
+            : new[] { "-y", "mcp-remote", mcpEndpointUrl };
+
+        var claudeCodeCommand = nonDefaultStoreKey != null
+            ? $"claude mcp add --transport http merchello {mcpEndpointUrl} --header \"Authorization: Bearer mch_live_YOUR_API_KEY\" --header \"X-Merchello-Store: {nonDefaultStoreKey}\""
+            : $"claude mcp add --transport http merchello {mcpEndpointUrl} --header \"Authorization: Bearer mch_live_YOUR_API_KEY\"";
+
         var claudeDesktopJson = JsonSerializer.Serialize(new
         {
             mcpServers = new Dictionary<string, object>
@@ -87,7 +109,7 @@ public class McpOverviewService(
                 ["merchello"] = new
                 {
                     command = "npx",
-                    args = new[] { "-y", "mcp-remote", mcpEndpointUrl }
+                    args = claudeDesktopArgs
                 }
             }
         }, PrettyJsonOptions);
@@ -99,10 +121,7 @@ public class McpOverviewService(
                 ["merchello"] = new
                 {
                     url = mcpEndpointUrl,
-                    headers = new Dictionary<string, string>
-                    {
-                        ["Authorization"] = "Bearer mch_live_YOUR_API_KEY"
-                    }
+                    headers = httpHeaders
                 }
             }
         }, PrettyJsonOptions);
@@ -115,10 +134,7 @@ public class McpOverviewService(
                 {
                     type = "http",
                     url = mcpEndpointUrl,
-                    headers = new Dictionary<string, string>
-                    {
-                        ["Authorization"] = "Bearer mch_live_YOUR_API_KEY"
-                    }
+                    headers = httpHeaders
                 }
             }
         }, PrettyJsonOptions);
@@ -142,10 +158,7 @@ public class McpOverviewService(
                 ["merchello"] = new
                 {
                     url = $"{mcpEndpointUrl}?modes=onboarding,catalog",
-                    headers = new Dictionary<string, string>
-                    {
-                        ["Authorization"] = "Bearer mch_live_YOUR_API_KEY"
-                    }
+                    headers = httpHeaders
                 }
             }
         }, PrettyJsonOptions);
@@ -172,9 +185,9 @@ public class McpOverviewService(
                 ClaudeDesktopJson = claudeDesktopJson,
                 CursorJson = cursorJson,
                 VsCodeJson = vsCodeJson,
-                ClaudeCodeCommand = $"claude mcp add --transport http merchello {mcpEndpointUrl} --header \"Authorization: Bearer mch_live_YOUR_API_KEY\"",
+                ClaudeCodeCommand = claudeCodeCommand,
                 PairedUmbracoMcpJson = pairedUmbracoMcpJson,
-                FilteringHint = $"Keep LLM context windows small using query parameters or X-Merchello-Mcp-* headers:\n  • Workflow modes: {mcpEndpointUrl}?modes=catalog,localization (onboarding | catalog | operations | marketing | localization | devops | readonly)\n  • Specific collections: {mcpEndpointUrl}?collections=orders,draft-orders,subscriptions,gift-cards\n  • Read-only mode: {mcpEndpointUrl}?readonly=true  (or ?slices=read,list,search)\n  • Multi-store targeting: send header X-Merchello-Store: <storeKey>",
+                FilteringHint = $"Keep LLM context windows small using query parameters or X-Merchello-Mcp-* headers:\n  • Workflow modes: {mcpEndpointUrl}?modes=catalog,localization (onboarding | catalog | operations | marketing | localization | devops | readonly)\n  • Specific collections: {mcpEndpointUrl}?collections=orders,draft-orders,subscriptions,gift-cards\n  • Read-only mode: {mcpEndpointUrl}?readonly=true  (or ?slices=read,list,search)\n  • Multi-store targeting: credentials are pinned to their issuing store; to target another store, use a credential minted for that store together with header X-Merchello-Store: <storeKey>",
                 LocalhostTunnelHint = "For cloud Claude.ai or ChatGPT to reach localhost during development, expose your site over HTTPS using Visual Studio Dev Tunnels (`devtunnel host -p 44300 --allow-anonymous`) or Cloudflare Tunnel (`cloudflared tunnel --url https://localhost:44300`), then set the tunnel origin as your MCP Public Base URL."
             }
         };

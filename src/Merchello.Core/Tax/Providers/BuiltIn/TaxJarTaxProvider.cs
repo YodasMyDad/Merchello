@@ -4,10 +4,12 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Providers.TaxJar.Models;
@@ -23,14 +25,16 @@ public class TaxJarTaxProvider(
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null,
     ILogger<TaxJarTaxProvider>? logger = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : TaxProviderBase, ITaxTransactionLifecycleProvider, IDisposable
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IExchangeRateCache? exchangeRateCache = null) : TaxProviderBase, ITaxTransactionLifecycleProvider, IDisposable
 {
     private const string HttpClientName = "TaxJar";
     private const string ProductionBaseUrl = "https://api.taxjar.com/v2/";
     private const string SandboxBaseUrl = "https://api.sandbox.taxjar.com/v2/";
     private const string ApiVersionHeaderName = "x-api-version";
     private const string ApiVersionHeaderValue = "2022-01-24";
-    private const string ExemptionTypeExtendedDataKey = "taxjar:exemption_type";
+    private const string ExemptionTypeExtendedDataKey = TaxLifecycleExtendedDataKeys.TaxJarExemptionType;
+    private const string UsdCurrencyCode = "USD";
 
     private static readonly HashSet<string> ValidExemptionTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -50,6 +54,7 @@ public class TaxJarTaxProvider(
     private readonly ICurrencyService _currencyService = currencyService ?? throw new ArgumentNullException(nameof(currencyService));
     private readonly IHttpClientFactory? _httpClientFactory = httpClientFactory;
     private readonly ILogger<TaxJarTaxProvider>? _logger = logger;
+    private readonly IExchangeRateCache? _exchangeRateCache = exchangeRateCache;
     private readonly Lock _httpClientLock = new();
 
     private HttpClient? _fallbackHttpClient;
@@ -332,7 +337,11 @@ public class TaxJarTaxProvider(
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
+        // TaxJar /v2/taxes is stateless and does not persist transactions or certificates; short-circuit
+        // tax-exempt requests directly to zero tax unless the caller explicitly requests "non_exempt".
+        var explicitExemptionType = GetExplicitExemptionType(request.ExtendedData);
+        if (request.IsTaxExempt &&
+            !string.Equals(explicitExemptionType, "non_exempt", StringComparison.OrdinalIgnoreCase))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }
@@ -350,8 +359,7 @@ public class TaxJarTaxProvider(
         }
 
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
-        var taxableLineItems = new List<TaxJarLineItemRequest>();
-        var submittedUnitPricesByIndex = new Dictionary<int, decimal>();
+        var preparedLines = new List<(int Index, int Quantity, decimal UnitPrice, string? ProductTaxCode)>();
 
         for (var i = 0; i < request.LineItems.Count; i++)
         {
@@ -378,7 +386,11 @@ public class TaxJarTaxProvider(
 
                 if (embeddedRate is > 0m)
                 {
-                    unitPrice = _currencyService.Round(unitPrice / (1m + (embeddedRate.Value / 100m)), currencyCode);
+                    var rawNetUnitPrice = unitPrice / (1m + (embeddedRate.Value / 100m));
+                    // Preserve higher per-unit precision when Quantity > 1 so unit_price * quantity does not drift linearly.
+                    unitPrice = item.Quantity > 1
+                        ? Math.Round(rawNetUnitPrice, 6, MidpointRounding.AwayFromZero)
+                        : _currencyService.Round(rawNetUnitPrice, currencyCode);
                 }
                 else
                 {
@@ -388,25 +400,18 @@ public class TaxJarTaxProvider(
                 }
             }
 
-            submittedUnitPricesByIndex[i] = unitPrice;
             var explicitTaxCode = NullIfWhiteSpace(item.TaxCode);
             var productTaxCode = ResolveMappedTaxCode(config, item.TaxGroupId) ?? explicitTaxCode ?? config.DefaultTaxCode;
-
-            taxableLineItems.Add(new TaxJarLineItemRequest
-            {
-                Id = i.ToString(CultureInfo.InvariantCulture),
-                Quantity = item.Quantity,
-                UnitPrice = unitPrice,
-                ProductTaxCode = productTaxCode
-            });
+            preparedLines.Add((i, item.Quantity, unitPrice, productTaxCode));
         }
 
         var shippingForTaxJar = request.ShippingAmount;
         if (request.ShippingPricesIncludeTax && shippingForTaxJar > 0m)
         {
-            if (request.HomeTaxRate is > 0m)
+            var effectiveHomeShippingRate = ResolveEffectiveHomeShippingRate(request);
+            if (effectiveHomeShippingRate is > 0m)
             {
-                shippingForTaxJar /= 1m + (request.HomeTaxRate.Value / 100m);
+                shippingForTaxJar /= 1m + (effectiveHomeShippingRate.Value / 100m);
             }
             else
             {
@@ -415,17 +420,44 @@ public class TaxJarTaxProvider(
             }
         }
 
-        var roundedShipping = shippingForTaxJar > 0m
+        var roundedShippingInRequestCurrency = shippingForTaxJar > 0m
             ? _currencyService.Round(shippingForTaxJar, currencyCode)
             : 0m;
 
-        if (taxableLineItems.Count == 0 && roundedShipping <= 0m)
+        if (preparedLines.Count == 0 && roundedShippingInRequestCurrency <= 0m)
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }
 
+        var (fxSuccess, rateToUsd, fxError) = await ResolveUsdExchangeRateAsync(currencyCode, cancellationToken);
+        if (!fxSuccess)
+        {
+            _logger?.LogWarning("TaxJar calculation aborted for {CurrencyCode}: {Error}", currencyCode, fxError);
+            return TaxCalculationResult.Failed(fxError!);
+        }
+
+        var taxableLineItems = new List<TaxJarLineItemRequest>(preparedLines.Count);
+        var submittedUnitPricesByIndex = new Dictionary<int, decimal>(preparedLines.Count);
+        foreach (var (index, quantity, unitPrice, productTaxCode) in preparedLines)
+        {
+            var unitPriceUsd = ConvertToUsdUnitPrice(unitPrice, quantity, rateToUsd);
+            submittedUnitPricesByIndex[index] = unitPriceUsd;
+
+            taxableLineItems.Add(new TaxJarLineItemRequest
+            {
+                Id = index.ToString(CultureInfo.InvariantCulture),
+                Quantity = quantity,
+                UnitPrice = unitPriceUsd,
+                ProductTaxCode = productTaxCode
+            });
+        }
+
+        var roundedShippingUsd = shippingForTaxJar > 0m
+            ? ConvertToUsdAmount(shippingForTaxJar, rateToUsd)
+            : 0m;
+
         var origin = ResolveOriginAddress(config, request.OriginAddress);
-        var exemptionType = ResolveExemptionType(request);
+        var exemptionType = ResolveExemptionType(request.ExtendedData, request.IsTaxExempt);
 
         var taxRequest = new TaxJarTaxRequest
         {
@@ -439,7 +471,7 @@ public class TaxJarTaxProvider(
             ToZip = NullIfWhiteSpace(request.ShippingAddress.PostalCode),
             ToCity = NullIfWhiteSpace(request.ShippingAddress.TownCity),
             ToStreet = NullIfWhiteSpace(request.ShippingAddress.AddressOne),
-            Shipping = roundedShipping,
+            Shipping = roundedShippingUsd,
             Amount = taxableLineItems.Count == 0 ? 0m : null,
             LineItems = taxableLineItems.Count > 0 ? taxableLineItems : null,
             CustomerId = request.CustomerId?.ToString(),
@@ -451,9 +483,10 @@ public class TaxJarTaxProvider(
             if (config.EnableLogging)
             {
                 _logger?.LogDebug(
-                    "Sending TaxJar tax calculation for {LineCount} taxable line(s) and shipping {Shipping} from {FromCountry} to {ToCountry} ({Environment}).",
+                    "Sending TaxJar tax calculation for {LineCount} taxable line(s) and shipping {Shipping} USD (from {CurrencyCode}) from {FromCountry} to {ToCountry} ({Environment}).",
                     taxableLineItems.Count,
-                    roundedShipping,
+                    roundedShippingUsd,
+                    currencyCode,
                     taxRequest.FromCountry,
                     taxRequest.ToCountry,
                     config.UseProduction ? "Production" : "Sandbox");
@@ -489,7 +522,7 @@ public class TaxJarTaxProvider(
                     taxResponse.Tax.HasNexus);
             }
 
-            return MapTaxResult(request, taxResponse.Tax, currencyCode, submittedUnitPricesByIndex, config.EnableLogging);
+            return MapTaxResult(request, taxResponse.Tax, currencyCode, rateToUsd, submittedUnitPricesByIndex, config.EnableLogging);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -535,10 +568,17 @@ public class TaxJarTaxProvider(
         }
 
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
+        var (fxSuccess, rateToUsd, fxError) = await ResolveUsdExchangeRateAsync(currencyCode, cancellationToken);
+        if (!fxSuccess)
+        {
+            _logger?.LogWarning("TaxJar order reporting aborted for {CurrencyCode}: {Error}", currencyCode, fxError);
+            return TaxTransactionLifecycleResult.Failed(fxError!);
+        }
+
         var origin = ResolveOriginAddress(config, request.OriginAddress);
-        var shipping = _currencyService.Round(Math.Max(0m, request.ShippingAmount), currencyCode);
-        var subTotal = _currencyService.Round(Math.Max(0m, request.SubTotal), currencyCode);
-        var salesTax = _currencyService.Round(Math.Max(0m, request.TotalTax), currencyCode);
+        var shipping = ConvertToUsdAmount(Math.Max(0m, request.ShippingAmount), rateToUsd);
+        var subTotal = ConvertToUsdAmount(Math.Max(0m, request.SubTotal), rateToUsd);
+        var salesTax = ConvertToUsdAmount(Math.Max(0m, request.TotalTax), rateToUsd);
 
         var lineItems = new List<TaxJarOrderTransactionLineItem>();
         for (var i = 0; i < request.LineItems.Count; i++)
@@ -553,6 +593,9 @@ public class TaxJarTaxProvider(
             var productTaxCode = item.IsTaxable
                 ? ResolveMappedTaxCode(config, item.TaxGroupId) ?? explicitTaxCode ?? config.DefaultTaxCode
                 : null;
+            var lineDiscountUsd = item.Discount > 0m
+                ? ConvertToUsdAmount(item.Discount, rateToUsd)
+                : 0m;
 
             lineItems.Add(new TaxJarOrderTransactionLineItem
             {
@@ -561,8 +604,9 @@ public class TaxJarTaxProvider(
                 ProductIdentifier = NullIfWhiteSpace(item.Sku),
                 Description = NullIfWhiteSpace(item.Name),
                 ProductTaxCode = productTaxCode,
-                UnitPrice = _currencyService.Round(item.UnitPrice, currencyCode),
-                SalesTax = _currencyService.Round(Math.Max(0m, item.TaxAmount), currencyCode)
+                UnitPrice = ConvertToUsdUnitPrice(item.UnitPrice, item.Quantity, rateToUsd),
+                Discount = lineDiscountUsd > 0m ? lineDiscountUsd : null,
+                SalesTax = ConvertToUsdAmount(Math.Max(0m, item.TaxAmount), rateToUsd)
             });
         }
 
@@ -581,11 +625,11 @@ public class TaxJarTaxProvider(
             ToZip = NullIfWhiteSpace(request.ShippingAddress.PostalCode),
             ToCity = NullIfWhiteSpace(request.ShippingAddress.TownCity),
             ToStreet = NullIfWhiteSpace(request.ShippingAddress.AddressOne),
-            Amount = _currencyService.Round(subTotal + shipping, currencyCode),
+            Amount = _currencyService.Round(subTotal + shipping, UsdCurrencyCode),
             Shipping = shipping,
             SalesTax = salesTax,
             CustomerId = request.CustomerId?.ToString(),
-            ExemptionType = request.IsTaxExempt ? "other" : null,
+            ExemptionType = ResolveExemptionType(request.ExtendedData, request.IsTaxExempt),
             LineItems = lineItems.Count > 0 ? lineItems : null
         };
 
@@ -704,10 +748,21 @@ public class TaxJarTaxProvider(
         }
 
         var currencyCode = NormalizeCurrencyCode(request.CurrencyCode);
+        var (fxSuccess, rateToUsd, fxError) = await ResolveUsdExchangeRateAsync(currencyCode, cancellationToken);
+        if (!fxSuccess)
+        {
+            _logger?.LogWarning("TaxJar refund reporting aborted for {CurrencyCode}: {Error}", currencyCode, fxError);
+            return TaxTransactionLifecycleResult.Failed(fxError!);
+        }
+
         var origin = ResolveOriginAddress(config, request.OriginAddress);
-        var refundTax = _currencyService.Round(Math.Max(0m, request.RefundTaxAmount), currencyCode);
-        var refundShipping = _currencyService.Round(Math.Max(0m, request.RefundShippingAmount), currencyCode);
-        var netRefundAmount = _currencyService.Round(Math.Max(0m, request.RefundAmount - refundTax), currencyCode);
+        var rawRefundTax = Math.Max(0m, request.RefundTaxAmount);
+        var refundTax = ConvertToUsdAmount(rawRefundTax, rateToUsd);
+        var netRefundAmount = ConvertToUsdAmount(Math.Max(0m, request.RefundAmount - rawRefundTax), rateToUsd);
+        // TaxJar API v2 rejects refunds where |shipping| > |amount| with HTTP 422.
+        var refundShipping = Math.Min(
+            ConvertToUsdAmount(Math.Max(0m, request.RefundShippingAmount), rateToUsd),
+            netRefundAmount);
 
         // Per TaxJar API v2 docs, refund monetary values must be negative numbers.
         var payload = new TaxJarRefundTransactionRequest
@@ -740,6 +795,12 @@ public class TaxJarTaxProvider(
 
             using var response = await client.SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (response.StatusCode == HttpStatusCode.UnprocessableEntity &&
+                responseBody.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+            {
+                return TaxTransactionLifecycleResult.Succeeded(refundId);
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -853,16 +914,117 @@ public class TaxJarTaxProvider(
         return httpRequest;
     }
 
+    private async Task<(bool Success, decimal RateToUsd, string? ErrorMessage)> ResolveUsdExchangeRateAsync(
+        string currencyCode,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(currencyCode, UsdCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, 1m, null);
+        }
+
+        if (_exchangeRateCache == null)
+        {
+            return (false, 0m,
+                $"TaxJar API v2 requires USD amounts, but no exchange rate service is available to convert {currencyCode} to USD.");
+        }
+
+        var rate = await _exchangeRateCache.GetRateAsync(currencyCode, UsdCurrencyCode, cancellationToken);
+        if (rate is null or <= 0m)
+        {
+            return (false, 0m,
+                $"TaxJar API v2 requires USD amounts, but no exchange rate is available to convert {currencyCode} to USD.");
+        }
+
+        return (true, rate.Value, null);
+    }
+
+    private decimal ConvertToUsdAmount(decimal amount, decimal rateToUsd)
+        => _currencyService.Round(amount * rateToUsd, UsdCurrencyCode);
+
+    private decimal ConvertToUsdUnitPrice(decimal unitPrice, int quantity, decimal rateToUsd)
+    {
+        var converted = unitPrice * rateToUsd;
+        return quantity > 1
+            ? Math.Round(converted, 6, MidpointRounding.AwayFromZero)
+            : _currencyService.Round(converted, UsdCurrencyCode);
+    }
+
+    private decimal ConvertFromUsdAmount(decimal usdAmount, decimal rateToUsd, string targetCurrencyCode)
+    {
+        var converted = rateToUsd == 1m ? usdAmount : usdAmount / rateToUsd;
+        return _currencyService.Round(converted, targetCurrencyCode);
+    }
+
+    private static decimal? ResolveEffectiveHomeShippingRate(TaxCalculationRequest request)
+    {
+        if (request.HomeTaxRate is > 0m)
+        {
+            return request.HomeTaxRate.Value;
+        }
+
+        if (request.HomeTaxRatesByGroup == null ||
+            request.HomeTaxRatesByGroup.Count == 0 ||
+            request.LineItems.Count == 0)
+        {
+            return null;
+        }
+
+        var totalWeight = 0m;
+        var weightedRateSum = 0m;
+        foreach (var item in request.LineItems)
+        {
+            if (item.Quantity <= 0 || item.Amount <= 0m)
+            {
+                continue;
+            }
+
+            var lineTotal = item.Amount * item.Quantity;
+            var rate = item.IsTaxable &&
+                       item.TaxGroupId.HasValue &&
+                       request.HomeTaxRatesByGroup.TryGetValue(item.TaxGroupId.Value, out var groupRate)
+                ? Math.Max(0m, groupRate)
+                : 0m;
+            var weight = request.PricesIncludeTax && rate > 0m
+                ? lineTotal / (1m + (rate / 100m))
+                : lineTotal;
+            totalWeight += weight;
+            weightedRateSum += weight * rate;
+        }
+
+        return totalWeight > 0m && weightedRateSum > 0m
+            ? weightedRateSum / totalWeight
+            : null;
+    }
+
     private static OriginAddressSnapshot ResolveOriginAddress(TaxJarConfig config, Address? requestOrigin)
     {
         if (requestOrigin != null && !string.IsNullOrWhiteSpace(requestOrigin.CountryCode))
         {
+            var country = requestOrigin.CountryCode.Trim().ToUpperInvariant();
+            var state = NullIfWhiteSpace(requestOrigin.CountyState?.RegionCode)?.ToUpperInvariant();
+            var zip = NullIfWhiteSpace(requestOrigin.PostalCode);
+            var city = NullIfWhiteSpace(requestOrigin.TownCity);
+            var street = NullIfWhiteSpace(requestOrigin.AddressOne);
+
+            if (string.Equals(country, config.FromCountry, StringComparison.OrdinalIgnoreCase) &&
+                state == null &&
+                zip == null)
+            {
+                return new OriginAddressSnapshot(
+                    Country: country,
+                    State: config.FromState,
+                    Zip: config.FromZip,
+                    City: city ?? config.FromCity,
+                    Street: street ?? config.FromStreet);
+            }
+
             return new OriginAddressSnapshot(
-                Country: requestOrigin.CountryCode.Trim().ToUpperInvariant(),
-                State: NullIfWhiteSpace(requestOrigin.CountyState?.RegionCode)?.ToUpperInvariant(),
-                Zip: NullIfWhiteSpace(requestOrigin.PostalCode),
-                City: NullIfWhiteSpace(requestOrigin.TownCity),
-                Street: NullIfWhiteSpace(requestOrigin.AddressOne));
+                Country: country,
+                State: state,
+                Zip: zip,
+                City: city,
+                Street: street);
         }
 
         return new OriginAddressSnapshot(
@@ -873,10 +1035,10 @@ public class TaxJarTaxProvider(
             Street: config.FromStreet);
     }
 
-    private static string? ResolveExemptionType(TaxCalculationRequest request)
+    private static string? GetExplicitExemptionType(IReadOnlyDictionary<string, string>? extendedData)
     {
-        if (request.ExtendedData != null &&
-            request.ExtendedData.TryGetValue(ExemptionTypeExtendedDataKey, out var explicitType))
+        if (extendedData != null &&
+            extendedData.TryGetValue(ExemptionTypeExtendedDataKey, out var explicitType))
         {
             var trimmed = NullIfWhiteSpace(explicitType);
             if (trimmed != null && ValidExemptionTypes.Contains(trimmed))
@@ -885,13 +1047,17 @@ public class TaxJarTaxProvider(
             }
         }
 
-        return request.IsTaxExempt ? "other" : null;
+        return null;
     }
+
+    private static string? ResolveExemptionType(IReadOnlyDictionary<string, string>? extendedData, bool isTaxExempt)
+        => GetExplicitExemptionType(extendedData) ?? (isTaxExempt ? "other" : null);
 
     private TaxCalculationResult MapTaxResult(
         TaxCalculationRequest request,
         TaxJarTaxResult tax,
         string currencyCode,
+        decimal rateToUsd,
         Dictionary<int, decimal> submittedUnitPricesByIndex,
         bool enableLogging)
     {
@@ -947,14 +1113,14 @@ public class TaxJarTaxProvider(
             if (breakdownById.TryGetValue(lineId, out var breakdownLine))
             {
                 var lineTaxCollectable = ResolveLineTaxCollectable(breakdownLine);
-                taxAmount = _currencyService.Round(lineTaxCollectable, currencyCode);
+                taxAmount = ConvertFromUsdAmount(lineTaxCollectable, rateToUsd, currencyCode);
                 taxRate = ResolveLineTaxRatePercent(breakdownLine, lineTaxCollectable);
             }
             else if (tax.Breakdown == null && tax.AmountToCollect > 0m && tax.Rate > 0m)
             {
-                var submittedUnitPrice = submittedUnitPricesByIndex.GetValueOrDefault(i, item.Amount);
+                var submittedUnitPriceUsd = submittedUnitPricesByIndex.GetValueOrDefault(i, ConvertToUsdUnitPrice(item.Amount, item.Quantity, rateToUsd));
                 taxRate = Math.Round(tax.Rate * 100m, 4);
-                taxAmount = _currencyService.Round(submittedUnitPrice * item.Quantity * tax.Rate, currencyCode);
+                taxAmount = ConvertFromUsdAmount(submittedUnitPriceUsd * item.Quantity * tax.Rate, rateToUsd, currencyCode);
             }
 
             lineResults.Add(new LineTaxResult
@@ -968,23 +1134,23 @@ public class TaxJarTaxProvider(
             });
         }
 
+        var totalTax = ConvertFromUsdAmount(tax.AmountToCollect, rateToUsd, currencyCode);
         var sumLineTax = lineResults.Sum(r => r.TaxAmount);
         decimal shippingTax;
         if (tax.Breakdown?.Shipping != null)
         {
             var shippingTaxCollectable = ResolveShippingTaxCollectable(tax.Breakdown.Shipping);
-            shippingTax = _currencyService.Round(shippingTaxCollectable, currencyCode);
+            shippingTax = ConvertFromUsdAmount(shippingTaxCollectable, rateToUsd, currencyCode);
         }
         else if (tax.FreightTaxable && request.ShippingAmount > 0m)
         {
-            shippingTax = Math.Max(0m, _currencyService.Round(tax.AmountToCollect - sumLineTax, currencyCode));
+            shippingTax = Math.Max(0m, _currencyService.Round(totalTax - sumLineTax, currencyCode));
         }
         else
         {
             shippingTax = 0m;
         }
 
-        var totalTax = _currencyService.Round(tax.AmountToCollect, currencyCode);
         var lineAndShippingSum = sumLineTax + shippingTax;
         if (enableLogging && totalTax != lineAndShippingSum)
         {

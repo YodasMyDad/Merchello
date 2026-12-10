@@ -17,6 +17,8 @@ public class TestPaymentProviderMcpTool(
     public string RequiredScope => McpScopes.ProvidersStage;
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Providers.Manage];
     public bool IsStageTool => false;
+    public bool ReadOnlyHint => false;
+    public bool IdempotentHint => false;
     public bool OpenWorldHint => true;
     public string InputSchemaJson => """{"type":"object","required":["alias"],"properties":{"alias":{"type":"string","description":"Payment provider alias (e.g. stripe, paypal, manual)."},"amount":{"type":"number","minimum":0.01,"default":10.0},"currencyCode":{"type":"string","description":"Optional 3-letter ISO currency code; defaults to store currency."}}}""";
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["errorMessage", "providerName"], StringComparer.OrdinalIgnoreCase);

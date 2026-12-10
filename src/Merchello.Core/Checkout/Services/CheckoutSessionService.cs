@@ -492,6 +492,8 @@ public class CheckoutSessionService(
         RemovedAutoAddUpsells = [.. source.RemovedAutoAddUpsells],
         SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
         SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
+        ActiveExpressOrderId = source.ActiveExpressOrderId,
+        ActiveExpressOrderProvider = source.ActiveExpressOrderProvider,
         AppliedGiftCards = source.AppliedGiftCards.Select(g => new AppliedGiftCardSessionItem
         {
             GiftCardId = g.GiftCardId,
@@ -524,6 +526,21 @@ public class CheckoutSessionService(
     {
         var session = await GetSessionAsync(basketId, ct);
         session.AppliedGiftCards = appliedGiftCards ?? [];
+        await SaveSessionAsync(basketId, session, ct);
+    }
+
+    public async Task SaveActiveExpressOrderAsync(
+        Guid basketId,
+        string? orderId,
+        string? providerAlias,
+        CancellationToken ct = default)
+    {
+        var session = await GetSessionAsync(basketId, ct);
+        var normalizedOrderId = string.IsNullOrWhiteSpace(orderId) ? null : orderId.Trim();
+        session.ActiveExpressOrderId = normalizedOrderId;
+        session.ActiveExpressOrderProvider = normalizedOrderId == null || string.IsNullOrWhiteSpace(providerAlias)
+            ? null
+            : providerAlias.Trim().ToLowerInvariant();
         await SaveSessionAsync(basketId, session, ct);
     }
 }

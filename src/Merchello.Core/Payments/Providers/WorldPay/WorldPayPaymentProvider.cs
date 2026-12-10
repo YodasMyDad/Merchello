@@ -1494,8 +1494,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                         errorResponse?.ErrorName);
                 }
 
-                var refundTxId = TryExtractCommandOrPaymentId(responseBody)
-                    ?? $"{request.TransactionId}-REFUND-{DateTime.UtcNow:yyyyMMddHHmmss}";
+                var refundTxId = TryExtractCommandId(responseBody)
+                    ?? Guid.NewGuid().ToString("N");
                 return RefundResult.Successful(refundTxId, request.Amount.Value);
             }
 
@@ -1515,8 +1515,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
             if (fullRefundResponse.IsSuccessStatusCode)
             {
-                var refundTxId = TryExtractCommandOrPaymentId(fullRefundBody)
-                    ?? $"{request.TransactionId}-REFUND-{DateTime.UtcNow:yyyyMMddHHmmss}";
+                var refundTxId = TryExtractCommandId(fullRefundBody)
+                    ?? Guid.NewGuid().ToString("N");
                 var refundedAmount = request.Amount
                     ?? request.OriginalAmount
                     ?? TryExtractResponseAmount(fullRefundBody, request.CurrencyCode ?? config.DefaultCurrency)
@@ -1544,8 +1544,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
                 if (cancelResponse.IsSuccessStatusCode)
                 {
-                    var cancelTxId = TryExtractCommandOrPaymentId(cancelBody)
-                        ?? $"{request.TransactionId}-CANCEL-{DateTime.UtcNow:yyyyMMddHHmmss}";
+                    var cancelTxId = TryExtractCommandId(cancelBody)
+                        ?? Guid.NewGuid().ToString("N");
                     return RefundResult.Successful(
                         cancelTxId,
                         request.Amount ?? request.OriginalAmount ?? 0m);
@@ -2200,6 +2200,36 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         {
             return null;
         }
+    }
+
+    private static string? TryExtractCommandId(string responseBody)
+    {
+        if (string.IsNullOrWhiteSpace(responseBody))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(responseBody);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            if (doc.RootElement.TryGetProperty("commandId", out var cmdProp) &&
+                cmdProp.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(cmdProp.GetString()))
+            {
+                return cmdProp.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore non-JSON or empty responses
+        }
+
+        return null;
     }
 
     private static string? TryExtractCommandOrPaymentId(string responseBody)

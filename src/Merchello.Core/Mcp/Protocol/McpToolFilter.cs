@@ -53,24 +53,30 @@ public sealed class McpToolFilter
     {
         denialReason = null;
 
-        if (EffectiveReadOnly && tool.IsStageTool)
+        if (EffectiveReadOnly && (tool.IsStageTool || !tool.ReadOnlyHint))
         {
-            denialReason = "MCP request is running in read-only mode; write-staging tools are disabled for this request.";
+            denialReason = "MCP request is running in read-only mode; non-read-only tools are disabled for this request.";
             return false;
         }
 
-        var hasNonReadOnlyMode = Modes.Any(m => !string.Equals(m, "readonly", StringComparison.OrdinalIgnoreCase));
-        var effectiveCollections = ResolveEffectiveIncludeCollections();
-        if ((IncludeCollections.Count > 0 || hasNonReadOnlyMode) && !effectiveCollections.Contains(tool.Collection))
-        {
-            denialReason = $"Tool collection '{tool.Collection}' is not enabled by the active MCP mode/collection filter.";
-            return false;
-        }
+        // Base mcp:read introspection tool stays available across workflow modes and collection filters
+        var isIntrospectionTool = string.Equals(tool.Name, "list_tool_collections", StringComparison.OrdinalIgnoreCase);
 
-        if (ExcludeCollections.Contains(tool.Collection))
+        if (!isIntrospectionTool)
         {
-            denialReason = $"Tool collection '{tool.Collection}' is excluded by the active MCP filter.";
-            return false;
+            var hasNonReadOnlyMode = Modes.Any(m => !string.Equals(m, "readonly", StringComparison.OrdinalIgnoreCase));
+            var effectiveCollections = ResolveEffectiveIncludeCollections();
+            if ((IncludeCollections.Count > 0 || hasNonReadOnlyMode) && !effectiveCollections.Contains(tool.Collection))
+            {
+                denialReason = $"Tool collection '{tool.Collection}' is not enabled by the active MCP mode/collection filter.";
+                return false;
+            }
+
+            if (ExcludeCollections.Contains(tool.Collection))
+            {
+                denialReason = $"Tool collection '{tool.Collection}' is excluded by the active MCP filter.";
+                return false;
+            }
         }
 
         if (IncludeSlices.Count > 0 && !IncludeSlices.Contains(tool.Slice))

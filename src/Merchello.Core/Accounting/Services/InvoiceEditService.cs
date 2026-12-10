@@ -33,6 +33,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
@@ -641,6 +642,13 @@ public class InvoiceEditService(
                     : invoice.ShippingAddress;
                 if (taxGroupId.HasValue && !string.IsNullOrEmpty(effectiveAddProductTaxAddress?.CountryCode))
                 {
+                    var addProductWarehouseOrigin = await ResolveOriginTaxAddressAsync(
+                        productDto.WarehouseId != Guid.Empty
+                            ? productDto.WarehouseId
+                            : orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? previewRuntime?.DefaultWarehouseId,
+                        previewEffectiveSettings,
+                        cancellationToken,
+                        fallbackToDefaultCountry: false);
                     taxRate = await GetTaxRateFromProviderAsync(
                         sku: product.Sku ?? $"PROD-{product.Id:N}"[..20],
                         name: product.Name ?? product.ProductRoot?.RootName ?? "Unknown Product",
@@ -651,6 +659,7 @@ public class InvoiceEditService(
                         currencyCode: currencyCode,
                         pricesIncludeTax: invoice.PricesIncludeTax,
                         isTaxExempt: IsInvoiceTaxExempt(invoice),
+                        originAddress: addProductWarehouseOrigin,
                         cancellationToken: cancellationToken);
                     isTaxable = taxGroupId.HasValue;
                 }
@@ -1133,9 +1142,11 @@ public class InvoiceEditService(
             var previewRoundingMode = previewSettings.OrderRoundingMode;
             var previewDynamicVat = previewSettings.EnableCrossBorderDynamicVat;
             var previewTaxSource = previewSettings.TaxCalculationSource;
-            var previewOriginAddress = previewTaxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin
-                ? await ResolveOriginTaxAddressAsync(orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? previewRuntime?.DefaultWarehouseId, previewSettings, cancellationToken)
-                : null;
+            var previewOriginAddress = await ResolveOriginTaxAddressAsync(
+                orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? previewRuntime?.DefaultWarehouseId,
+                previewSettings,
+                cancellationToken,
+                fallbackToDefaultCountry: previewTaxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin);
             var previewHomeRates = await ResolveHomeTaxRatesByGroupAsync(
                 proposedLineItems, previewPricesIncludeTax, previewShippingPricesIncludeTax, previewSettings, cancellationToken);
             var previewHomeTaxRate = await ResolveHomeTaxRateAsync(
@@ -1149,6 +1160,7 @@ public class InvoiceEditService(
                 taxableShippingTotal,
                 currencyService,
                 currencyCode);
+            var previewTaxExtendedData = ExtractTaxProviderExtendedData(invoice);
             var orchestrationResult = !effectiveIsTaxExempt && taxOrchestrationService != null
                 ? await taxOrchestrationService.CalculateAsync(
                     new TaxOrchestrationRequest
@@ -1174,7 +1186,8 @@ public class InvoiceEditService(
                         PricesIncludeTax = previewPricesIncludeTax,
                         ShippingPricesIncludeTax = previewShippingPricesIncludeTax,
                         HomeTaxRate = previewHomeTaxRate,
-                        HomeTaxRatesByGroup = previewHomeRates
+                        HomeTaxRatesByGroup = previewHomeRates,
+                        ExtendedData = previewTaxExtendedData
                     },
                     cancellationToken)
                 : TaxOrchestrationResult.Centralized();
@@ -1237,10 +1250,12 @@ public class InvoiceEditService(
                     warnings.Add(orchestrationResult.ErrorMessage);
                 }
 
-                var effectiveTaxCountry = !string.IsNullOrWhiteSpace(previewOriginAddress?.CountryCode)
+                var effectiveTaxCountry = previewTaxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin &&
+                                          !string.IsNullOrWhiteSpace(previewOriginAddress?.CountryCode)
                     ? previewOriginAddress.CountryCode
                     : previewCountryCode;
-                var effectiveTaxState = !string.IsNullOrWhiteSpace(previewOriginAddress?.CountryCode)
+                var effectiveTaxState = previewTaxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin &&
+                                        !string.IsNullOrWhiteSpace(previewOriginAddress?.CountryCode)
                     ? previewOriginAddress.CountyState?.RegionCode
                     : previewStateCode;
 
@@ -4085,9 +4100,11 @@ public class InvoiceEditService(
             ? await GetTaxableShippingTotalAsync(invoice, shippingTotal, ct)
             : 0m;
         var taxSource = effectiveSettings.TaxCalculationSource;
-        var originAddress = taxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin
-            ? await ResolveOriginTaxAddressAsync(orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? runtimeSettings?.DefaultWarehouseId, effectiveSettings, ct)
-            : null;
+        var originAddress = await ResolveOriginTaxAddressAsync(
+            orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? runtimeSettings?.DefaultWarehouseId,
+            effectiveSettings,
+            ct,
+            fallbackToDefaultCountry: taxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin);
         var homeTaxRatesByGroup = await ResolveHomeTaxRatesByGroupAsync(
             allLineItems, pricesIncludeTax, shippingPricesIncludeTax, effectiveSettings, ct);
         var homeTaxRate = await ResolveHomeTaxRateAsync(
@@ -4096,10 +4113,12 @@ public class InvoiceEditService(
         var (feeTaxable, feeTaxRate) = ExtractPaymentFeeTaxInfo(allLineItems, isTaxExempt);
 
         var shippingAddress = invoice.ShippingAddress ?? new Address();
-        var countryCode = !string.IsNullOrWhiteSpace(originAddress?.CountryCode)
+        var countryCode = taxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin &&
+                          !string.IsNullOrWhiteSpace(originAddress?.CountryCode)
             ? originAddress.CountryCode
             : shippingAddress.CountryCode;
-        var stateCode = !string.IsNullOrWhiteSpace(originAddress?.CountryCode)
+        var stateCode = taxSource == Merchello.Core.Settings.Models.TaxCalculationSource.Origin &&
+                        !string.IsNullOrWhiteSpace(originAddress?.CountryCode)
             ? originAddress.CountyState?.RegionCode
             : shippingAddress.CountyState?.RegionCode;
         var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
@@ -4107,14 +4126,24 @@ public class InvoiceEditService(
             currencyService,
             currencyCode,
             pricesIncludeTax);
-        var netTaxableShippingForProvider = !isTaxExempt
-            ? LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
-                allLineItems,
-                shippingTotal,
-                taxableShippingTotal,
-                currencyService,
-                currencyCode)
-            : 0m;
+        var rawNetTaxableShipping = LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
+            allLineItems,
+            shippingTotal,
+            taxableShippingTotal,
+            currencyService,
+            currencyCode);
+        var stripHomeVatForExternalProvider = isTaxExempt && (pricesIncludeTax || shippingPricesIncludeTax);
+        var providerLineItems = stripHomeVatForExternalProvider && pricesIncludeTax
+            ? StripEmbeddedHomeVatFromTaxableLineItems(taxableLineItems, homeTaxRatesByGroup, homeTaxRate, currencyCode)
+            : taxableLineItems;
+        var effectiveHomeShippingRate = ResolveEffectiveHomeShippingRate(
+            allLineItems, homeTaxRatesByGroup, homeTaxRate, pricesIncludeTax);
+        var netTaxableShippingForProvider = isTaxExempt
+            ? (shippingPricesIncludeTax && effectiveHomeShippingRate > 0m && rawNetTaxableShipping > 0m
+                ? currencyService.Round(rawNetTaxableShipping / (1m + (effectiveHomeShippingRate / 100m)), currencyCode)
+                : (shippingPricesIncludeTax ? rawNetTaxableShipping : 0m))
+            : rawNetTaxableShipping;
+        var editTaxExtendedData = ExtractTaxProviderExtendedData(invoice);
 
         var orchestrationResult = taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
@@ -4125,7 +4154,7 @@ public class InvoiceEditService(
                     OriginAddress = originAddress,
                     TaxCalculationSource = taxSource,
                     CurrencyCode = currencyCode,
-                    LineItems = taxableLineItems,
+                    LineItems = providerLineItems,
                     ShippingAmount = netTaxableShippingForProvider,
                     CustomerId = invoice.CustomerId,
                     CustomerEmail = invoice.BillingAddress.Email,
@@ -4134,10 +4163,11 @@ public class InvoiceEditService(
                     TransactionDate = DateTime.UtcNow,
                     ReferenceNumber = invoice.InvoiceNumber,
                     AllowEstimate = false,
-                    PricesIncludeTax = pricesIncludeTax,
-                    ShippingPricesIncludeTax = shippingPricesIncludeTax,
+                    PricesIncludeTax = pricesIncludeTax && !stripHomeVatForExternalProvider,
+                    ShippingPricesIncludeTax = shippingPricesIncludeTax && !stripHomeVatForExternalProvider,
                     HomeTaxRate = homeTaxRate,
-                    HomeTaxRatesByGroup = homeTaxRatesByGroup
+                    HomeTaxRatesByGroup = homeTaxRatesByGroup,
+                    ExtendedData = editTaxExtendedData
                 },
                 ct)
             : TaxOrchestrationResult.Centralized();
@@ -4193,8 +4223,11 @@ public class InvoiceEditService(
                 invoice.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + baseResult.NetShipping + baseResult.PaymentFee,
                 currencyCode);
 
-            decimal? effectiveShippingTaxRate = !isTaxExempt && netTaxableShippingForProvider > 0
-                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / netTaxableShippingForProvider) * 100m, 4)
+            var shippingRateDenominator = shippingPricesIncludeTax && !stripHomeVatForExternalProvider
+                ? netTaxableShippingForProvider - orchestrationResult.ProviderResult.ShippingTax
+                : netTaxableShippingForProvider;
+            decimal? effectiveShippingTaxRate = !isTaxExempt && shippingRateDenominator > 0m
+                ? Math.Round((orchestrationResult.ProviderResult.ShippingTax / shippingRateDenominator) * 100m, 4)
                 : null;
             SetEffectiveShippingTaxRate(invoice, effectiveShippingTaxRate);
             SetInvoiceTaxMetadata(
@@ -4203,6 +4236,28 @@ public class InvoiceEditService(
                 orchestrationResult.ProviderResult.TransactionId,
                 orchestrationResult.ProviderResult.IsEstimated,
                 orchestrationResult.ProviderResult.EstimationReason);
+            var providerLineTax = Math.Max(0m, currencyService.Round(providerTotalTax - providerShippingTax, currencyCode));
+            var giftCardTotal = currencyService.Round(
+                allLineItems
+                    .Where(li => li.LineItemType == LineItemType.GiftCard)
+                    .Sum(li => Math.Max(0m, li.Amount * Math.Max(1, li.Quantity))),
+                currencyCode);
+            var providerNetShipping = stripHomeVatForExternalProvider && shippingPricesIncludeTax
+                ? netTaxableShippingForProvider
+                : (shippingPricesIncludeTax
+                    ? Math.Max(0m, currencyService.Round(netTaxableShippingForProvider - providerShippingTax, currencyCode))
+                    : netTaxableShippingForProvider);
+            var providerNetSubTotal = pricesIncludeTax
+                ? Math.Max(0m, currencyService.Round(invoice.AdjustedSubTotal - giftCardTotal - providerLineTax, currencyCode))
+                : Math.Max(0m, currencyService.Round(invoice.AdjustedSubTotal - giftCardTotal, currencyCode));
+            var providerCoveredTotal = currencyService.Round(providerNetSubTotal + providerNetShipping + providerTotalTax, currencyCode);
+            SetInvoiceTaxLifecycleMetadata(
+                invoice,
+                shippingPricesIncludeTax,
+                providerTotalTax,
+                providerShippingTax,
+                providerNetShipping,
+                providerCoveredTotal);
             return null;
         }
 
@@ -4256,6 +4311,7 @@ public class InvoiceEditService(
             transactionId: null,
             isEstimated: orchestrationResult.IsEstimated,
             estimationReason: orchestrationResult.EstimationReason);
+        SetInvoiceTaxLifecycleMetadata(invoice, shippingPricesIncludeTax);
 
         return null;
     }
@@ -4347,7 +4403,8 @@ public class InvoiceEditService(
     private async Task<Address?> ResolveOriginTaxAddressAsync(
         Guid? originWarehouseId,
         MerchelloSettings effectiveSettings,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool fallbackToDefaultCountry = true)
     {
         if (warehouseService != null)
         {
@@ -4368,9 +4425,159 @@ public class InvoiceEditService(
             }
         }
 
-        return !string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry)
+        return fallbackToDefaultCountry && !string.IsNullOrWhiteSpace(effectiveSettings.DefaultShippingCountry)
             ? new Address { CountryCode = effectiveSettings.DefaultShippingCountry }
             : null;
+    }
+
+    private List<TaxableLineItem> StripEmbeddedHomeVatFromTaxableLineItems(
+        List<TaxableLineItem> items,
+        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup,
+        decimal? homeTaxRate,
+        string currencyCode)
+    {
+        var stripped = new List<TaxableLineItem>(items.Count);
+        foreach (var item in items)
+        {
+            var unitAmount = item.Amount;
+            if (item.IsTaxable && unitAmount > 0m)
+            {
+                decimal? rate = null;
+                if (item.TaxGroupId.HasValue &&
+                    homeTaxRatesByGroup != null &&
+                    homeTaxRatesByGroup.TryGetValue(item.TaxGroupId.Value, out var groupRate))
+                {
+                    rate = groupRate;
+                }
+                else if (homeTaxRate is > 0m)
+                {
+                    rate = homeTaxRate.Value;
+                }
+
+                if (rate is > 0m)
+                {
+                    unitAmount = currencyService.Round(unitAmount / (1m + (rate.Value / 100m)), currencyCode);
+                }
+            }
+
+            stripped.Add(new TaxableLineItem
+            {
+                LineItemId = item.LineItemId,
+                Sku = item.Sku,
+                Name = item.Name,
+                Amount = unitAmount,
+                Quantity = item.Quantity,
+                TaxGroupId = item.TaxGroupId,
+                TaxCode = item.TaxCode,
+                IsTaxable = item.IsTaxable
+            });
+        }
+
+        return stripped;
+    }
+
+    private static decimal ResolveEffectiveHomeShippingRate(
+        List<LineItem> lineItems,
+        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup,
+        decimal? homeTaxRate,
+        bool pricesIncludeTax)
+    {
+        if (homeTaxRate.HasValue)
+        {
+            return Math.Max(0m, homeTaxRate.Value);
+        }
+
+        if (homeTaxRatesByGroup == null || homeTaxRatesByGroup.Count == 0)
+        {
+            return 0m;
+        }
+
+        var sellable = lineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .ToList();
+        var totalWeight = 0m;
+        var weightedRateSum = 0m;
+        foreach (var li in sellable)
+        {
+            var lineTotal = Math.Max(0m, li.Amount * li.Quantity);
+            var rate = li.IsTaxable && li.TaxGroupId.HasValue && homeTaxRatesByGroup.TryGetValue(li.TaxGroupId.Value, out var groupRate)
+                ? Math.Max(0m, groupRate)
+                : 0m;
+            var weight = pricesIncludeTax && rate > 0m
+                ? lineTotal / (1m + (rate / 100m))
+                : lineTotal;
+            totalWeight += weight;
+            weightedRateSum += weight * rate;
+        }
+
+        return totalWeight > 0m ? weightedRateSum / totalWeight : 0m;
+    }
+
+    private static Dictionary<string, string>? ExtractTaxProviderExtendedData(Invoice invoice)
+    {
+        if (invoice.ExtendedData == null ||
+            !invoice.ExtendedData.TryGetValue(TaxLifecycleExtendedDataKeys.TaxJarExemptionType, out var raw))
+        {
+            return null;
+        }
+
+        var value = raw?.UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [TaxLifecycleExtendedDataKeys.TaxJarExemptionType] = value.Trim()
+        };
+    }
+
+    private static void SetInvoiceTaxLifecycleMetadata(
+        Invoice invoice,
+        bool shippingPricesIncludeTax,
+        decimal? providerTotalTax = null,
+        decimal? providerShippingTax = null,
+        decimal? providerNetShipping = null,
+        decimal? providerCoveredTotal = null)
+    {
+        invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ShippingPricesIncludeTax] = shippingPricesIncludeTax;
+
+        if (providerTotalTax.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderTotalTax] = providerTotalTax.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderTotalTax);
+        }
+
+        if (providerShippingTax.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderShippingTax] = providerShippingTax.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderShippingTax);
+        }
+
+        if (providerNetShipping.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderNetShipping] = providerNetShipping.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderNetShipping);
+        }
+
+        if (providerCoveredTotal.HasValue)
+        {
+            invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ProviderCoveredTotal] = providerCoveredTotal.Value;
+        }
+        else
+        {
+            invoice.ExtendedData.Remove(TaxLifecycleExtendedDataKeys.ProviderCoveredTotal);
+        }
     }
 
     private static void ApplyProviderLineResultsToLineItems(
@@ -5099,15 +5306,15 @@ public class InvoiceEditService(
             ? await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
             : null;
         var addProductSettings = addProductRuntime?.Merchello ?? _settings;
-        var effectiveProductTaxAddress = shippingAddress;
-        if (addProductSettings.TaxCalculationSource == TaxCalculationSource.Origin)
-        {
-            var originAddr = await ResolveOriginTaxAddressAsync(invoice.Orders?.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? addProductRuntime?.DefaultWarehouseId, addProductSettings, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(originAddr?.CountryCode))
-            {
-                effectiveProductTaxAddress = originAddr;
-            }
-        }
+        var addProductOriginAddress = await ResolveOriginTaxAddressAsync(
+            invoice.Orders?.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? addProductRuntime?.DefaultWarehouseId,
+            addProductSettings,
+            cancellationToken,
+            fallbackToDefaultCountry: addProductSettings.TaxCalculationSource == TaxCalculationSource.Origin);
+        var effectiveProductTaxAddress = addProductSettings.TaxCalculationSource == TaxCalculationSource.Origin &&
+                                         !string.IsNullOrWhiteSpace(addProductOriginAddress?.CountryCode)
+            ? addProductOriginAddress
+            : shippingAddress;
 
         if (taxGroupId.HasValue && !string.IsNullOrEmpty(effectiveProductTaxAddress?.CountryCode))
         {
@@ -5121,6 +5328,7 @@ public class InvoiceEditService(
                 currencyCode: currencyCode,
                 pricesIncludeTax: invoice.PricesIncludeTax,
                 isTaxExempt: IsInvoiceTaxExempt(invoice),
+                originAddress: addProductOriginAddress,
                 cancellationToken: cancellationToken);
             isTaxable = taxGroupId.HasValue;
         }
@@ -5339,7 +5547,8 @@ public class InvoiceEditService(
         string currencyCode,
         CancellationToken cancellationToken,
         bool pricesIncludeTax = false,
-        bool isTaxExempt = false)
+        bool isTaxExempt = false,
+        Address? originAddress = null)
     {
         if (isTaxExempt)
         {
@@ -5361,6 +5570,7 @@ public class InvoiceEditService(
         {
             ShippingAddress = shippingAddress,
             BillingAddress = null,
+            OriginAddress = originAddress,
             CurrencyCode = currencyCode,
             PricesIncludeTax = pricesIncludeTax,
             IsTaxExempt = isTaxExempt,

@@ -1,6 +1,12 @@
 import { LitElement, html, css, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
-import { booleanAttrConverter, buildRequestInit, formatCurrencyFallback, resolveStoreKey } from "./widget-utils.js";
+import { property, state } from "lit/decorators.js";
+import {
+  booleanAttrConverter,
+  buildRequestInit,
+  defineCustomElement,
+  formatCurrencyFallback,
+  resolveStoreKey,
+} from "./widget-utils.js";
 
 export interface GiftCardBalanceResult {
   isValid: boolean;
@@ -11,7 +17,6 @@ export interface GiftCardBalanceResult {
   errorMessage?: string | null;
 }
 
-@customElement("merchello-gift-card-balance")
 export class MerchelloGiftCardBalanceElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/checkout/gift-cards";
@@ -201,6 +206,8 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
     .expiry { margin-top: 4px; font-size: 0.8rem; opacity: 0.85; }
   `;
 }
+
+defineCustomElement("merchello-gift-card-balance", MerchelloGiftCardBalanceElement);
 
 declare global {
   interface HTMLElementTagNameMap {

@@ -37,10 +37,17 @@ function buildSanitizedUpsellStyle(surfaceStyle, elementKey) {
 function isSafeProductUrl(url) {
     if (typeof url !== "string") return false;
     const trimmed = url.trim();
-    if (!trimmed) return false;
-    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+    if (!trimmed || trimmed.includes("\\")) return false;
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+        try {
+            const parsed = new URL(trimmed, window.location.origin);
+            return parsed.origin === window.location.origin;
+        } catch {
+            return false;
+        }
+    }
     try {
-        const parsed = new URL(trimmed, window.location.origin);
+        const parsed = new URL(trimmed);
         return parsed.protocol === "https:" || parsed.protocol === "http:";
     } catch {
         return false;
@@ -164,7 +171,8 @@ export function registerBasketPage(Alpine) {
             Alpine.store("basket").update(
                 this.itemCount,
                 this.displayTotal ?? this.total,
-                this.formattedDisplayTotal || this.formattedTotal
+                this.formattedDisplayTotal || this.formattedTotal,
+                { action: "sync" }
             );
 
             window.addEventListener("pageshow", (event) => {
@@ -173,11 +181,20 @@ export function registerBasketPage(Alpine) {
                 }
             });
 
+            let basketRefreshScheduled = false;
             window.addEventListener("merchello:cart-updated", (event) => {
-                if (event?.detail?.source === "alpine-store") {
+                if (
+                    event?.detail?.originId === Alpine.store("basket").originId ||
+                    event?.detail?.source === "alpine-store"
+                ) {
                     return;
                 }
-                void this.refreshBasket();
+                if (basketRefreshScheduled) return;
+                basketRefreshScheduled = true;
+                queueMicrotask(() => {
+                    basketRefreshScheduled = false;
+                    void this.refreshBasket();
+                });
             });
 
             this.$nextTick(async () => {
@@ -371,7 +388,8 @@ export function registerBasketPage(Alpine) {
             Alpine.store("basket").update(
                 data.itemCount,
                 data.displayTotal ?? data.total,
-                data.formattedDisplayTotal || data.formattedTotal
+                data.formattedDisplayTotal || data.formattedTotal,
+                { action: "sync" }
             );
         },
 

@@ -48,6 +48,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
     private const string ProviderAlias = "amazonpay";
     private const string MethodAlias = "amazonpay";
     private const int MaxCachedSigningCerts = 32;
+    private static readonly TimeSpan MaxWebhookTimestampSkew = TimeSpan.FromMinutes(15);
 
     private static readonly JsonSerializerOptions WebhookJsonOptions = new()
     {
@@ -76,7 +77,8 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         Region Region,
         string CaptureMode,
         bool IsTestMode,
-        ApiConfiguration ApiConfiguration)
+        ApiConfiguration ApiConfiguration,
+        string? SnsTopicArn = null)
     {
         public bool IsManualCapture => string.Equals(CaptureMode, "manual", StringComparison.OrdinalIgnoreCase);
     }
@@ -247,6 +249,15 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     new SelectOption { Value = "automatic", Label = "Automatic (Authorize & Capture)" },
                     new SelectOption { Value = "manual", Label = "Manual (Authorize Only)" }
                 ]
+            },
+            new()
+            {
+                Key = "snsTopicArn",
+                Label = "SNS Topic ARN",
+                Description = "Optional AWS SNS Topic ARN expected on incoming Amazon Pay IPN webhooks. When set, notifications from any other TopicArn are rejected.",
+                FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
+                Placeholder = "arn:aws:sns:us-east-1:123456789012:amazon-pay-ipn"
             }
         ]);
     }
@@ -269,6 +280,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         var storeId = configuration.GetValue("storeId")?.Trim();
         var region = ParseRegion(configuration.GetValue("region"));
         var captureMode = configuration.GetValue("captureMode")?.Trim();
+        var snsTopicArn = configuration.GetValue("snsTopicArn")?.Trim();
         if (string.IsNullOrWhiteSpace(captureMode))
         {
             captureMode = "automatic";
@@ -298,7 +310,8 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 Region: region,
                 CaptureMode: captureMode,
                 IsTestMode: configuration.IsTestMode,
-                ApiConfiguration: apiConfig);
+                ApiConfiguration: apiConfig,
+                SnsTopicArn: string.IsNullOrWhiteSpace(snsTopicArn) ? null : snsTopicArn);
         }
         catch (Exception ex)
         {
@@ -381,9 +394,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             var headers = new Dictionary<string, string>
             {
                 ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(
-                    request.Metadata?.GetValueOrDefault("idempotencyKey"),
-                    request.InvoiceId,
-                    $"cs:{roundedAmount.ToString(CultureInfo.InvariantCulture)}:{currency}")
+                    request.Metadata?.GetValueOrDefault("idempotencyKey"))
             };
 
             var client = CreateClient(config);
@@ -525,10 +536,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
 
                 var headers = new Dictionary<string, string>
                 {
-                    ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(
-                        request.IdempotencyKey,
-                        request.InvoiceId,
-                        checkoutSessionId)
+                    ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
                 };
 
                 chargeResponse = await Task.Run(
@@ -699,10 +707,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             var captureRequest = new CaptureChargeRequest(roundedAmount, resolvedCurrency);
             var headers = new Dictionary<string, string>
             {
-                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(
-                    null,
-                    Guid.Empty,
-                    $"cap:{transactionId.Trim()}:{roundedAmount.ToString(CultureInfo.InvariantCulture)}:{resolvedCurrency}")
+                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(idempotencyKey: null)
             };
 
             var captureResponse = await Task.Run(
@@ -902,10 +907,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
 
             var headers = new Dictionary<string, string>
             {
-                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(
-                    request.IdempotencyKey,
-                    request.PaymentId,
-                    $"ref:{chargeId}:{roundedAmount.ToString(CultureInfo.InvariantCulture)}:{resolvedCurrency}")
+                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
             };
 
             var refundResponse = await Task.Run(
@@ -956,7 +958,14 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        if (IsSkipValidation(headers) && IsTestMode)
+        var config = _config;
+        if (config is null)
+        {
+            _logger.LogWarning("Amazon Pay SNS webhook validation failed: provider is not configured.");
+            return false;
+        }
+
+        if (IsSkipValidation(headers) && config.IsTestMode)
         {
             return true;
         }
@@ -982,6 +991,41 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             string.IsNullOrWhiteSpace(envelope.SigningCertUrl))
         {
             _logger.LogWarning("Amazon Pay SNS webhook validation failed: missing required SNS envelope fields.");
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(envelope.TopicArn) ||
+            !envelope.TopicArn.Trim().StartsWith("arn:aws:sns:", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("Amazon Pay SNS webhook validation failed: missing or invalid TopicArn.");
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.SnsTopicArn) &&
+            !string.Equals(envelope.TopicArn.Trim(), config.SnsTopicArn, StringComparison.Ordinal))
+        {
+            _logger.LogWarning(
+                "Amazon Pay SNS webhook validation failed: TopicArn '{Actual}' does not match configured SnsTopicArn.",
+                envelope.TopicArn);
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(envelope.Timestamp) ||
+            !DateTimeOffset.TryParse(
+                envelope.Timestamp.Trim(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var envelopeTimestamp))
+        {
+            _logger.LogWarning("Amazon Pay SNS webhook validation failed: missing or unparseable Timestamp.");
+            return false;
+        }
+
+        if ((DateTimeOffset.UtcNow - envelopeTimestamp).Duration() > MaxWebhookTimestampSkew)
+        {
+            _logger.LogWarning(
+                "Amazon Pay SNS webhook validation failed: Timestamp '{Timestamp}' is outside the 15-minute replay window.",
+                envelope.Timestamp);
             return false;
         }
 
@@ -1793,12 +1837,14 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         return false;
     }
 
-    private static string BuildAmazonPayIdempotencyKey(string? idempotencyKey, Guid invoiceId, string discriminator)
+    private static string BuildAmazonPayIdempotencyKey(string? idempotencyKey)
     {
-        var seed = !string.IsNullOrWhiteSpace(idempotencyKey)
-            ? idempotencyKey.Trim()
-            : $"{invoiceId:N}:{discriminator}";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            return Guid.NewGuid().ToString("N");
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(idempotencyKey.Trim()));
         return Convert.ToHexString(hash)[..32];
     }
 

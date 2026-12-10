@@ -15,7 +15,7 @@ public class SearchGiftCardsMcpTool(IGiftCardService giftCardService) : IMcpTool
     public string RequiredScope => McpScopes.OrdersRead;
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Orders.Read];
     public bool IsStageTool => false;
-    public string InputSchemaJson => """{"type":"object","properties":{"search":{"type":"string"},"status":{"type":"string","enum":["Inactive","Active","Suspended","Depleted","Expired","Cancelled"]},"cardType":{"type":"string","enum":["Digital","Physical"]},"batchNumber":{"type":"string"},"customerId":{"type":"string","format":"uuid"},"page":{"type":"integer","minimum":1,"default":1},"pageSize":{"type":"integer","minimum":1,"maximum":50,"default":20}}}""";
+    public string InputSchemaJson => """{"type":"object","properties":{"search":{"type":"string","description":"Optional search against recipient name or batch number (never searches raw codes or emails)."},"status":{"type":"string","enum":["Inactive","Active","Suspended","Depleted","Expired","Cancelled"]},"cardType":{"type":"string","enum":["Digital","Physical"]},"batchNumber":{"type":"string"},"customerId":{"type":"string","format":"uuid"},"page":{"type":"integer","minimum":1,"default":1},"pageSize":{"type":"integer","minimum":1,"maximum":50,"default":20}}}""";
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["recipientName", "batchNumber"], StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(
@@ -48,6 +48,7 @@ public class SearchGiftCardsMcpTool(IGiftCardService giftCardService) : IMcpTool
         var result = await giftCardService.QueryGiftCardsAsync(new GiftCardQueryParameters
         {
             Search = McpToolJsonHelper.GetOptionalString(arguments, "search"),
+            ExcludeSensitiveCodeSearch = true,
             Status = status,
             CardType = cardType,
             BatchNumber = McpToolJsonHelper.GetOptionalString(arguments, "batchNumber"),

@@ -13,6 +13,7 @@ using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -189,7 +190,15 @@ public class AuditMultiStoreAndFinancialRegressionTests : IClassFixture<ServiceT
             })));
 
         var currencyService = new CurrencyService(Options.Create(new MerchelloSettings { StoreCurrencyCode = "GBP" }));
-        using var taxJar = new TaxJarTaxProvider(currencyService, httpFactory.Object, NullLogger<TaxJarTaxProvider>.Instance);
+        var exchangeRateCache = new Mock<IExchangeRateCache>();
+        exchangeRateCache
+            .Setup(x => x.GetRateAsync("GBP", "USD", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(1m);
+        using var taxJar = new TaxJarTaxProvider(
+            currencyService,
+            httpFactory.Object,
+            NullLogger<TaxJarTaxProvider>.Instance,
+            exchangeRateCache: exchangeRateCache.Object);
         await taxJar.ConfigureAsync(new TaxProviderConfiguration(new Dictionary<string, string>
         {
             ["apiToken"] = "test_token",

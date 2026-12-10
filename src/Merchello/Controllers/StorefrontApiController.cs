@@ -303,11 +303,24 @@ public class StorefrontApiController(
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
+        var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)
+            ?? basket?.Errors.FirstOrDefault();
+        if (basketError != null)
+        {
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                string.IsNullOrWhiteSpace(basketError.Message) ? "Failed to update quantity" : basketError.Message,
+                basket,
+                storeCurrencySymbol,
+                displayContext));
+        }
+
         var updateDto = storefrontDtoMapper.MapBasketOperationResult(
             true,
             "Quantity updated",
             basket,
-            await GetStoreCurrencySymbolAsync(ct),
+            storeCurrencySymbol,
             displayContext);
         if (HttpContext?.Items["merchello:LastBasketWarnings"] is List<string> updateWarnings && updateWarnings.Count > 0)
         {
@@ -337,11 +350,24 @@ public class StorefrontApiController(
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
+        var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == lineItemId)
+            ?? basket?.Errors.FirstOrDefault();
+        if (basketError != null)
+        {
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                string.IsNullOrWhiteSpace(basketError.Message) ? "Failed to remove item from basket" : basketError.Message,
+                basket,
+                storeCurrencySymbol,
+                displayContext));
+        }
+
         var removeDto = storefrontDtoMapper.MapBasketOperationResult(
             true,
             "Item removed",
             basket,
-            await GetStoreCurrencySymbolAsync(ct),
+            storeCurrencySymbol,
             displayContext);
         if (HttpContext?.Items["merchello:LastBasketWarnings"] is List<string> removeWarnings && removeWarnings.Count > 0)
         {

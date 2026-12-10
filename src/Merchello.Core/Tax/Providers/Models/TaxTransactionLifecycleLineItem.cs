@@ -26,9 +26,14 @@ public class TaxTransactionLifecycleLineItem
     public required int Quantity { get; init; }
 
     /// <summary>
-    /// Tax-exclusive unit price amount.
+    /// Tax-exclusive unit price amount (before line discount).
     /// </summary>
     public required decimal UnitPrice { get; init; }
+
+    /// <summary>
+    /// Total tax-exclusive discount applied to this line item (positive value).
+    /// </summary>
+    public decimal Discount { get; init; }
 
     /// <summary>
     /// Tax collected for this line.

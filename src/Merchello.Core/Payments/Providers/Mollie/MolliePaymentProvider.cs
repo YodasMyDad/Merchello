@@ -79,7 +79,7 @@ public class MolliePaymentProvider(
     };
 
     private static readonly Regex DescriptionGuidRegex = new(
-        @"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
+        @"(?:\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b|\b[0-9a-fA-F]{32}\b)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(100));
 
@@ -884,10 +884,7 @@ public class MolliePaymentProvider(
             var isOAuthToken = IsOAuthOrOrgAccessToken(config.ApiKey);
             var payload = new MollieCreatePaymentLinkRequest
             {
-                Description = TruncateDescription(
-                    string.IsNullOrWhiteSpace(request.Description)
-                        ? $"Invoice #{request.InvoiceId}"
-                        : request.Description),
+                Description = BuildPaymentLinkDescription(request.Description, request.InvoiceId),
                 Amount = BuildMollieAmount(request.Amount, request.Currency),
                 RedirectUrl = !string.IsNullOrWhiteSpace(request.ReturnUrl) ? request.ReturnUrl.Trim() : null,
                 WebhookUrl = IsPublicHttpsUrl(request.WebhookUrl) ? request.WebhookUrl : null,
@@ -1456,18 +1453,34 @@ public class MolliePaymentProvider(
                 return MapPaymentToWebhookResult(embedded, webhookEvent.Id, webhookEvent.Type);
             }
 
-            // Thin Next-Gen chargeback event without embedded entity
+            // Thin Next-Gen chargeback event without embedded entity: fetch authoritative chargeback details when possible
             if (!string.IsNullOrWhiteSpace(webhookEvent.EntityId) &&
                 IsValidMollieChargebackId(webhookEvent.EntityId) &&
                 webhookEvent.Type?.StartsWith("chargeback.", StringComparison.OrdinalIgnoreCase) == true)
             {
-                var syntheticChargeback = new MolliePaymentResponse
+                MolliePaymentResponse? chargebackEntity = null;
+                if (allowNetworkFetch && config is not null)
+                {
+                    chargebackEntity = await FetchChargebackAsync(webhookEvent.EntityId, config, cancellationToken);
+                }
+
+                chargebackEntity ??= new MolliePaymentResponse
                 {
                     Resource = "chargeback",
                     Id = webhookEvent.EntityId
                 };
 
-                return MapPaymentToWebhookResult(syntheticChargeback, webhookEvent.Id, webhookEvent.Type);
+                if (string.IsNullOrWhiteSpace(chargebackEntity.Resource))
+                {
+                    chargebackEntity.Resource = "chargeback";
+                }
+
+                if (string.IsNullOrWhiteSpace(chargebackEntity.Id))
+                {
+                    chargebackEntity.Id = webhookEvent.EntityId;
+                }
+
+                return MapPaymentToWebhookResult(chargebackEntity, webhookEvent.Id, webhookEvent.Type);
             }
 
             // Thin Next-Gen event without embedded entity: fetch authoritative payment from Mollie API
@@ -1790,6 +1803,44 @@ public class MolliePaymentProvider(
         return (paymentLink, null, null);
     }
 
+    private async Task<MolliePaymentResponse?> FetchChargebackAsync(
+        string chargebackId,
+        MollieConfiguration config,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var relativeUri = AppendTestModeQueryIfNeeded("chargebacks?limit=250", config);
+            using var httpRequest = CreateHttpRequest(HttpMethod.Get, relativeUri, config.ApiKey);
+            using var response = await SendAsync(httpRequest, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var (errorMessage, _) = ParseErrorResponse(responseBody, response.StatusCode);
+                logger.LogWarning(
+                    "Mollie chargebacks lookup failed while resolving {ChargebackId}: {StatusCode} - {Error}",
+                    chargebackId,
+                    response.StatusCode,
+                    errorMessage);
+                return null;
+            }
+
+            var list = JsonSerializer.Deserialize<MolliePaymentListResponse>(responseBody, MollieJsonOptions.Default);
+            return list?.Embedded?.Chargebacks?
+                .FirstOrDefault(c => string.Equals(c.Id, chargebackId, StringComparison.Ordinal));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to fetch Mollie chargeback details for {ChargebackId}.", chargebackId);
+            return null;
+        }
+    }
+
     private async Task<(List<MolliePaymentResponse>? Payments, string? ErrorMessage, string? ErrorCode)> FetchPaymentLinkPaymentsAsync(
         string paymentLinkId,
         MollieConfiguration config,
@@ -1948,6 +1999,27 @@ public class MolliePaymentProvider(
         return (
             string.IsNullOrEmpty(givenName) ? null : givenName,
             string.IsNullOrEmpty(familyName) ? null : familyName);
+    }
+
+    private static string BuildPaymentLinkDescription(string? rawDescription, Guid invoiceId)
+    {
+        if (string.IsNullOrWhiteSpace(rawDescription))
+        {
+            return TruncateDescription($"Invoice #{invoiceId}");
+        }
+
+        var trimmed = rawDescription.Trim();
+        if (invoiceId == Guid.Empty || TryExtractInvoiceIdFromDescription(trimmed) == invoiceId)
+        {
+            return TruncateDescription(trimmed);
+        }
+
+        var suffix = $" [{invoiceId:N}]";
+        var maxPrefixLength = 255 - suffix.Length;
+        var prefix = trimmed.Length > maxPrefixLength
+            ? trimmed[..maxPrefixLength].TrimEnd()
+            : trimmed;
+        return $"{prefix}{suffix}";
     }
 
     private static string TruncateDescription(string value)

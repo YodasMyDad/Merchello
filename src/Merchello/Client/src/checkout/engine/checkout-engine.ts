@@ -13,6 +13,7 @@ import type {
   CheckoutLineItemDto,
   CheckoutShippingOptionDto,
   CheckoutStateDto,
+  ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
   PaymentMethodDto,
@@ -291,6 +292,21 @@ export class CheckoutEngine extends EventTarget {
       : null;
 
     const initialPaymentKey = !defaultSaved && standardMethods.length > 0 ? getPaymentMethodKey(standardMethods[0]) : "";
+    const initialExpressCountry = (
+      dto.expressConfig?.countryCode ||
+      dto.expressConfig?.country ||
+      shippingAddress.countryCode ||
+      defaultCountry
+    ).toUpperCase();
+    const initialExpressConfig: ExpressCheckoutConfigDto | null = dto.expressConfig
+      ? {
+          ...dto.expressConfig,
+          countryCode: initialExpressCountry,
+          country: initialExpressCountry,
+          isDigitalOnly: dto.expressConfig.isDigitalOnly ?? dto.isDigitalOnly,
+          requiresShipping: dto.expressConfig.requiresShipping ?? requiresShipping,
+        }
+      : null;
 
     this._state = {
       phase: "idle",
@@ -385,7 +401,7 @@ export class CheckoutEngine extends EventTarget {
       paymentSession: null,
       invoiceId: null,
       isCreditLimitExceeded: false,
-      expressConfig: dto.expressConfig ?? null,
+      expressConfig: initialExpressConfig,
 
       upsells: dto.upsells ?? { inline: [], interstitial: [], orderBump: [] },
       isInterstitialDismissed: !(dto.upsells?.interstitial ?? []).some(
@@ -2766,6 +2782,18 @@ export class CheckoutEngine extends EventTarget {
       this._patch({ expressConfig: previousExpressConfig });
       this._syncExpressConfigAmounts();
     }
+
+    if (!this._isDisposed && !this._state.selectedSavedMethodId) {
+      const activeMethod = this.selectedPaymentMethod;
+      if (
+        activeMethod &&
+        activeMethod.integrationType !== IntegrationType.Redirect &&
+        !this._state.paymentSession &&
+        this.canInitializePaymentForm(activeMethod)
+      ) {
+        void this.onPaymentMethodActivated(activeMethod);
+      }
+    }
   }
 
   private async _teardownExpressAdapters(): Promise<void> {
@@ -3321,10 +3349,19 @@ export class CheckoutEngine extends EventTarget {
       };
     });
 
+    const resolvedCountry = (
+      express.countryCode ||
+      express.country ||
+      this._state.shippingAddress.countryCode ||
+      this._defaultCountry
+    ).toUpperCase();
+
     this._patch({
       expressConfig: {
         ...express,
         currency: nextCurrency || express.currency,
+        countryCode: resolvedCountry,
+        country: resolvedCountry,
         amount,
         subTotal: basket.displaySubTotal,
         shipping: basket.displayShipping,

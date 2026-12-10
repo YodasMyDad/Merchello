@@ -6,23 +6,34 @@ using Merchello.Automate.Bridge;
 using Merchello.Automate.Bridge.Notifications;
 using Merchello.Automate.Configuration;
 using Merchello.Core;
-using Merchello.Core.Checkout.Handlers;
-using Merchello.Core.DigitalProducts.Handlers;
-using Merchello.Core.DraftOrders.Handlers;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Email;
 using Merchello.Core.Email.Handlers;
+using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services;
-using Merchello.Core.Fulfilment.Handlers;
-using Merchello.Core.GiftCards.Handlers;
+using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.GiftCards.Models;
+using Merchello.Core.Notifications.BasketNotifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
-using Merchello.Core.Notifications.Handlers;
+using Merchello.Core.Notifications.GiftCard;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.SavedPaymentMethodNotifications;
-using Merchello.Core.Payments.Handlers;
+using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Protocols.Notifications;
-using Merchello.Core.Protocols.UCP.Handlers;
-using Merchello.Core.Search.Handlers;
-using Merchello.Core.Subscriptions.Handlers;
-using Merchello.Core.Upsells.Services;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Tax.Handlers;
+using Merchello.Core.Caching.Handlers;
 using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Services;
@@ -56,66 +67,69 @@ public class NotificationSystemAuditRegressionTests
     [Fact]
     public void Startup_RegistersEveryCoreNotificationHandlerInterface_WithoutMissingOrDuplicateEntries()
     {
-        var handlerTypes = new[]
-        {
-            typeof(InvoiceTimelineHandler),
-            typeof(FulfilmentTimelineHandler),
-            typeof(EmailNotificationHandler),
-            typeof(WebhookNotificationHandler),
-            typeof(AbandonedCheckoutConversionHandler),
-            typeof(DraftOrderCheckoutCompletionHandler),
-            typeof(DigitalProductPaymentHandler),
-            typeof(GiftCardPurchaseFulfilmentHandler),
-            typeof(SubscriptionCheckoutHandler),
-            typeof(PaymentDisputeOrderHoldHandler),
-            typeof(PaymentPostPurchaseHandler),
-            typeof(FulfilmentOrderSubmissionHandler),
-            typeof(FulfilmentHoldReleaseHandler),
-            typeof(FulfilmentCancellationHandler),
-            typeof(FulfilmentAutoShipmentHandler),
-            typeof(PaymentLinkLifecycleHandler),
-            typeof(UpsellEmailEnrichmentHandler),
-            typeof(UpsellConversionHandler),
-            typeof(AutoAddRemovalTracker),
-            typeof(AutoAddUpsellHandler),
-            typeof(SearchIndexNotificationHandler),
-            typeof(UcpOrderWebhookHandler)
-        };
+        var handlerTypes = typeof(WebhookNotificationHandler).Assembly
+            .GetTypes()
+            .Where(t => t.IsClass && !t.IsAbstract && !t.IsGenericTypeDefinition)
+            .Where(t => t.GetInterfaces().Any(i =>
+                i.IsGenericType &&
+                (i.GetGenericTypeDefinition() == typeof(INotificationAsyncHandler<>) ||
+                 i.GetGenericTypeDefinition() == typeof(INotificationHandler<>))))
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToList();
+
+        handlerTypes.ShouldNotBeEmpty();
+        handlerTypes.ShouldContain(typeof(TaxTransactionLifecycleHandler));
+        handlerTypes.ShouldContain(typeof(MerchelloProviderCacheInvalidationHandler));
 
         var startupText = StartupSourceReader.ReadAllRegistrationSources();
         var regPattern = new Regex(
-            @"AddNotificationAsyncHandler<\s*(?<notif>[^,>]+)\s*,\s*(?<handler>[^>\s]+)\s*>",
+            @"AddNotification(?<kind>Async)?Handler<\s*(?<notif>[^,>]+)\s*,\s*(?<handler>[^>\s]+)\s*>",
             RegexOptions.Compiled);
 
         var registrations = regPattern.Matches(startupText)
             .Select(m => (
+                IsAsync: string.Equals(m.Groups["kind"].Value, "Async", StringComparison.Ordinal),
                 Notification: ExtractSimpleName(m.Groups["notif"].Value),
                 Handler: ExtractSimpleName(m.Groups["handler"].Value)))
             .ToList();
 
-        // No duplicate (Notification, Handler) registrations in startup
+        // No duplicate (IsAsync, Notification, Handler) registrations in startup
         var duplicates = registrations
             .GroupBy(r => r)
             .Where(g => g.Count() > 1)
-            .Select(g => $"{g.Key.Handler} -> {g.Key.Notification} ({g.Count()}x)")
+            .Select(g => $"{g.Key.Handler} -> {g.Key.Notification} ({(g.Key.IsAsync ? "async" : "sync")}, {g.Count()}x)")
             .ToList();
         duplicates.ShouldBeEmpty($"Duplicate startup notification registrations: {string.Join(", ", duplicates)}");
 
         foreach (var handlerType in handlerTypes)
         {
-            var expected = handlerType.GetInterfaces()
+            var expectedAsync = handlerType.GetInterfaces()
                 .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(INotificationAsyncHandler<>))
                 .Select(i => i.GetGenericArguments()[0].Name)
                 .Distinct(StringComparer.Ordinal)
                 .ToHashSet(StringComparer.Ordinal);
 
-            var actual = registrations
-                .Where(r => string.Equals(r.Handler, handlerType.Name, StringComparison.Ordinal))
+            var actualAsync = registrations
+                .Where(r => r.IsAsync && string.Equals(r.Handler, handlerType.Name, StringComparison.Ordinal))
                 .Select(r => r.Notification)
                 .ToHashSet(StringComparer.Ordinal);
 
-            var missing = expected.Except(actual, StringComparer.Ordinal).OrderBy(x => x).ToList();
-            missing.ShouldBeEmpty($"Missing startup registrations for {handlerType.Name}: {string.Join(", ", missing)}");
+            var missingAsync = expectedAsync.Except(actualAsync, StringComparer.Ordinal).OrderBy(x => x).ToList();
+            missingAsync.ShouldBeEmpty($"Missing async startup registrations for {handlerType.Name}: {string.Join(", ", missingAsync)}");
+
+            var expectedSync = handlerType.GetInterfaces()
+                .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(INotificationHandler<>))
+                .Select(i => i.GetGenericArguments()[0].Name)
+                .Distinct(StringComparer.Ordinal)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var actualSync = registrations
+                .Where(r => !r.IsAsync && string.Equals(r.Handler, handlerType.Name, StringComparison.Ordinal))
+                .Select(r => r.Notification)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var missingSync = expectedSync.Except(actualSync, StringComparer.Ordinal).OrderBy(x => x).ToList();
+            missingSync.ShouldBeEmpty($"Missing sync startup registrations for {handlerType.Name}: {string.Join(", ", missingSync)}");
         }
     }
 
@@ -265,6 +279,268 @@ public class NotificationSystemAuditRegressionTests
 
         notification.State.ContainsKey("WebhooksQueued").ShouldBeFalse();
         notification.State.ContainsKey("LastWebhookDeliveryId").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task WebhookNotificationHandler_AllStoresScope_SwitchesToEntityStoreScope_ForInvoicePaymentShipmentAndBasketCurrency()
+    {
+        var defaultStore = new MerchelloStore { Id = Guid.NewGuid(), StoreKey = "default", IsDefault = true };
+        var storeB = new MerchelloStore { Id = Guid.NewGuid(), StoreKey = "store-b", IsDefault = false };
+
+        var storeContext = new StoreContext();
+        storeContext.SetStore(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true, isMultiStoreActive: true, isAllStoresScope: true);
+
+        var multiStoreService = new Mock<IMerchelloMultiStoreService>();
+        multiStoreService.Setup(m => m.GetStoreByIdAsync(storeB.Id, It.IsAny<CancellationToken>())).ReturnsAsync(storeB);
+        multiStoreService.Setup(m => m.GetDefaultStoreAsync(It.IsAny<CancellationToken>())).ReturnsAsync(defaultStore);
+
+        var storeBInvoiceId = Guid.NewGuid();
+        var storeBOrderId = Guid.NewGuid();
+        var invoiceService = new Mock<IInvoiceService>();
+        invoiceService
+            .Setup(s => s.GetInvoiceAsync(storeBInvoiceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Invoice { Id = storeBInvoiceId, StoreId = storeB.Id });
+        invoiceService
+            .Setup(s => s.GetOrderWithDetailsAsync(storeBOrderId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Order { Id = storeBOrderId, InvoiceId = storeBInvoiceId, StoreId = storeB.Id });
+
+        var observedScopes = new List<(string Topic, Guid StoreId, string StoreKey, bool IsAllStores, bool IsDefault)>();
+        var capturedBasketPayloads = new List<string>();
+        var webhookService = new Mock<IWebhookService>();
+        webhookService
+            .Setup(s => s.QueueDeliveryAsync(
+                It.IsAny<string>(),
+                It.IsAny<object>(),
+                It.IsAny<Guid?>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<string, object, Guid?, string?, CancellationToken>((topic, payload, _, _, _) =>
+            {
+                observedScopes.Add((topic, storeContext.CurrentStoreId, storeContext.CurrentStoreKey, storeContext.IsAllStoresScope, storeContext.IsDefaultStore));
+                if (topic == Constants.WebhookTopics.BasketCreated)
+                {
+                    capturedBasketPayloads.Add(JsonSerializer.Serialize(payload));
+                }
+            })
+            .ReturnsAsync(Guid.NewGuid());
+
+        var storeSettingsService = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsService
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings
+                {
+                    StoreCurrencyCode = storeContext.CurrentStoreId == storeB.Id ? "EUR" : "USD"
+                }
+            });
+
+        var handler = new WebhookNotificationHandler(
+            webhookService.Object,
+            Options.Create(new WebhookSettings()),
+            NullLogger<WebhookNotificationHandler>.Instance,
+            storeSettingsService: storeSettingsService.Object,
+            storeContext: storeContext,
+            multiStoreService: multiStoreService.Object,
+            invoiceService: invoiceService.Object);
+
+        // 1. Store B invoice while ambient context is All Stores
+        await handler.HandleAsync(new InvoiceSavedNotification(new Invoice { Id = storeBInvoiceId, StoreId = storeB.Id }), CancellationToken.None);
+        storeContext.IsAllStoresScope.ShouldBeTrue();
+
+        // 2. Legacy default-store invoice (StoreId == null) while ambient context is All Stores
+        await handler.HandleAsync(new InvoiceSavedNotification(new Invoice { Id = Guid.NewGuid(), StoreId = null }), CancellationToken.None);
+        storeContext.IsAllStoresScope.ShouldBeTrue();
+
+        // 3. Payment without hydrated Invoice navigation resolves StoreId via IInvoiceService
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment
+            {
+                Id = Guid.NewGuid(),
+                InvoiceId = storeBInvoiceId,
+                PaymentSuccess = true,
+                PaymentType = PaymentType.Payment
+            }),
+            CancellationToken.None);
+        storeContext.IsAllStoresScope.ShouldBeTrue();
+
+        // 4. Shipment without hydrated Order navigation resolves StoreId via IInvoiceService
+        await handler.HandleAsync(
+            new ShipmentCreatedNotification(new Shipment
+            {
+                Id = Guid.NewGuid(),
+                OrderId = storeBOrderId
+            }),
+            CancellationToken.None);
+        storeContext.IsAllStoresScope.ShouldBeTrue();
+
+        // 5. BasketCreated resolves runtime store currency INSIDE Store B scope
+        await handler.HandleAsync(
+            new BasketCreatedNotification(new Basket { Id = Guid.NewGuid(), StoreId = storeB.Id, Currency = "EUR" }),
+            CancellationToken.None);
+        storeContext.IsAllStoresScope.ShouldBeTrue();
+
+        observedScopes.Count.ShouldBe(5);
+        observedScopes[0].ShouldBe((Constants.WebhookTopics.InvoiceCreated, storeB.Id, "store-b", false, false));
+        observedScopes[1].ShouldBe((Constants.WebhookTopics.InvoiceCreated, defaultStore.Id, "default", false, true));
+        observedScopes[2].ShouldBe((Constants.WebhookTopics.InvoicePaid, storeB.Id, "store-b", false, false));
+        observedScopes[3].ShouldBe((Constants.WebhookTopics.ShipmentCreated, storeB.Id, "store-b", false, false));
+        observedScopes[4].ShouldBe((Constants.WebhookTopics.BasketCreated, storeB.Id, "store-b", false, false));
+
+        capturedBasketPayloads.ShouldHaveSingleItem();
+        using var basketDoc = JsonDocument.Parse(capturedBasketPayloads[0]);
+        basketDoc.RootElement.GetProperty("StoreCurrencyCode").GetString().ShouldBe("EUR");
+    }
+
+    [Fact]
+    public async Task WebhookNotificationHandler_GiftCardWithNullCode_MasksSafelyWithoutThrowing()
+    {
+        string? capturedPayload = null;
+        var webhookService = new Mock<IWebhookService>();
+        webhookService
+            .Setup(s => s.QueueDeliveryAsync(
+                Constants.WebhookTopics.GiftCardCreated,
+                It.IsAny<object>(),
+                It.IsAny<Guid?>(),
+                "GiftCard",
+                It.IsAny<CancellationToken>()))
+            .Callback<string, object, Guid?, string?, CancellationToken>((_, payload, _, _, _) =>
+                capturedPayload = JsonSerializer.Serialize(payload))
+            .ReturnsAsync(Guid.NewGuid());
+
+        var handler = new WebhookNotificationHandler(
+            webhookService.Object,
+            Options.Create(new WebhookSettings()),
+            NullLogger<WebhookNotificationHandler>.Instance);
+
+        var giftCard = new GiftCard { Id = Guid.NewGuid(), Code = null! };
+        await handler.HandleAsync(new GiftCardCreatedNotification(giftCard), CancellationToken.None);
+
+        capturedPayload.ShouldNotBeNull();
+        using var doc = JsonDocument.Parse(capturedPayload!);
+        doc.RootElement.GetProperty("MaskedCode").GetString().ShouldBe("****");
+    }
+
+    [Fact]
+    public async Task EmailNotificationHandler_AllStoresScope_SwitchesToEntityStoreScope_AndRestoresAmbientScope()
+    {
+        var defaultStore = new MerchelloStore { Id = Guid.NewGuid(), StoreKey = "default", IsDefault = true };
+        var storeB = new MerchelloStore { Id = Guid.NewGuid(), StoreKey = "store-b", IsDefault = false };
+
+        var storeContext = new StoreContext();
+        storeContext.SetStore(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true, isMultiStoreActive: true, isAllStoresScope: true);
+
+        var multiStoreService = new Mock<IMerchelloMultiStoreService>();
+        multiStoreService.Setup(m => m.GetStoreByIdAsync(storeB.Id, It.IsAny<CancellationToken>())).ReturnsAsync(storeB);
+        multiStoreService.Setup(m => m.GetDefaultStoreAsync(It.IsAny<CancellationToken>())).ReturnsAsync(defaultStore);
+
+        var storeBInvoiceId = Guid.NewGuid();
+        var invoiceService = new Mock<IInvoiceService>();
+        invoiceService
+            .Setup(s => s.GetInvoiceAsync(storeBInvoiceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Invoice { Id = storeBInvoiceId, StoreId = storeB.Id });
+
+        var storeBConfig = new EmailConfiguration { Id = Guid.NewGuid(), StoreId = storeB.Id, Topic = Constants.EmailTopics.OrderCreated, Enabled = true };
+        var defaultConfig = new EmailConfiguration { Id = Guid.NewGuid(), StoreId = null, Topic = Constants.EmailTopics.OrderCreated, Enabled = true };
+
+        var observedConfigQueryScopes = new List<(string Topic, Guid StoreId, bool IsAllStores, bool IsDefault)>();
+        var configService = new Mock<IEmailConfigurationService>();
+        configService
+            .Setup(s => s.GetEnabledByTopicAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string topic, CancellationToken _) =>
+            {
+                observedConfigQueryScopes.Add((topic, storeContext.CurrentStoreId, storeContext.IsAllStoresScope, storeContext.IsDefaultStore));
+                return storeContext.CurrentStoreId == storeB.Id ? [storeBConfig] : [defaultConfig];
+            });
+
+        var queuedConfigIds = new List<Guid>();
+        var emailService = new Mock<IEmailService>();
+        emailService
+            .Setup(s => s.QueueDeliveryAsync(
+                It.IsAny<EmailConfiguration>(),
+                It.IsAny<OrderCreatedNotification>(),
+                It.IsAny<Guid?>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<EmailConfiguration, OrderCreatedNotification, Guid?, string?, CancellationToken>((cfg, _, _, _, _) =>
+            {
+                storeContext.IsAllStoresScope.ShouldBeFalse();
+                queuedConfigIds.Add(cfg.Id);
+            })
+            .ReturnsAsync(new OutboundDelivery { Id = Guid.NewGuid(), Status = OutboundDeliveryStatus.Succeeded });
+
+        var handler = new EmailNotificationHandler(
+            configService.Object,
+            emailService.Object,
+            Options.Create(new EmailSettings()),
+            NullLogger<EmailNotificationHandler>.Instance,
+            storeContext: storeContext,
+            multiStoreService: multiStoreService.Object,
+            invoiceService: invoiceService.Object);
+
+        // Store B order under All Stores scope -> ONLY Store B email config is queried & queued
+        await handler.HandleAsync(new OrderCreatedNotification(new Order { Id = Guid.NewGuid(), InvoiceId = storeBInvoiceId, StoreId = storeB.Id }), CancellationToken.None);
+        storeContext.IsAllStoresScope.ShouldBeTrue();
+
+        // Default-store order (StoreId == null) under All Stores scope -> ONLY default-store email config is queried & queued
+        await handler.HandleAsync(new OrderCreatedNotification(new Order { Id = Guid.NewGuid(), StoreId = null }), CancellationToken.None);
+        storeContext.IsAllStoresScope.ShouldBeTrue();
+
+        observedConfigQueryScopes.ShouldBe(
+        [
+            (Constants.EmailTopics.OrderCreated, storeB.Id, false, false),
+            (Constants.EmailTopics.OrderCreated, defaultStore.Id, false, true)
+        ]);
+        queuedConfigIds.ShouldBe([storeBConfig.Id, defaultConfig.Id]);
+    }
+
+    [Fact]
+    public async Task EmailNotificationHandler_PaymentCapturedNotification_PropagatesEmailsQueuedAndLastDeliveryIdState()
+    {
+        var deliveryId = Guid.NewGuid();
+        var config = new EmailConfiguration { Id = Guid.NewGuid(), Topic = Constants.EmailTopics.InvoicePaid, Enabled = true };
+
+        var configService = new Mock<IEmailConfigurationService>();
+        configService
+            .Setup(s => s.GetEnabledByTopicAsync(Constants.EmailTopics.InvoicePaid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([config]);
+
+        var emailService = new Mock<IEmailService>();
+        emailService
+            .Setup(s => s.QueueDeliveryAsync(
+                config,
+                It.IsAny<PaymentCreatedNotification>(),
+                It.IsAny<Guid?>(),
+                "Invoice",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OutboundDelivery { Id = deliveryId, Status = OutboundDeliveryStatus.Succeeded });
+
+        var paymentService = new Mock<IPaymentService>();
+        paymentService
+            .Setup(s => s.GetInvoicePaymentStatusAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+
+        var handler = new EmailNotificationHandler(
+            configService.Object,
+            emailService.Object,
+            Options.Create(new EmailSettings()),
+            NullLogger<EmailNotificationHandler>.Instance,
+            paymentService: paymentService.Object);
+
+        var payment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = Guid.NewGuid(),
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment
+        };
+        var notification = new PaymentCapturedNotification(payment, 50m);
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.State.ShouldContainKey("EmailsQueued");
+        notification.State["EmailsQueued"].ShouldBe(1);
+        notification.State["LastEmailDeliveryId"].ShouldBe(deliveryId);
     }
 
     [Fact]

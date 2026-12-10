@@ -25,6 +25,9 @@ public class TaxJarOrderTransactionLineItem
     [JsonPropertyName("unit_price")]
     public decimal UnitPrice { get; init; }
 
+    [JsonPropertyName("discount")]
+    public decimal? Discount { get; init; }
+
     [JsonPropertyName("sales_tax")]
     public decimal SalesTax { get; init; }
 }

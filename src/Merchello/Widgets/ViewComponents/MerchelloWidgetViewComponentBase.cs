@@ -65,6 +65,8 @@ public abstract class MerchelloWidgetViewComponentBase(
         return $"{PackageDefaultFolder}/{defaultWidgetName}.cshtml";
     }
 
+    protected IStoreContext? StoreContext => storeContext;
+
     protected Guid? ResolveStoreId() =>
         storeContext is { CurrentStoreId: var id } && id != Guid.Empty ? id : null;
 

@@ -73,14 +73,14 @@
 
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.css">
 
-    <link href="~/css/styles.css" rel="stylesheet" asp-append-version="true" />
-
-    <style>[x-cloak] { display: none !important; }</style>
-
     <merchello-storefront-head home-url="@homeUrl"
                                basket-url="@basketUrl"
                                checkout-url="@checkoutUrl"
                                path-prefix="@StorefrontSiteHelper.GetStorePathPrefix(Context, root)" />
+
+    <link href="~/css/styles.css" rel="stylesheet" asp-append-version="true" />
+
+    <style>[x-cloak] { display: none !important; }</style>
 
     @await RenderSectionAsync("Head", required: false)
 </head>

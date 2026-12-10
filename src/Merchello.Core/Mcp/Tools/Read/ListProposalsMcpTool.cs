@@ -51,6 +51,7 @@ public class ListProposalsMcpTool(IMcpProposalService proposalService) : IMcpToo
         {
             Status = status,
             ActionKind = actionKind,
+            AuthorizedContext = context.Auth,
             Page = page,
             PageSize = pageSize
         }, ct);
@@ -90,11 +91,19 @@ public class ListProposalsMcpTool(IMcpProposalService proposalService) : IMcpToo
             });
         }
 
+        var totalItems = visibleItems.Count == result.Items.Count
+            ? result.TotalItems
+            : visibleItems.Count;
+        var totalPages = visibleItems.Count == result.Items.Count
+            ? result.TotalPages
+            : (totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)result.PageSize));
+
         return McpToolResult.Ok(new
         {
             page = result.Page,
             pageSize = result.PageSize,
-            totalItems = visibleItems.Count,
+            totalItems,
+            totalPages,
             items = visibleItems
         });
     }

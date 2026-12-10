@@ -1442,6 +1442,7 @@ public class StripeTaxProviderTests
         var commitForm = ParseFormBody(harness.Handler.Requests[0].Body);
         commitForm["calculation"].ShouldBe("taxcalc_abc123");
         commitForm["reference"].ShouldBe("INV-999");
+        harness.Handler.Requests[0].IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
 
         var partialRefund = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
         {
@@ -1464,6 +1465,150 @@ public class StripeTaxProviderTests
         refundForm["original_transaction"].ShouldBe("tax_txn_999");
         refundForm["flat_amount"].ShouldBe("-1550");
         refundForm["reference"].ShouldBe("INV-999-refund-1");
+        harness.Handler.Requests[1].IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task VoidTransactionAsync_WhenEnabled_ReversesFullTransactionWithIdempotencyKeyAndSkipsCalculations()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            req.RequestUri!.AbsolutePath.ShouldBe("/v1/tax/transactions/create_reversal");
+            return Task.FromResult(JsonResponse(
+                HttpStatusCode.OK,
+                """{ "id": "tax_rev_void_1", "object": "tax.transaction", "reference": "INV-VOID-1-void" }"""));
+        });
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string>
+        {
+            ["recordTransactions"] = "true"
+        }));
+
+        var invoiceId = Guid.NewGuid();
+        var skipped = await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+        {
+            InvoiceId = invoiceId,
+            InvoiceNumber = "INV-VOID-1",
+            TransactionId = "taxcalc_unrecorded"
+        });
+        skipped.Success.ShouldBeTrue();
+        skipped.Skipped.ShouldBeTrue();
+        harness.Handler.Requests.ShouldBeEmpty();
+
+        var voided = await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+        {
+            InvoiceId = invoiceId,
+            InvoiceNumber = "INV-VOID-1",
+            TransactionId = "tax_txn_void_1",
+            Reason = "Customer cancelled"
+        });
+
+        voided.Success.ShouldBeTrue();
+        voided.Skipped.ShouldBeFalse();
+        voided.TransactionId.ShouldBe("tax_rev_void_1");
+        harness.Handler.Requests.ShouldHaveSingleItem();
+        harness.Handler.Requests[0].IdempotencyKey.ShouldBe($"merchello-tax-void-{invoiceId:N}-tax_txn_void_1");
+        var voidForm = ParseFormBody(harness.Handler.Requests[0].Body);
+        voidForm["mode"].ShouldBe("full");
+        voidForm["original_transaction"].ShouldBe("tax_txn_void_1");
+        voidForm["reference"].ShouldBe("INV-VOID-1-void");
+    }
+
+    [Fact]
+    public async Task RefundTransactionAsync_WithProviderCoveredTotal_PromotesToFullOrCapsWhenPriorRefundsExist()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """{ "id": "tax_rev_capped", "object": "tax.transaction" }""")));
+
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string>
+        {
+            ["recordTransactions"] = "true"
+        }));
+
+        // First refund exceeds ProviderCoveredTotal ($110) on $170 invoice (which includes $60 gift card/fee) -> promote to mode=full
+        var fullPromotion = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-CAP-1",
+            OriginalTransactionId = "tax_txn_cap_1",
+            RefundReference = "INV-CAP-1-ref-1",
+            CurrencyCode = "USD",
+            RefundAmount = 120m,
+            OriginalInvoiceTotal = 170m,
+            ProviderCoveredTotal = 110m,
+            HasPriorRefunds = false,
+            IsFullRefund = false
+        });
+
+        fullPromotion.Success.ShouldBeTrue();
+        var form1 = ParseFormBody(harness.Handler.Requests[0].Body);
+        form1["mode"].ShouldBe("full");
+        form1.ContainsKey("flat_amount").ShouldBeFalse();
+
+        // When prior refunds already exist, never send mode=full; cap flat_amount to ProviderCoveredTotal
+        var cappedPartial = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-CAP-2",
+            OriginalTransactionId = "tax_txn_cap_2",
+            RefundReference = "INV-CAP-2-ref-2",
+            CurrencyCode = "USD",
+            RefundAmount = 120m,
+            OriginalInvoiceTotal = 170m,
+            ProviderCoveredTotal = 110m,
+            HasPriorRefunds = true,
+            IsFullRefund = false
+        });
+
+        cappedPartial.Success.ShouldBeTrue();
+        var form2 = ParseFormBody(harness.Handler.Requests[1].Body);
+        form2["mode"].ShouldBe("partial");
+        form2["flat_amount"].ShouldBe("-11000");
+    }
+
+    [Theory]
+    [InlineData("DE-123456", "US")]
+    [InlineData("DE-123456789", "US")]
+    [InlineData("MT-123456", "US")]
+    [InlineData("CA-123456789", "US")]
+    [InlineData("NO-123456", "US")]
+    [InlineData("DE-123456", "DE")]
+    [InlineData("CH-123456", "CH")]
+    [InlineData("NO-123456", "NO")]
+    [InlineData("GB12345", "GB")]
+    [InlineData("SG12345678", "SG")]
+    [InlineData("CA123456789012345", "CA")]
+    public void TryResolveStripeTaxId_UsPermitsAndInvalidFormats_ReturnNull(string rawTaxId, string destinationCountry)
+    {
+        var resolved = StripeTaxProvider.TryResolveStripeTaxId(rawTaxId, destinationCountry);
+        resolved.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("GR123456789", "GR", "eu_vat", "EL123456789")]
+    [InlineData("EL123456789", "GR", "eu_vat", "EL123456789")]
+    [InlineData("DE123456789", "DE", "eu_vat", "DE123456789")]
+    [InlineData("NL123456789B01", "NL", "eu_vat", "NL123456789B01")]
+    [InlineData("CHE123456789mwst", "CH", "ch_vat", "CHE-123.456.789 MWST")]
+    [InlineData("CHE-123.456.789 TVA", "CH", "ch_vat", "CHE-123.456.789 TVA")]
+    [InlineData("NO123456789MVA", "NO", "no_vat", "123456789MVA")]
+    [InlineData("123456789MVA", "NO", "no_vat", "123456789MVA")]
+    [InlineData("GB123456789", "GB", "gb_vat", "GB123456789")]
+    [InlineData("GBGD001", "GB", "gb_vat", "GBGD001")]
+    [InlineData("CA123456789RT0001", "CA", "ca_bn", "123456789")]
+    [InlineData("SGM12345678X", "SG", "sg_gst", "M12345678X")]
+    [InlineData("ZA4123456789", "ZA", "za_vat", "4123456789")]
+    public void TryResolveStripeTaxId_ValidInternationalFormats_NormalizesAndMapsCorrectly(
+        string rawTaxId,
+        string destinationCountry,
+        string expectedType,
+        string expectedValue)
+    {
+        var resolved = StripeTaxProvider.TryResolveStripeTaxId(rawTaxId, destinationCountry);
+        resolved.ShouldNotBeNull();
+        resolved!.Type.ShouldBe(expectedType);
+        resolved.Value.ShouldBe(expectedValue);
     }
 
     [Fact]
@@ -1525,6 +1670,7 @@ public class StripeTaxProviderTests
         HttpMethod Method,
         Uri Uri,
         string? AuthorizationHeader,
+        string? IdempotencyKey,
         string? Body);
 
     private sealed class StubHttpMessageHandler(
@@ -1540,10 +1686,15 @@ public class StripeTaxProviderTests
                 ? await request.Content.ReadAsStringAsync(cancellationToken)
                 : null;
 
+            var idempotencyKey = request.Headers.TryGetValues("Idempotency-Key", out var values)
+                ? values.FirstOrDefault()
+                : null;
+
             Requests.Add(new CapturedRequest(
                 request.Method,
                 request.RequestUri!,
                 request.Headers.Authorization?.ToString(),
+                idempotencyKey,
                 body));
 
             if (responder != null)

@@ -133,6 +133,8 @@ public class StorefrontCatalogApiController(
         [FromQuery] string? culture = null,
         [FromQuery] string? currency = null,
         [FromQuery] string? country = null,
+        [FromQuery] Guid? productTypeId = null,
+        [FromQuery] string? productTypeAlias = null,
         CancellationToken ct = default)
     {
         if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
@@ -143,6 +145,8 @@ public class StorefrontCatalogApiController(
             Page = page,
             PageSize = pageSize,
             Query = q,
+            ProductTypeId = productTypeId,
+            ProductTypeAlias = productTypeAlias,
             MinPrice = minPrice,
             MaxPrice = maxPrice,
             InStockOnly = inStockOnly,
@@ -244,7 +248,7 @@ public class StorefrontCatalogApiController(
 
     private void ResolveSummaryImageUrls(IEnumerable<CatalogProductSummaryDto>? items)
     {
-        if (items == null || (mediaCache == null && mediaService == null))
+        if (items == null)
         {
             return;
         }
@@ -259,22 +263,19 @@ public class StorefrontCatalogApiController(
                     mediaService,
                     mediaUrlGenerators,
                     width: 600,
-                    height: 600) ?? item.ImageUrl;
+                    height: 600);
             }
         }
     }
 
     private void ResolveDetailImageUrls(CatalogProductDetailDto product)
     {
-        if (mediaCache == null && mediaService == null)
-        {
-            return;
-        }
-
         if (product.RootImages is { Count: > 0 })
         {
             product.RootImages = product.RootImages
-                .Select(img => StorefrontMediaUrlResolver.Resolve(img, mediaCache, mediaService, mediaUrlGenerators, width: 900) ?? img)
+                .Select(img => StorefrontMediaUrlResolver.Resolve(img, mediaCache, mediaService, mediaUrlGenerators, width: 900))
+                .Where(url => !string.IsNullOrEmpty(url))
+                .Cast<string>()
                 .ToList();
         }
 
@@ -285,7 +286,9 @@ public class StorefrontCatalogApiController(
                 if (variant.Images is { Count: > 0 })
                 {
                     variant.Images = variant.Images
-                        .Select(img => StorefrontMediaUrlResolver.Resolve(img, mediaCache, mediaService, mediaUrlGenerators, width: 900) ?? img)
+                        .Select(img => StorefrontMediaUrlResolver.Resolve(img, mediaCache, mediaService, mediaUrlGenerators, width: 900))
+                        .Where(url => !string.IsNullOrEmpty(url))
+                        .Cast<string>()
                         .ToList();
                 }
             }

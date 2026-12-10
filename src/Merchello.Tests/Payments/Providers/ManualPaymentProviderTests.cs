@@ -353,19 +353,22 @@ public class ManualPaymentProviderTests
     #region Validation Guard Tests
 
     [Fact]
-    public async Task CreatePaymentSession_WithEmptyInvoiceId_ReturnsFailure()
+    public async Task CreatePaymentSession_WithEmptyInvoiceId_SucceedsForDeferredDirectForm()
     {
         var result = await _provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = Guid.Empty,
-            MethodAlias = "manual",
+            MethodAlias = "purchaseorder",
             Amount = 50m,
             Currency = "USD",
             ReturnUrl = "https://example.com/return",
             CancelUrl = "https://example.com/cancel"
         });
 
-        result.Success.ShouldBeFalse();
+        result.Success.ShouldBeTrue();
+        result.IntegrationType.ShouldBe(PaymentIntegrationType.DirectForm);
+        result.FormFields.ShouldNotBeNull();
+        result.FormFields!.ShouldContain(f => f.Key == "purchaseOrderNumber");
     }
 
     [Fact]

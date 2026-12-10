@@ -6,13 +6,21 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
-public class ProductBundleProposalHandler(IProductBundleService bundleService) : IMcpProposalHandler
+public class ProductBundleProposalHandler(
+    IProductBundleService bundleService,
+    IProductService? productService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalHandler
 {
+    private const int MaxComponentsPerBundle = 100;
+    private const int MaxComponentQuantity = 100_000;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -55,6 +63,53 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
             return result;
         }
 
+        var components = payload.Components ?? [];
+        if (components.Count > MaxComponentsPerBundle)
+        {
+            result.AddErrorMessage($"At most {MaxComponentsPerBundle} bundle components may be staged.");
+            return result;
+        }
+
+        if (payload.IsBundle && components.Count == 0)
+        {
+            result.AddErrorMessage("At least one bundle component is required when isBundle is true.");
+            return result;
+        }
+
+        if (components.Any(c => c == null || c.ComponentProductId == Guid.Empty || c.Quantity <= 0 || c.Quantity > MaxComponentQuantity))
+        {
+            result.AddErrorMessage($"Every bundle component requires a valid componentProductId UUID and quantity between 1 and {MaxComponentQuantity}.");
+            return result;
+        }
+
+        if (components.Any(c => c.ComponentProductId == payload.ProductId))
+        {
+            result.AddErrorMessage("A product bundle cannot include itself as a component.");
+            return result;
+        }
+
+        // Prevent integer overflow when duplicate component product IDs are summed
+        foreach (var group in components.GroupBy(c => c.ComponentProductId))
+        {
+            long totalQty = 0;
+            foreach (var item in group)
+            {
+                totalQty += item.Quantity;
+                if (totalQty > MaxComponentQuantity)
+                {
+                    result.AddErrorMessage($"Combined quantity for component '{group.Key:D}' exceeds maximum allowed ({MaxComponentQuantity}).");
+                    return result;
+                }
+            }
+        }
+
+        var storeError = await ValidateStoreCatalogScopeAsync(payload.ProductId, components, ct);
+        if (storeError != null)
+        {
+            result.AddErrorMessage(storeError);
+            return result;
+        }
+
         var existing = await bundleService.GetBundleConfigAsync(payload.ProductId, ct: ct);
         if (existing == null)
         {
@@ -62,23 +117,7 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
             return result;
         }
 
-        if (payload.IsBundle && payload.Components.Count == 0)
-        {
-            result.AddErrorMessage("At least one bundle component is required when isBundle is true.");
-            return result;
-        }
-
-        if (payload.Components.Any(c => c.ComponentProductId == payload.ProductId))
-        {
-            result.AddErrorMessage("A product bundle cannot include itself as a component.");
-            return result;
-        }
-
-        if (payload.Components.Any(c => c.ComponentProductId == Guid.Empty || c.Quantity <= 0))
-        {
-            result.AddErrorMessage("Every bundle component requires a valid componentProductId UUID and positive quantity.");
-            return result;
-        }
+        payload.Components = components;
 
         var targetIds = new List<string> { $"product-bundle:{payload.ProductId:D}" };
         var changes = new List<McpProposalChangeItem>
@@ -89,9 +128,21 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
                 Field = "Configuration",
                 Operation = "update",
                 OldValue = $"IsBundle={existing.IsBundle}, Mode={existing.FulfilmentMode}, Components={existing.Components.Count}",
-                NewValue = $"IsBundle={payload.IsBundle}, Mode={payload.FulfilmentMode}, Components={payload.Components.Count}"
+                NewValue = $"IsBundle={payload.IsBundle}, Mode={payload.FulfilmentMode}, Components={components.Count}"
             }
         };
+
+        foreach (var component in components.Take(25))
+        {
+            changes.Add(new McpProposalChangeItem
+            {
+                Entity = "ProductBundleComponent",
+                Field = component.ComponentProductId.ToString("D"),
+                Operation = "set",
+                NewValue = $"Qty={component.Quantity}, Optional={component.IsOptional}" +
+                           (component.PriceAdjustment.HasValue ? $", PriceAdjustment={component.PriceAdjustment.Value:0.00}" : string.Empty)
+            });
+        }
 
         var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
         using var payloadDoc = JsonDocument.Parse(payloadJson);
@@ -103,7 +154,7 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
             Mode = Mode,
             Title = $"Configure Product Bundle: {payload.ProductId:D}",
             Summary = payload.IsBundle
-                ? $"Configure product as {payload.FulfilmentMode} bundle with {payload.Components.Count} component(s)."
+                ? $"Configure product as {payload.FulfilmentMode} bundle with {components.Count} component(s)."
                 : "Disable bundle configuration on product.",
             PayloadJson = payloadJson,
             Preview = new McpProposalPreview { Changes = changes, AffectedCount = 1 },
@@ -121,7 +172,7 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
         IReadOnlyList<string> targetIds,
         CancellationToken ct = default)
     {
-        var productId = payload.TryGetProperty("productId", out var idEl) && Guid.TryParse(idEl.GetString(), out var parsed)
+        var productId = payload.TryGetProperty("productId", out var idEl) && idEl.ValueKind == JsonValueKind.String && Guid.TryParse(idEl.GetString(), out var parsed)
             ? parsed
             : Guid.Empty;
         var existing = productId != Guid.Empty ? await bundleService.GetBundleConfigAsync(productId, ct: ct) : null;
@@ -135,9 +186,17 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
     {
         var result = new CrudResult<object>();
         var payload = JsonSerializer.Deserialize<BundlePayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
+        if (payload == null || payload.ProductId == Guid.Empty)
         {
             result.AddErrorMessage("Invalid product bundle payload.");
+            return result;
+        }
+
+        var components = (payload.Components ?? []).Where(c => c != null).ToList();
+        var storeError = await ValidateStoreCatalogScopeAsync(payload.ProductId, components, ct);
+        if (storeError != null)
+        {
+            result.AddErrorMessage(storeError);
             return result;
         }
 
@@ -145,7 +204,7 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
         {
             IsBundle = payload.IsBundle,
             FulfilmentMode = payload.FulfilmentMode,
-            Components = payload.Components
+            Components = components
         }, ct);
 
         if (!saved.Success || saved.ResultObject == null)
@@ -165,11 +224,60 @@ public class ProductBundleProposalHandler(IProductBundleService bundleService) :
         return result;
     }
 
+    private async Task<string?> ValidateStoreCatalogScopeAsync(
+        Guid bundleProductId,
+        IReadOnlyCollection<ProductBundleComponentInputDto> components,
+        CancellationToken ct)
+    {
+        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var allowedRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+        if (allowedRootIds == null)
+        {
+            return null;
+        }
+
+        if (productService == null)
+        {
+            return $"Product '{bundleProductId}' was not found.";
+        }
+
+        var variantIds = new HashSet<Guid> { bundleProductId };
+        foreach (var component in components)
+        {
+            if (component.ComponentProductId != Guid.Empty)
+            {
+                variantIds.Add(component.ComponentProductId);
+            }
+        }
+
+        var variants = await productService.GetVariantsByIds(variantIds, ct);
+        var byId = variants.ToDictionary(v => v.Id);
+
+        if (!byId.TryGetValue(bundleProductId, out var bundleVariant) || !allowedRootIds.Contains(bundleVariant.ProductRootId))
+        {
+            return $"Product '{bundleProductId}' was not found.";
+        }
+
+        foreach (var component in components)
+        {
+            if (!byId.TryGetValue(component.ComponentProductId, out var compVariant) || !allowedRootIds.Contains(compVariant.ProductRootId))
+            {
+                return $"Bundle component product '{component.ComponentProductId}' was not found.";
+            }
+        }
+
+        return null;
+    }
+
     private sealed class BundlePayload
     {
         public Guid ProductId { get; set; }
         public bool IsBundle { get; set; } = true;
         public BundleFulfilmentMode FulfilmentMode { get; set; } = BundleFulfilmentMode.PrePacked;
-        public List<ProductBundleComponentInputDto> Components { get; set; } = [];
+        public List<ProductBundleComponentInputDto>? Components { get; set; }
     }
 }

@@ -14,7 +14,22 @@ public class ExportStoreConfigMcpTool(IStoreConfigSyncService configSyncService)
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Read];
     public bool IsStageTool => false;
     public string InputSchemaJson => """{"type":"object","properties":{}}""";
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["name", "displayName", "description", "subject", "body"], StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(
+        [
+            "name",
+            "displayName",
+            "description",
+            "subject",
+            "body",
+            "subjectExpression",
+            "templateContent",
+            "toExpression",
+            "ccExpression",
+            "bccExpression",
+            "fromExpression",
+            "replyToExpression"
+        ],
+        StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

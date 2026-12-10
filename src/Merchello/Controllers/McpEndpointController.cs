@@ -147,7 +147,8 @@ public class McpEndpointController(
         }
 
         var requestId = HttpContext?.TraceIdentifier ?? Guid.NewGuid().ToString("N");
-        var clientVersion = Request.Headers["MCP-Protocol-Version"].FirstOrDefault();
+        var rawClientVersion = Request.Headers["MCP-Protocol-Version"].ToString();
+        var clientVersion = string.IsNullOrWhiteSpace(rawClientVersion) ? null : rawClientVersion.Trim();
         var toolFilter = ParseToolFilterFromRequest();
         var authContext = authOutcome.Context!.WithToolFilter(toolFilter);
 

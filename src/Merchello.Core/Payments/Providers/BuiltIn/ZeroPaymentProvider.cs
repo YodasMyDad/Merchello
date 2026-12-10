@@ -47,21 +47,18 @@ public class ZeroPaymentProvider : PaymentProviderBase
         PaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.InvoiceId == Guid.Empty)
-        {
-            return Task.FromResult(PaymentSessionResult.Failed("Invoice ID is required."));
-        }
-
         if (request.Amount != 0m)
         {
             return Task.FromResult(PaymentSessionResult.Failed(
                 "Zero-value payment provider can only be used for orders with a zero total."));
         }
 
+        var sessionReference = request.InvoiceId == Guid.Empty ? Guid.NewGuid() : request.InvoiceId;
+
         return Task.FromResult(new PaymentSessionResult
         {
             Success = true,
-            SessionId = $"zero-{request.InvoiceId:N}",
+            SessionId = $"zero-{sessionReference:N}",
             IntegrationType = PaymentIntegrationType.DirectForm,
             FormFields = [],
             ProviderAlias = Metadata.Alias,
