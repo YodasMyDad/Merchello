@@ -14,6 +14,7 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Services;
+using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,7 +26,8 @@ using Xunit;
 
 namespace Merchello.Tests.Payments;
 
-public class AuditBatchB06bExpiryAndAsyncRefreshTests
+[Collection("Integration Tests")]
+public class AuditBatchB06bExpiryAndAsyncRefreshTests(ServiceTestFixture fixture) : IClassFixture<ServiceTestFixture>
 {
     [Fact]
     public void S05_05_SavedPaymentMethodExpiryHelper_NormalizesTwoDigitYears_AndUsesUtcBoundaries()
@@ -206,9 +208,8 @@ public class AuditBatchB06bExpiryAndAsyncRefreshTests
                 It.IsAny<bool?>()))
             .Returns(scopeMock.Object);
 
-        using var rootProvider = new ServiceCollection().BuildServiceProvider();
-        var scopeFactory = rootProvider.GetRequiredService<IServiceScopeFactory>();
-        var extensionManager = new ExtensionManager(scopeFactory);
+        var scopeFactory = fixture.ServiceProvider.GetRequiredService<IServiceScopeFactory>();
+        var extensionManager = fixture.GetService<ExtensionManager>();
 
         await using var manager = new PaymentProviderManager(
             extensionManager,
