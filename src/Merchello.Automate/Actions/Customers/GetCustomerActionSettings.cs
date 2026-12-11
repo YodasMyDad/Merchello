@@ -7,15 +7,16 @@ public sealed class GetCustomerActionSettings
 {
     [Field(
         Label = "Lookup By",
-        Description = "Choose which identifier to search by (Customer ID, Email, or Umbraco Member Key).",
+        Description = "Choose how to find the customer: Customer picker, Email Address, or Umbraco Member.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.Dropdown,
-        EditorConfig = """[{ "alias": "items", "value": [{ "name": "Customer ID", "value": "CustomerId" }, { "name": "Email Address", "value": "Email" }, { "name": "Umbraco Member Key", "value": "MemberKey" }] }]""",
+        EditorConfig = """[{ "alias": "items", "value": [{ "name": "Customer", "value": "CustomerId" }, { "name": "Email Address", "value": "Email" }, { "name": "Umbraco Member", "value": "MemberKey" }] }]""",
         SortOrder = 1)]
     public string LookupBy { get; set; } = "CustomerId";
 
     [Field(
-        Label = "Customer ID",
-        Description = "The Merchello customer GUID (supports ${...} bindings).",
+        Label = "Customer",
+        Description = "Choose the Merchello customer to retrieve.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerPicker,
         SupportsBindings = true,
         VisibleWhen = nameof(LookupBy),
         VisibleWhenValues = ["CustomerId"],
@@ -24,7 +25,7 @@ public sealed class GetCustomerActionSettings
 
     [Field(
         Label = "Email Address",
-        Description = "The customer's email address (supports ${...} bindings).",
+        Description = "The customer's email address.",
         SupportsBindings = true,
         VisibleWhen = nameof(LookupBy),
         VisibleWhenValues = ["Email"],
@@ -32,8 +33,9 @@ public sealed class GetCustomerActionSettings
     public string? Email { get; set; }
 
     [Field(
-        Label = "Umbraco Member Key",
-        Description = "The linked Umbraco Member GUID (supports ${...} bindings).",
+        Label = "Umbraco Member",
+        Description = "Choose the linked Umbraco Member.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.MemberPicker,
         SupportsBindings = true,
         VisibleWhen = nameof(LookupBy),
         VisibleWhenValues = ["MemberKey"],
@@ -42,9 +44,11 @@ public sealed class GetCustomerActionSettings
 
     [Field(
         Label = "Store",
-        Description = "Optional Merchello store scope for order count and spend metrics. Leave blank to use the default store.",
+        Description = "Optional Merchello store scope for order count and spend metrics. Leave as 'Default store' to use the default store.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerActionOptional,
         SupportsBindings = true,
+        BindingMustResolve = true,
         Group = "Advanced",
         SortOrder = 9)]
     public string? StoreId { get; set; }

@@ -1,8 +1,8 @@
 ---
-description: Upgrade Merchello from v1.x to 2.x (Umbraco 17 LTS) or 3.x (Umbraco 18), including automated Upgrade Assistant, pre-flight CLI scanner, step-by-step checklist, breaking changes, and security hardening.
+description: Upgrade Merchello from v1.x, 2.x, or 3.x to 2.x (Umbraco 17 LTS), 3.x (Umbraco 18), or 4.x (Umbraco 19 / .NET 11), including automated Upgrade Assistant, pre-flight CLI scanner, breaking changes, and security hardening.
 ---
 
-# Upgrading Merchello (v1.x to 2.x / 3.x)
+# Upgrading Merchello (v1.x / 2.x / 3.x to 2.x / 3.x / 4.x)
 
 Merchello uses **sequential major versions** — one dedicated release line per Umbraco CMS major version — with all **10** NuGet packages (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, `.Automate`, `.uSync`, `.Deploy`, `.Testing`, `.StarterSite`) published in lockstep:
 
@@ -10,10 +10,10 @@ Merchello uses **sequential major versions** — one dedicated release line per 
 | --- | --- | --- | --- | --- | --- |
 | **`2.x`** | `v17/main` *(tracked by `main`)* | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` | `net10.0` |
 | **`3.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` | `net10.0` |
-| **`4.x`** *(future)* | `v19/main` | Umbraco 19 | Matching `19.x` | Matching `19.x` | Upcoming |
+| **`4.x`** | `v19/main` | `[19.0.0, 20.0.0)` (Umbraco 19) | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` | `net11.0` |
 
-!!! info "Why separate `2.x` (Umbraco 17) and `3.x` (Umbraco 18) packages?"
-    Both target `net10.0`, but Umbraco 18 introduced binary-breaking changes (`IEfCoreScope<T>` → `IEFCoreScope<T>`, removal of Swashbuckle for `Microsoft.AspNetCore.OpenApi`, expanded `IPublishedElement`, `ContentFinderByUrlNew` → `ContentFinderByUrl`). Dedicated major lines let NuGet resolve the exact compatible build automatically.
+!!! info "Why separate `2.x` (Umbraco 17), `3.x` (Umbraco 18), and `4.x` (Umbraco 19) packages?"
+    Each Umbraco major release introduced binary- or platform-level breaking changes: Umbraco 18 renamed `IEfCoreScope<T>` → `IEFCoreScope<T>`, replaced Swashbuckle with `Microsoft.AspNetCore.OpenApi`, expanded `IPublishedElement`, and renamed `ContentFinderByUrlNew` → `ContentFinderByUrl`; Umbraco 19 targets `.NET 11` (`net11.0`), switches Backoffice auth to `httpOnly` cookies, splits single/multi property editor UIs, and updates `BlockEditorConverter.ConvertToElement`. Dedicated major lines let NuGet resolve the exact compatible build automatically while maintaining **100% EF Core migration parity** across `2.x`, `3.x`, and `4.x`.
 
 ## Automated v1 → v2 Upgrade Tools
 
@@ -50,8 +50,9 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 | **Non-Admin editors, managers, or API users** | Dedicated `SectionAccessMerchello` policy (was `SectionAccessContent`) | Grant **Merchello** section under **Users > User Groups** ([§1](#1-backoffice-signalr-authorization-policy)). |
 | **Custom `~/Views/Checkout/*` or payment adapters** | Checkout rewritten from Alpine.js to self-hosted Light-DOM Lit | Update overridden views/RGB CSS vars and `window.MerchelloPaymentAdapters` ([§2](#2-checkout-frontend-rewrite-alpinejs-removed-light-dom-lit)). |
 | **Digital products, SFTP, WorldPay/Braintree, multi-node** | Fail-closed security defaults & Data Protection encryption | Set `DownloadTokenSecret` (≥32 chars), SFTP `HostFingerprint`, WorldPay `webhookSecret`, persistent Data Protection keys ([§3](#3-fail-closed-security-operational-hardening)). |
-| **Upgrading within `2.x` or `3.x`** | **Zero breaking changes** across all `2.x`/`3.x` minor releases (RBAC, GDPR, MCP, Multi-Store, Markets/Price Lists, Multi-Language, Subscriptions, Bundles, Gift Cards, Draft Orders, Account Portal, Search, `Automate`, `uSync`/`Deploy`/`Testing`, 17 gateways) | Back up DB, update packages, boot app; `RunMerchMigration` & `EnsureMerchelloPermissionsHandler` run idempotently. |
+| **Upgrading within `2.x`, `3.x`, or `4.x`** | **Zero breaking changes** across minor releases within each line | Back up DB, update packages, boot app; `RunMerchMigration` & `EnsureMerchelloPermissionsHandler` run idempotently. |
 | **Upgrading Umbraco 17 (`2.x`) → Umbraco 18 (`3.x`)** | Umbraco 18 binary-breaking APIs (`IEFCoreScope<T>`, native OpenAPI, `ContentFinderByUrl`) | Update NuGet packages to `3.x` and custom C#/TS code ([Umbraco 17 → 18](#upgrading-from-umbraco-17-v2x-to-umbraco-18-v3x)). |
+| **Upgrading to Umbraco 19 (`4.x` / `.NET 11`)** | Direct upgrades from `v1.x`, `2.x`, or `3.x` (one-way DB upgrade), `.NET 11` runtime, cookie-based backoffice auth, split property editors, `uSync/v19/` | Follow [Upgrading to Umbraco 19 (`v4.x`)](#upgrading-to-umbraco-19-v4x) below. |
 
 ---
 
@@ -141,6 +142,56 @@ Fresh installs default to **Simple Mode** (+ 5-step Setup Wizard). Existing v1.x
    - Replace removed `PublishedElement` with `MerchelloPublishedElement` / `MerchelloVariantPublishedProperty` (and implement Umbraco 18's 11 new `IPublishedElement` members if implementing directly).
    - Rename `ContentFinderByUrlNew` → **`ContentFinderByUrl`**.
    - Upgrade `@umbraco-cms/backoffice` to `^18.3.2` and include `totalBefore` / `totalAfter` on custom `UmbTargetPagedModel` tree data sources.
+
+---
+
+## Upgrading to Umbraco 19 (`v4.x`)
+
+Merchello **`4.x`** targets **Umbraco 19 (`[19.0.0, 20.0.0)`)** and **`.NET 11` (`net11.0`)** with **100% EF Core migration parity** with `2.x` and `3.x`. You can upgrade directly from **`v1.x` → `4.x`**, **`2.x` → `4.x`**, or **`3.x` → `4.x`** (Umbraco 19 upgrades directly from Umbraco `16.4+`; coming from `v1.x` still launches the 4-step Backoffice Upgrade Assistant automatically on first boot).
+
+!!! danger "Back up your database first — this upgrade is one-way"
+    Umbraco 17 and 18 cannot open a database once Umbraco 19's migrations start. Always take a full database backup before upgrading.
+
+### Upgrade Checklist
+
+1. **Install `.NET 11` (`11.0.1+`)** SDK and hosting runtime, and retarget your web and class library projects to `<TargetFramework>net11.0</TargetFramework>`.
+2. **Pre-upgrade cleanup (from Umbraco 17):** Empty the Umbraco **Media Recycle Bin** before starting the Umbraco 19 upgrade.
+3. **Database timeout & SQL Server minimum:**
+   - Set an explicit `Command Timeout=60` in your SQL Server connection string or configure `Umbraco:CMS:Global:DatabaseCommandTimeout` (Umbraco 19 no longer copies connect-timeout keywords to command timeout, falling back to 30 seconds).
+   - Matching Umbraco 19 and EF Core 11 defaults (compatibility level `160`), **SQL Server 2022** is the recommended minimum SQL Server version for `4.x`.
+4. **Keep `AllowEditInvariantFromNonDefault` through the first Umbraco 19 boot:** If your `appsettings.json` sets `Umbraco:CMS:Content:AllowEditInvariantFromNonDefault`, leave it in place for the **first** boot on Umbraco 19 so Umbraco's migration grants the new **Allow editing shared content** permission to the right user groups — then remove the obsolete key afterwards (along with removed `SanitizeTinyMce` / `MacroErrors` keys if present).
+5. **Re-check hand-edited Base64 secrets:** `.NET 11` rejects non-canonical Base64 padding; verify manually edited keys such as `Umbraco:CMS:Imaging:HMACSecretKey`.
+6. **Upgrade NuGet packages to `4.x` and Umbraco `19.x`:**
+   ```bash
+   dotnet add package Umbraco.Cms --version 19.*
+   dotnet add package Umbraco.Community.Merchello --version 4.*
+   # Optional companions (install matching 19.* and 4.* versions):
+   dotnet add package Umbraco.AI --version 19.*
+   dotnet add package Umbraco.Community.Merchello.AI --version 4.*
+   dotnet add package Umbraco.Automate --version 19.*
+   dotnet add package Umbraco.Community.Merchello.Automate --version 4.*
+   dotnet add package uSync --version 19.*
+   dotnet add package Umbraco.Community.Merchello.uSync --version 4.*
+   dotnet add package Umbraco.Community.Merchello.Deploy --version 4.*
+   ```
+7. **Boot, rebuild search indexes, and re-export uSync:**
+   - Boot the upgraded site and verify Umbraco 19 + Merchello EF Core migrations complete cleanly.
+   - Open **Settings → Search** and rebuild search indexes.
+   - **uSync / Deploy artifacts:** Do **not** import pre-upgrade `uSync/v17/` or `uSync/v18/` Data Type files on Umbraco 19 (they revert Umbraco 19's split single/multi Data Types). uSync 19 does not auto-import `uSync/v18/`; run a fresh **Export** into **`uSync/v19/`** from the top-level **Synchronisation** section after upgrading. `Merchello.uSync`'s default folder moves to **`uSync/v19/Merchello`**.
+
+### Breaking Changes for Host Sites & Extension Authors
+
+- **Cookie-based Backoffice authentication (Umbraco 19):**
+  - **C# authorization policies:** Add `Constants.Security.BackOfficeAuthenticationType` alongside `OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme` on custom backoffice policies so both browser cookie sessions and OpenAPI/Management API bearer tokens work. Keep `[ApiController]` on controllers.
+  - **Frontend / TypeScript extensions:** Stop calling `authContext.getLatestToken()` / `token()` (deprecated in Umbraco 19) and remove SignalR `accessTokenFactory`. Send requests with `credentials: "include"` and check `authContext.isAuthorized` instead.
+  - **CSRF / SameSite invariant:** Umbraco 19's cookie auth does not use an antiforgery token; never weaken `Umbraco:CMS:Security:AuthCookieSameSite` and never mutate state in a backoffice `GET` action.
+- **`BlockEditorConverter.ConvertToElement`:** Updated to the 5-argument overload (`owningPropertyCulture: null`) in Umbraco 19.
+- **Property editor UI splits & config shapes:** Single-select editors moved to dedicated UI aliases (`Umb.PropertyEditorUi.Dropdown.Single`, `Umb.PropertyEditorUi.MediaPicker.Single`), and numeric/picker bounds moved to `validationRange` / `validationLimit`.
+- **Umbraco.AI 19 & Umbraco Automate 19:**
+  - On **Umbraco.AI 19**, opt `Merchello Commerce` (`MerchelloKnowledgeSet`) into each Agent or Prompt that should include Merchello store guidance.
+  - On **Umbraco Automate 19**, a picker's `min` count is no longer enforced as "required" by the editor alone — keep server-side validation for required action parameters.
+- **`.NET 11` Runtime Async:** Like Umbraco 19 itself, Merchello `4.x` assemblies are compiled with `.NET 11` runtime async enabled (`runtime-async=on`). Host projects do **not** need to opt in. Stack traces passing through Merchello async methods omit synthetic `MoveNext` frames; keep your `.NET 11` runtime updated with servicing releases.
+- **Known `4.x` platform-parity limitations:** Reusable Umbraco 19 **Library** blocks embedded inside product rich text degrade silently on the storefront in `4.7.0`, and Umbraco 19 Core Segments on Element Types are planned for a follow-up `4.x` release.
 
 ## Next Steps
 

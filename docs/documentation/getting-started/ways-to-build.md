@@ -83,7 +83,7 @@ cd MyStore && dotnet run --project MyStore.Web
 
 ## Approach 2: Drop-In Widgets on an Existing Umbraco Site
 
-**Pick this when:** you already have an Umbraco 17/18 marketing site and want to add shopping—product shelves, live search, country/currency switching, a slide-over mini-cart drawer, gift card balance lookup, a full customer account portal, and `/checkout`—without writing JavaScript plumbing.
+**Pick this when:** you already have an Umbraco 17, 18, or 19 marketing site and want to add shopping—product shelves, live search, country/currency switching, a slide-over mini-cart drawer, gift card balance lookup, a full customer account portal, and `/checkout`—without writing JavaScript plumbing.
 
 ```razor
 @* 1. Views/_ViewImports.cshtml *@

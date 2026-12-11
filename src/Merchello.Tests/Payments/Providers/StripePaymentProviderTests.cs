@@ -454,16 +454,17 @@ public class StripePaymentProviderTests
     #region Capture & Refund Validation
 
     [Theory]
-    [InlineData("", 10.0)]
-    [InlineData("   ", 10.0)]
-    [InlineData("pi_123", 0.0)]
-    [InlineData("pi_123", -5.0)]
-    public async Task CapturePaymentAsync_ValidatesTransactionIdAndAmount(string transactionId, double amount)
+    [InlineData("", "10.0")]
+    [InlineData("   ", "10.0")]
+    [InlineData("pi_123", "0.0")]
+    [InlineData("pi_123", "-5.0")]
+    public async Task CapturePaymentAsync_ValidatesTransactionIdAndAmount(string transactionId, string amountText)
     {
         using var harness = CreateHarness();
         await harness.Provider.ConfigureAsync(CreateConfig());
+        var amount = decimal.Parse(amountText, CultureInfo.InvariantCulture);
 
-        var result = await harness.Provider.CapturePaymentAsync(transactionId, (decimal)amount, "USD");
+        var result = await harness.Provider.CapturePaymentAsync(transactionId, amount, "USD");
 
         result.Success.ShouldBeFalse();
         harness.Handler.Requests.ShouldBeEmpty();
@@ -500,19 +501,20 @@ public class StripePaymentProviderTests
     }
 
     [Theory]
-    [InlineData("", 10.0)]
-    [InlineData("pi_123", 0.0)]
-    [InlineData("pi_123", -1.0)]
-    public async Task RefundPaymentAsync_ValidatesTransactionIdAndAmount(string transactionId, double amount)
+    [InlineData("", "10.0")]
+    [InlineData("pi_123", "0.0")]
+    [InlineData("pi_123", "-1.0")]
+    public async Task RefundPaymentAsync_ValidatesTransactionIdAndAmount(string transactionId, string amountText)
     {
         using var harness = CreateHarness();
         await harness.Provider.ConfigureAsync(CreateConfig());
+        var amount = decimal.Parse(amountText, CultureInfo.InvariantCulture);
 
         var result = await harness.Provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
             TransactionId = transactionId,
-            Amount = (decimal)amount,
+            Amount = amount,
             CurrencyCode = "USD"
         });
 

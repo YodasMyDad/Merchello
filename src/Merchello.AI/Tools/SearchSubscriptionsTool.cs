@@ -24,6 +24,11 @@ public sealed class SearchSubscriptionsTool(
     public override string Description =>
         "Searches recurring customer subscriptions (status, provider, billing interval, next billing date) and returns active MRR summary metrics.";
 
+    protected override string? DescribeInvocation(SearchSubscriptionsArgs args) =>
+        string.IsNullOrWhiteSpace(args.Search)
+            ? "Searching Merchello subscriptions"
+            : $"Searching Merchello subscriptions for '{args.Search}'";
+
     protected override async Task<object> ExecuteAsync(
         SearchSubscriptionsArgs args,
         CancellationToken cancellationToken = default)
@@ -35,9 +40,14 @@ public sealed class SearchSubscriptionsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Orders.Read);
         }
 
-        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+            scope.ServiceProvider,
+            authorizer,
+            args.StoreKey,
+            cancellationToken);
+        if (storeLease.ErrorResult is not null)
         {
-            return storeDenied;
+            return storeLease.ErrorResult;
         }
 
         var subscriptionService = scope.ServiceProvider.GetService<ISubscriptionService>();

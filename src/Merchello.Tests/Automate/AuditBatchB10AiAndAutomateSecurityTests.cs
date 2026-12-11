@@ -164,7 +164,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
             // GetStoreOverviewTool must scope product & low-stock counts to Store B
             var overviewTool = (IAITool)new GetStoreOverviewTool(scopeFactory);
             var overviewJson = JsonSerializer.SerializeToElement(
-                await overviewTool.ExecuteAsync(null, CancellationToken.None));
+                await overviewTool.ExecuteAsync(new StoreScopedToolArgs(), CancellationToken.None));
             overviewJson.GetProperty("counts").GetProperty("products").GetInt32().ShouldBe(1);
             overviewJson.GetProperty("counts").GetProperty("lowStockVariants").GetInt32().ShouldBe(1);
 

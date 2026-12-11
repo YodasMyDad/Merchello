@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Mae’r blaen siop cychwynnol yn fyw",
     "starterKitInstallWarningHeadline": "Nodyn blaen siop cychwynnol",
     "starterKitInstallFailedHeadline": "Methodd mewnforio’r blaen siop cychwynnol",
-    "starterKitInstallFailedFallback": "Ni ellid gosod y blaen siop cychwynnol ar hyn o bryd. Gallwch hefyd redeg Gosodiadau > uSync > Mewnforio.",
+    "starterKitInstallFailedFallback": "Ni ellid gosod y blaen siop cychwynnol ar hyn o bryd. Gallwch hefyd redeg Mewnforio o ddangosfwrdd uSync.",
     "installingStarterKit": "Yn gosod..."
   },
   "merchelloSetup": {

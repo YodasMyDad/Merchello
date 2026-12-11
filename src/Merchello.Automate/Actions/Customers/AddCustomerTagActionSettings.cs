@@ -8,8 +8,9 @@ public sealed class AddCustomerTagActionSettings
 {
     [Required]
     [Field(
-        Label = "Customer ID",
-        Description = "The Merchello customer GUID (supports ${...} bindings).",
+        Label = "Customer",
+        Description = "Choose the Merchello customer to tag or untag.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string CustomerId { get; set; } = string.Empty;
@@ -17,7 +18,9 @@ public sealed class AddCustomerTagActionSettings
     [Required]
     [Field(
         Label = "Tag",
-        Description = "Tag to add or remove (case-insensitive deduplication; supports ${...} bindings).",
+        Description = "Choose an existing customer tag or enter a new tag name (case-insensitive deduplication).",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerTagPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.CustomerTagRequired,
         SupportsBindings = true,
         SortOrder = 2)]
     public string Tag { get; set; } = string.Empty;

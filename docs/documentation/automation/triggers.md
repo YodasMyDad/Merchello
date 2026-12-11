@@ -12,6 +12,7 @@ All triggers share the following guarantees:
 - **Section & RBAC Gated:** Require `Merchello.Section` and the granular read permission listed below.
 - **Zero-Overhead When Unused:** `MerchelloAutomateNotificationBridgeHandler` checks `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` before performing any database enrichment.
 - **Seed Data Safe:** Silently skipped while `ISeedDataInstallationState.IsInstalling` is `true`.
+- **Native Pickers Everywhere:** Store, warehouse, discount, custom order status, payment/fulfilment/exchange-rate provider, currency, and customer tag filters all render native searchable Backoffice pickers or live dropdowns (zero raw GUID or alias memorization).
 - **Native Loop Protection:** Every trigger exposes `Advanced → When triggered by another automation` (`Skip if this would loop` by default via `SkipOnCycle`, `Skip always`, or `Run always`).
 - **Dual-Currency Safe:** Monetary triggers expose both presentment totals (`total`, `currencyCode`) and canonical store-currency totals (`totalInStoreCurrency`, `storeCurrencyCode`), and threshold filters evaluate against **store currency** so rules behave consistently across international checkouts.
 

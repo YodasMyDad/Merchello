@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Sklep startowy jest online",
     "starterKitInstallWarningHeadline": "Uwaga dotycząca sklepu startowego",
     "starterKitInstallFailedHeadline": "Nie udało się zaimportować sklepu startowego",
-    "starterKitInstallFailedFallback": "Nie można teraz zainstalować sklepu startowego. Możesz też uruchomić Ustawienia > uSync > Importuj.",
+    "starterKitInstallFailedFallback": "Nie można teraz zainstalować sklepu startowego. Możesz też uruchomić Import z panelu uSync.",
     "installingStarterKit": "Instalowanie..."
   },
   "merchelloSetup": {

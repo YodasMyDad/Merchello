@@ -114,7 +114,7 @@ public class StoreSetupService(
                             : "Import the starter document types, templates, and pages so your storefront is immediately live.")
                         : (!string.IsNullOrWhiteSpace(starterKit.ManualInstructions)
                             ? starterKit.ManualInstructions
-                            : "Open Settings > uSync and run Import to load the starter pages and templates."),
+                            : "Open the uSync dashboard and run Import to load the starter pages and templates."),
                 IsCompleted = starterKit.IsInstalled,
                 ActionLabel = starterKit.IsInstalled
                     ? "View Storefront"
@@ -365,7 +365,7 @@ public class StoreSetupService(
                     else if (!starterStatus.CanInstallAutomatically)
                     {
                         starterKitWarning = starterStatus.ManualInstructions
-                            ?? "Starter storefront automatic import is not available. Import starter content manually via Settings > uSync.";
+                            ?? "Starter storefront automatic import is not available. Import starter content manually via the uSync dashboard.";
                     }
                     else
                     {
@@ -376,7 +376,7 @@ public class StoreSetupService(
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to inspect starter storefront status during store setup.");
-                starterKitWarning = "Store setup succeeded, but checking starter storefront status failed. You can import starter content from the Getting Started checklist or Settings > uSync.";
+                starterKitWarning = "Store setup succeeded, but checking starter storefront status failed. You can import starter content from the Getting Started checklist or the uSync dashboard.";
             }
         }
 
@@ -428,7 +428,7 @@ public class StoreSetupService(
                         catch (Exception ex)
                         {
                             logger.LogError(ex, "Starter storefront installation failed during store setup.");
-                            starterKitWarning = "Store setup succeeded, but starter storefront installation encountered an error. You can retry from the Getting Started checklist or Settings > uSync.";
+                            starterKitWarning = "Store setup succeeded, but starter storefront installation encountered an error. You can retry from the Getting Started checklist or the uSync dashboard.";
                         }
                     }
                 }
@@ -519,7 +519,7 @@ public class StoreSetupService(
         catch (Exception ex)
         {
             logger.LogError(ex, "On-demand starter storefront installation failed.");
-            result.AddErrorMessage("Starter storefront installation encountered an error. Check the logs or run Settings > uSync > Import.");
+            result.AddErrorMessage("Starter storefront installation encountered an error. Check the logs or run Import from the uSync dashboard.");
             return result;
         }
         finally

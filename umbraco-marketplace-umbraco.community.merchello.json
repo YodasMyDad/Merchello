@@ -8,7 +8,7 @@
   },
   "Category": "Commerce",
   "AlternateCategory": "Headless",
-  "Description": "Enterprise MIT open-source ecommerce for Umbraco v17 LTS & v18. Multi-store, multi-language, gross/net VAT, fixed per-currency Price Lists, 17 payment gateways, multi-gateway subscriptions, bundles, gift cards, drop-in widgets, built-in MCP, UCP, and native Umbraco.AI / Automate / uSync / Deploy companions.",
+  "Description": "Enterprise MIT open-source ecommerce for Umbraco v17 LTS, v18 & v19. Multi-store, multi-language, gross/net VAT, fixed per-currency Price Lists, 17 payment gateways, multi-gateway subscriptions, bundles, gift cards, drop-in widgets, built-in MCP, UCP, and native Umbraco.AI / Automate / uSync / Deploy companions.",
   "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/",
   "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
   "LicenseTypes": [
@@ -28,7 +28,7 @@
     },
     {
       "PackageId": "Umbraco.Community.Merchello.uSync",
-      "Description": "Sync deterministic, zero-PII, zero-secret Merchello store configurations into uSync/v17/Merchello folders for Git Dev -> Prod deployments.",
+      "Description": "Sync deterministic, zero-PII, zero-secret Merchello store configurations into uSync/v{17,18,19}/Merchello folders for Git Dev -> Prod deployments.",
       "GroupTitle": "DevOps & Testing"
     },
     {

@@ -1,3 +1,4 @@
+using Merchello.Automate.Configuration;
 using Merchello.Automate.Triggers.Base;
 using Umbraco.Automate.Core.Settings;
 
@@ -6,8 +7,10 @@ namespace Merchello.Automate.Triggers.Platform;
 public sealed class ExchangeRateFetchFailedTriggerSettings : MerchelloTriggerSettingsBase
 {
     [Field(
-        Label = "Provider Alias",
-        Description = "Optional exchange-rate provider alias filter (for example, frankfurter).",
+        Label = "Exchange Rate Provider",
+        Description = "Optional exchange-rate provider filter. Leave as 'Any exchange rate provider' to match all providers.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.ExchangeRateProviderPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.ExchangeRateProviderFilter,
         SortOrder = 1)]
     public string? ProviderAlias { get; set; }
 

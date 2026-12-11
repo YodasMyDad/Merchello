@@ -17,9 +17,10 @@ Separate migration assemblies share one `MerchelloDbContext` (`src/Merchello.Cor
 2. `Merchello.csproj` references both `Merchello.Core.Sqlite` and `Merchello.Core.SqlServer` so their `IComposer`s auto-register `IMerchelloMigrationProvider`.
 3. `RunMerchMigration` (`UmbracoApplicationStartedNotification`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName`, and runs `MigrateAsync(ct)`.
 
-### Adding Migrations & Dual-Branch ID Parity (CRITICAL)
-- Always run `.\scripts\add-migration.ps1` (generates paired SQLite + SQL Server migrations in `src/Merchello.Core.{Sqlite,SqlServer}/Migrations/`; currently 20 migrations per provider — check `Migrations/` for latest). Never add migrations manually or for one provider only.
-- **Dual-branch migration ID parity (`v17/main` → `v18/main`):** Generate every migration *once* on `v17/main` and merge/cherry-pick the exact same migration files (identical timestamps/IDs) onto `v18/main` so Umbraco `17 → 18` upgrades never collide on duplicate `CREATE TABLE`/`ADD COLUMN`.
+### Adding Migrations & Tri-Branch ID Parity (CRITICAL)
+- Always run `.\scripts\add-migration.ps1` on **`v17/main`** (generates paired SQLite + SQL Server migrations in `src/Merchello.Core.{Sqlite,SqlServer}/Migrations/`; check `Migrations/` for latest count). Never add migrations manually, for one provider only, or on `v18/main` / `v19/main`.
+- **Tri-branch migration ID parity (`v17/main` → `v18/main` → `v19/main`):** Generate every migration *once* on `v17/main` and merge/cherry-pick the exact same migration files (identical timestamps/IDs) onto `v18/main` and `v19/main` so Umbraco `17 → 18`, `17 → 19`, and `18 → 19` upgrades never collide on duplicate `CREATE TABLE`/`ADD COLUMN`. **Never scaffold migrations on `v19/main`** — EF Core 11 snapshots use `.NET 11`/EF 11 metadata incompatible with EF Core 10.
+- **EF Core 11 pending-model-changes gate (`v19/main`):** `DualProviderMigrationParityTests` includes `S14_07_BothProviders_HaveNoPendingModelChanges` (and `dotnet ef migrations has-pending-model-changes`) verifying that the EF Core 10-generated migrations produce zero model drift on EF Core 11 for both SQLite and SQL Server. Matching Umbraco 19's `UseSqlServer(...)` default, SQL Server 2022 (compatibility level `160`) is the `4.x` minimum.
 - **Multi-Store paired filtered unique indexes:** When scoping unique indexes by nullable `StoreId` (e.g. `ProviderConfiguration`, `ShippingOption`, etc.), define **paired filtered unique indexes** across SQLite + SQL Server: `WHERE [StoreId] IS NULL` (legacy/global rows) and `WHERE [StoreId] IS NOT NULL` (including `StoreId`).
 - **Multi-Store scoping:** Enforced at the service layer via `IStoreContext` (no EF global `HasQueryFilter` on `MerchelloDbContext`, avoiding accidental bypass/admin-query conflicts).
 
@@ -51,7 +52,7 @@ scope.Complete();
 
 | Method | Behavior |
 | --- | --- |
-| `RunIsolatedAsync(run, ct)` | Wraps loop in `ExecutionContext.SuppressFlow()` so `AsyncLocal` scope state cannot leak |
+| `RunIsolatedAsync(run, ct)` | Wraps `Task.Run(() => run(ct))` inside `ExecutionContext.SuppressFlow()` so `AsyncLocal` scope state cannot leak (compatible with `.NET 11` runtime async; guarded by `HostedServiceRuntimeGateTests`) |
 | `WaitForRunLevelAsync(...)` | Polls `IRuntimeState.Level` every 2s until `RuntimeLevel.Run` (per-node memory jobs) |
 | `WaitForSchedulingNodeAsync(...)` / `ShouldExecuteTick(...)` | Restricts clustered DB jobs to `ServerRole.Single` / `SchedulingPublisher` (10s re-check for failover) |
 | `ExecuteWithSqliteLockRetryAsync(op, ..., maxAttempts = 4)` | Retries SQLite errors 5/6 or `"database [table] is locked"` (walking `InnerException`) with linear backoff `min(1200ms, 200ms * attempt)`; passthrough on SQL Server |

@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Starternettbutikken er live",
     "starterKitInstallWarningHeadline": "Merknad om starternettbutikk",
     "starterKitInstallFailedHeadline": "Import av starternettbutikk mislyktes",
-    "starterKitInstallFailedFallback": "Kunne ikke installere starternettbutikken akkurat nå. Du kan også kjøre Innstillinger > uSync > Import.",
+    "starterKitInstallFailedFallback": "Kunne ikke installere starternettbutikken akkurat nå. Du kan også kjøre Import fra uSync-dashbordet.",
     "installingStarterKit": "Installerer..."
   },
   "merchelloSetup": {

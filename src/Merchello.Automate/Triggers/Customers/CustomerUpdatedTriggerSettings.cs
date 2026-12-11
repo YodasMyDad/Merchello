@@ -24,7 +24,9 @@ public sealed class CustomerUpdatedTriggerSettings : MerchelloTriggerSettingsBas
 
     [Field(
         Label = "Required Tag",
-        Description = "Optional tag that must be present on the customer (case-insensitive).",
+        Description = "Optional customer tag that must be present on the customer (case-insensitive).",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerTagPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.CustomerTagFilter,
         SortOrder = 3)]
     public string? RequiredTag { get; set; }
 }

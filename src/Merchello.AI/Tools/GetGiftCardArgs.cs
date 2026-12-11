@@ -7,4 +7,6 @@ namespace Merchello.AI.Tools;
 /// </summary>
 public sealed record GetGiftCardArgs(
     [property: Description("The GUID of the Merchello gift card to inspect.")]
-    Guid GiftCardId);
+    Guid GiftCardId,
+    [property: Description("Optional Merchello store key (e.g. 'uk-store') or store GUID. Omit to use the active store.")]
+    string? StoreKey = null);

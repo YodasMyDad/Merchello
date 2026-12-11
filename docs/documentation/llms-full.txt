@@ -1,6 +1,6 @@
 # Merchello Documentation - Full Key Guides (llms-full.txt)
 
-> Enterprise open-source ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Multi-store, multi-language, tax-inclusive pricing, 17 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, UCP, and agency DevOps.
+> Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Multi-store, multi-language, tax-inclusive pricing, 17 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, UCP, and agency DevOps.
 > Canonical index: https://YodasMyDad.github.io/Merchello/llms.txt
 
 ================================================================================
@@ -40,26 +40,30 @@ SOURCE: docs/documentation/getting-started/installation.md
 
 ## Prerequisites & Version Compatibility
 
-- **.NET 10 SDK** (`net10.0`)
-- **Umbraco 17 LTS (`17.4.0+`)** or **Umbraco 18 (`18.0.0+`)**
+- **.NET 10 SDK** (`net10.0`) for Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`), or **.NET 11 SDK / runtime `11.0.1+`** (`net11.0`) for **Umbraco 19 (`4.x`)**
+- **Umbraco 17 LTS (`17.4.0+`)**, **Umbraco 18 (`18.0.0+`)**, or **Umbraco 19 (`19.0.0+`)**
 
 Each Merchello major version targets one Umbraco major release line. All **10 lockstep NuGet packages** (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, `.Automate`, `.uSync`, `.Deploy`, `.Testing`, and `.StarterSite`) publish together on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
 
-| Merchello Line | Umbraco CMS Range | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* |
-| --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| Merchello Line | Target Framework | Umbraco CMS Range | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* | `uSync.BackOffice` *(optional)* |
+| --- | --- | --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` | `[18.0.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` (Umbraco 19) | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
-!!! tip "Upgrading an existing v1.x store?"
-    Merchello auto-detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes. Run `.\scripts\upgrade-v1-to-v2.ps1` before building and see the [Upgrading Guide (v1.x → 2.x / 3.x)](./upgrading.md).
+!!! tip "Upgrading an existing store?"
+    Merchello auto-detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes. Run `.\scripts\upgrade-v1-to-v2.ps1` before building and see the [Upgrading Guide (v1.x / 2.x / 3.x → 2.x / 3.x / 4.x)](./upgrading.md).
 
 ## Option 1: Starter Site Template (New Projects)
 
-Scaffolds a complete working store mirroring [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) with Merchello referenced via NuGet and pre-exported uSync content. Install the latest `2.x` release for Umbraco 17 LTS or `3.x` for Umbraco 18:
+Scaffolds a complete working store mirroring [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) with Merchello referenced via NuGet and pre-exported uSync content. Pick the template line matching your Umbraco version (`2.*` for Umbraco 17 LTS, `3.*` for Umbraco 18, or `4.*` for Umbraco 19 on `.NET 11`):
 
 ```bash
-# Install the latest Starter Site template (append ::<version> to target a specific 2.x or 3.x release)
-dotnet new install Umbraco.Community.Merchello.StarterSite
+# Install the Starter Site template for your Umbraco major version (use @<version> on .NET 11 SDK)
+dotnet new install Umbraco.Community.Merchello.StarterSite@2.*   # Umbraco 17 LTS (.NET 10)
+dotnet new install Umbraco.Community.Merchello.StarterSite@3.*   # Umbraco 18 (.NET 10)
+dotnet new install Umbraco.Community.Merchello.StarterSite@4.*   # Umbraco 19 (.NET 11)
+
 dotnet new merchello-starter -n MyStore
 # Optional: override the default MyStore.Web project name
 dotnet new merchello-starter -n MyStore --projectName MyCustomProjectName
@@ -69,18 +73,19 @@ See the [Starter Site Walkthrough](./starter-site-walkthrough.md) or watch the [
 
 ## Option 2: NuGet Package (Existing Project)
 
-Install `Umbraco.Community.Merchello` (pick a `2.x` release for Umbraco 17 LTS or `3.x` for Umbraco 18) plus any optional companion packages you need:
+Install `Umbraco.Community.Merchello` matching your Umbraco major line (`2.*` for Umbraco 17 LTS, `3.*` for Umbraco 18, or `4.*` for Umbraco 19 on `.NET 11`) plus any optional companion packages you need:
 
 ```bash
 # Core ecommerce package (pulls .Core, .Core.Sqlite, and .Core.SqlServer transitively)
-dotnet add package Umbraco.Community.Merchello
+# Replace 2.* with 3.* (Umbraco 18) or 4.* (Umbraco 19 / .NET 11)
+dotnet add package Umbraco.Community.Merchello --version 2.*
 
-# Optional companion packages (match your Merchello major version: 2.x for Umbraco 17, 3.x for Umbraco 18)
-dotnet add package Umbraco.Community.Merchello.AI       # 6 entity adapters, 25 RBAC Copilot tools (22 read + 3 staging), KnowledgeSet
-dotnet add package Umbraco.Community.Merchello.Automate # 36 store-aware triggers & 30 actions for Umbraco Automate
-dotnet add package Umbraco.Community.Merchello.uSync    # Zero-PII/zero-secret store config sync
-dotnet add package Umbraco.Community.Merchello.Deploy   # Umbraco Deploy UDI artifact connector
-dotnet add package Umbraco.Community.Merchello.Testing  # Test project only: fluent builders & InMemoryMerchelloTestHost
+# Optional companion packages (match your Merchello major line: 2.*, 3.*, or 4.*)
+dotnet add package Umbraco.Community.Merchello.AI --version 2.*       # 6 entity adapters, 25 RBAC Copilot tools (22 read + 3 staging), KnowledgeSet
+dotnet add package Umbraco.Community.Merchello.Automate --version 2.* # 36 store-aware triggers & 30 actions for Umbraco Automate
+dotnet add package Umbraco.Community.Merchello.uSync --version 2.*    # Zero-PII/zero-secret store config sync
+dotnet add package Umbraco.Community.Merchello.Deploy --version 2.*   # Umbraco Deploy UDI artifact connector
+dotnet add package Umbraco.Community.Merchello.Testing --version 2.*  # Test project only: fluent builders & InMemoryMerchelloTestHost
 ```
 
 ### Register in `Program.cs`
@@ -145,7 +150,7 @@ await app.RunAsync();
 1. **Boot & verify access:** Run `dotnet run`, finish Umbraco setup, and verify non-Admin groups have **Merchello** enabled under **Users > User Groups** with desired `Merchello.*` permissions ([Permissions & Roles](../store-configuration/permissions-and-rbac.md)).
 2. **Run the Setup Wizard:** Open the **Merchello** section to configure Simple vs Advanced Mode, currency, tax defaults, and initial shipping (or click **Set up with AI** to use `/merchello/mcp`).
 
-3. **Starter content & sample data (dev only):** For the Starter Site template, run **Settings > uSync** import (see [Starter Site Walkthrough](./starter-site-walkthrough.md)) and optionally enable sample data on Step 5 of the Setup Wizard or under **Store Settings** (see [Seed Data](./seed-data.md)).
+3. **Starter content & sample data (dev only):** For the Starter Site template, the Setup Wizard can automatically import the starter storefront uSync content and sample data on Step 5 — or run **Import** anytime from the **uSync** dashboard (**Settings > uSync** on Umbraco 17/18, or the top-level **Synchronisation** section on Umbraco 19; see [Starter Site Walkthrough](./starter-site-walkthrough.md) and [Seed Data](./seed-data.md)).
 4. **Place a test order:** Open a product page, add to basket, visit `/checkout`, and complete payment with **Purchase Order** (any PO number, e.g. `PO-2026-0042`). *(Note: Umbraco executes custom `IContentFinder` routes like `/checkout` and product URLs only after at least one published Umbraco content node exists; `/umbraco` and `/api/merchello/*` work immediately.)*
 
 !!! tip "Coding or setting up with Claude, ChatGPT, or Cursor?"
@@ -212,7 +217,7 @@ cd MyStore && dotnet run --project MyStore.Web
 
 ## Approach 2: Drop-In Widgets on an Existing Umbraco Site
 
-**Pick this when:** you already have an Umbraco 17/18 marketing site and want to add shopping—product shelves, live search, country/currency switching, a slide-over mini-cart drawer, gift card balance lookup, a full customer account portal, and `/checkout`—without writing JavaScript plumbing.
+**Pick this when:** you already have an Umbraco 17, 18, or 19 marketing site and want to add shopping—product shelves, live search, country/currency switching, a slide-over mini-cart drawer, gift card balance lookup, a full customer account portal, and `/checkout`—without writing JavaScript plumbing.
 
 ```razor
 @* 1. Views/_ViewImports.cshtml *@
@@ -317,7 +322,7 @@ Umbraco owns your **editorial experience** (pages, navigation, Media Library, an
 
 ```mermaid
 flowchart TB
-    Host["Your Umbraco Website Host (.NET 10)"]
+    Host["Your Umbraco Website Host (.NET 10 / .NET 11)"]
     Host --> CMS
     Host --> Merch
 
@@ -782,7 +787,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `Merchello:Automate:AllowFinancialMutations` | `false` | Host safety switch required to enable automated `capturePayment`, `voidAuthorization`, and `processRefund` actions. |
 | `Merchello:Automate:MaxSearchResults` | `50` | Max items returned by search/list actions (clamped `1`–`100`). |
 | `Merchello:uSync:Enabled` | `true` | Hooks uSync Export/Import lifecycle notifications automatically (`MerchelloUSyncOptions`). |
-| `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` | Relative folder under content root for exported Merchello config files. |
+| `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` (`2.x`) / `"uSync/v18/Merchello"` (`3.x`) / `"uSync/v19/Merchello"` (`4.x`) | Relative folder under content root for exported Merchello config files. |
 
 ================================================================================
 TITLE: Headless & SPA Guide
@@ -929,7 +934,8 @@ All five catalog property editors implement `IDeliveryApiPropertyValueConverter`
 `merchello-storefront` documents **all 13 public SPA controllers** (Storefront, Catalog, Account, Saved Payment Methods, Upsells, Checkout, Checkout Payments, Gift Cards, Checkout Log, Post-Purchase Upsells, Draft Order Checkout, Downloads, Public Feeds):
 
 ```bash
-# Umbraco 17: /umbraco/swagger/merchello-storefront/swagger.json (see OpenAPI docs for Umbraco 18 path)
+# Umbraco 17: /umbraco/swagger/merchello-storefront/swagger.json
+# Umbraco 18 & 19: /umbraco/openapi/merchello-storefront.json (OpenAPI 3.1)
 npx @openapitools/openapi-generator-cli generate \
   -i https://localhost:44350/umbraco/swagger/merchello-storefront/swagger.json \
   -g typescript-fetch -o src/api/merchello
@@ -999,7 +1005,7 @@ SOURCE: docs/documentation/getting-started/migrating-from-umbraco-commerce.md
 
 # Switching from Umbraco Commerce
 
-If your agency already knows **Umbraco Commerce** (formerly Vendr), moving an existing client—or starting your next Umbraco 17/18 project—on **Merchello** takes hours, not weeks. Every core mental model you rely on exists in Merchello under clean, idiomatic `.NET 10` services with **zero commercial licensing fees**.
+If your agency already knows **Umbraco Commerce** (formerly Vendr), moving an existing client—or starting your next Umbraco 17, 18, or 19 project—on **Merchello** takes hours, not weeks. Every core mental model you rely on exists in Merchello under clean, idiomatic `.NET 10` / `.NET 11` services with **zero commercial licensing fees**.
 
 ## Migration Journey at a Glance
 
@@ -1271,7 +1277,7 @@ Or load **only the widgets you use**:
 |-----------|---------|-------|
 | `store-key` | Auto-resolved | Reads `store-key` → `window.merchelloStore.storeKey` → `<meta name="merchello-store">` → `?storeId=` and sends `X-Merchello-Store` on every request |
 | `credentials` | `"same-origin"` | Set `credentials="include"` for cross-origin headless SPAs (Next.js, Nuxt, Astro) |
-| `culture` | Auto-resolved | Optional locale override (e.g. `de-DE`, `ar`, `he`); resolves UI strings &amp; automatic `dir="rtl"` via `GET /api/merchello/storefront/localization` across all 28 Umbraco v17 languages |
+| `culture` | Auto-resolved | Optional locale override (e.g. `de-DE`, `ar`, `he`); resolves UI strings &amp; automatic `dir="rtl"` via `GET /api/merchello/storefront/localization` across all 28 Umbraco languages |
 | `api-base` | Per-widget default | Override to point at a remote Merchello backend (for example `https://shop.example.com/api/merchello/storefront`) |
 
 !!! note "Boolean attributes"
@@ -2042,7 +2048,7 @@ flowchart LR
 
 1. **Umbraco Member Login:** Enable Umbraco Member authentication for your storefront. When a visitor is unauthenticated, `/api/merchello/account/*` returns **`401` JSON** (never an HTML redirect) and `<merchello-account-portal>` displays a sign-in link to `login-url`.
 2. **Cross-Origin SPAs:** Configure `Merchello:Cookies` (`SameSite: "None"`), CORS with `.AllowCredentials()`, and Umbraco's `ConfigureApplicationCookie` over HTTPS, then pass `credentials="include"` ([Headless &amp; SPA Guide](../getting-started/headless-spa-guide.md)).
-3. **28 Languages &amp; Native RTL:** Strings and `dir="rtl"` resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + all 28 Umbraco v17 languages), or via `culture="..."`.
+3. **28 Languages &amp; Native RTL:** Strings and `dir="rtl"` resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + all 28 Umbraco languages), or via `culture="..."`.
 4. **Multi-Store:** Automatically reads `store-key`, `window.merchelloStore.storeKey`, `<meta name="merchello-store">`, or `?storeId=` and sends `X-Merchello-Store` on every API request.
 
 ## Account Portal REST API (`/api/merchello/account`)
@@ -3230,7 +3236,7 @@ Open **Merchello &gt; Providers** (Payments, Shipping, Tax, Fulfilment, Exchange
 ### Config Sync (`uSync` &amp; `Deploy`)
 
 - **Core Config Sync (**Store Settings &gt; Config Sync**):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
-- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (or `.json`), making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
+- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
 
 ---
 
@@ -3663,7 +3669,7 @@ SOURCE: docs/documentation/global-commerce/multi-language.md
 # Multi-Language &amp; RTL Localization
 
 <p class="merch-lead">
-  Sell fluently in every market—from translated product slugs and SEO <code>hreflang</code> tags to <strong>100% Backoffice, Checkout, and Storefront Widget parity across all 28 Umbraco v17 languages</strong>, including automatic right-to-left (<code>dir="rtl"</code>) layout mirroring for Arabic and Hebrew.
+  Sell fluently in every market—from translated product slugs and SEO <code>hreflang</code> tags to <strong>100% Backoffice, Checkout, and Storefront Widget parity across all 28 Umbraco languages</strong>, including automatic right-to-left (<code>dir="rtl"</code>) layout mirroring for Arabic and Hebrew.
 </p>
 
 ## End-to-End Localized Request Flow
@@ -5391,10 +5397,10 @@ Point your AI coding assistant at Merchello's published `llms.txt` or install th
 
 ### 2. Install Merchello and Boot Umbraco
 
-Ask your coding agent to install the matching Merchello package (`2.x` for Umbraco 17 LTS, `3.x` for Umbraco 18) and wire `.AddMerchello()` in `Program.cs`:
+Ask your coding agent to install the matching Merchello package (`2.x` for Umbraco 17 LTS, `3.x` for Umbraco 18, `4.x` for Umbraco 19 / `.NET 11`) and wire `.AddMerchello()` in `Program.cs`:
 
 ```bash
-# Umbraco 17 LTS (use 3.* for Umbraco 18)
+# Umbraco 17 LTS (use 3.* for Umbraco 18, or 4.* for Umbraco 19 / .NET 11)
 dotnet add package Umbraco.Community.Merchello --version 2.*
 ```
 
@@ -5494,7 +5500,7 @@ SOURCE: docs/documentation/ai/umbraco-ai.md
 
 # Umbraco.AI Integration
 
-Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS and Umbraco 18 so editors and merchants can use **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells—with the same UX as native Umbraco CMS content.
+Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19 so editors and merchants can use **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells—with the same UX as native Umbraco CMS content.
 
 ## Two-Layer Zero-Coupling Architecture
 
@@ -5504,17 +5510,19 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
    - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/manifest.ts` using local TS interface mirrors (`uai-entity-adapter.types.ts`) — safely ignored when Umbraco.AI is absent: `Merchello.AI.EntityAdapter.{Product,Order,Customer,Discount,Email,Upsell}`.
    - Every routable Merchello workspace exposes a reactive RxJS `unique` observable (`id` / `"new"` / `undefined`) synced with `UmbEntityContext.setUnique(...)` so `UaiWorkspaceRegistryContext` tracks the active record.
    - `MerchelloProductsWorkspaceContext` implements Umbraco 17.8+'s content workspace surface (`IS_CONTENT_WORKSPACE_CONTEXT = true`, `UMB_CONTENT_WORKSPACE_CONTEXT`, `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT`, `contentTypeAliases`, `getContentTypeProperties`, `propertyStructureById`) with `<umb-property-dataset>` + `<umb-property>` so the **TipTap AI toolbar** and property-level Prompts attach to descriptions and custom [Element Type properties](../products/element-type-properties.md) automatically.
-   - Provides localization keys (`uaiToolScope_*`) for Merchello's tool scopes across all **28 Umbraco v17 languages**.
+   - Provides localization keys (`uaiToolScope_{camelCaseId}Label`/`Description`) for Merchello's 7 tool scopes across all **28 Umbraco languages** and passive Merchello pickers (`StorePicker`, `ProductRootPicker`, `CollectionPicker`) used by Context Resource Types.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
-   - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping).
-   - Auto-registers **7 `AIToolScopeBase` scopes**, **25 permission-gated `AIToolBase` tools** (22 read-only + 3 guarded Backoffice staging tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).
+   - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping and custom order sub-status serialization on Orders).
+   - Auto-registers **3 native `AIContextResourceTypeBase`** resources (**Merchello Store**, **Merchello Product**, **Merchello Collection**) selectable in **AI → Contexts** using native Merchello pickers.
+   - Auto-registers **7 `AIToolScopeBase` scopes**, **25 permission-gated `AIToolBase` tools** (22 read-only + 3 guarded Backoffice staging tools, with explicit `storeKey` scoping across all 24 store-scoped tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).
 
 ## Compatibility & Installation
 
-| `Umbraco.Community.Merchello.AI` | Umbraco CMS | `Umbraco.AI.Core` |
-| --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+| `Umbraco.Community.Merchello.AI` | Target | Umbraco CMS | `Umbraco.AI.Core` |
+| --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 === "Umbraco 17 LTS (Merchello 2.x)"
 
@@ -5536,8 +5544,21 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
     dotnet add package Umbraco.AI.Agent.Copilot --version 18.*
     ```
 
+=== "Umbraco 19 (Merchello 4.x / .NET 11)"
+
+    ```bash
+    dotnet add package Umbraco.AI --version 19.*
+    dotnet add package Umbraco.Community.Merchello.AI --version 4.*
+    # Optional add-ons:
+    dotnet add package Umbraco.AI.Prompt --version 19.*
+    dotnet add package Umbraco.AI.Agent.Copilot --version 19.*
+    ```
+
+!!! tip "Umbraco.AI 19 Knowledge Set Opt-In"
+    On **Umbraco.AI 19**, Knowledge Sets are no longer injected globally into every agent/prompt by default. After installing `Umbraco.Community.Merchello.AI` `4.x`, verify **Merchello Commerce** (`merchello`) appears under **AI → Knowledge Sets** and explicitly opt it into each Agent or Prompt that should receive Merchello domain guidance.
+
 !!! note "Host dependencies & automatic composition"
-    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 25 tools, 7 scopes, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters and tools as **singletons**, every Merchello adapter/tool injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).
+    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 25 tools, 7 scopes, 3 Context Resource Types, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters, tools, and context resource types as **singletons**, every Merchello implementation injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).
 
 ---
 
@@ -5548,7 +5569,7 @@ Entity adapters let Prompts and Contextual Copilot inspect the open Merchello re
 | Entity | Alias | Backend Adapter | Contextual Read | Staged Edits & Save | Prompt Subtypes |
 | --- | --- | --- | --- | --- | --- |
 | **Products** | `merchello-products` | `MerchelloProductEntityAdapter` | Root metadata, TipTap description, SEO, options, variants, Element Type properties | Yes (`rootName`, `description`, `pageTitle`, `metaDescription`, `rootUrl`, `canonicalUrl`, feed fields, Element Type properties) | **Yes** (by Merchello Product Type) |
-| **Orders / Invoices** | `merchello-orders` | `MerchelloOrderEntityAdapter` | Invoice number, totals (presentment & store), payment status, orders, line items *(zero secrets)* | Read-only (financial ledger protection) | — |
+| **Orders / Invoices** | `merchello-orders` | `MerchelloOrderEntityAdapter` | Invoice number, totals (presentment & store), payment status, orders (including custom sub-status alias/name), line items *(zero secrets)* | Read-only (financial ledger protection) | — |
 | **Customer Segments** | `merchello-customers` | `MerchelloCustomerEntityAdapter` | Segment name, type (`Manual`/`Automated`), criteria, match mode, member count | Read-only | — |
 | **Discounts** | `merchello-discounts` | `MerchelloDiscountEntityAdapter` | Rules, method (`Code`/`Automatic`), schedule, usage limits, status | Yes (`name`, `description`, `code`, `value`, `feedAutoDiscountName`) | — |
 | **Emails** | `merchello-emails` | `MerchelloEmailEntityAdapter` | Topic, template path, enabled state, delivery stats | Yes (`name`, `subjectExpression`, `description`) | — |
@@ -5564,9 +5585,21 @@ Entity adapters let Prompts and Contextual Copilot inspect the open Merchello re
 
 ---
 
+## Native Context Resource Types (`AI → Contexts`)
+
+Ground Prompts and Copilot agents with live Merchello commerce data by adding Merchello resources directly inside **AI → Contexts** — configured via native searchable Merchello pickers (no raw GUID pasting). Every resource enforces live RBAC (`IMerchelloAIToolAuthorizer` + store allow-lists), wraps merchant text in `<untrusted>` boundaries, and redacts any secret-shaped patterns before reaching the LLM:
+
+| Resource Type ID | Display Name | Picker UI | Required Permission | What It Injects |
+| --- | --- | --- | --- | --- |
+| `merchello-store` | **Merchello Store** | `Merchello.PropertyEditorUi.StorePicker` *(optional; defaults to active store)* | `Settings.Read` or `Catalog.Read` | Store identity, base currency, tax display mode, default shipping country, warehouses, and active regional markets |
+| `merchello-product` | **Merchello Product** | `Merchello.PropertyEditorUi.ProductRootPicker` | `Merchello.Catalog.Read` | Product root details, product type, tax group, description, options, variant SKUs/prices/availability, and optional SEO metadata |
+| `merchello-collection` | **Merchello Collection** | `Merchello.PropertyEditorUi.CollectionPicker` | `Merchello.Catalog.Read` | Collection name and a bounded catalog summary of matching products (SKUs, pricing, variant counts) |
+
+---
+
 ## Copilot Tools, Scopes & Knowledge Set
 
-All **25 tools** (22 read-only + 3 guarded staging) across **7 scopes** work from **any** Umbraco workspace (e.g., querying products/discounts while authoring a CMS campaign page), accept optional `storeKey`/`storeId` multi-store filtering, and enforce live Backoffice RBAC via `IMerchelloAIToolAuthorizer` + `IMerchelloPermissionEvaluator`:
+All **25 tools** (22 read-only + 3 guarded staging) across **7 scopes** work from **any** Umbraco workspace (e.g., querying products/discounts while authoring a CMS campaign page). Every store-scoped tool (all 24 tools outside `merchello_list_stores`) accepts an optional `storeKey` parameter (accepting either a store slug such as `"uk-flagship"` or a store GUID), switches `IStoreContext.BeginScope(...)` after verifying per-store User Group access, and enforces live Backoffice RBAC via `IMerchelloAIToolAuthorizer` + `IMerchelloPermissionEvaluator`:
 
 1. Verifies `Merchello.Section` access and per-store User Group access.
 2. Verifies the exact required `Merchello.*` capability verb.
@@ -5601,8 +5634,8 @@ Separated from read scopes so admins explicitly control which agents can propose
 Auto-discovered by Umbraco.AI; provides four on-demand domain modules to Prompts and Copilot:
 
 1. **`catalog-and-variants`** — `ProductRoot` vs `Product` variants, `IsVariant` vs add-on options, digital products, TipTap HTML and SEO length guidelines (`pageTitle` 50–60 chars, `metaDescription` 140–160 chars).
-2. **`orders-payments-fulfilment`** — `Invoice` (+ `Source`) vs multi-warehouse `Order`s, `IPaymentService.CalculatePaymentStatus()` source of truth, stock reserve/allocate/release lifecycle.
-3. **`pricing-currency-promotions`** — store vs presentment currency, locked `PricingExchangeRate`, discount methods/categories, upsell placements, email templates.
+2. **`orders-payments-fulfilment`** — `Invoice` (+ `Source`) vs multi-warehouse `Order`s, custom order sub-statuses, B2B Draft Orders, Subscriptions, `IPaymentService.CalculatePaymentStatus()` source of truth, stock reserve/allocate/release lifecycle.
+3. **`pricing-currency-promotions`** — Multi-Store (`storeKey`), regional Markets & fixed Price Lists, Gross Pricing & B2B VAT stripping, store vs presentment currency, locked `PricingExchangeRate`, Gift Cards, discount methods/categories, upsell placements, email templates.
 4. **`setup-datasync-and-mcp-handoff`** — zero-secret handoff rules, diff-previewed proposals, DataSync sessions, Store Settings single-owner model.
 
 ### Configuring Tool Scopes in Backoffice
@@ -5621,7 +5654,7 @@ SOURCE: docs/documentation/automation/index.md
 
 # Automation (Umbraco Automate)
 
-**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS and Umbraco 18, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **5 native Backoffice pickers** (including **Store Picker** for multi-store workflows).
+**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **22 native Backoffice pickers** (plus Umbraco CMS Member and Date pickers) so merchants never have to hunt for or paste raw GUIDs or provider aliases.
 
 -   :material-flash-outline:{ .lg .middle .merch-icon } **36 Triggers & 30 Actions**
 
@@ -5653,17 +5686,18 @@ SOURCE: docs/documentation/automation/index.md
 
 Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Automate:
 
-1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers):** Ships 5 `propertyEditorUi` Lit pickers in `src/Merchello/Client/src/automate/` (`WarehousePicker`, `CustomerSegmentPicker`, `ProductFeedPicker`, `ServerSideActionPicker`, `StorePicker`). Each stores portable GUIDs or action keys (never integer IDs) for clean `Umbraco.Deploy.Automate` portability.
+1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers & Modals):** Ships **21** `propertyEditorUi` Lit pickers and **7** searchable sidebar modals in `src/Merchello/Client/src/automate/` (plus `Merchello.PropertyEditorUi.ProductPicker` from core property editors) covering Stores, Warehouses, Customer Segments, Product Feeds, Server-Side Actions, Order Custom Statuses, Payment/Fulfilment/Exchange-Rate Providers, Currencies, Customer Tags, Products (Variants & Roots), Customers, Suppliers, Discounts, Invoices, Draft Orders, Subscriptions, and **2-step Invoice drill-down modals** for Fulfillment Orders, Payments, and Shipments. Every picker works seamlessly with Umbraco Automate's `${...}` dynamic binding toggle (`ua-bindable-editor`) and stores portable GUIDs, keys, or ISO codes compatible with `Umbraco.Deploy.Automate`.
 2. **`Umbraco.Community.Merchello.Automate` (Optional Companion Package):** References only `Umbraco.Automate.Core` contracts, auto-composes via `MerchelloAutomateComposer` (`builder.AddMerchelloAutomate()` with idempotency guard; `IDiscoverable` registers all **36 triggers** and **30 actions** with zero `Program.cs` wiring), and bridges `MerchelloNotificationPublisher` → `IEventAggregator` at **`[NotificationHandlerPriority(2250)]`** (after timeline `2000`, email `2100`, and webhooks `2200`). Short-circuits with **zero DB queries** when `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` is `false`, `ISeedDataInstallationState.IsInstalling` is `true`, or `Merchello:Automate:Enabled` is `false`.
 
 ---
 
 ## Installation & Database Setup
 
-| `Umbraco.Community.Merchello.Automate` | Umbraco CMS | `Umbraco.Automate.Core` |
-| --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| `Umbraco.Community.Merchello.Automate` | Target | Umbraco CMS | `Umbraco.Automate.Core` |
+| --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 === "Umbraco 17 LTS (Merchello 2.x)"
 
@@ -5678,6 +5712,16 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
     dotnet add package Umbraco.Automate --version 18.*
     dotnet add package Umbraco.Community.Merchello.Automate --version 3.*
     ```
+
+=== "Umbraco 19 (Merchello 4.x / .NET 11)"
+
+    ```bash
+    dotnet add package Umbraco.Automate --version 19.*
+    dotnet add package Umbraco.Community.Merchello.Automate --version 4.*
+    ```
+
+!!! note "Required picker settings on Umbraco Automate 19"
+    Umbraco Automate 19 no longer treats a picker's `min` count as "required" on its own — required Merchello action fields enforce explicit required validation in both the workflow editor and server-side action execution.
 
 ### Persistence (`appsettings.json`)
 
@@ -6392,7 +6436,7 @@ Promoting store settings, tax groups, regional markets, custom order statuses, d
 Merchello provides **three tightly integrated DevOps layers** built on a single deterministic, zero-PII, zero-secret engine (`IStoreConfigSyncService`):
 
 1. **Built-In Backoffice JSON Config Sync** (`Configuration & Developer > Store Settings > Config Sync` + REST API)
-2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`)
+2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`, `uSync/v18/Merchello/*`, or `uSync/v19/Merchello/*` per Umbraco major line)
 3. **`Umbraco.Community.Merchello.Deploy`** (Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifacts)
 
 ## Dev &rarr; Staging &rarr; Prod Sync Pipeline
@@ -6401,7 +6445,7 @@ Merchello provides **three tightly integrated DevOps layers** built on a single 
 flowchart LR
     Dev["Dev Environment\nStore Settings, Markets, Tax Groups,\nStatuses, Document &amp; Email Templates"] --> Engine["IStoreConfigSyncService\nZero-PII &amp; Zero-Secret Snapshot\n(Provider SettingsJson NEVER exported)"]
     Engine --> JSON["Store Settings &gt; Config Sync<br/>Export / Dry-Run Diff Table / Apply"]
-    Engine --> USync["Umbraco.Community.Merchello.uSync\nuSync/v17/Merchello/{storeKey}.json + .config"]
+    Engine --> USync["Umbraco.Community.Merchello.uSync\nuSync/v{17,18,19}/Merchello/{storeKey}.json + .config"]
     Engine --> Deploy["Umbraco.Community.Merchello.Deploy\numb://merchello-store-config/{guid}\nSHA-256 Artifact Hash"]
     JSON --> Prod["Staging / Production\nIdempotent GUID/Alias Upsert\n+ Cache Invalidation"]
     USync --> Prod
@@ -6434,7 +6478,7 @@ flowchart LR
 dotnet add package Umbraco.Community.Merchello.uSync
 ```
 
-`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under `uSync/v17/Merchello/` (configurable via `Merchello:uSync:FolderPath`). Imports verify the constant-time SHA-256 digest in `{storeKey}.config` against `{storeKey}.json` to detect tampering, and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal.
+`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under the matching default folder (`uSync/v17/Merchello/` on `2.x`, `uSync/v18/Merchello/` on `3.x`, and `uSync/v19/Merchello/` on `4.x`; override via `Merchello:uSync:FolderPath`). Imports verify the constant-time SHA-256 digest in `{storeKey}.config` against `{storeKey}.json` to detect tampering, and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal. On Umbraco 19, uSync appears in its own top-level **Synchronisation** section (and `Umbraco.Community.Merchello.Deploy` `4.x` supports Umbraco Deploy 19).
 
 ### Option B: `Umbraco.Community.Merchello.Deploy`
 

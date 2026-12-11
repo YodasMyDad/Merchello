@@ -447,4 +447,43 @@ describe("Light-DOM Lit Checkout Components", () => {
     expect(returnEl.textContent).toContain("Opnieuw proberen");
     expect(returnEl.textContent).toContain("Terug naar de winkel");
   });
+
+  it("stretches desktop split-column sidebar flush to the footer without breaking mobile stacking", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-checkout") as MerchelloCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const grid = el.querySelector<HTMLElement>(".grid.lg\\:grid-cols-12");
+    expect(grid).not.toBeNull();
+    // Desktop-only flex stretch avoids adding vertical gaps between stacked mobile rows
+    expect(grid?.classList.contains("lg:grow")).toBe(true);
+    expect(grid?.classList.contains("lg:shrink-0")).toBe(true);
+    expect(grid?.classList.contains("grow")).toBe(false);
+    expect(grid?.classList.contains("flex-1")).toBe(false);
+    // Bottom padding must live inside the columns, never on the grid container, so <aside> reaches the footer
+    expect(grid?.classList.contains("pb-10")).toBe(false);
+    expect(grid?.classList.contains("pb-32")).toBe(false);
+    expect(grid?.classList.contains("lg:pb-10")).toBe(false);
+
+    const aside = grid?.querySelector<HTMLElement>("aside");
+    expect(aside).not.toBeNull();
+    expect(aside?.classList.contains("lg:border-s")).toBe(true);
+    expect(aside?.classList.contains("lg:isolate")).toBe(true);
+    expect(aside?.classList.contains("checkout-summary-border")).toBe(true);
+
+    const bgLayer = aside?.querySelector<HTMLElement>(".checkout-summary-bg");
+    expect(bgLayer).not.toBeNull();
+    expect(bgLayer?.classList.contains("inset-y-0")).toBe(true);
+
+    const stickyInner = aside?.querySelector<HTMLElement>(".lg\\:sticky");
+    expect(stickyInner).not.toBeNull();
+    expect(stickyInner?.classList.contains("lg:pb-10")).toBe(true);
+
+    const leftColumn = grid?.querySelector<HTMLElement>(".lg\\:col-span-7");
+    expect(leftColumn).not.toBeNull();
+    expect(leftColumn?.classList.contains("pb-32")).toBe(true);
+    expect(leftColumn?.classList.contains("lg:pb-10")).toBe(true);
+  });
 });

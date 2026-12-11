@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.BuiltIn;
 using Shouldly;
@@ -29,15 +30,16 @@ public class ZeroPaymentProviderTests
     }
 
     [Theory]
-    [InlineData(0.01)]
-    [InlineData(100.0)]
-    [InlineData(-1.0)]
-    public async Task CreatePaymentSessionAsync_WithNonZeroAmount_ReturnsFailure(double amount)
+    [InlineData("0.01")]
+    [InlineData("100.0")]
+    [InlineData("-1.0")]
+    public async Task CreatePaymentSessionAsync_WithNonZeroAmount_ReturnsFailure(string amountText)
     {
+        var amount = decimal.Parse(amountText, CultureInfo.InvariantCulture);
         var result = await _provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = Guid.NewGuid(),
-            Amount = (decimal)amount,
+            Amount = amount,
             Currency = "USD",
             ReturnUrl = "https://example.com/return",
             CancelUrl = "https://example.com/cancel"
@@ -86,16 +88,16 @@ public class ZeroPaymentProviderTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData(0.01)]
-    [InlineData(50.0)]
-    [InlineData(-0.01)]
-    public async Task ProcessPaymentAsync_WithNullOrNonZeroAmount_ReturnsFailure(double? amount)
+    [InlineData("0.01")]
+    [InlineData("50.0")]
+    [InlineData("-0.01")]
+    public async Task ProcessPaymentAsync_WithNullOrNonZeroAmount_ReturnsFailure(string? amountText)
     {
         var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
             InvoiceId = Guid.NewGuid(),
             ProviderAlias = "zero",
-            Amount = amount.HasValue ? (decimal)amount.Value : null
+            Amount = amountText is not null ? decimal.Parse(amountText, CultureInfo.InvariantCulture) : null
         });
 
         result.Success.ShouldBeFalse();

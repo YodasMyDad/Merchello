@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Lo storefront iniziale è online",
     "starterKitInstallWarningHeadline": "Nota sullo storefront iniziale",
     "starterKitInstallFailedHeadline": "Importazione storefront iniziale non riuscita",
-    "starterKitInstallFailedFallback": "Impossibile installare lo storefront iniziale ora. Puoi anche eseguire Impostazioni > uSync > Importa.",
+    "starterKitInstallFailedFallback": "Impossibile installare lo storefront iniziale ora. Puoi anche eseguire Importa dalla dashboard di uSync.",
     "installingStarterKit": "Installazione..."
   },
   "merchelloSetup": {

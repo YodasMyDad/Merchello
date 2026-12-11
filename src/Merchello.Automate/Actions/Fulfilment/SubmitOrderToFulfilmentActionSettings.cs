@@ -8,8 +8,9 @@ public sealed class SubmitOrderToFulfilmentActionSettings
 {
     [Required]
     [Field(
-        Label = "Order ID",
-        Description = "The Merchello order GUID to submit or retry (supports ${...} bindings).",
+        Label = "Order",
+        Description = "Choose the Merchello fulfillment order to submit or retry.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.OrderPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string OrderId { get; set; } = string.Empty;

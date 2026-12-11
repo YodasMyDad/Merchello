@@ -10,7 +10,7 @@ Merchello renders product pages directly at root-level URLs, such as `/classic-c
 
 Three components work together to turn a URL into a rendered Razor view:
 
-1. **[ProductContentFinder](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/ProductContentFinder.cs):** registered right after Umbraco's built-in URL finder (`InsertAfter<ContentFinderByUrlNew, ProductContentFinder>()` on Umbraco 17; `InsertAfter<ContentFinderByUrl, ProductContentFinder>()` on Umbraco 18) and before `CheckoutContentFinder`.
+1. **[ProductContentFinder](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/ProductContentFinder.cs):** registered right after Umbraco's built-in URL finder (`InsertAfter<ContentFinderByUrlNew, ProductContentFinder>()` on Umbraco 17; `InsertAfter<ContentFinderByUrl, ProductContentFinder>()` on Umbraco 18 & 19) and before `CheckoutContentFinder`.
 2. **[MerchelloPublishedProduct](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Models/MerchelloPublishedProduct.cs):** virtual `IPublishedContent` wrapping the `ProductRoot`, `MerchelloProductViewModel`, and any optional Umbraco `IPublishedElement`.
 3. **[MerchelloProductController](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloProductController.cs):** Umbraco `RenderController` invoked automatically via route hijacking (`ContentType.Alias = "MerchelloProduct"`).
 

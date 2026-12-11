@@ -314,7 +314,7 @@ public class MarketsAndPriceListsIntegrationTests : IClassFixture<ServiceTestFix
         using var deniedSp = deniedServices.BuildServiceProvider();
 
         var deniedTool = new ListMarketsTool(deniedSp.GetRequiredService<IServiceScopeFactory>());
-        var deniedResult = await ((IAITool)deniedTool).ExecuteAsync(null, CancellationToken.None);
+        var deniedResult = await ((IAITool)deniedTool).ExecuteAsync(new StoreScopedToolArgs(), CancellationToken.None);
         deniedResult.ShouldNotBeNull();
         deniedResult.ToString()!.ShouldContain("Unauthorized", Case.Insensitive);
 
@@ -329,7 +329,7 @@ public class MarketsAndPriceListsIntegrationTests : IClassFixture<ServiceTestFix
         using var allowedSp = allowedServices.BuildServiceProvider();
 
         var allowedTool = new ListMarketsTool(allowedSp.GetRequiredService<IServiceScopeFactory>());
-        var allowedResult = await ((IAITool)allowedTool).ExecuteAsync(null, CancellationToken.None);
+        var allowedResult = await ((IAITool)allowedTool).ExecuteAsync(new StoreScopedToolArgs(), CancellationToken.None);
         allowedResult.ShouldNotBeNull();
         var serialized = System.Text.Json.JsonSerializer.Serialize(allowedResult);
         serialized.ShouldContain("Nordics");

@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Starter-Storefront ist live",
     "starterKitInstallWarningHeadline": "Hinweis zur Starter-Storefront",
     "starterKitInstallFailedHeadline": "Starter-Storefront-Import fehlgeschlagen",
-    "starterKitInstallFailedFallback": "Die Starter-Storefront konnte derzeit nicht installiert werden. Sie können auch Einstellungen > uSync > Import ausführen.",
+    "starterKitInstallFailedFallback": "Die Starter-Storefront konnte derzeit nicht installiert werden. Sie können den Import auch über das uSync-Dashboard ausführen.",
     "installingStarterKit": "Wird installiert..."
   },
   "merchelloSetup": {

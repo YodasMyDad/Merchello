@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Početna trgovina je uživo",
     "starterKitInstallWarningHeadline": "Napomena o početnoj trgovini",
     "starterKitInstallFailedHeadline": "Uvoz početne trgovine nije uspio",
-    "starterKitInstallFailedFallback": "Trenutno nije moguće instalirati početnu trgovinu. Možete pokrenuti i Postavke > uSync > Uvoz.",
+    "starterKitInstallFailedFallback": "Trenutno nije moguće instalirati početnu trgovinu. Možete pokrenuti i uvoz sa uSync kontrolne ploče.",
     "installingStarterKit": "Instaliranje..."
   },
   "merchelloSetup": {

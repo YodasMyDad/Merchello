@@ -42,6 +42,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    void this._loadInitialCustomers();
   }
 
   override disconnectedCallback(): void {
@@ -52,6 +53,25 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
     }
   }
 
+  private async _loadInitialCustomers(): Promise<void> {
+    this._isLoading = true;
+    this._errorMessage = null;
+
+    const { data, error } = await MerchelloApi.getCustomers({ page: 1, pageSize: 25 });
+    if (!this.#isConnected) return;
+
+    this._isLoading = false;
+    this._hasSearched = true;
+
+    if (error) {
+      this._errorMessage = error.message;
+      return;
+    }
+
+    const excluded = new Set((this.data?.excludeCustomerIds ?? []).map((id) => id.toLowerCase()));
+    this._customers = (data?.items ?? []).filter((c) => !excluded.has(c.id.toLowerCase()));
+  }
+
   private _handleSearchInput(e: Event): void {
     const input = e.target as HTMLInputElement;
     this._searchTerm = input.value;
@@ -60,23 +80,26 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
       clearTimeout(this._searchDebounceTimer);
     }
 
-    if (this._searchTerm.trim().length >= 2) {
+    const trimmed = this._searchTerm.trim();
+    if (trimmed.length >= 2) {
       this._searchDebounceTimer = setTimeout(() => {
-        this._performSearch();
+        void this._performSearch();
       }, 300);
       return;
     }
 
-    this._customers = [];
-    this._hasSearched = false;
+    if (trimmed.length === 0) {
+      void this._loadInitialCustomers();
+      return;
+    }
+
     this._errorMessage = null;
   }
 
   private _handleSearchClear(): void {
     this._searchTerm = "";
-    this._customers = [];
-    this._hasSearched = false;
     this._errorMessage = null;
+    void this._loadInitialCustomers();
   }
 
   private async _performSearch(): Promise<void> {

@@ -17,12 +17,19 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.CatalogRead,
     Tags = ["merchello", "markets", "price-lists", "multi-currency", "pricing"])]
 public sealed class ListMarketsTool(
-    IServiceScopeFactory serviceScopeFactory) : AIToolBase
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<StoreScopedToolArgs>
 {
     public override string Description =>
         "Lists active regional markets (countries, currency, rounding rule, gross tax override) and fixed price lists for the current Merchello store.";
 
-    protected override async Task<object> ExecuteAsync(CancellationToken cancellationToken = default)
+    protected override string? DescribeInvocation(StoreScopedToolArgs args) =>
+        string.IsNullOrWhiteSpace(args.StoreKey)
+            ? "Listing Merchello regional markets and price lists"
+            : $"Listing Merchello regional markets and price lists for '{args.StoreKey}'";
+
+    protected override async Task<object> ExecuteAsync(
+        StoreScopedToolArgs args,
+        CancellationToken cancellationToken = default)
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
@@ -31,9 +38,14 @@ public sealed class ListMarketsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
-        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+            scope.ServiceProvider,
+            authorizer,
+            args.StoreKey,
+            cancellationToken);
+        if (storeLease.ErrorResult is not null)
         {
-            return storeDenied;
+            return storeLease.ErrorResult;
         }
 
         var marketService = scope.ServiceProvider.GetService<IMarketService>();
@@ -53,7 +65,7 @@ public sealed class ListMarketsTool(
             markets = markets.Select(m => new
             {
                 id = m.Id,
-                name = m.Name,
+                name = MerchelloAIOutputSanitizer.WrapText(m.Name),
                 alias = m.Alias,
                 currencyCode = m.CurrencyCode,
                 defaultCulture = m.DefaultCulture,
@@ -66,7 +78,7 @@ public sealed class ListMarketsTool(
             priceLists = priceLists.Select(pl => new
             {
                 id = pl.Id,
-                name = pl.Name,
+                name = MerchelloAIOutputSanitizer.WrapText(pl.Name),
                 alias = pl.Alias,
                 currencyCode = pl.CurrencyCode,
                 priority = pl.Priority,

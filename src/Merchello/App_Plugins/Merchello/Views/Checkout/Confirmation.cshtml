@@ -48,7 +48,7 @@
 @if (confirmation == null)
 {
     <!-- Order Not Found -->
-    <div class="max-w-2xl mx-auto text-center py-12">
+    <div class="w-full max-w-2xl mx-auto text-center py-12">
         <div class="mb-6">
             <div class="inline-flex items-center justify-center w-20 h-20 bg-red-100 rounded-full">
                 <svg class="w-10 h-10 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -68,7 +68,7 @@
 }
 else
 {
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-0">
+    <div class="lg:grow lg:shrink-0 w-full grid grid-cols-1 lg:grid-cols-2 gap-0">
         <!-- Left Column: Order Details -->
         <div class="pt-6 lg:pe-12 pb-8">
             <!-- Header: Confirmation Number & Title -->
@@ -466,9 +466,9 @@ else
         </div>
 
         <!-- Right Column: Order Summary (Shared Partial) -->
-        <div class="relative lg:border-l lg:border-gray-200">
-            <div class="hidden lg:block absolute inset-y-0 start-0 w-[200vw] bg-[#fafafa] -z-10"></div>
-            <div class="pt-6 lg:ps-8 lg:pt-6 lg:pe-8 lg:sticky lg:top-0">
+        <div class="relative lg:isolate lg:border-s checkout-summary-border">
+            <div class="hidden lg:block absolute inset-y-0 start-0 w-[200vw] checkout-summary-bg -z-10 pointer-events-none" aria-hidden="true"></div>
+            <div class="pt-6 lg:ps-8 lg:pt-6 lg:pb-8 lg:pe-8 lg:sticky lg:top-0">
                 @await Html.PartialAsync("Checkout/_OrderSummary", Model, new ViewDataDictionary(ViewData) {
                     { "Mode", "readonly" },
                     { "Confirmation", confirmation }

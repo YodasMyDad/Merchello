@@ -1,11 +1,11 @@
 ---
-description: Visual tour of the modern Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS and Umbraco 18, showcasing drop-in widgets (live search, country switcher, slide-over mini-cart), faceted categories, studio product photography, virtual product pages, and built-in checkout.
+description: Visual tour of the modern Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS, Umbraco 18, and Umbraco 19, showcasing drop-in widgets (live search, country switcher, slide-over mini-cart), faceted categories, studio product photography, virtual product pages, and built-in checkout.
 ---
 
 # Starter Site Walkthrough
 
 <p class="merch-lead">
-  <a href="https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site">src/Merchello.Site</a> is a complete reference storefront for <strong>Umbraco 17 LTS (<code>2.x</code>) and Umbraco 18 (<code>3.x</code>)</strong> combining editorial Umbraco pages, Merchello's built-in storefront widgets (live search, country/currency switcher, slide-over mini-cart, overridable product cards), faceted category filtering, studio variant photography, and integrated single-page checkout.
+  <a href="https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site">src/Merchello.Site</a> is a complete reference storefront for <strong>Umbraco 17 LTS (<code>2.x</code>), Umbraco 18 (<code>3.x</code>), and Umbraco 19 (<code>4.x</code>)</strong> combining editorial Umbraco pages, Merchello's built-in storefront widgets (live search, country/currency switcher, slide-over mini-cart, overridable product cards), faceted category filtering, studio variant photography, and integrated single-page checkout.
 </p>
 
 ## Visual Storefront Tour
@@ -122,7 +122,7 @@ Instead of hand-coding header search, currency dropdowns, or mini-cart drawers, 
 
 ## Starter-Specific First-Run Notes
 
-Follow [Installing Merchello](./installation.md#first-run-quickstart) to boot, complete the Setup Wizard, and run **Settings &rarr; uSync &rarr; Import** (loads `Home`, `Clothing`, `Headwear`, `Bags & Totes`, `Drinkware`, `Accessories`, `Digital Products`, and `Basket`). When you install [Seed Data](./seed-data.md):
+Follow [Installing Merchello](./installation.md#first-run-quickstart) to boot and complete the Setup Wizard — Step 5 can automatically import the starter storefront uSync package (`uSync/v17/`, `uSync/v18/`, or `uSync/v19/` matching your Umbraco major line) along with sample store data. If you skip auto-import in the wizard, run **Import** from the **uSync** dashboard (**Settings &rarr; uSync** on Umbraco 17/18, or the top-level **Synchronisation** section on Umbraco 19) to load `Home`, `Clothing`, `Headwear`, `Bags & Totes`, `Drinkware`, `Accessories`, `Digital Products`, and `Basket`. When you install [Seed Data](./seed-data.md):
 
 - Seeded collections use deterministic IDs matching all six uSync category nodes so `/clothing`, `/headwear`, `/bags-totes`, `/drinkware`, `/accessories`, and `/digital-products` populate automatically.
 - On first boot after seeding, `StarterProductMediaSyncService` imports bundled photography from `wwwroot/images/starter/products/` into **Media &rarr; Starter Products**, upgrades seeded Color/Size dropdowns to visual swatches and pills, and links Umbraco Media keys to product roots and color variants once—leaving merchants in full control afterward.

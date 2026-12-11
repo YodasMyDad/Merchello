@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "スターターストアフロントが公開されました",
     "starterKitInstallWarningHeadline": "スターターストアフロントの注意",
     "starterKitInstallFailedHeadline": "スターターストアフロントのインポートに失敗しました",
-    "starterKitInstallFailedFallback": "現在スターターストアフロントをインストールできません。設定 > uSync > インポートも実行できます。",
+    "starterKitInstallFailedFallback": "現在スターターストアフロントをインストールできません。uSync ダッシュボードからインポートを実行することもできます。",
     "installingStarterKit": "インストール中..."
   },
   "merchelloSetup": {

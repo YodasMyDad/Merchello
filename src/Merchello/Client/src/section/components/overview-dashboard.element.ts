@@ -393,7 +393,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
             localizeTerm(
               this,
               "merchelloDashboard_starterKitInstallFailedFallback",
-              "Could not install the starter storefront right now. You can also run Settings > uSync > Import.",
+              "Could not install the starter storefront right now. You can also run Import from the uSync dashboard.",
             ),
         },
       });

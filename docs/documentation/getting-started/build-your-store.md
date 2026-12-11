@@ -1,6 +1,6 @@
 ---
 title: Add a Store to an Existing Site
-description: Step-by-step developer guide to adding ecommerce to an existing Umbraco 17/18 site—choose the 5-minute Drop-In Widgets path or the full Custom Razor & REST path, both wired to built-in /checkout.
+description: Step-by-step developer guide to adding ecommerce to an existing Umbraco 17, 18, or 19 site—choose the 5-minute Drop-In Widgets path or the full Custom Razor & REST path, both wired to built-in /checkout.
 ---
 
 # Add a Store to an Existing Umbraco Site

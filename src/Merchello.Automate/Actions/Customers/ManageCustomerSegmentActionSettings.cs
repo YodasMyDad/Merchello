@@ -8,8 +8,9 @@ public sealed class ManageCustomerSegmentActionSettings
 {
     [Required]
     [Field(
-        Label = "Customer ID",
-        Description = "The Merchello customer GUID (supports ${...} bindings).",
+        Label = "Customer",
+        Description = "Choose the Merchello customer to add or remove.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string CustomerId { get; set; } = string.Empty;
@@ -17,7 +18,7 @@ public sealed class ManageCustomerSegmentActionSettings
     [Required]
     [Field(
         Label = "Manual Customer Segment",
-        Description = "The manual Merchello customer segment to modify (automated segments cannot be manually modified; supports ${...} bindings).",
+        Description = "Choose the manual Merchello customer segment to modify (automated segments cannot be manually modified).",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerSegmentPicker,
         EditorConfig = MerchelloAutomateConstants.EditorConfigs.ManualSegmentPicker,
         SupportsBindings = true,

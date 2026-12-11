@@ -4,7 +4,7 @@ description: Essential Umbraco EFCoreScope rules for Merchello, covering avoidin
 
 # Umbraco EF Core Integration Notes
 
-Merchello accesses the database through EF Core and Umbraco's `EFCoreScope` (`IEFCoreScopeProvider<MerchelloDbContext>`). Umbraco 18 renamed the scope interface from `IEfCoreScope<T>` (Umbraco 17) to `IEFCoreScope<T>`. Follow these core rules whenever code touches the database:
+Merchello accesses the database through EF Core (EF Core 10 on `2.x`/`3.x` `.NET 10`; EF Core 11 on `4.x` `.NET 11`) and Umbraco's `EFCoreScope` (`IEFCoreScopeProvider<MerchelloDbContext>`). Umbraco 18 renamed the scope interface from `IEfCoreScope<T>` (Umbraco 17) to `IEFCoreScope<T>` (retained in Umbraco 19). All three release branches (`v17/main`, `v18/main`, `v19/main`) share identical tri-branch migration IDs generated on `v17/main`. Follow these core rules whenever code touches the database:
 
 1. **Never parallelize DB calls with `Task.WhenAll`.**
 2. **Never start manual transactions, await after `scope.Complete()`, or reuse an open `EFCoreScope` across I/O.**

@@ -1,3 +1,4 @@
+using Merchello.Automate.Configuration;
 using Merchello.Automate.Triggers.Base;
 using Umbraco.Automate.Core.Settings;
 
@@ -12,8 +13,9 @@ public sealed class DiscountCodeAppliedTriggerSettings : MerchelloTriggerSetting
     public string? DiscountCode { get; set; }
 
     [Field(
-        Label = "Discount ID",
-        Description = "Optional Merchello discount GUID filter.",
+        Label = "Discount",
+        Description = "Optional Merchello discount to filter by. Leave empty to match any discount.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.DiscountPicker,
         SortOrder = 2)]
     public string? DiscountId { get; set; }
 }

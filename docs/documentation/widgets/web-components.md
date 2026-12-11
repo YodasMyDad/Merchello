@@ -35,7 +35,7 @@ Or load **only the widgets you use**:
 |-----------|---------|-------|
 | `store-key` | Auto-resolved | Reads `store-key` → `window.merchelloStore.storeKey` → `<meta name="merchello-store">` → `?storeId=` and sends `X-Merchello-Store` on every request |
 | `credentials` | `"same-origin"` | Set `credentials="include"` for cross-origin headless SPAs (Next.js, Nuxt, Astro) |
-| `culture` | Auto-resolved | Optional locale override (e.g. `de-DE`, `ar`, `he`); resolves UI strings &amp; automatic `dir="rtl"` via `GET /api/merchello/storefront/localization` across all 28 Umbraco v17 languages |
+| `culture` | Auto-resolved | Optional locale override (e.g. `de-DE`, `ar`, `he`); resolves UI strings &amp; automatic `dir="rtl"` via `GET /api/merchello/storefront/localization` across all 28 Umbraco languages |
 | `api-base` | Per-widget default | Override to point at a remote Merchello backend (for example `https://shop.example.com/api/merchello/storefront`) |
 
 !!! note "Boolean attributes"

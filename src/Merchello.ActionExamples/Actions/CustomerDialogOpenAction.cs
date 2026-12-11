@@ -14,7 +14,7 @@ public class CustomerDialogOpenAction : IMerchelloAction
         Icon = "icon-chat",
         Description = "Opens a sidebar panel showing customer details.",
         SortOrder = 100,
-        SidebarJsModule = "/_content/Merchello.ActionExamples/merchello-action-examples.js",
+        SidebarJsModule = "/merchello-action-examples.js",
         SidebarElementTag = "merchello-customer-panel",
         SidebarSize = "medium"
     };

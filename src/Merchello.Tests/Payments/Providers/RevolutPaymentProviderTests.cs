@@ -276,13 +276,14 @@ public class RevolutPaymentProviderTests
     }
 
     [Theory]
-    [InlineData("JPY", 1500, 1500L)]
-    [InlineData("KWD", 12.500, 12500L)]
+    [InlineData("JPY", "1500", 1500L)]
+    [InlineData("KWD", "12.500", 12500L)]
     public async Task CreatePaymentSessionAsync_WithoutCurrencyService_UsesIso4217FallbackTable(
         string currency,
-        decimal amount,
+        string amountText,
         long expectedMinorUnits)
     {
+        var amount = decimal.Parse(amountText, CultureInfo.InvariantCulture);
         string? capturedBody = null;
         var handler = new StubHttpMessageHandler(async (req, _) =>
         {
@@ -342,11 +343,12 @@ public class RevolutPaymentProviderTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(-10.50)]
+    [InlineData("0")]
+    [InlineData("-10.50")]
     public async Task CreatePaymentSessionAsync_AndCreatePaymentLinkAsync_RejectNonPositiveAmountWithoutHttpCalls(
-        decimal invalidAmount)
+        string invalidAmountText)
     {
+        var invalidAmount = decimal.Parse(invalidAmountText, CultureInfo.InvariantCulture);
         var httpCalled = false;
         var handler = new StubHttpMessageHandler((_, _) =>
         {

@@ -243,6 +243,36 @@ public class OrdersApiController(
     }
 
     /// <summary>
+    /// Get a single warehouse-level fulfillment order summary by order ID.
+    /// </summary>
+    [HttpGet("orders/fulfillment-orders/{orderId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<FulfillmentOrderLookupDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetFulfillmentOrder(Guid orderId, CancellationToken ct)
+    {
+        var order = await invoiceService.GetOrderWithDetailsAsync(orderId, ct);
+        if (order == null)
+        {
+            return NotFound("Order not found");
+        }
+
+        var invoice = order.Invoice;
+        if (invoice == null && order.InvoiceId != Guid.Empty)
+        {
+            invoice = await invoiceService.GetInvoiceAsync(order.InvoiceId, ct);
+        }
+
+        if (invoice == null || invoice.IsDeleted || !invoice.StoreId.MatchesStoreScope(storeContext))
+        {
+            return NotFound("Order not found");
+        }
+
+        var lookup = await ordersDtoMapper.MapToFulfillmentOrderLookupAsync(order, invoice, ct);
+        return Ok(lookup);
+    }
+
+    /// <summary>
     /// Soft-delete multiple orders/invoices
     /// </summary>
     [HttpPost("orders/delete")]
@@ -758,6 +788,30 @@ public class OrdersApiController(
         if (CrudError(result) is { } error) return error;
 
         var shipment = result.ResultObject!;
+        var productImages = await GetProductImagesForShipment(shipment, ct);
+        return Ok(ordersDtoMapper.MapToShipmentDetail(shipment, productImages));
+    }
+
+    /// <summary>
+    /// Get shipment details by ID
+    /// </summary>
+    [HttpGet("shipments/{shipmentId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<ShipmentDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetShipment(Guid shipmentId, CancellationToken ct)
+    {
+        if (await EnsureShipmentInStoreScopeAsync(shipmentId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var shipment = await shipmentService.GetShipmentByIdAsync(shipmentId, ct);
+        if (shipment == null)
+        {
+            return NotFound("Shipment not found");
+        }
+
         var productImages = await GetProductImagesForShipment(shipment, ct);
         return Ok(ordersDtoMapper.MapToShipmentDetail(shipment, productImages));
     }

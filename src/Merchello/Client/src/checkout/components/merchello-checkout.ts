@@ -152,7 +152,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
   protected override render(): TemplateResult {
     if (this._bootError) {
       return html`
-        <div role="alert" class="max-w-lg mx-auto my-12 rounded-xl border border-red-200 bg-red-50 p-6 text-center">
+        <div role="alert" class="w-full max-w-lg mx-auto my-12 rounded-xl border border-red-200 bg-red-50 p-6 text-center">
           <p class="text-sm font-medium text-red-800">${this._bootError}</p>
           <a href="/" class="mt-4 inline-block text-sm text-accent underline">Return to store</a>
         </div>
@@ -161,7 +161,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
     if (!this.engine) {
       return html`
-        <div class="py-10 space-y-4">
+        <div class="w-full py-10 space-y-4">
           <div class="h-12 checkout-skeleton rounded-lg"></div>
           <div class="h-40 checkout-skeleton rounded-lg"></div>
           <div class="h-40 checkout-skeleton rounded-lg"></div>
@@ -172,7 +172,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
     const s = this.engine.state;
     if (s.basket.isEmpty || s.basket.lineItems.length === 0) {
       return html`
-        <div role="status" class="max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 text-center">
+        <div role="status" class="w-full max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 text-center">
           <h2 class="font-heading text-xl font-semibold text-gray-900">
             ${this.engine.t("checkout.emptyBasketTitle", "Your basket is empty")}
           </h2>
@@ -212,21 +212,24 @@ export class MerchelloCheckoutElement extends LightDomElement {
         ${s.announcement}
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-0 ${showMobilePayBar ? "pb-32 lg:pb-10" : "pb-10"}">
+      <div class="lg:grow lg:shrink-0 w-full grid grid-cols-1 lg:grid-cols-12 gap-0">
         <!-- Right Column on Desktop / TOP Collapsible Summary on Mobile -->
         <aside
           aria-label=${this.engine.t("checkout.orderSummary", "Order summary")}
-          class="order-first lg:order-last lg:col-span-5 relative lg:border-l lg:border-gray-200"
+          class="order-first lg:order-last lg:col-span-5 relative lg:isolate lg:border-s checkout-summary-border"
         >
-          <div class="hidden lg:block absolute inset-y-0 start-0 w-[200vw] checkout-summary-bg -z-10"></div>
-          <div class="lg:ps-8 lg:pt-8 lg:pe-2 lg:sticky lg:top-6">
+          <div
+            class="hidden lg:block absolute inset-y-0 start-0 w-[200vw] checkout-summary-bg -z-10 pointer-events-none"
+            aria-hidden="true"
+          ></div>
+          <div class="lg:ps-8 lg:pt-8 lg:pb-10 lg:pe-2 lg:sticky lg:top-6">
             <merchello-order-summary .engine=${this.engine}></merchello-order-summary>
             ${this._renderSlot("summary-footer")}
           </div>
         </aside>
 
         <!-- Left Column: Delivery-First Checkout Flow -->
-        <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pe-10">
+        <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pe-10 ${showMobilePayBar ? "pb-32 lg:pb-10" : "pb-10"}">
           <!-- Abandoned Cart Recovery Banner -->
           ${s.recoveryNotice || s.recoveryWarnings.length > 0
             ? html`

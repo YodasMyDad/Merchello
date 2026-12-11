@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
@@ -137,20 +138,27 @@ public class TaxInclusiveDiscountDisplayTests : IClassFixture<ServiceTestFixture
     #region Percentage Discount Scenarios
 
     [Theory]
-    [InlineData(100.00, 10, 20, 1.0, "USD", 10.00, 12.00)]   // $100, 10% off, 20% VAT → $10 * 1.20 = $12
-    [InlineData(49.99, 25, 20, 1.0, "USD", 12.50, 15.00)]     // $49.99, 25% off, 20% VAT → 12.4975→12.50 * 1.20 = 15.00
-    [InlineData(19.99, 10, 20, 1.0, "USD", 2.00, 2.40)]       // Exact bug case
-    [InlineData(100.00, 50, 10, 1.0, "USD", 50.00, 55.00)]    // $100, 50% off, 10% VAT → $50 * 1.10 = $55
-    [InlineData(100.00, 10, 0, 1.0, "USD", 10.00, 10.00)]     // $100, 10% off, 0% VAT → no tax on discount
+    [InlineData("100.00", "10", "20", "1.0", "USD", "10.00", "12.00")]   // $100, 10% off, 20% VAT → $10 * 1.20 = $12
+    [InlineData("49.99", "25", "20", "1.0", "USD", "12.50", "15.00")]     // $49.99, 25% off, 20% VAT → 12.4975→12.50 * 1.20 = 15.00
+    [InlineData("19.99", "10", "20", "1.0", "USD", "2.00", "2.40")]       // Exact bug case
+    [InlineData("100.00", "50", "10", "1.0", "USD", "50.00", "55.00")]    // $100, 50% off, 10% VAT → $50 * 1.10 = $55
+    [InlineData("100.00", "10", "0", "1.0", "USD", "10.00", "10.00")]     // $100, 10% off, 0% VAT → no tax on discount
     public void PercentageDiscount_SingleProduct_CalculatesCorrectTaxInclusiveAmount(
-        decimal productPrice,
-        decimal discountPercentage,
-        decimal taxRate,
-        decimal exchangeRate,
+        string productPriceText,
+        string discountPercentageText,
+        string taxRateText,
+        string exchangeRateText,
         string currencyCode,
-        decimal expectedExTaxDiscount,
-        decimal expectedIncTaxDiscount)
+        string expectedExTaxDiscountText,
+        string expectedIncTaxDiscountText)
     {
+        var productPrice = decimal.Parse(productPriceText, CultureInfo.InvariantCulture);
+        var discountPercentage = decimal.Parse(discountPercentageText, CultureInfo.InvariantCulture);
+        var taxRate = decimal.Parse(taxRateText, CultureInfo.InvariantCulture);
+        var exchangeRate = decimal.Parse(exchangeRateText, CultureInfo.InvariantCulture);
+        var expectedExTaxDiscount = decimal.Parse(expectedExTaxDiscountText, CultureInfo.InvariantCulture);
+        var expectedIncTaxDiscount = decimal.Parse(expectedIncTaxDiscountText, CultureInfo.InvariantCulture);
+
         var basket = CreateBasket(currencyCode, "$");
 
         var product = CreateProductLineItem(productPrice, 1, taxRate, "PROD-001");
@@ -331,12 +339,13 @@ public class TaxInclusiveDiscountDisplayTests : IClassFixture<ServiceTestFixture
     #region Multi-Currency Scenarios
 
     [Theory]
-    [InlineData(0.79, "GBP", "£")]   // USD to GBP
-    [InlineData(1.25, "EUR", "€")]   // USD to EUR
-    [InlineData(150, "JPY", "¥")]    // USD to JPY (0 decimal places)
+    [InlineData("0.79", "GBP", "£")]   // USD to GBP
+    [InlineData("1.25", "EUR", "€")]   // USD to EUR
+    [InlineData("150", "JPY", "¥")]    // USD to JPY (0 decimal places)
     public void PercentageDiscount_WithCurrencyConversion_AppliesRateCorrectly(
-        decimal exchangeRate, string currencyCode, string currencySymbol)
+        string exchangeRateText, string currencyCode, string currencySymbol)
     {
+        var exchangeRate = decimal.Parse(exchangeRateText, CultureInfo.InvariantCulture);
         var basket = CreateBasket("USD", "$");
 
         var product = CreateProductLineItem(100m, 1, 20m, "PROD-001");
@@ -840,12 +849,13 @@ public class TaxInclusiveDiscountDisplayTests : IClassFixture<ServiceTestFixture
     }
 
     [Theory]
-    [InlineData(0.79, "GBP", "£")]   // USD to GBP
-    [InlineData(1.25, "EUR", "€")]   // USD to EUR
-    [InlineData(150, "JPY", "¥")]    // USD to JPY (0 decimal places)
+    [InlineData("0.79", "GBP", "£")]   // USD to GBP
+    [InlineData("1.25", "EUR", "€")]   // USD to EUR
+    [InlineData("150", "JPY", "¥")]    // USD to JPY (0 decimal places)
     public void OrderLevelDiscount_WithCurrencyConversion_ReconciliationHolds(
-        decimal exchangeRate, string currencyCode, string currencySymbol)
+        string exchangeRateText, string currencyCode, string currencySymbol)
     {
+        var exchangeRate = decimal.Parse(exchangeRateText, CultureInfo.InvariantCulture);
         var basket = CreateBasket("USD", "$");
 
         var product = CreateProductLineItem(100m, 1, 20m, "PROD-001");

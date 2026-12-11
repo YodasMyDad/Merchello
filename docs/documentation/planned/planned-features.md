@@ -1,15 +1,16 @@
 ---
-description: Shipped Pre-v19 parity features and remaining post-parity 4.x roadmap items for Merchello.
+description: Shipped Umbraco 17/18/19 platform parity features and remaining post-parity 4.x+ roadmap items for Merchello.
 ---
 
 # Roadmap &amp; Planned Features
 
-Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap across `2.x` (Umbraco 17 LTS) and `3.x` (Umbraco 18) with **zero breaking changes**. Features that were previously scaffolded-only—**Gift Cards**, **Multi-Gateway Subscriptions**, **Customer Account Portal &amp; Saved Addresses**, and **Pluggable Product Search**—are now fully shipped and documented!
+Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap across `2.x` (Umbraco 17 LTS), `3.x` (Umbraco 18), and **`4.x` (`4.7.0`, Umbraco 19 / `.NET 11`)** with **100% feature and EF Core migration parity** and zero breaking changes within each line. Features that were previously scaffolded-only—**Gift Cards**, **Multi-Gateway Subscriptions**, **Customer Account Portal &amp; Saved Addresses**, and **Pluggable Product Search**—are all shipped and documented!
 
-## Recently Shipped in `2.x` / `3.x`
+## Shipped in `2.x` / `3.x` / `4.x`
 
 | Capability | Status | Documentation |
 | --- | --- | --- |
+| **Umbraco 19 &amp; `.NET 11` (`4.x`, Runtime Async, Cookie Auth, `uSync/v19`)** | **Shipped (`4.7.0`)** | [Upgrading to Umbraco 19](../getting-started/upgrading.md#upgrading-to-umbraco-19-v4x) |
 | **Multi-Store Foundation &amp; Store Picker** | **Shipped** | [Multi-Store Guide](../global-commerce/multi-store.md) |
 | **Tax-Inclusive (Gross) Pricing &amp; B2B VAT Stripping** | **Shipped** | [Tax Overview](../tax/tax-overview.md) |
 | **Markets &amp; Fixed Per-Currency Price Lists** | **Shipped** | [Markets &amp; Price Lists](../global-commerce/markets-and-price-lists.md) |
@@ -27,15 +28,15 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 
 ---
 
-## Remaining Post-Parity Roadmap (`4.x` / Umbraco v19)
+## Remaining Post-Parity Roadmap (`4.x+`)
 
-The following scaffolded EF Core capabilities and enterprise differentiators target future `4.x` releases. Full architectural specs live in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future).
+The following scaffolded EF Core capabilities and enterprise differentiators target follow-up `4.x+` releases after `4.7.0` platform parity (including native Umbraco Search provider, Umbraco 19 Core Segments integration, and reusable Library block rendering). Full architectural specs live in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future).
 
 ### Returns / RMA
 Line-item self-service and staff RMA workflow (`Return`, `ReturnLineItem`, `ReturnReason` tables already scaffolded) with condition grading, warehouse restocking, restocking fees, and refund/exchange/store-credit resolution.
 
 ### Full Domain Audit Trail UI
-`AuditTrailEntry` is already actively populated for MCP proposals and GDPR/Customer Merge actions; `4.x` expands this to a domain-wide notification-driven audit stream with a searchable Backoffice timeline viewer.
+`AuditTrailEntry` is already actively populated for MCP proposals and GDPR/Customer Merge actions; `4.x+` expands this to a domain-wide notification-driven audit stream with a searchable Backoffice timeline viewer.
 
 ### Global Config-Driven Rate Limiting v2
 Extends the existing `IRateLimiter` (27+ call sites) and `"downloads"` / `"ucp"` / `"mcp-oauth"` policies into centralized HTTP middleware with configurable per-route buckets, RFC 6585 headers, telemetry, and Redis backend.

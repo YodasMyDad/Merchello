@@ -40,4 +40,27 @@ public interface IOrdersDtoMapper
     /// Maps shipment to shipment detail DTO.
     /// </summary>
     ShipmentDetailDto MapToShipmentDetail(Shipment shipment, Dictionary<Guid, string?> productImages);
+
+    /// <summary>
+    /// Maps a single warehouse-level fulfillment order and parent invoice to a lookup DTO.
+    /// </summary>
+    Task<FulfillmentOrderLookupDto> MapToFulfillmentOrderLookupAsync(
+        Order order,
+        Invoice invoice,
+        CancellationToken ct = default) =>
+        Task.FromResult(new FulfillmentOrderLookupDto
+        {
+            Id = order.Id,
+            InvoiceId = invoice.Id,
+            InvoiceNumber = invoice.InvoiceNumber,
+            CustomerName = invoice.BillingAddress?.Name ?? string.Empty,
+            CustomerEmail = invoice.BillingAddress?.Email,
+            WarehouseId = order.WarehouseId,
+            Status = order.Status,
+            StatusLabel = order.Status.ToString(),
+            ItemCount = order.LineItems?.Sum(li => li.Quantity) ?? 0,
+            ShippingCost = order.ShippingCost,
+            CurrencyCode = invoice.CurrencyCode,
+            DateCreated = order.DateCreated
+        });
 }

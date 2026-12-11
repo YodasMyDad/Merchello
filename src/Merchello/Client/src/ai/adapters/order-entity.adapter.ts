@@ -109,6 +109,8 @@ export class MerchelloOrderAiEntityAdapter implements UaiEntityAdapterApi {
           warehouseName: o.warehouseName ?? null,
           status: o.status,
           statusLabel: o.statusLabel,
+          customOrderStatusAlias: o.customOrderStatusAlias ?? null,
+          customOrderStatusName: o.customOrderStatusName ?? null,
           shippingCost: o.shippingCost,
           deliveryMethod: o.deliveryMethod,
           fulfilmentProviderName: o.fulfilmentProviderName ?? null,

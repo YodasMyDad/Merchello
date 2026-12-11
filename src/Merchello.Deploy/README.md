@@ -1,6 +1,6 @@
 # Umbraco.Community.Merchello.Deploy
 
-Umbraco Deploy / Cloud UDI artifact connector for **Merchello** on Umbraco 17 LTS (`2.x`, Umbraco `[17.4.0, 18.0.0)`) and Umbraco 18 (`3.x`, Umbraco `[18.0.0, 19.0.0)`).
+Umbraco Deploy / Cloud UDI artifact connector for **Merchello** on Umbraco 17 LTS (`2.x`, `[17.4.0, 18.0.0)`), Umbraco 18 (`3.x`, `[18.0.0, 19.0.0)`), and Umbraco 19 (`4.x`, `[19.0.0, 20.0.0)`).
 
 ## Features
 
@@ -11,7 +11,7 @@ Umbraco Deploy / Cloud UDI artifact connector for **Merchello** on Umbraco 17 LT
 ## Installation
 
 ```bash
-# Umbraco 17 LTS (2.x) — use --version 3.* for Umbraco 18
+# Umbraco 17 LTS (2.x) — use 3.* for Umbraco 18, or 4.* for Umbraco 19 (.NET 11)
 dotnet add package Umbraco.Community.Merchello.Deploy --version 2.*
 ```
 

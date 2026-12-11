@@ -9,6 +9,8 @@ public class ShipmentDetailDto
 {
     public Guid Id { get; set; }
     public Guid OrderId { get; set; }
+    public Guid? InvoiceId { get; set; }
+    public string? InvoiceNumber { get; set; }
 
     /// <summary>
     /// Current status of the shipment

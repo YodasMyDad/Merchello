@@ -18,7 +18,7 @@
     "providersManageDescription": "Configure payment, shipping, tax, fulfillment, exchange rate, and address lookup providers and API credentials."
   },
   "uaiToolScope": {
-    "merchello-catalog-readLabel": "Merchello Catalog (Read)"
+    "merchelloCatalogReadLabel": "Merchello Catalog (Read)"
   },
   "merchelloCommon": {
     "cancelling": "Canceling...",
@@ -30,5 +30,9 @@
     "authorised": "Authorized",
     "readyToFulfil": "Ready to Fulfill",
     "cancelled": "Canceled"
+  },
+  "merchelloPropertyEditors": {
+    "orderPickerLabel": "Merchello Fulfillment Order Picker",
+    "fulfilmentProviderPickerLabel": "Merchello Fulfillment Provider Picker"
   }
 }

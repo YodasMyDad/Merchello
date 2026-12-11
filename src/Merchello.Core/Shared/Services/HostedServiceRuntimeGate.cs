@@ -24,7 +24,7 @@ public static class HostedServiceRuntimeGate
     {
         using (ExecutionContext.SuppressFlow())
         {
-            return run(cancellationToken);
+            return Task.Run(() => run(cancellationToken));
         }
     }
 

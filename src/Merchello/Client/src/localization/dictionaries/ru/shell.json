@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Стартовая витрина запущена",
     "starterKitInstallWarningHeadline": "Примечание о стартовой витрине",
     "starterKitInstallFailedHeadline": "Ошибка импорта стартовой витрины",
-    "starterKitInstallFailedFallback": "Не удалось установить стартовую витрину сейчас. Вы также можете выполнить Настройки > uSync > Импорт.",
+    "starterKitInstallFailedFallback": "Не удалось установить стартовую витрину сейчас. Вы также можете выполнить импорт на панели управления uSync.",
     "installingStarterKit": "Установка..."
   },
   "merchelloSetup": {

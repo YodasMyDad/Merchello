@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
 namespace Merchello.Automate.Actions.Orders;
@@ -7,8 +8,9 @@ public sealed class CreateDraftOrderPaymentLinkActionSettings
 {
     [Required]
     [Field(
-        Label = "Draft Order ID",
-        Description = "The Merchello draft order GUID to generate a hosted payment link for (supports ${...} bindings).",
+        Label = "Draft Order",
+        Description = "Choose the Merchello draft order to generate a hosted payment link for.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.DraftOrderPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string DraftOrderId { get; set; } = string.Empty;
