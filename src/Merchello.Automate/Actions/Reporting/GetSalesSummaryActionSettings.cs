@@ -14,8 +14,10 @@ public sealed class GetSalesSummaryActionSettings
     public string Period { get; set; } = "Yesterday";
 
     [Field(
-        Label = "Custom Start Date (ISO 8601 UTC)",
-        Description = "Required when Reporting Period is Custom (supports ${...} bindings).",
+        Label = "Custom Start Date (UTC)",
+        Description = "Required when Reporting Period is Custom.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.DatePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.DatePickerDateOnly,
         SupportsBindings = true,
         VisibleWhen = nameof(Period),
         VisibleWhenValues = ["Custom"],
@@ -23,8 +25,10 @@ public sealed class GetSalesSummaryActionSettings
     public string? StartDateUtc { get; set; }
 
     [Field(
-        Label = "Custom End Date (ISO 8601 UTC)",
-        Description = "Required when Reporting Period is Custom (supports ${...} bindings).",
+        Label = "Custom End Date (UTC)",
+        Description = "Required when Reporting Period is Custom.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.DatePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.DatePickerDateOnly,
         SupportsBindings = true,
         VisibleWhen = nameof(Period),
         VisibleWhenValues = ["Custom"],
@@ -33,9 +37,11 @@ public sealed class GetSalesSummaryActionSettings
 
     [Field(
         Label = "Store",
-        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        Description = "Optional Merchello store scope. Leave as 'Default store' to use the default store.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerActionOptional,
         SupportsBindings = true,
+        BindingMustResolve = true,
         Group = "Advanced",
         SortOrder = 10)]
     public string? StoreId { get; set; }

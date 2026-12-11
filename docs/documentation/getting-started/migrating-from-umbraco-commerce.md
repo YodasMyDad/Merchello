@@ -5,7 +5,7 @@ description: Practical agency guide mapping Umbraco Commerce concepts, APIs, Dev
 
 # Switching from Umbraco Commerce
 
-If your agency already knows **Umbraco Commerce** (formerly Vendr), moving an existing client—or starting your next Umbraco 17/18 project—on **Merchello** takes hours, not weeks. Every core mental model you rely on exists in Merchello under clean, idiomatic `.NET 10` services with **zero commercial licensing fees**.
+If your agency already knows **Umbraco Commerce** (formerly Vendr), moving an existing client—or starting your next Umbraco 17, 18, or 19 project—on **Merchello** takes hours, not weeks. Every core mental model you rely on exists in Merchello under clean, idiomatic `.NET 10` / `.NET 11` services with **zero commercial licensing fees**.
 
 ## Migration Journey at a Glance
 

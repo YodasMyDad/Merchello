@@ -16,12 +16,19 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.CatalogRead,
     Tags = ["merchello", "datasync", "import", "export", "catalog"])]
 public sealed class GetDataSyncOverviewTool(
-    IServiceScopeFactory serviceScopeFactory) : AIToolBase
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<StoreScopedToolArgs>
 {
     public override string Description =>
         "Gets Merchello's DataSync import/export overview, available source adapters (Shopify CSV, Merchello Extended CSV), and recent import/export runs.";
 
-    protected override async Task<object> ExecuteAsync(CancellationToken cancellationToken = default)
+    protected override string? DescribeInvocation(StoreScopedToolArgs args) =>
+        string.IsNullOrWhiteSpace(args.StoreKey)
+            ? "Loading Merchello DataSync overview"
+            : $"Loading Merchello DataSync overview for '{args.StoreKey}'";
+
+    protected override async Task<object> ExecuteAsync(
+        StoreScopedToolArgs args,
+        CancellationToken cancellationToken = default)
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
@@ -30,9 +37,14 @@ public sealed class GetDataSyncOverviewTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
-        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+            scope.ServiceProvider,
+            authorizer,
+            args.StoreKey,
+            cancellationToken);
+        if (storeLease.ErrorResult is not null)
         {
-            return storeDenied;
+            return storeLease.ErrorResult;
         }
 
         var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();

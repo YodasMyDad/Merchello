@@ -1,6 +1,6 @@
-# Umbraco v17 Backoffice UI/UX Guide (Merchello)
+# Umbraco v17 / v18 / v19 Backoffice UI/UX Guide (Merchello)
 
-Source of truth for native Umbraco v17 backoffice UI in `src/Merchello/Client/src/` (TypeScript, Lit, Vite, UUI).
+Source of truth for native Umbraco v17/v18/v19 backoffice UI in `src/Merchello/Client/src/` (TypeScript, Lit, Vite, UUI).
 
 ## 1. Golden Rules
 - Use Umbraco/UUI primitives first (`umb-workspace-editor`, `umb-body-layout`, `uui-box`, `umb-property-layout`, `uui-table`).
@@ -25,7 +25,7 @@ Source of truth for native Umbraco v17 backoffice UI in `src/Merchello/Client/sr
 
 ## 4. Property Actions & Entity Pickers
 
-- **Product fields:** Host inside `<umb-property-dataset .value=${...} @change=${...}>`, render `<umb-property alias="..." label="..." property-editor-ui-alias="..." .config=${[]}>`, keep `alias` identical across DTO, dataset, and `propertyAction` manifests (`forPropertyEditorUis`).
+- **Product fields & Umbraco 19 property editor splits:** Host inside `<umb-property-dataset .value=${...} @change=${...}>`, render `<umb-property alias="..." label="..." property-editor-ui-alias="..." .config=${[]}>`, keep `alias` identical across DTO, dataset, and `propertyAction` manifests (`forPropertyEditorUis`). On `v19/main`, single-select editors use dedicated aliases (`Umb.PropertyEditorUi.Dropdown.Single`, `Umb.PropertyEditorUi.MediaPicker.Single`), numeric/picker bounds use `validationRange: { min, max }` / `validationLimit: { min, max }`, condition classes must assign `this.permitted = Boolean(...)` explicitly, and custom property editors MUST react to `value` changes in place (Umbraco 19 reuses editor instances across culture/variant switches instead of recreating them).
 - **Entity inputs & zero-GUID rule (CRITICAL):** Never ask merchants or editors to find and paste raw GUIDs anywhere in the Backoffice UI. Prefer `umb-input-{document,media,document-type,media-type,language}`, `umb-user-group-input`, `MERCHELLO_PRODUCT_PICKER_MODAL`, or populated `<uui-select>` dropdowns over text inputs.
 
 ## 5. Tokens & Status Badge Contrast (CRITICAL)
@@ -59,7 +59,7 @@ Source of truth for native Umbraco v17 backoffice UI in `src/Merchello/Client/sr
 
 ## 9. Ecosystem Integrations, Extension Manifests & Storefront Widgets
 
-- **Auth & SignalR:** Default fetch `credentials: "include"` (`__Host-umbAccessToken`) and SignalR `withCredentials: true`. `MerchelloDataSyncHub` broadcasts strictly to authorized per-run groups (`SubscribeRun`/`UnsubscribeRun`, never `Clients.All`).
+- **Auth & SignalR (Umbraco 19 Cookie Auth):** Default fetch `credentials: "include"` (`__Host-umbAccessToken` / Umbraco 19 backoffice auth cookie) and SignalR `withCredentials: true`. On `v19/main`, **never** call `authContext.getLatestToken()` / `token()` or pass SignalR `accessTokenFactory`; check `authContext.isAuthorized`, and forward API/401 activity to `UMB_AUTH_SIGNALER_CONTEXT` (`signalActivity()` / `requestTimeout()`) so Umbraco 19's idle timeout dialog does not interrupt active Merchello work. `MerchelloDataSyncHub` broadcasts strictly to authorized per-run groups (`SubscribeRun`/`UnsubscribeRun`, never `Clients.All`).
 - **Reactive Workspace Identity:** Routable workspaces MUST expose RxJS `readonly unique: Observable<string | undefined>` (`id` / `"new"` / `undefined`) and sync `UmbEntityContext.setUnique(...)` for Umbraco & `Umbraco.AI`. `MerchelloProductsWorkspaceContext` exposes `IS_CONTENT_WORKSPACE_CONTEXT = true` + `structure`/`propertyStructureById`.
 - **Zero-Coupling Companion Manifests:**
   - `src/ai/`: `type: "uaiEntityAdapter"` manifests using local type mirrors (never depend on `@umbraco-ai/*`); `src/localization/` supplies `uaiToolScope_{scopeId}{Label,Description}`.

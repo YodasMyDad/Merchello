@@ -151,11 +151,16 @@ foreach ($proj in $projectFiles) {
                         -FilePath $proj.FullName `
                         -Message "$pkgName is $pkgVersion, but Merchello 2.x requires Umbraco CMS >= 17.4.0 (17.8.2+ recommended)." `
                         -Guidance "Upgrade Umbraco.Cms to at least 17.4.0 before upgrading Merchello to 2.x."
-                } elseif ($major -ge 18) {
+                } elseif ($major -eq 18) {
                     Add-Finding -Severity Info -Category "Packages" -Code "UMBRACO_18_USE_V3" `
                         -FilePath $proj.FullName `
                         -Message "$pkgName is $pkgVersion (Umbraco 18). Use Merchello 3.x instead of 2.x for Umbraco 18." `
                         -Guidance "Install Umbraco.Community.Merchello 3.x matching Umbraco 18."
+                } elseif ($major -ge 19) {
+                    Add-Finding -Severity Info -Category "Packages" -Code "UMBRACO_19_USE_V4" `
+                        -FilePath $proj.FullName `
+                        -Message "$pkgName is $pkgVersion (Umbraco $major). Use Merchello 4.x instead of 2.x for Umbraco 19." `
+                        -Guidance "Install Umbraco.Community.Merchello 4.x matching Umbraco 19."
                 } else {
                     Add-Finding -Severity Pass -Category "Packages" -Code "UMBRACO_VERSION_OK" `
                         -FilePath $proj.FullName `

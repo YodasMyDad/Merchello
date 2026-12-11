@@ -1,5 +1,5 @@
 ---
-description: Install Merchello on Umbraco 17 LTS (2.x) or Umbraco 18 (3.x) via the Starter Site template or NuGet package, wire up Program.cs, and place your first test order.
+description: Install Merchello on Umbraco 17 LTS (2.x), Umbraco 18 (3.x), or Umbraco 19 (4.x) via the Starter Site template or NuGet package, wire up Program.cs, and place your first test order.
 ---
 
 # Installing Merchello
@@ -36,26 +36,30 @@ description: Install Merchello on Umbraco 17 LTS (2.x) or Umbraco 18 (3.x) via t
 
 ## Prerequisites & Version Compatibility
 
-- **.NET 10 SDK** (`net10.0`)
-- **Umbraco 17 LTS (`17.4.0+`)** or **Umbraco 18 (`18.0.0+`)**
+- **.NET 10 SDK** (`net10.0`) for Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`), or **.NET 11 SDK / runtime `11.0.1+`** (`net11.0`) for **Umbraco 19 (`4.x`)**
+- **Umbraco 17 LTS (`17.4.0+`)**, **Umbraco 18 (`18.0.0+`)**, or **Umbraco 19 (`19.0.0+`)**
 
 Each Merchello major version targets one Umbraco major release line. All **10 lockstep NuGet packages** (`Umbraco.Community.Merchello`, `.Core`, `.Core.Sqlite`, `.Core.SqlServer`, `.AI`, `.Automate`, `.uSync`, `.Deploy`, `.Testing`, and `.StarterSite`) publish together on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
 
-| Merchello Line | Umbraco CMS Range | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* |
-| --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| Merchello Line | Target Framework | Umbraco CMS Range | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* | `uSync.BackOffice` *(optional)* |
+| --- | --- | --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` | `[18.0.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` (Umbraco 19) | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
-!!! tip "Upgrading an existing v1.x store?"
-    Merchello auto-detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes. Run `.\scripts\upgrade-v1-to-v2.ps1` before building and see the [Upgrading Guide (v1.x → 2.x / 3.x)](./upgrading.md).
+!!! tip "Upgrading an existing store?"
+    Merchello auto-detects `v1.x` databases on first boot, pauses legacy unpaid-invoice expiration until confirmed, and launches the interactive **Backoffice Upgrade Assistant** with 1-click fixes. Run `.\scripts\upgrade-v1-to-v2.ps1` before building and see the [Upgrading Guide (v1.x / 2.x / 3.x → 2.x / 3.x / 4.x)](./upgrading.md).
 
 ## Option 1: Starter Site Template (New Projects)
 
-Scaffolds a complete working store mirroring [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) with Merchello referenced via NuGet and pre-exported uSync content. Install the latest `2.x` release for Umbraco 17 LTS or `3.x` for Umbraco 18:
+Scaffolds a complete working store mirroring [src/Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) with Merchello referenced via NuGet and pre-exported uSync content. Pick the template line matching your Umbraco version (`2.*` for Umbraco 17 LTS, `3.*` for Umbraco 18, or `4.*` for Umbraco 19 on `.NET 11`):
 
 ```bash
-# Install the latest Starter Site template (append ::<version> to target a specific 2.x or 3.x release)
-dotnet new install Umbraco.Community.Merchello.StarterSite
+# Install the Starter Site template for your Umbraco major version (use @<version> on .NET 11 SDK)
+dotnet new install Umbraco.Community.Merchello.StarterSite@2.*   # Umbraco 17 LTS (.NET 10)
+dotnet new install Umbraco.Community.Merchello.StarterSite@3.*   # Umbraco 18 (.NET 10)
+dotnet new install Umbraco.Community.Merchello.StarterSite@4.*   # Umbraco 19 (.NET 11)
+
 dotnet new merchello-starter -n MyStore
 # Optional: override the default MyStore.Web project name
 dotnet new merchello-starter -n MyStore --projectName MyCustomProjectName
@@ -65,18 +69,19 @@ See the [Starter Site Walkthrough](./starter-site-walkthrough.md) or watch the [
 
 ## Option 2: NuGet Package (Existing Project)
 
-Install `Umbraco.Community.Merchello` (pick a `2.x` release for Umbraco 17 LTS or `3.x` for Umbraco 18) plus any optional companion packages you need:
+Install `Umbraco.Community.Merchello` matching your Umbraco major line (`2.*` for Umbraco 17 LTS, `3.*` for Umbraco 18, or `4.*` for Umbraco 19 on `.NET 11`) plus any optional companion packages you need:
 
 ```bash
 # Core ecommerce package (pulls .Core, .Core.Sqlite, and .Core.SqlServer transitively)
-dotnet add package Umbraco.Community.Merchello
+# Replace 2.* with 3.* (Umbraco 18) or 4.* (Umbraco 19 / .NET 11)
+dotnet add package Umbraco.Community.Merchello --version 2.*
 
-# Optional companion packages (match your Merchello major version: 2.x for Umbraco 17, 3.x for Umbraco 18)
-dotnet add package Umbraco.Community.Merchello.AI       # 6 entity adapters, 25 RBAC Copilot tools (22 read + 3 staging), KnowledgeSet
-dotnet add package Umbraco.Community.Merchello.Automate # 36 store-aware triggers & 30 actions for Umbraco Automate
-dotnet add package Umbraco.Community.Merchello.uSync    # Zero-PII/zero-secret store config sync
-dotnet add package Umbraco.Community.Merchello.Deploy   # Umbraco Deploy UDI artifact connector
-dotnet add package Umbraco.Community.Merchello.Testing  # Test project only: fluent builders & InMemoryMerchelloTestHost
+# Optional companion packages (match your Merchello major line: 2.*, 3.*, or 4.*)
+dotnet add package Umbraco.Community.Merchello.AI --version 2.*       # 6 entity adapters, 25 RBAC Copilot tools (22 read + 3 staging), KnowledgeSet
+dotnet add package Umbraco.Community.Merchello.Automate --version 2.* # 36 store-aware triggers & 30 actions for Umbraco Automate
+dotnet add package Umbraco.Community.Merchello.uSync --version 2.*    # Zero-PII/zero-secret store config sync
+dotnet add package Umbraco.Community.Merchello.Deploy --version 2.*   # Umbraco Deploy UDI artifact connector
+dotnet add package Umbraco.Community.Merchello.Testing --version 2.*  # Test project only: fluent builders & InMemoryMerchelloTestHost
 ```
 
 ### Register in `Program.cs`
@@ -167,7 +172,7 @@ await app.RunAsync();
 </figure>
 </div>
 
-3. **Starter content & sample data (dev only):** For the Starter Site template, run **Settings > uSync** import (see [Starter Site Walkthrough](./starter-site-walkthrough.md)) and optionally enable sample data on Step 5 of the Setup Wizard or under **Store Settings** (see [Seed Data](./seed-data.md)).
+3. **Starter content & sample data (dev only):** For the Starter Site template, the Setup Wizard can automatically import the starter storefront uSync content and sample data on Step 5 — or run **Import** anytime from the **uSync** dashboard (**Settings > uSync** on Umbraco 17/18, or the top-level **Synchronisation** section on Umbraco 19; see [Starter Site Walkthrough](./starter-site-walkthrough.md) and [Seed Data](./seed-data.md)).
 4. **Place a test order:** Open a product page, add to basket, visit `/checkout`, and complete payment with **Purchase Order** (any PO number, e.g. `PO-2026-0042`). *(Note: Umbraco executes custom `IContentFinder` routes like `/checkout` and product URLs only after at least one published Umbraco content node exists; `/umbraco` and `/api/merchello/*` work immediately.)*
 
 <div class="merch-gallery" markdown="1">

@@ -454,6 +454,7 @@ import type {
   OrderPageDto,
   OrderDetailDto,
   OrderListItemDto,
+  FulfillmentOrderLookupDto,
   OrderListParams,
   OrderStatsDto,
   DashboardStatsDto,
@@ -1562,6 +1563,10 @@ export const MerchelloApi = {
     return apiGet<OrderPageDto>(`orders${queryString ? `?${queryString}` : ''}`);
   },
   getOrder: (id: string) => apiGet<OrderDetailDto>(`orders/${id}`),
+  getFulfillmentOrder: (orderId: string) =>
+    apiGet<FulfillmentOrderLookupDto>(`orders/fulfillment-orders/${encodeURIComponent(orderId)}`),
+  getShipment: (shipmentId: string) =>
+    apiGet<ShipmentDetailDto>(`shipments/${encodeURIComponent(shipmentId)}`),
   addInvoiceNote: (invoiceId: string, data: AddInvoiceNoteDto) =>
     apiPost<InvoiceNoteDto>(`orders/${invoiceId}/notes`, data),
   updateBillingAddress: (invoiceId: string, address: AddressDto) =>

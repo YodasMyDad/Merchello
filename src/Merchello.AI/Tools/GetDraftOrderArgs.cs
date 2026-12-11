@@ -7,4 +7,6 @@ namespace Merchello.AI.Tools;
 /// </summary>
 public sealed record GetDraftOrderArgs(
     [property: Description("The GUID of the Merchello draft order / B2B quote to inspect.")]
-    Guid DraftOrderId);
+    Guid DraftOrderId,
+    [property: Description("Optional Merchello store key (e.g. 'uk-store') or store GUID. Omit to use the active store.")]
+    string? StoreKey = null);

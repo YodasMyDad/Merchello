@@ -1,20 +1,21 @@
 # Merchello
 
-**Enterprise open-source ecommerce for Umbraco v17 LTS & v18 (`net10.0`).** Umbraco's most complete MIT-licensed ecommerce platform — featuring Multi-Store & Multi-Language commerce, Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, Multi-Gateway Subscriptions (Stripe, PayPal, Braintree), Component-Inventory Product Bundles, Gift Cards, Draft Orders, Drop-In Storefront Web Components, a built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI & Umbraco Automate companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
+**Enterprise open-source ecommerce for Umbraco v17 LTS (`net10.0`), v18 (`net10.0`) & v19 (`net11.0`).** Umbraco's most complete MIT-licensed ecommerce platform — featuring Multi-Store & Multi-Language commerce, Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, Multi-Gateway Subscriptions (Stripe, PayPal, Braintree), Component-Inventory Product Bundles, Gift Cards, Draft Orders, Drop-In Storefront Web Components, a built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI & Umbraco Automate companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
 
 ## Full Documentation & Upgrade Guide
 
 - **Documentation:** [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/) for installation, starter-site walkthrough, configuration reference, checkout flow, custom providers, and storefront/admin/webhook API references.
-- **Upgrading from v1.x?** Read the [Upgrading Guide (v1.x → v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/) before updating packages.
+- **Upgrading?** Read the [Upgrading Guide (v1.x / v2.x / v3.x → v2 / v3 / v4)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/) before updating packages.
 
 ## Umbraco Version Compatibility
 
 Each Merchello major version targets one Umbraco CMS major release line:
 
-| Merchello Version | Umbraco CMS | `Umbraco.AI.Core` (optional) | `Umbraco.Automate.Core` (optional) |
-| --- | --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| Merchello Version | Target Framework | Umbraco CMS | `Umbraco.AI.Core` (optional) | `Umbraco.Automate.Core` (optional) |
+| --- | --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` (Umbraco 19) | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 ## Getting Started
 
@@ -23,26 +24,30 @@ Each Merchello major version targets one Umbraco CMS major release line:
 Scaffolds a brand-new Umbraco project (`MyStore.Web`) with Merchello pre-installed and a complete example storefront (product pages, categories, add-to-cart, checkout, order confirmations) ready to run and customize:
 
 ```bash
-# Umbraco 17 LTS (Merchello 2.x)
+# Umbraco 17 LTS (.NET 10, Merchello 2.x)
 dotnet new install Umbraco.Community.Merchello.StarterSite@2.*
 dotnet new merchello-starter -n MyStore
 
-# Umbraco 18 (Merchello 3.x)
+# Umbraco 18 (.NET 10, Merchello 3.x)
 dotnet new install Umbraco.Community.Merchello.StarterSite@3.*
+dotnet new merchello-starter -n MyStore
+
+# Umbraco 19 (.NET 11, Merchello 4.x)
+dotnet new install Umbraco.Community.Merchello.StarterSite@4.*
 dotnet new merchello-starter -n MyStore
 ```
 
-Run the site, complete the Umbraco installer, and follow the uSync starter-content walkthrough at [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/).
+Run the site, complete the Umbraco installer, and follow the starter-site walkthrough at [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/).
 
 ### Option 2: NuGet Package Only (Existing Site or Custom Storefront)
 
 Installs the backoffice, admin/storefront/checkout APIs, providers, database, drop-in widgets, and optional built-in checkout without storefront views:
 
 ```bash
-# Umbraco 17 LTS (Merchello 2.x) — use --version 3.* for Umbraco 18
+# Umbraco 17 LTS (Merchello 2.x) — use 3.* for Umbraco 18, or 4.* for Umbraco 19 (.NET 11)
 dotnet add package Umbraco.Community.Merchello --version 2.*
 
-# Optional companion packages (match 2.* or 3.*)
+# Optional companion packages (match 2.*, 3.*, or 4.*)
 dotnet add package Umbraco.Community.Merchello.AI --version 2.*
 dotnet add package Umbraco.Community.Merchello.Automate --version 2.*
 dotnet add package Umbraco.Community.Merchello.uSync --version 2.*
@@ -93,7 +98,7 @@ On first login, open **Merchello** to run the **Setup Wizard** (store identity, 
 
 - **Multi-Store:** unlimited regional brands/B2B portals from one Umbraco install with a pinned sidebar Active Store switcher (including `All Stores` triage), `Store Picker`, domain/path-prefix/Umbraco-root bindings, built-in catalog & warehouse pickers, per-store checkout branding & `~/Views/Checkout/{storeKey}/` Razor overrides, Global vs. Store Override providers, store-scoped webhooks, and per-store User Group RBAC
 - **Markets, Fixed Price Lists & Multi-Currency:** exact manual market prices (`£19.99` / `$24.99` / `€22.99`) with zero reverse-FX rounding drift, Member Group / Segment B2B pricing tiers, psychological rounding (`Dot99`/`Dot95`), live exchange rates (Frankfurter built-in, pluggable providers), and country-to-currency mapping with rate locking at checkout
-- **Multi-Language (i18n) & RTL:** catalog, URL, shipping, checkout, widget, and email translations synced with Umbraco Languages, plus full **28-language Umbraco v17 parity** across both Backoffice and Storefront (`ar`, `bs`, `cs`, `cy`, `da`, `de`, `en`, `en-US`, `es`, `fr`, `he`, `hr`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh`, `zh-TW`) with automatic RTL (`dir="rtl"`) layout support
+- **Multi-Language (i18n) & RTL:** catalog, URL, shipping, checkout, widget, and email translations synced with Umbraco Languages, plus full **28-language Umbraco parity** across both Backoffice and Storefront (`ar`, `bs`, `cs`, `cy`, `da`, `de`, `en`, `en-US`, `es`, `fr`, `he`, `hr`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh`, `zh-TW`) with automatic RTL (`dir="rtl"`) layout support
 
 ### Payments (17 Built-in Providers)
 

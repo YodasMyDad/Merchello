@@ -1,3 +1,4 @@
+using Merchello.Automate.Configuration;
 using Merchello.Automate.Triggers.Base;
 using Umbraco.Automate.Core.Settings;
 
@@ -12,8 +13,10 @@ public sealed class DraftOrderCreatedTriggerSettings : MerchelloTriggerSettingsB
     public decimal? MinimumTotal { get; set; }
 
     [Field(
-        Label = "Currency Code",
-        Description = "Optional 3-letter ISO currency code filter.",
+        Label = "Currency",
+        Description = "Optional currency filter. Leave as 'Any currency' to match all currencies.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CurrencyPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.CurrencyFilter,
         SortOrder = 2)]
     public string? CurrencyCode { get; set; }
 }

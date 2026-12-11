@@ -8,8 +8,10 @@ public sealed class AdjustStockActionSettings
 {
     [Required]
     [Field(
-        Label = "Product Variant ID",
-        Description = "The Merchello product (variant) GUID whose stock should be updated (supports ${...} bindings).",
+        Label = "Product Variant",
+        Description = "Choose the Merchello product variant whose stock should be updated.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.ProductPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.ProductPickerSingle,
         SupportsBindings = true,
         SortOrder = 1)]
     public string ProductId { get; set; } = string.Empty;
@@ -49,9 +51,11 @@ public sealed class AdjustStockActionSettings
 
     [Field(
         Label = "Store",
-        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        Description = "Optional Merchello store scope. Leave as 'Default store' to use the default store.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerActionOptional,
         SupportsBindings = true,
+        BindingMustResolve = true,
         Group = "Advanced",
         SortOrder = 9)]
     public string? StoreId { get; set; }

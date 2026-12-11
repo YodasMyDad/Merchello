@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Authorization.Mapping;
 using Merchello.Authorization.Models;
 using Merchello.Core.Authorization.Models;
@@ -21,13 +22,13 @@ public class MerchelloRefundCapPermissionMapperTests
 
     [Theory]
     [InlineData("unlimited", true, null, false)]
-    [InlineData("cap:100", false, 100.0, false)]
-    [InlineData("cap:250.5|invoice", false, 250.5, true)]
-    [InlineData("cap:0|invoice", false, 0.0, true)]
+    [InlineData("cap:100", false, "100.0", false)]
+    [InlineData("cap:250.5|invoice", false, "250.5", true)]
+    [InlineData("cap:0|invoice", false, "0.0", true)]
     public void TryParseAndFormatPermission_RoundTripsAccurately(
         string token,
         bool expectedUnlimited,
-        double? expectedAmount,
+        string? expectedAmountText,
         bool expectedCumulative)
     {
         var parsed = MerchelloRefundCapGranularPermission.TryParsePermission(
@@ -38,7 +39,7 @@ public class MerchelloRefundCapPermissionMapperTests
 
         parsed.ShouldBeTrue();
         isUnlimited.ShouldBe(expectedUnlimited);
-        maxAmount.ShouldBe(expectedAmount.HasValue ? (decimal)expectedAmount.Value : null);
+        maxAmount.ShouldBe(expectedAmountText is not null ? decimal.Parse(expectedAmountText, CultureInfo.InvariantCulture) : null);
         cumulative.ShouldBe(expectedCumulative);
 
         var formatted = MerchelloRefundCapGranularPermission.FormatPermission(isUnlimited, maxAmount, cumulative);

@@ -75,5 +75,18 @@
     "presetOrderFulfilmentDesc": "View and fulfill orders, manage shipments, and look up customer/catalog details.",
     "presetReadOnlyDesc": "View catalog, orders, discounts, customers, reports, and store settings without write access.",
     "safetyGuardMessage": "Automatic unpaid checkout invoice expiration is paused so pre-upgrade v1 invoices cannot be canceled before you review Step 2."
+  },
+  "merchelloAutomate": {
+    "anyFulfilmentProvider": "Any fulfillment provider",
+    "chooseInvoiceForOrderHint": "Search and select an invoice to inspect its warehouse fulfillment orders.",
+    "chooseOrder": "Choose fulfillment order",
+    "fulfilmentProviderLabel": "Fulfillment provider",
+    "loadingFulfilmentProviders": "Loading fulfillment providers...",
+    "noFulfilmentProviders": "No fulfillment providers available.",
+    "noOrdersOnInvoice": "This invoice has no fulfillment orders.",
+    "retryLoadingFulfilmentProviders": "Retry loading fulfillment providers",
+    "selectFulfilmentProvider": "Select a fulfillment provider...",
+    "unableToLoadFulfilmentProviders": "Unable to load fulfillment providers.",
+    "unableToLoadOrder": "Unable to load fulfillment orders."
   }
 }

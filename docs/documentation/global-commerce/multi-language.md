@@ -1,12 +1,12 @@
 ---
 title: Multi-Language & RTL Localization
-description: Translate Merchello products, URLs (with hreflang), options, collections, filters, shipping options, emails, Backoffice workspaces, widgets, and checkout across all 28 Umbraco v17 languages with native RTL support.
+description: Translate Merchello products, URLs (with hreflang), options, collections, filters, shipping options, emails, Backoffice workspaces, widgets, and checkout across all 28 Umbraco languages with native RTL support.
 ---
 
 # Multi-Language &amp; RTL Localization
 
 <p class="merch-lead">
-  Sell fluently in every market—from translated product slugs and SEO <code>hreflang</code> tags to <strong>100% Backoffice, Checkout, and Storefront Widget parity across all 28 Umbraco v17 languages</strong>, including automatic right-to-left (<code>dir="rtl"</code>) layout mirroring for Arabic and Hebrew.
+  Sell fluently in every market—from translated product slugs and SEO <code>hreflang</code> tags to <strong>100% Backoffice, Checkout, and Storefront Widget parity across all 28 Umbraco languages</strong>, including automatic right-to-left (<code>dir="rtl"</code>) layout mirroring for Arabic and Hebrew.
 </p>
 
 <div class="merch-gallery" markdown="1">

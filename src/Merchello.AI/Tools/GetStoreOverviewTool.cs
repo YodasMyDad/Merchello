@@ -22,12 +22,19 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.AnalyticsRead,
     Tags = ["merchello", "store", "overview", "analytics"])]
 public sealed class GetStoreOverviewTool(
-    IServiceScopeFactory serviceScopeFactory) : AIToolBase
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<StoreScopedToolArgs>
 {
     public override string Description =>
         "Gets a high-level overview of the Merchello store including store identity, currency, tax display settings, product count, customer count, warehouse count, low-stock count, and active discount count.";
 
-    protected override async Task<object> ExecuteAsync(CancellationToken cancellationToken = default)
+    protected override string? DescribeInvocation(StoreScopedToolArgs args) =>
+        string.IsNullOrWhiteSpace(args.StoreKey)
+            ? "Loading Merchello store overview"
+            : $"Loading Merchello store overview for '{args.StoreKey}'";
+
+    protected override async Task<object> ExecuteAsync(
+        StoreScopedToolArgs args,
+        CancellationToken cancellationToken = default)
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
@@ -37,9 +44,14 @@ public sealed class GetStoreOverviewTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Reports.Read);
         }
 
-        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+            scope.ServiceProvider,
+            authorizer,
+            args.StoreKey,
+            cancellationToken);
+        if (storeLease.ErrorResult is not null)
         {
-            return storeDenied;
+            return storeLease.ErrorResult;
         }
 
         var storeSettingsService = scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>();

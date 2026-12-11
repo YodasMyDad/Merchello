@@ -6,7 +6,10 @@ import {
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
-import { UmbFormControlMixin } from "@umbraco-cms/backoffice/validation";
+import {
+  UMB_VALIDATION_EMPTY_LOCALIZATION_KEY,
+  UmbFormControlMixin,
+} from "@umbraco-cms/backoffice/validation";
 import { UmbChangeEvent } from "@umbraco-cms/backoffice/event";
 import type {
   UmbPropertyEditorConfigCollection,
@@ -34,6 +37,15 @@ export class MerchelloAutomateServerSideActionPickerElement
   @property({ type: Boolean, reflect: true })
   readonly = false;
 
+  @property({ type: Boolean })
+  mandatory = false;
+
+  @property({ type: String })
+  mandatoryMessage = UMB_VALIDATION_EMPTY_LOCALIZATION_KEY;
+
+  @property({ type: String })
+  name?: string;
+
   @state()
   private _actions: ActionDto[] = [];
 
@@ -49,7 +61,16 @@ export class MerchelloAutomateServerSideActionPickerElement
   @state()
   private _emptyLabel = "";
 
-  #isConnected = false;
+  private _isConnected = false;
+
+  constructor() {
+    super();
+    this.addValidator(
+      "valueMissing",
+      () => this.mandatoryMessage,
+      () => !this.readonly && Boolean(this.mandatory) && normalizePickerValue(this.value).length === 0,
+    );
+  }
 
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
     this._allowEmpty = readBooleanConfig(config, "allowEmpty", false);
@@ -58,13 +79,13 @@ export class MerchelloAutomateServerSideActionPickerElement
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this.#isConnected = true;
+    this._isConnected = true;
     void this.#loadActions();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.#isConnected = false;
+    this._isConnected = false;
   }
 
   async #loadActions(): Promise<void> {
@@ -72,7 +93,7 @@ export class MerchelloAutomateServerSideActionPickerElement
     this._errorMessage = null;
 
     const { data, error } = await MerchelloApi.getServerSideActions();
-    if (!this.#isConnected) {
+    if (!this._isConnected) {
       return;
     }
 

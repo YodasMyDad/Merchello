@@ -5,7 +5,7 @@ description: Complete reference for all 30 Umbraco Automate actions provided by 
 
 # Actions Reference
 
-`Umbraco.Community.Merchello.Automate` provides **30 commerce actions** under the **`Merchello`** group. Every action enforces `Merchello.Section`, per-store User Group access, and its granular `Merchello.*` permission verb via `MerchelloAutomateAuthorizationMiddleware` (with optional **`StoreId`** scoping on subscription actions and entity-resolved scoping on order/invoice/customer actions), and delegates directly to Merchello's single-source-of-truth domain services.
+`Umbraco.Community.Merchello.Automate` provides **30 commerce actions** under the **`Merchello`** group. Every action enforces `Merchello.Section`, per-store User Group access, and its granular `Merchello.*` permission verb via `MerchelloAutomateAuthorizationMiddleware` (with optional **`Store`** picker scoping on actions and entity-resolved scoping on order/invoice/customer actions), delegates directly to Merchello's single-source-of-truth domain services, and pairs every entity ID, provider, custom status, currency, tag, Umbraco Member, and date setting with a native searchable Backoffice picker that toggles cleanly to `${...}` dynamic bindings (`ua-bindable-editor`).
 
 ## Orders & Invoices (6 Actions)
 

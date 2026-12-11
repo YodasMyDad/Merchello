@@ -1119,6 +1119,31 @@ public class ShipmentService(
     }
 
     /// <inheritdoc />
+    public async Task<Shipment?> GetShipmentByIdAsync(
+        Guid shipmentId,
+        CancellationToken cancellationToken = default)
+    {
+        if (shipmentId == Guid.Empty)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var shipment = await scope.ExecuteWithContextAsync(async db =>
+            await db.Shipments
+                .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
+                .AsNoTracking()
+                .Include(s => s.Order)
+                    .ThenInclude(o => o!.Invoice)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(
+                    s => s.Id == shipmentId && s.Order != null && s.Order.Invoice != null && !s.Order.Invoice.IsDeleted,
+                    cancellationToken));
+        scope.Complete();
+        return shipment;
+    }
+
+    /// <inheritdoc />
     public async Task<FulfillmentSummaryDto?> GetFulfillmentSummaryAsync(
         Guid invoiceId,
         CancellationToken cancellationToken = default)

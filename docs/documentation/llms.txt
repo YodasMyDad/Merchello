@@ -1,8 +1,8 @@
 # Merchello Documentation
 
-> Enterprise open-source ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Multi-store, multi-language, tax-inclusive pricing, 17 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, UCP, and agency DevOps.
+> Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Multi-store, multi-language, tax-inclusive pricing, 17 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, UCP, and agency DevOps.
 
-Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`) and **3.x** for Umbraco 18 (`[18.0.0, 19.0.0)`), targeting `.NET 10` (`net10.0`). Both share Umbraco's SQLite or SQL Server database and include a built-in OAuth 2.1 Streamable HTTP MCP server at `/merchello/mcp`.
+Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`, `.NET 10`), **3.x** for Umbraco 18 (`[18.0.0, 19.0.0)`, `.NET 10`), and **4.x** for Umbraco 19 (`[19.0.0, 20.0.0)`, `.NET 11`). All three lines share Umbraco's SQLite or SQL Server database with identical EF Core migrations and include a built-in OAuth 2.1 Streamable HTTP MCP server at `/merchello/mcp`.
 
 ## Machine-Readable Bundles & Agent Skill
 
@@ -11,31 +11,31 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Start Here
 
-- [Home](https://YodasMyDad.github.io/Merchello/): Enterprise open-source ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 17 payment gateways, subscriptions, bundles, AI, and automation.
+- [Home](https://YodasMyDad.github.io/Merchello/): Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 17 payment gateways, subscriptions, bundles, AI, and automation.
 
 ## Start Here - Evaluate & Switch
 
-- [Why Merchello?](https://YodasMyDad.github.io/Merchello/getting-started/why-merchello/): Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS and Umbraco 18 ecommerce—with visual proof of Multi-Store, 17 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
+- [Why Merchello?](https://YodasMyDad.github.io/Merchello/getting-started/why-merchello/): Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS, Umbraco 18, and Umbraco 19 ecommerce—with visual proof of Multi-Store, 17 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
 - [Switching from Umbraco Commerce](https://YodasMyDad.github.io/Merchello/getting-started/migrating-from-umbraco-commerce/): Practical agency guide mapping Umbraco Commerce concepts, APIs, DevOps tooling, and payment gateways directly to Merchello.
 
 ## Start Here - Get Started Fast
 
-- [Installing Merchello](https://YodasMyDad.github.io/Merchello/getting-started/installation/): Install Merchello on Umbraco 17 LTS (2.x) or Umbraco 18 (3.x) via the Starter Site template or NuGet package, wire up Program.cs, and place your first test order.
-- [Starter Site Walkthrough](https://YodasMyDad.github.io/Merchello/getting-started/starter-site-walkthrough/): Visual tour of the modern Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS and Umbraco 18, showcasing drop-in widgets (live search, country switcher, slide-over mini-cart), faceted categories, studio product photography, virtual product pages, and built-in checkout.
-- [How Merchello Works](https://YodasMyDad.github.io/Merchello/getting-started/project-structure/): Understand how Merchello fits into an Umbraco 17 LTS / 18 site, what lives in Umbraco vs Merchello, architecture boundaries, and all 17 pluggable extension points.
+- [Installing Merchello](https://YodasMyDad.github.io/Merchello/getting-started/installation/): Install Merchello on Umbraco 17 LTS (2.x), Umbraco 18 (3.x), or Umbraco 19 (4.x) via the Starter Site template or NuGet package, wire up Program.cs, and place your first test order.
+- [Starter Site Walkthrough](https://YodasMyDad.github.io/Merchello/getting-started/starter-site-walkthrough/): Visual tour of the modern Merchello Starter Site (Merchello.Site) for Umbraco 17 LTS, Umbraco 18, and Umbraco 19, showcasing drop-in widgets (live search, country switcher, slide-over mini-cart), faceted categories, studio product photography, virtual product pages, and built-in checkout.
+- [How Merchello Works](https://YodasMyDad.github.io/Merchello/getting-started/project-structure/): Understand how Merchello fits into an Umbraco 17 LTS, 18, or 19 site, what lives in Umbraco vs Merchello, architecture boundaries, and all 17 pluggable extension points.
 - [Seed Data (Dev Demo)](https://YodasMyDad.github.io/Merchello/getting-started/seed-data/): Populate a local development Merchello store with realistic Simple Mode or Advanced Mode sample products, tax, shipping, customers, discounts, and orders using DbSeeder.
 
 ## Start Here - Ways to Build Your Site
 
 - [Choose Your Storefront Approach](https://YodasMyDad.github.io/Merchello/getting-started/ways-to-build/): Compare the 5 ways to build a storefront with Merchello—Starter Site template, Drop-In Widgets, Custom Razor & MVC, Headless SPA / Jamstack, and Multi-Channel / Multi-Store—so you pick the fastest path for your team.
-- [Add a Store to an Existing Site](https://YodasMyDad.github.io/Merchello/getting-started/build-your-store/): Step-by-step developer guide to adding ecommerce to an existing Umbraco 17/18 site—choose the 5-minute Drop-In Widgets path or the full Custom Razor & REST path, both wired to built-in /checkout.
+- [Add a Store to an Existing Site](https://YodasMyDad.github.io/Merchello/getting-started/build-your-store/): Step-by-step developer guide to adding ecommerce to an existing Umbraco 17, 18, or 19 site—choose the 5-minute Drop-In Widgets path or the full Custom Razor & REST path, both wired to built-in /checkout.
 - [Headless & SPA Guide](https://YodasMyDad.github.io/Merchello/getting-started/headless-spa-guide/): End-to-end guide to running Merchello headless with Next.js, Nuxt, React, Vue, or Vite, covering same-origin vs split-origin cookies, CORS, Umbraco Delivery API, built-in catalog/search APIs, checkout payments, and order confirmation.
 
 ## Start Here - Configuration & Launch
 
 - [Configuration Reference](https://YodasMyDad.github.io/Merchello/getting-started/configuration-reference/): Authoritative Merchello appsettings.json infrastructure configuration reference, starter recipes, and separation from Backoffice Store Settings.
 - [Go-Live Checklist](https://YodasMyDad.github.io/Merchello/getting-started/go-live-checklist/): Pre-launch production checklist for Merchello stores covering currency lock, Data Protection keys, live payments and webhooks, shipping and tax verification, email, permissions, and health checks.
-- [Upgrading (v1.x to v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/): Upgrade Merchello from v1.x to 2.x (Umbraco 17 LTS) or 3.x (Umbraco 18), including automated Upgrade Assistant, pre-flight CLI scanner, step-by-step checklist, breaking changes, and security hardening.
+- [Upgrading (v1.x to v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/): Upgrade Merchello from v1.x, 2.x, or 3.x to 2.x (Umbraco 17 LTS), 3.x (Umbraco 18), or 4.x (Umbraco 19 / .NET 11), including automated Upgrade Assistant, pre-flight CLI scanner, breaking changes, and security hardening.
 
 ## Storefront & Checkout - Drop-In Widgets
 
@@ -81,7 +81,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Multi-Store Overview & Setup](https://YodasMyDad.github.io/Merchello/global-commerce/multi-store/): Understand Merchello's Multi-Store architecture, when to use Multi-Store vs. Markets or Multi-Language, how Stores vs. Store Settings and All Stores work in the Backoffice, and how to configure domains, catalog scoping, provider overrides, and per-store RBAC.
 - [Multi-Store Storefront, Routing & Checkout](https://YodasMyDad.github.io/Merchello/global-commerce/multi-store-storefront/): Developer walkthrough for wiring multi-store Umbraco storefronts—routing topologies, request resolution priority, Razor and SPA store context propagation, isolated cookies, drop-in widgets, per-store checkout overrides, local dev testing, C# jobs, and troubleshooting.
 - [Markets & Fixed Price Lists](https://YodasMyDad.github.io/Merchello/global-commerce/markets-and-price-lists/): Set exact per-currency prices (£19.99 / $24.99 / €22.99) with zero FX rounding drift, psychological rounding rules, B2B Member Group / Customer Segment tier pricing, quantity breaks, and basket price freezing.
-- [Multi-Language & RTL Localization](https://YodasMyDad.github.io/Merchello/global-commerce/multi-language/): Translate Merchello products, URLs (with hreflang), options, collections, filters, shipping options, emails, Backoffice workspaces, widgets, and checkout across all 28 Umbraco v17 languages with native RTL support.
+- [Multi-Language & RTL Localization](https://YodasMyDad.github.io/Merchello/global-commerce/multi-language/): Translate Merchello products, URLs (with hreflang), options, collections, filters, shipping options, emails, Backoffice workspaces, widgets, and checkout across all 28 Umbraco languages with native RTL support.
 - [Multi-Currency Overview](https://YodasMyDad.github.io/Merchello/multi-currency/multi-currency-overview/): Multi-currency storefront display, checkout exchange-rate locking, store-currency reporting, and currency rounding rules in Merchello.
 - [Exchange Rate Providers](https://YodasMyDad.github.io/Merchello/multi-currency/exchange-rate-providers/): Configure pluggable exchange rate providers (including the built-in Frankfurter ECB provider) and rate caching.
 
@@ -140,14 +140,14 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## AI & Automation - AI & Agents
 
 - [AI Overview](https://YodasMyDad.github.io/Merchello/ai/): Native Umbraco.AI integration, Built-In OAuth 2.1 MCP Server with guarded setup proposals, and Universal Commerce Protocol (UCP) in Merchello.
-- [Umbraco.AI Package](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/): Install and configure Umbraco.Community.Merchello.AI for 6 contextual entity adapters, TipTap & Element Type prompts, 25 RBAC-gated Copilot tools across 7 scopes, and MerchelloKnowledgeSet.
+- [Umbraco.AI Package](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/): Install and configure Umbraco.Community.Merchello.AI for 6 contextual entity adapters, 3 native Context Resource Types, TipTap & Element Type prompts, 25 RBAC-gated store-scoped Copilot tools across 7 scopes, and MerchelloKnowledgeSet.
 - [Built-In MCP Server & Guardrails](https://YodasMyDad.github.io/Merchello/ai/mcp-server/): Connect ChatGPT, Claude.ai, Claude Desktop, Cursor, VS Code Copilot, and Claude Code to Merchello's built-in OAuth 2.1 Streamable HTTP MCP server with 91 tools, mode/collection/slice filtering, 10-layer write guardrails, and zero-secret provider handoffs.
 - [Developer Setup with AI](https://YodasMyDad.github.io/Merchello/ai/developer-setup-with-ai/): Go from dotnet new umbraco to a live Merchello ecommerce store in minutes by combining llms.txt, the Merchello Agent Skill, Umbraco's @umbraco-cms/mcp-dev, and Merchello's built-in MCP server.
 - [Universal Commerce Protocol (UCP)](https://YodasMyDad.github.io/Merchello/ucp/ucp-overview/): Expose your Merchello store via the Universal Commerce Protocol (UCP) for AI agents and external commerce platforms.
 
 ## AI & Automation - Umbraco Automate
 
-- [Overview, Setup & Security](https://YodasMyDad.github.io/Merchello/automation/): Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 5 Backoffice pickers.
+- [Overview, Setup & Security](https://YodasMyDad.github.io/Merchello/automation/): Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 22 native Backoffice pickers.
 - [Triggers Reference](https://YodasMyDad.github.io/Merchello/automation/triggers/): Complete reference for all 36 store-aware Umbraco Automate triggers provided by Umbraco.Community.Merchello.Automate, including aliases, required permissions, StoreId filters, and output bindings.
 - [Actions Reference](https://YodasMyDad.github.io/Merchello/automation/actions/): Complete reference for all 30 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including multi-store scoping, permissions, custom Backoffice pickers, branching outcomes, and outputs.
 - [Recipes, Extending & Loop Prevention](https://YodasMyDad.github.io/Merchello/automation/extending-and-loops/): Production workflow recipes, dual-layer loop prevention, invoking IMerchelloAction plugins, authoring custom Automate actions with singleton DI safety, ActionTestHarness testing, and Deploy-portable Backoffice pickers.
@@ -164,7 +164,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Discount Rules, Adjusters & Adapters](https://YodasMyDad.github.io/Merchello/extending/discount-rules-and-adapters/): Extend Merchello's pricing and promotion pipeline with custom IDiscountRuleProvider rules, IPriceAdjuster / IAmountAdjuster hooks, and external IProductAdapter / IProductPricingResolver implementations.
 - [Notification System & Handlers](https://YodasMyDad.github.io/Merchello/notifications/notification-system/): Merchello's priority-ordered notification pipeline, custom async and sync handler registration, cancelable before-events, shared state, lifecycle sequences, and full 196-notification catalog.
 - [Actions System](https://YodasMyDad.github.io/Merchello/advanced/actions-system/): Add custom server-side, file-download, or Lit sidebar actions to Merchello backoffice entity dropdowns via IMerchelloAction and ExtensionManager.
-- [Backoffice UI Development](https://YodasMyDad.github.io/Merchello/backoffice/backoffice-overview/): Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS and Umbraco 18, covering Simple vs Advanced modes, Setup Wizard, all 7 provider families, 10 settings tabs, Umbraco.AI, and RBAC.
+- [Backoffice UI Development](https://YodasMyDad.github.io/Merchello/backoffice/backoffice-overview/): Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS, Umbraco 18, and Umbraco 19, covering Simple vs Advanced modes, Setup Wizard, cookie auth, all 7 provider families, 10 settings tabs, Umbraco.AI, and RBAC.
 
 ## Extending & DevOps - Custom Providers & Adapters
 
@@ -186,7 +186,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Checkout API Reference](https://YodasMyDad.github.io/Merchello/api/checkout-api/): Complete Merchello Checkout API walkthrough and endpoint reference covering cookies, headless sequencing, addresses, shipping, discounts, gift cards, accounts, payments, express checkout, and post-purchase upsells.
 - [Admin API](https://YodasMyDad.github.io/Merchello/api/admin-api/): Authenticate to the Merchello Admin API with an Umbraco API User OAuth Bearer token, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
 - [Webhook API](https://YodasMyDad.github.io/Merchello/api/webhook-api/): Reference for Merchello inbound payment and 3PL fulfilment webhooks (including multi-store routes, security, idempotency, retries) and outbound webhook management endpoints.
-- [OpenAPI / Swagger](https://YodasMyDad.github.io/Merchello/api/openapi-swagger/): Explore Merchello's merchello and merchello-storefront OpenAPI documents on Umbraco 17 (Swashbuckle) and Umbraco 18 (Microsoft.AspNetCore.OpenApi) and generate TypeScript clients.
+- [OpenAPI / Swagger](https://YodasMyDad.github.io/Merchello/api/openapi-swagger/): Explore Merchello's merchello and merchello-storefront OpenAPI documents on Umbraco 17 (Swashbuckle) and Umbraco 18 & 19 (Microsoft.AspNetCore.OpenApi / OpenAPI 3.1) and generate TypeScript clients.
 
 ## API & Architecture - Operations
 
@@ -196,14 +196,14 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## API & Architecture - Architecture & Internals
 
-- [Solution & Repository Layout](https://YodasMyDad.github.io/Merchello/advanced/solution-layout/): Contributor and architect map of the Merchello solution projects, 46 Merchello.Core feature folders, 23 dual-provider EF Core migrations, and Merchello web/client build outputs.
+- [Solution & Repository Layout](https://YodasMyDad.github.io/Merchello/advanced/solution-layout/): Contributor and architect map of the Merchello solution projects across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 46 Merchello.Core feature folders, 23 parity EF Core migrations, and Merchello web/client build outputs.
 - [Factories](https://YodasMyDad.github.io/Merchello/advanced/factories/): Reference for Merchello's 50 singleton domain entity factories registered in MerchelloBuilderExtensions.Services.cs and MerchelloBuilderExtensions.Mcp.cs, plus custom factory guidelines.
 - [CrudResult Pattern](https://YodasMyDad.github.io/Merchello/advanced/crud-result-pattern/): How Merchello services return business validation errors and warnings without exceptions using CrudResult<T> and CrudResultExtensions.
-- [Entity Relationships](https://YodasMyDad.github.io/Merchello/advanced/entity-relationships/): Complete MerchelloDbContext entity map covering all 86 DbSets across catalog, multi-store, pricing, localization, commerce, DataSync, MCP, and scaffolded 4.x tables.
+- [Entity Relationships](https://YodasMyDad.github.io/Merchello/advanced/entity-relationships/): Complete MerchelloDbContext entity map covering all 86 DbSets across catalog, multi-store, pricing, localization, commerce, DataSync, MCP, and scaffolded post-parity 4.x+ tables.
 - [Asset Pipeline](https://YodasMyDad.github.io/Merchello/advanced/checkout-asset-pipeline/): How Merchello builds and serves its backoffice bundle, self-hosted checkout-app.js, Tailwind CSS, storefront drop-in widgets, static checkout scripts, and 11 standalone IIFE payment adapters.
 - [Rate Limiting](https://YodasMyDad.github.io/Merchello/advanced/rate-limiting/): How Merchello protects downloads, UCP, MCP OAuth, checkout sign-in, discount codes, gift cards, webhooks, and upsell tracking with ASP.NET Core Rate Limiter policies and IRateLimiter.
 - [Umbraco EF Core Notes](https://YodasMyDad.github.io/Merchello/advanced/umbraco-ef-core/): Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll, nested transactions, and long-lived scopes, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
 
 ## API & Architecture - Roadmap
 
-- [Roadmap & Shipped Features](https://YodasMyDad.github.io/Merchello/planned/planned-features/): Shipped Pre-v19 parity features and remaining post-parity 4.x roadmap items for Merchello.
+- [Roadmap & Shipped Features](https://YodasMyDad.github.io/Merchello/planned/planned-features/): Shipped Umbraco 17/18/19 platform parity features and remaining post-parity 4.x+ roadmap items for Merchello.

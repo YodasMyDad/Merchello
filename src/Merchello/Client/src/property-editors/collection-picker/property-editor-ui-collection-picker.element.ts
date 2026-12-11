@@ -8,7 +8,10 @@ import {
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbLitElement } from "@umbraco-cms/backoffice/lit-element";
-import { UmbFormControlMixin } from "@umbraco-cms/backoffice/validation";
+import {
+  UMB_VALIDATION_EMPTY_LOCALIZATION_KEY,
+  UmbFormControlMixin,
+} from "@umbraco-cms/backoffice/validation";
 import { UmbChangeEvent } from "@umbraco-cms/backoffice/event";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import { UmbSorterController } from "@umbraco-cms/backoffice/sorter";
@@ -38,6 +41,15 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
 {
   @property({ type: Boolean, reflect: true })
   readonly = false;
+
+  @property({ type: Boolean })
+  mandatory = false;
+
+  @property({ type: String })
+  mandatoryMessage = UMB_VALIDATION_EMPTY_LOCALIZATION_KEY;
+
+  @property({ type: String })
+  name?: string;
 
   @state()
   private _selection: SelectedCollection[] = [];
@@ -71,6 +83,11 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
 
   constructor() {
     super();
+    this.addValidator(
+      "valueMissing",
+      () => this.mandatoryMessage,
+      () => !this.readonly && Boolean(this.mandatory) && !(this.value ?? "").trim(),
+    );
     this.#sorter.disable();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
       this.#modalManager = ctx;

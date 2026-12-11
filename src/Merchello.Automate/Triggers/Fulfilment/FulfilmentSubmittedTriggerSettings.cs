@@ -7,8 +7,10 @@ namespace Merchello.Automate.Triggers.Fulfilment;
 public sealed class FulfilmentSubmittedTriggerSettings : MerchelloTriggerSettingsBase
 {
     [Field(
-        Label = "Fulfilment Provider Key",
-        Description = "Optional fulfilment provider key filter (for example, shipbob or supplier-direct).",
+        Label = "Fulfilment Provider",
+        Description = "Optional fulfilment provider filter. Leave as 'Any fulfilment provider' to match all providers.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.FulfilmentProviderPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.FulfilmentProviderFilter,
         SortOrder = 1)]
     public string? ProviderKey { get; set; }
 

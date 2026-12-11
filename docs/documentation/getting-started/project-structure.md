@@ -1,5 +1,5 @@
 ---
-description: Understand how Merchello fits into an Umbraco 17 LTS / 18 site, what lives in Umbraco vs Merchello, architecture boundaries, and all 17 pluggable extension points.
+description: Understand how Merchello fits into an Umbraco 17 LTS, 18, or 19 site, what lives in Umbraco vs Merchello, architecture boundaries, and all 17 pluggable extension points.
 ---
 
 # How Merchello Works
@@ -14,7 +14,7 @@ Umbraco owns your **editorial experience** (pages, navigation, Media Library, an
 
 ```mermaid
 flowchart TB
-    Host["Your Umbraco Website Host (.NET 10)"]
+    Host["Your Umbraco Website Host (.NET 10 / .NET 11)"]
     Host --> CMS
     Host --> Merch
 

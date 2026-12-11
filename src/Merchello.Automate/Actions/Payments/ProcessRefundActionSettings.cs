@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
 namespace Merchello.Automate.Actions.Payments;
@@ -7,8 +8,9 @@ public sealed class ProcessRefundActionSettings
 {
     [Required]
     [Field(
-        Label = "Payment ID",
-        Description = "The original Merchello payment GUID to refund (supports ${...} bindings).",
+        Label = "Payment",
+        Description = "Choose the original Merchello payment to refund.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.PaymentPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string PaymentId { get; set; } = string.Empty;

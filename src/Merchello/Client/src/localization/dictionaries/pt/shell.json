@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "A loja inicial está online",
     "starterKitInstallWarningHeadline": "Nota sobre a loja inicial",
     "starterKitInstallFailedHeadline": "Falha na importação da loja inicial",
-    "starterKitInstallFailedFallback": "Não foi possível instalar a loja inicial agora. Também pode executar Definições > uSync > Importar.",
+    "starterKitInstallFailedFallback": "Não foi possível instalar a loja inicial agora. Também pode executar Importar no painel do uSync.",
     "installingStarterKit": "A instalar..."
   },
   "merchelloSetup": {

@@ -8,8 +8,9 @@ public sealed class UpdateCustomerFlagsActionSettings
 {
     [Required]
     [Field(
-        Label = "Customer ID",
-        Description = "The Merchello customer GUID to update (supports ${...} bindings).",
+        Label = "Customer",
+        Description = "Choose the Merchello customer to update.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string CustomerId { get; set; } = string.Empty;

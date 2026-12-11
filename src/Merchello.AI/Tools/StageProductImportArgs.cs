@@ -19,4 +19,6 @@ public sealed record StageProductImportArgs(
     [property: Description("Optional default warehouse GUID for imported inventory.")]
     Guid? DefaultWarehouseId = null,
     [property: Description("Optional default tax group GUID for imported products.")]
-    Guid? DefaultTaxGroupId = null);
+    Guid? DefaultTaxGroupId = null,
+    [property: Description("Optional Merchello store key (e.g. 'uk-store') or store GUID. Omit to use the active store.")]
+    string? StoreKey = null);

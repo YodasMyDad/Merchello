@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "入門店面已上線",
     "starterKitInstallWarningHeadline": "入門店面提示",
     "starterKitInstallFailedHeadline": "入門店面匯入失敗",
-    "starterKitInstallFailedFallback": "目前無法安裝入門店面。您也可以在 設定 > uSync > 匯入 中手動執行。",
+    "starterKitInstallFailedFallback": "目前無法安裝入門店面。您也可以從 uSync 儀表板手動執行匯入。",
     "installingStarterKit": "正在安裝..."
   },
   "merchelloSetup": {

@@ -14,36 +14,42 @@ public sealed class IssueGiftCardActionSettings
     public decimal InitialBalance { get; set; } = 25m;
 
     [Field(
-        Label = "Currency Code",
-        Description = "Optional 3-letter ISO currency code. Leave blank to use the store currency.",
+        Label = "Currency",
+        Description = "Optional gift card currency. Leave as 'Store default currency' to use the store currency.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CurrencyPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.CurrencyDefaultStore,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 2)]
     public string? CurrencyCode { get; set; }
 
     [Field(
         Label = "Recipient Email",
-        Description = "Optional recipient email address (supports ${...} bindings).",
+        Description = "Optional recipient email address.",
         SupportsBindings = true,
         SortOrder = 3)]
     public string? RecipientEmail { get; set; }
 
     [Field(
         Label = "Recipient Name",
-        Description = "Optional recipient display name (supports ${...} bindings).",
+        Description = "Optional recipient display name.",
         SupportsBindings = true,
         SortOrder = 4)]
     public string? RecipientName { get; set; }
 
     [Field(
-        Label = "Customer ID",
-        Description = "Optional customer GUID to associate the gift card with (supports ${...} bindings).",
+        Label = "Customer",
+        Description = "Optional Merchello customer to associate the gift card with.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerPicker,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 5)]
     public string? CustomerId { get; set; }
 
     [Field(
         Label = "Personal Message",
-        Description = "Optional message included with the gift card (supports ${...} bindings).",
+        Description = "Optional personal message included with the gift card.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.TextArea,
         SupportsBindings = true,
         SortOrder = 6)]
     public string? PersonalMessage { get; set; }
@@ -62,9 +68,11 @@ public sealed class IssueGiftCardActionSettings
 
     [Field(
         Label = "Store",
-        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        Description = "Optional Merchello store scope. Leave as 'Default store' to use the default store.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerActionOptional,
         SupportsBindings = true,
+        BindingMustResolve = true,
         Group = "Advanced",
         SortOrder = 9)]
     public string? StoreId { get; set; }

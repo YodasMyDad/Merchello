@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
@@ -140,13 +141,17 @@ public class InvoiceDiscountCalculationTests : IClassFixture<ServiceTestFixture>
     #region A. Basic Line Item Discount Calculations
 
     [Theory]
-    [InlineData(100, 10, 90)]      // £10 off £100 = £90
-    [InlineData(100, 50, 50)]      // £50 off £100 = £50
-    [InlineData(100, 100, 0)]      // £100 off £100 = £0
-    [InlineData(69.00, 10, 59)]    // £10 off £69 = £59
+    [InlineData("100", "10", "90")]      // £10 off £100 = £90
+    [InlineData("100", "50", "50")]      // £50 off £100 = £50
+    [InlineData("100", "100", "0")]      // £100 off £100 = £0
+    [InlineData("69.00", "10", "59")]    // £10 off £69 = £59
     public async Task AmountDiscount_CalculatesCorrectSubtotal(
-        decimal itemPrice, decimal discountAmount, decimal expectedAdjustedSubtotal)
+        string itemPriceText, string discountAmountText, string expectedAdjustedSubtotalText)
     {
+        var itemPrice = decimal.Parse(itemPriceText, CultureInfo.InvariantCulture);
+        var discountAmount = decimal.Parse(discountAmountText, CultureInfo.InvariantCulture);
+        var expectedAdjustedSubtotal = decimal.Parse(expectedAdjustedSubtotalText, CultureInfo.InvariantCulture);
+
         // Arrange
         var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: 0);
@@ -167,13 +172,17 @@ public class InvoiceDiscountCalculationTests : IClassFixture<ServiceTestFixture>
     }
 
     [Theory]
-    [InlineData(100, 10, 90)]      // 10% off £100 = £90
-    [InlineData(100, 50, 50)]      // 50% off £100 = £50
-    [InlineData(100, 100, 0)]      // 100% off £100 = £0
-    [InlineData(69.00, 10, 62.10)] // 10% off £69 = £62.10
+    [InlineData("100", "10", "90")]      // 10% off £100 = £90
+    [InlineData("100", "50", "50")]      // 50% off £100 = £50
+    [InlineData("100", "100", "0")]      // 100% off £100 = £0
+    [InlineData("69.00", "10", "62.10")] // 10% off £69 = £62.10
     public async Task PercentageDiscount_CalculatesCorrectSubtotal(
-        decimal itemPrice, decimal discountPercent, decimal expectedAdjustedSubtotal)
+        string itemPriceText, string discountPercentText, string expectedAdjustedSubtotalText)
     {
+        var itemPrice = decimal.Parse(itemPriceText, CultureInfo.InvariantCulture);
+        var discountPercent = decimal.Parse(discountPercentText, CultureInfo.InvariantCulture);
+        var expectedAdjustedSubtotal = decimal.Parse(expectedAdjustedSubtotalText, CultureInfo.InvariantCulture);
+
         // Arrange
         var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: 0);
@@ -525,11 +534,15 @@ public class InvoiceDiscountCalculationTests : IClassFixture<ServiceTestFixture>
     }
 
     [Theory]
-    [InlineData(33.33, 10, 3.33)]  // 10% of £33.33 = £3.333 -> rounds to £3.33
-    [InlineData(66.67, 15, 10.00)] // 15% of £66.67 = £10.0005 -> rounds to £10.00
+    [InlineData("33.33", "10", "3.33")]  // 10% of £33.33 = £3.333 -> rounds to £3.33
+    [InlineData("66.67", "15", "10.00")] // 15% of £66.67 = £10.0005 -> rounds to £10.00
     public async Task PercentageWithRounding_HandledCorrectly(
-        decimal itemPrice, decimal discountPercent, decimal expectedDiscount)
+        string itemPriceText, string discountPercentText, string expectedDiscountText)
     {
+        var itemPrice = decimal.Parse(itemPriceText, CultureInfo.InvariantCulture);
+        var discountPercent = decimal.Parse(discountPercentText, CultureInfo.InvariantCulture);
+        var expectedDiscount = decimal.Parse(expectedDiscountText, CultureInfo.InvariantCulture);
+
         // Arrange
         var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: 0);

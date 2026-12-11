@@ -11,4 +11,6 @@ public sealed record GetSalesAnalyticsArgs(
     [property: Description("Optional inclusive start date in ISO-8601 format (yyyy-MM-dd).")]
     string? StartDate = null,
     [property: Description("Optional inclusive end date in ISO-8601 format (yyyy-MM-dd).")]
-    string? EndDate = null);
+    string? EndDate = null,
+    [property: Description("Optional Merchello store key (e.g. 'uk-store') or store GUID. Omit to use the active store.")]
+    string? StoreKey = null);

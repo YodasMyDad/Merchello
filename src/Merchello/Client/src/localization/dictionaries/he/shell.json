@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "חנות ההתחלה באוויר",
     "starterKitInstallWarningHeadline": "הערה לגבי חנות ההתחלה",
     "starterKitInstallFailedHeadline": "ייבוא חנות ההתחלה נכשל",
-    "starterKitInstallFailedFallback": "לא ניתן להתקין את חנות ההתחלה כעת. ניתן גם להריץ הגדרות > uSync > ייבוא.",
+    "starterKitInstallFailedFallback": "לא ניתן להתקין את חנות ההתחלה כעת. ניתן גם להריץ ייבוא מלוח הבקרה של uSync.",
     "installingStarterKit": "מתקין..."
   },
   "merchelloSetup": {

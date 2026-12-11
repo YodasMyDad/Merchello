@@ -7,8 +7,10 @@ namespace Merchello.Automate.Triggers.Orders;
 public sealed class InvoicePaidTriggerSettings : MerchelloTriggerSettingsBase
 {
     [Field(
-        Label = "Payment Provider Alias",
-        Description = "Optional payment provider alias filter (for example stripe, paypal, manual).",
+        Label = "Payment Provider",
+        Description = "Optional payment provider filter. Leave as 'Any payment provider' to match all providers.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.PaymentProviderPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.PaymentProviderFilter,
         SortOrder = 1)]
     public string? PaymentProviderAlias { get; set; }
 

@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Magazinul de pornire este live",
     "starterKitInstallWarningHeadline": "Notă despre magazinul de pornire",
     "starterKitInstallFailedHeadline": "Importul magazinului de pornire a eșuat",
-    "starterKitInstallFailedFallback": "Magazinul de pornire nu a putut fi instalat acum. Poți rula și Setări > uSync > Import.",
+    "starterKitInstallFailedFallback": "Magazinul de pornire nu a putut fi instalat acum. Poți rula și Import din panoul uSync.",
     "installingStarterKit": "Se instalează..."
   },
   "merchelloSetup": {

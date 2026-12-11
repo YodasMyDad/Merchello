@@ -1,11 +1,11 @@
 ---
 title: Automation (Umbraco Automate)
-description: Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 5 Backoffice pickers.
+description: Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 22 native Backoffice pickers.
 ---
 
 # Automation (Umbraco Automate)
 
-**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS and Umbraco 18, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **5 native Backoffice pickers** (including **Store Picker** for multi-store workflows).
+**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **22 native Backoffice pickers** (plus Umbraco CMS Member and Date pickers) so merchants never have to hunt for or paste raw GUIDs or provider aliases.
 
 <div class="grid cards" markdown="1">
 
@@ -41,17 +41,18 @@ description: Visual no-code/low-code commerce workflow automation for Merchello 
 
 Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Automate:
 
-1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers):** Ships 5 `propertyEditorUi` Lit pickers in `src/Merchello/Client/src/automate/` (`WarehousePicker`, `CustomerSegmentPicker`, `ProductFeedPicker`, `ServerSideActionPicker`, `StorePicker`). Each stores portable GUIDs or action keys (never integer IDs) for clean `Umbraco.Deploy.Automate` portability.
+1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers & Modals):** Ships **21** `propertyEditorUi` Lit pickers and **7** searchable sidebar modals in `src/Merchello/Client/src/automate/` (plus `Merchello.PropertyEditorUi.ProductPicker` from core property editors) covering Stores, Warehouses, Customer Segments, Product Feeds, Server-Side Actions, Order Custom Statuses, Payment/Fulfilment/Exchange-Rate Providers, Currencies, Customer Tags, Products (Variants & Roots), Customers, Suppliers, Discounts, Invoices, Draft Orders, Subscriptions, and **2-step Invoice drill-down modals** for Fulfillment Orders, Payments, and Shipments. Every picker works seamlessly with Umbraco Automate's `${...}` dynamic binding toggle (`ua-bindable-editor`) and stores portable GUIDs, keys, or ISO codes compatible with `Umbraco.Deploy.Automate`.
 2. **`Umbraco.Community.Merchello.Automate` (Optional Companion Package):** References only `Umbraco.Automate.Core` contracts, auto-composes via `MerchelloAutomateComposer` (`builder.AddMerchelloAutomate()` with idempotency guard; `IDiscoverable` registers all **36 triggers** and **30 actions** with zero `Program.cs` wiring), and bridges `MerchelloNotificationPublisher` → `IEventAggregator` at **`[NotificationHandlerPriority(2250)]`** (after timeline `2000`, email `2100`, and webhooks `2200`). Short-circuits with **zero DB queries** when `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` is `false`, `ISeedDataInstallationState.IsInstalling` is `true`, or `Merchello:Automate:Enabled` is `false`.
 
 ---
 
 ## Installation & Database Setup
 
-| `Umbraco.Community.Merchello.Automate` | Umbraco CMS | `Umbraco.Automate.Core` |
-| --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| `Umbraco.Community.Merchello.Automate` | Target | Umbraco CMS | `Umbraco.Automate.Core` |
+| --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 === "Umbraco 17 LTS (Merchello 2.x)"
 
@@ -66,6 +67,16 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
     dotnet add package Umbraco.Automate --version 18.*
     dotnet add package Umbraco.Community.Merchello.Automate --version 3.*
     ```
+
+=== "Umbraco 19 (Merchello 4.x / .NET 11)"
+
+    ```bash
+    dotnet add package Umbraco.Automate --version 19.*
+    dotnet add package Umbraco.Community.Merchello.Automate --version 4.*
+    ```
+
+!!! note "Required picker settings on Umbraco Automate 19"
+    Umbraco Automate 19 no longer treats a picker's `min` count as "required" on its own — required Merchello action fields enforce explicit required validation in both the workflow editor and server-side action execution.
 
 ### Persistence (`appsettings.json`)
 

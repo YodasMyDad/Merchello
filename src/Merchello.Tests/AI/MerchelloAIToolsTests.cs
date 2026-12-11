@@ -208,7 +208,7 @@ public class MerchelloAIToolsTests
 
         (IAITool Tool, object? Args)[] invocations =
         [
-            (new GetStoreOverviewTool(scopeFactory), null),
+            (new GetStoreOverviewTool(scopeFactory), new StoreScopedToolArgs()),
             (new GetSalesAnalyticsTool(scopeFactory), new GetSalesAnalyticsArgs()),
             (new SearchProductsTool(scopeFactory), new SearchProductsArgs()),
             (new GetProductTool(scopeFactory), new GetProductArgs(Guid.NewGuid())),
@@ -219,10 +219,10 @@ public class MerchelloAIToolsTests
             (new GetCustomerTool(scopeFactory), new GetCustomerArgs(Email: "a@b.com")),
             (new GetDiscountsTool(scopeFactory), new GetDiscountsArgs()),
             (new GetAbandonedCheckoutsTool(scopeFactory), new GetAbandonedCheckoutsArgs()),
-            (new GetSetupStatusTool(scopeFactory), null),
+            (new GetSetupStatusTool(scopeFactory), new StoreScopedToolArgs()),
             (new GetHealthChecksTool(scopeFactory), new GetHealthChecksArgs()),
             (new GetProvidersOverviewTool(scopeFactory), new GetProvidersOverviewArgs()),
-            (new GetDataSyncOverviewTool(scopeFactory), null),
+            (new GetDataSyncOverviewTool(scopeFactory), new StoreScopedToolArgs()),
             (new StageStoreSetupTool(scopeFactory), new StageStoreSetupArgs("Demo", "USD", "US")),
             (new StageProductImportTool(scopeFactory), new StageProductImportArgs(CsvText: "Handle,Title\na,b")),
             (new StageProviderHandoffTool(scopeFactory), new StageProviderHandoffArgs("payment", "stripe"))
@@ -287,7 +287,7 @@ public class MerchelloAIToolsTests
 
         IAITool tool = new GetStoreOverviewTool(scopeFactory);
 
-        var json = SerializeResult(await tool.ExecuteAsync(null, CancellationToken.None));
+        var json = SerializeResult(await tool.ExecuteAsync(new StoreScopedToolArgs(), CancellationToken.None));
 
         json.GetProperty("storeName").GetString().ShouldBe("Merchello Demo");
         json.GetProperty("storeCurrencyCode").GetString().ShouldBe("GBP");
@@ -631,7 +631,7 @@ public class MerchelloAIToolsTests
         });
         await using var _ = provider;
 
-        var setupJson = SerializeResult(await ((IAITool)new GetSetupStatusTool(scopeFactory)).ExecuteAsync(null, CancellationToken.None));
+        var setupJson = SerializeResult(await ((IAITool)new GetSetupStatusTool(scopeFactory)).ExecuteAsync(new StoreScopedToolArgs(), CancellationToken.None));
         setupJson.GetProperty("storeName").GetString().ShouldBe("Copilot Store");
 
         var healthJson = SerializeResult(await ((IAITool)new GetHealthChecksTool(scopeFactory)).ExecuteAsync(new GetHealthChecksArgs(), CancellationToken.None));
@@ -640,7 +640,7 @@ public class MerchelloAIToolsTests
         var provJson = SerializeResult(await ((IAITool)new GetProvidersOverviewTool(scopeFactory)).ExecuteAsync(new GetProvidersOverviewArgs("payment"), CancellationToken.None));
         provJson.GetProperty("category").GetString().ShouldBe("payment");
 
-        var dsJson = SerializeResult(await ((IAITool)new GetDataSyncOverviewTool(scopeFactory)).ExecuteAsync(null, CancellationToken.None));
+        var dsJson = SerializeResult(await ((IAITool)new GetDataSyncOverviewTool(scopeFactory)).ExecuteAsync(new StoreScopedToolArgs(), CancellationToken.None));
         dsJson.TryGetProperty("overview", out var overviewEl).ShouldBeTrue();
         overviewEl.ValueKind.ShouldBe(JsonValueKind.Object);
 

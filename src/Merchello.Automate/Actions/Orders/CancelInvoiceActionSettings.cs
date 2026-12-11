@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
 namespace Merchello.Automate.Actions.Orders;
@@ -7,8 +8,9 @@ public sealed class CancelInvoiceActionSettings
 {
     [Required]
     [Field(
-        Label = "Invoice ID",
-        Description = "The Merchello invoice GUID to cancel (supports ${...} bindings).",
+        Label = "Invoice",
+        Description = "Choose the Merchello invoice to cancel.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.InvoicePicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string InvoiceId { get; set; } = string.Empty;

@@ -10,6 +10,14 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Stretch Light-DOM checkout host to full height of <main> so the desktop split-column sidebar reaches the footer */
+merchello-checkout {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  width: 100%;
+}
+
 /* Desktop: always show order summary regardless of mobile toggle state */
 @screen lg {
   #order-summary-content {
@@ -86,6 +94,10 @@
 @layer components {
   .checkout-summary-bg {
     background-color: var(--checkout-surface-subtle, #fafafa);
+  }
+
+  .checkout-summary-border {
+    border-color: var(--checkout-border, #e5e7eb);
   }
 
   .checkout-input {

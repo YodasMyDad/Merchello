@@ -15,8 +15,10 @@ public sealed class InvoiceCreatedTriggerSettings : MerchelloTriggerSettingsBase
     public string? SourceType { get; set; }
 
     [Field(
-        Label = "Currency Code",
-        Description = "Optional ISO 4217 presentment currency filter (for example GBP, USD, EUR).",
+        Label = "Currency",
+        Description = "Optional presentment currency filter. Leave as 'Any currency' to match all currencies.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CurrencyPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.CurrencyFilter,
         SortOrder = 2)]
     public string? CurrencyCode { get; set; }
 

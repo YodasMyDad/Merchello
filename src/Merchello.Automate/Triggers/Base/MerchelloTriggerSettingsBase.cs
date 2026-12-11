@@ -15,6 +15,7 @@ public abstract class MerchelloTriggerSettingsBase : IAutomationOriginatedEventB
         Label = "Store",
         Description = "Optional Merchello store filter. Leave empty to match events from all stores.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerTriggerOptional,
         Group = "Filter",
         SortOrder = 1)]
     public string? StoreId { get; set; }

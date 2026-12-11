@@ -76,4 +76,15 @@ public interface IShipmentService
     Task<FulfillmentSummaryDto?> GetFulfillmentSummaryAsync(
         Guid invoiceId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Get a single shipment by ID with parent order and invoice context, scoped to the active store.
+    /// </summary>
+    /// <param name="shipmentId">The shipment ID</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>The shipment if found in the active store scope, otherwise null</returns>
+    Task<Shipment?> GetShipmentByIdAsync(
+        Guid shipmentId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<Shipment?>(null);
 }

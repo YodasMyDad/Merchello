@@ -345,6 +345,8 @@ public class OrdersDtoMapper(
         {
             Id = shipment.Id,
             OrderId = shipment.OrderId,
+            InvoiceId = shipment.Order?.InvoiceId,
+            InvoiceNumber = shipment.Order?.Invoice?.InvoiceNumber,
             Status = shipment.Status,
             StatusLabel = shipment.Status.ToLabel(),
             StatusCssClass = shipment.Status.ToCssClass(),
@@ -373,6 +375,43 @@ public class OrdersDtoMapper(
                 Quantity = li.Quantity,
                 ImageUrl = li.ProductId.HasValue && productImages.TryGetValue(li.ProductId.Value, out var imageUrl) ? imageUrl : null
             }).ToList() ?? []
+        };
+    }
+
+    public async Task<FulfillmentOrderLookupDto> MapToFulfillmentOrderLookupAsync(
+        Order order,
+        Invoice invoice,
+        CancellationToken ct = default)
+    {
+        string? warehouseName = null;
+        if (order.WarehouseId != Guid.Empty)
+        {
+            var warehouse = await _warehouseService.GetWarehouseByIdAsync(order.WarehouseId, ct);
+            warehouseName = warehouse?.Name;
+        }
+
+        var itemCount = order.LineItems?
+            .Where(li => li.LineItemType != LineItemType.Discount && li.LineItemType != LineItemType.PaymentFee)
+            .Sum(li => li.Quantity) ?? 0;
+
+        return new FulfillmentOrderLookupDto
+        {
+            Id = order.Id,
+            InvoiceId = invoice.Id,
+            InvoiceNumber = invoice.InvoiceNumber,
+            CustomerName = invoice.BillingAddress?.Name ?? string.Empty,
+            CustomerEmail = invoice.BillingAddress?.Email,
+            WarehouseId = order.WarehouseId,
+            WarehouseName = warehouseName,
+            Status = order.Status,
+            StatusLabel = order.Status.ToLabel(),
+            StatusCssClass = order.Status.ToCssClass(),
+            CustomOrderStatusAlias = order.CustomOrderStatus?.Alias,
+            CustomOrderStatusName = order.CustomOrderStatus?.Name,
+            ItemCount = itemCount,
+            ShippingCost = order.ShippingCost,
+            CurrencyCode = invoice.CurrencyCode,
+            DateCreated = order.DateCreated
         };
     }
 

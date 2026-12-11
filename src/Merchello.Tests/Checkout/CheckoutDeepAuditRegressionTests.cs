@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
@@ -105,16 +106,17 @@ public class CheckoutDeepAuditRegressionTests : IClassFixture<ServiceTestFixture
     }
 
     [Theory]
-    [InlineData("USD", 12.34, 1234)]
-    [InlineData("JPY", 1500, 1500)]
-    [InlineData("KRW", 25000, 25000)]
-    [InlineData("KWD", 12.345, 12345)]
-    [InlineData("BHD", 1.250, 1250)]
+    [InlineData("USD", "12.34", 1234)]
+    [InlineData("JPY", "1500", 1500)]
+    [InlineData("KRW", "25000", 25000)]
+    [InlineData("KWD", "12.345", 12345)]
+    [InlineData("BHD", "1.250", 1250)]
     public void C6_CurrencyService_ToMinorUnits_HandlesZeroAndThreeDecimalCurrencies(
         string currencyCode,
-        decimal majorAmount,
+        string majorAmountText,
         long expectedMinor)
     {
+        var majorAmount = decimal.Parse(majorAmountText, CultureInfo.InvariantCulture);
         _currencyService.ToMinorUnits(majorAmount, currencyCode).ShouldBe(expectedMinor);
     }
 

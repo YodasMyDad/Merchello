@@ -14,7 +14,7 @@ public class ProductRootDialogOpenAction : IMerchelloAction
         Icon = "icon-chat",
         Description = "Opens a sidebar panel showing product details.",
         SortOrder = 100,
-        SidebarJsModule = "/_content/Merchello.ActionExamples/merchello-action-examples.js",
+        SidebarJsModule = "/merchello-action-examples.js",
         SidebarElementTag = "merchello-product-root-panel",
         SidebarSize = "medium"
     };

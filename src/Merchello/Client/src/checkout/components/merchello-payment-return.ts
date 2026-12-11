@@ -133,7 +133,7 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
 
   protected override render(): TemplateResult {
     return html`
-      <div class="max-w-lg mx-auto text-center py-12">
+      <div class="w-full max-w-lg mx-auto text-center py-12">
         ${this._status === "checking" || (this._isChecking && this._status !== "pending")
           ? html`
               <div class="space-y-4" role="status">

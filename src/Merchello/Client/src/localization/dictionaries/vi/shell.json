@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Giao diện cửa hàng mẫu đã hoạt động",
     "starterKitInstallWarningHeadline": "Lưu ý giao diện mẫu",
     "starterKitInstallFailedHeadline": "Nhập giao diện cửa hàng mẫu thất bại",
-    "starterKitInstallFailedFallback": "Không thể cài đặt giao diện mẫu lúc này. Bạn cũng có thể chạy Cài đặt > uSync > Nhập.",
+    "starterKitInstallFailedFallback": "Không thể cài đặt giao diện mẫu lúc này. Bạn cũng có thể chạy Nhập từ bảng điều khiển uSync.",
     "installingStarterKit": "Đang cài đặt..."
   },
   "merchelloSetup": {

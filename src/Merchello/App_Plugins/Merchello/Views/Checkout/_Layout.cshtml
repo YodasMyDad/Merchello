@@ -157,8 +157,8 @@
     </header>
 
     <!-- Main Content (overflow-x-clip preserves position:sticky on desktop order summary) -->
-    <main class="flex-1 overflow-x-clip">
-        <div class="max-w-6xl mx-auto px-4 lg:px-8">
+    <main class="grow shrink-0 flex flex-col overflow-x-clip">
+        <div class="w-full max-w-6xl mx-auto px-4 lg:px-8 grow shrink-0 flex flex-col">
             @RenderBody()
         </div>
     </main>
