@@ -1,6 +1,6 @@
-﻿using Merchello.Core.Products.Models;
-using Merchello.Core.Storefront.Models;
+﻿using Merchello.Core.Storefront.Models;
 using Merchello.Site.Home.Models;
+using MerchelloProduct = Merchello.Core.Products.Models.Product;
 
 namespace Umbraco.Cms.Web.Common.PublishedModels;
 
@@ -12,7 +12,7 @@ public partial class Home
     /// <summary>
     /// Best selling (or featured fallback) products for display on the home page.
     /// </summary>
-    public List<Product> BestSellers { get; set; } = [];
+    public List<MerchelloProduct> BestSellers { get; set; } = [];
 
     /// <summary>
     /// True when products come from actual order sales data rather than catalog fallback.
