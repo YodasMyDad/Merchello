@@ -116,7 +116,13 @@
     "noNewCustomers": "Niciun client nou",
     "recentOrders": "Comenzi recente",
     "viewAllOrders": "Vezi toate comenzile",
-    "noOrdersYet": "Nicio comandă încă. După ce clienții finalizează comanda, comenzile recente vor apărea aici."
+    "noOrdersYet": "Nicio comandă încă. După ce clienții finalizează comanda, comenzile recente vor apărea aici.",
+    "viewStorefront": "Vezi magazinul",
+    "starterKitInstalledHeadline": "Magazinul de pornire este live",
+    "starterKitInstallWarningHeadline": "Notă despre magazinul de pornire",
+    "starterKitInstallFailedHeadline": "Importul magazinului de pornire a eșuat",
+    "starterKitInstallFailedFallback": "Magazinul de pornire nu a putut fi instalat acum. Poți rula și Setări > uSync > Import.",
+    "installingStarterKit": "Se instalează..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Bine ai venit la Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Populează magazinul cu date demonstrative multi-depozit UK/UE/SUA, furnizori, produse, clienți, reduceri și facturi.",
     "configuringWithSampleData": "Se configurează magazinul și se instalează datele demonstrative...",
     "configuringStore": "Se configurează magazinul...",
-    "keepTabOpen": "Te rugăm să păstrezi această filă deschisă până la finalizarea configurării."
+    "keepTabOpen": "Te rugăm să păstrezi această filă deschisă până la finalizarea configurării.",
+    "starterKitHeadline": "Magazin de pornire",
+    "starterKitDetectedBadge": "Kit de pornire detectat",
+    "installStarterKitLabel": "Instalează %0%",
+    "starterKitSampleDataHint": "Datele demonstrative vor fi instalate automat, astfel încât paginile de categorii și produse să fie populate imediat.",
+    "starterKitAlreadyInstalled": "%0% este deja instalat și publicat.",
+    "starterKitManualHeadline": "Import manual al magazinului",
+    "configuringWithStarterKit": "Se configurează magazinul și se importă magazinul de pornire...",
+    "configuringWithSampleDataAndStarterKit": "Se configurează magazinul, se instalează datele demonstrative și se importă magazinul de pornire...",
+    "starterKitNoteHeadline": "Notă despre magazinul de pornire",
+    "launchSuccessHeadline": "Magazinul tău este live",
+    "launchSuccessSubtitle": "Totul este configurat și publicat. Deschide magazinul acum sau mergi la panoul Merchello.",
+    "launchSummaryStoreReady": "Setările magazinului, taxele și livrarea sunt configurate",
+    "launchSummarySampleDataReady": "Catalogul demonstrativ, variantele și fotografiile de studio au fost încărcate",
+    "launchSummaryStarterReady": "Pagina principală, coșul și paginile de categorii au fost publicate",
+    "viewLiveStorefront": "Vezi magazinul live",
+    "goToDashboard": "Mergi la panou"
   },
   "merchelloStores": {
     "modeSimple": "Simplu",

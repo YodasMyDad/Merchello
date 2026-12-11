@@ -116,7 +116,13 @@
     "noNewCustomers": "Nema novih kupaca",
     "recentOrders": "Nedavne narudžbe",
     "viewAllOrders": "Prikaži sve narudžbe",
-    "noOrdersYet": "Još nema narudžbi. Kada kupci završe kupovinu, nedavne narudžbe će se pojaviti ovdje."
+    "noOrdersYet": "Još nema narudžbi. Kada kupci završe kupovinu, nedavne narudžbe će se pojaviti ovdje.",
+    "viewStorefront": "Otvori trgovinu",
+    "starterKitInstalledHeadline": "Početna trgovina je uživo",
+    "starterKitInstallWarningHeadline": "Napomena o početnoj trgovini",
+    "starterKitInstallFailedHeadline": "Uvoz početne trgovine nije uspio",
+    "starterKitInstallFailedFallback": "Trenutno nije moguće instalirati početnu trgovinu. Možete pokrenuti i Postavke > uSync > Uvoz.",
+    "installingStarterKit": "Instaliranje..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Dobrodošli u Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Popunjava vašu prodavnicu oglednim podacima za više skladišta (UK/EU/US), dobavljačima, proizvodima, kupcima, popustima i fakturama.",
     "configuringWithSampleData": "Konfigurisanje vaše prodavnice i instaliranje oglednih podataka...",
     "configuringStore": "Konfigurisanje vaše prodavnice...",
-    "keepTabOpen": "Molimo držite ovu karticu otvorenom dok se podešavanje ne završi."
+    "keepTabOpen": "Molimo držite ovu karticu otvorenom dok se podešavanje ne završi.",
+    "starterKitHeadline": "Početna trgovina",
+    "starterKitDetectedBadge": "Otkriven početni paket",
+    "installStarterKitLabel": "Instaliraj %0%",
+    "starterKitSampleDataHint": "Primjeri podataka trgovine bit će automatski instalirani kako bi stranice kategorija i proizvoda odmah bile popunjene.",
+    "starterKitAlreadyInstalled": "%0% je već instaliran i objavljen.",
+    "starterKitManualHeadline": "Ručni uvoz početne trgovine",
+    "configuringWithStarterKit": "Konfigurisanje trgovine i uvoz početne trgovine...",
+    "configuringWithSampleDataAndStarterKit": "Konfigurisanje trgovine, instalacija primjera podataka i uvoz početne trgovine...",
+    "starterKitNoteHeadline": "Napomena o početnoj trgovini",
+    "launchSuccessHeadline": "Vaša trgovina je uživo",
+    "launchSuccessSubtitle": "Sve je konfigurisano i objavljeno. Otvorite svoju trgovinu sada ili idite na Merchello kontrolnu ploču.",
+    "launchSummaryStoreReady": "Postavke trgovine, porezi i dostava su konfigurisani",
+    "launchSummarySampleDataReady": "Primjer kataloga, varijante i studijske fotografije su učitane",
+    "launchSummaryStarterReady": "Početna stranica, korpa i stranice kategorija su objavljene",
+    "viewLiveStorefront": "Otvori trgovinu",
+    "goToDashboard": "Idi na kontrolnu ploču"
   },
   "merchelloStores": {
     "modeSimple": "Jednostavni",

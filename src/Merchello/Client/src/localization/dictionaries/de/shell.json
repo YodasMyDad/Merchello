@@ -116,7 +116,13 @@
     "noNewCustomers": "Keine neuen Kunden",
     "recentOrders": "Aktuelle Bestellungen",
     "viewAllOrders": "Alle Bestellungen anzeigen",
-    "noOrdersYet": "Noch keine Bestellungen. Sobald Kunden zur Kasse gehen, erscheinen aktuelle Bestellungen hier."
+    "noOrdersYet": "Noch keine Bestellungen. Sobald Kunden zur Kasse gehen, erscheinen aktuelle Bestellungen hier.",
+    "viewStorefront": "Storefront ansehen",
+    "starterKitInstalledHeadline": "Starter-Storefront ist live",
+    "starterKitInstallWarningHeadline": "Hinweis zur Starter-Storefront",
+    "starterKitInstallFailedHeadline": "Starter-Storefront-Import fehlgeschlagen",
+    "starterKitInstallFailedFallback": "Die Starter-Storefront konnte derzeit nicht installiert werden. Sie können auch Einstellungen > uSync > Import ausführen.",
+    "installingStarterKit": "Wird installiert..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Willkommen bei Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Befüllt Ihren Store mit Multi-Lager-Beispieldaten (UK/EU/US), Lieferanten, Produkten, Kunden, Rabatten und Rechnungen.",
     "configuringWithSampleData": "Store wird konfiguriert und Beispieldaten werden installiert...",
     "configuringStore": "Store wird konfiguriert...",
-    "keepTabOpen": "Bitte lassen Sie diesen Tab geöffnet, bis die Einrichtung abgeschlossen ist."
+    "keepTabOpen": "Bitte lassen Sie diesen Tab geöffnet, bis die Einrichtung abgeschlossen ist.",
+    "starterKitHeadline": "Starter-Storefront",
+    "starterKitDetectedBadge": "Starter-Kit erkannt",
+    "installStarterKitLabel": "%0% installieren",
+    "starterKitSampleDataHint": "Beispiel-Shopdaten werden automatisch installiert, damit Kategorieseiten und Produktansichten sofort gefüllt sind.",
+    "starterKitAlreadyInstalled": "%0% ist bereits installiert und veröffentlicht.",
+    "starterKitManualHeadline": "Manueller Storefront-Import",
+    "configuringWithStarterKit": "Shop wird konfiguriert und Starter-Storefront wird importiert...",
+    "configuringWithSampleDataAndStarterKit": "Shop wird konfiguriert, Beispieldaten werden installiert und Starter-Storefront wird importiert...",
+    "starterKitNoteHeadline": "Hinweis zur Starter-Storefront",
+    "launchSuccessHeadline": "Ihre Storefront ist live",
+    "launchSuccessSubtitle": "Alles ist konfiguriert und veröffentlicht. Öffnen Sie jetzt Ihre Storefront oder wechseln Sie zum Merchello-Dashboard.",
+    "launchSummaryStoreReady": "Shopeinstellungen, Steuern und Versand konfiguriert",
+    "launchSummarySampleDataReady": "Beispielkatalog, Varianten und Studiofotos angelegt",
+    "launchSummaryStarterReady": "Startseite, Warenkorb und Kategorieseiten veröffentlicht",
+    "viewLiveStorefront": "Live-Storefront ansehen",
+    "goToDashboard": "Zum Dashboard"
   },
   "merchelloStores": {
     "modeSimple": "Einfach",

@@ -116,7 +116,13 @@
     "noNewCustomers": "Žádní noví zákazníci",
     "recentOrders": "Nedávné objednávky",
     "viewAllOrders": "Zobrazit všechny objednávky",
-    "noOrdersYet": "Zatím žádné objednávky. Jakmile zákazníci dokončí nákup v pokladně, zobrazí se zde nedávné objednávky."
+    "noOrdersYet": "Zatím žádné objednávky. Jakmile zákazníci dokončí nákup v pokladně, zobrazí se zde nedávné objednávky.",
+    "viewStorefront": "Zobrazit e-shop",
+    "starterKitInstalledHeadline": "Startovací e-shop je spuštěn",
+    "starterKitInstallWarningHeadline": "Poznámka ke startovacímu e-shopu",
+    "starterKitInstallFailedHeadline": "Import startovacího e-shopu selhal",
+    "starterKitInstallFailedFallback": "Startovací e-shop se teď nepodařilo nainstalovat. Můžete také spustit Nastavení > uSync > Import.",
+    "installingStarterKit": "Instaluje se..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Vítejte v Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Naplní váš obchod ukázkovými daty pro více skladů (UK/EU/US), dodavateli, produkty, zákazníky, slevami a fakturami.",
     "configuringWithSampleData": "Probíhá konfigurace obchodu a instalace ukázkových dat...",
     "configuringStore": "Probíhá konfigurace obchodu...",
-    "keepTabOpen": "Ponechte prosím tuto kartu otevřenou, dokud nastavení neskončí."
+    "keepTabOpen": "Ponechte prosím tuto kartu otevřenou, dokud nastavení neskončí.",
+    "starterKitHeadline": "Startovací e-shop",
+    "starterKitDetectedBadge": "Detekován startovací balíček",
+    "installStarterKitLabel": "Nainstalovat %0%",
+    "starterKitSampleDataHint": "Ukázková data obchodu se nainstalují automaticky, aby byly stránky kategorií a produktů ihned naplněny.",
+    "starterKitAlreadyInstalled": "%0% je již nainstalován a publikován.",
+    "starterKitManualHeadline": "Ruční import startovacího webu",
+    "configuringWithStarterKit": "Konfigurace obchodu a import startovacího e-shopu...",
+    "configuringWithSampleDataAndStarterKit": "Konfigurace obchodu, instalace ukázkových dat a import startovacího e-shopu...",
+    "starterKitNoteHeadline": "Poznámka ke startovacímu e-shopu",
+    "launchSuccessHeadline": "Váš e-shop je spuštěn",
+    "launchSuccessSubtitle": "Vše je nakonfigurováno a publikováno. Otevřete svůj e-shop nebo přejděte na přehled Merchello.",
+    "launchSummaryStoreReady": "Nastavení obchodu, daně a doprava nakonfigurovány",
+    "launchSummarySampleDataReady": "Ukázkový katalog, varianty a studiové fotografie připraveny",
+    "launchSummaryStarterReady": "Úvodní stránka, košík a stránky kategorií publikovány",
+    "viewLiveStorefront": "Zobrazit e-shop",
+    "goToDashboard": "Přejít na přehled"
   },
   "merchelloStores": {
     "modeSimple": "Jednoduchý",

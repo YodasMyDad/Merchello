@@ -652,6 +652,8 @@ export function getChecklistTargetHref(target: string): string {
       return getSuppliersListHref();
     case "webhooks":
       return getWebhooksListHref();
+    case "usync":
+      return "section/settings";
     default:
       return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
   }

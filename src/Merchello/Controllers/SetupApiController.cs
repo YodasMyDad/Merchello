@@ -83,4 +83,22 @@ public class SetupApiController(
 
         return Ok(result.ResultObject);
     }
+
+    /// <summary>
+    /// Installs a detected starter storefront kit on demand (for example from the Getting Started checklist).
+    /// </summary>
+    [HttpPost("setup/install-starter-kit")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<InstallStarterKitResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> InstallStarterKit(CancellationToken ct)
+    {
+        var result = await storeSetupService.InstallStarterKitAsync(ct);
+        if (CrudErrors(result) is { } error)
+        {
+            return error;
+        }
+
+        return Ok(result.ResultObject);
+    }
 }

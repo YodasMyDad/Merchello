@@ -116,7 +116,13 @@
     "noNewCustomers": "Inga nya kunder",
     "recentOrders": "Senaste beställningar",
     "viewAllOrders": "Visa alla beställningar",
-    "noOrdersYet": "Inga beställningar ännu. När kunder handlar i kassan visas de senaste beställningarna här."
+    "noOrdersYet": "Inga beställningar ännu. När kunder handlar i kassan visas de senaste beställningarna här.",
+    "viewStorefront": "Visa butik",
+    "starterKitInstalledHeadline": "Startbutiken är live",
+    "starterKitInstallWarningHeadline": "Notering om startbutiken",
+    "starterKitInstallFailedHeadline": "Import av startbutiken misslyckades",
+    "starterKitInstallFailedFallback": "Kunde inte installera startbutiken just nu. Du kan även köra Inställningar > uSync > Importera.",
+    "installingStarterKit": "Installerar..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Välkommen till Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Fyller din butik med exempeldata för flera lager (UK/EU/US), leverantörer, produkter, kunder, rabatter och fakturor.",
     "configuringWithSampleData": "Konfigurerar din butik och installerar exempeldata...",
     "configuringStore": "Konfigurerar din butik...",
-    "keepTabOpen": "Håll den här fliken öppen tills installationen är klar."
+    "keepTabOpen": "Håll den här fliken öppen tills installationen är klar.",
+    "starterKitHeadline": "Startbutik",
+    "starterKitDetectedBadge": "Startpaket upptäckt",
+    "installStarterKitLabel": "Installera %0%",
+    "starterKitSampleDataHint": "Exempeldata installeras automatiskt så att kategorisidor och produktvyer fylls direkt.",
+    "starterKitAlreadyInstalled": "%0% är redan installerat och publicerat.",
+    "starterKitManualHeadline": "Manuell import av butik",
+    "configuringWithStarterKit": "Konfigurerar din butik och importerar startbutiken...",
+    "configuringWithSampleDataAndStarterKit": "Konfigurerar din butik, installerar exempeldata och importerar startbutiken...",
+    "starterKitNoteHeadline": "Notering om startbutiken",
+    "launchSuccessHeadline": "Din butik är live",
+    "launchSuccessSubtitle": "Allt är konfigurerat och publicerat. Öppna din butik nu eller gå till Merchello-översikten.",
+    "launchSummaryStoreReady": "Butiksinställningar, moms och frakt konfigurerade",
+    "launchSummarySampleDataReady": "Exempelkatalog, varianter och studiofoton inlagda",
+    "launchSummaryStarterReady": "Startsida, varukorg och kategorisidor publicerade",
+    "viewLiveStorefront": "Öppna butiken",
+    "goToDashboard": "Gå till översikten"
   },
   "merchelloStores": {
     "modeSimple": "Enkel",

@@ -116,7 +116,13 @@
     "noNewCustomers": "Нет новых покупателей",
     "recentOrders": "Недавние заказы",
     "viewAllOrders": "Посмотреть все заказы",
-    "noOrdersYet": "Заказов пока нет. Как только покупатели оформят заказы, они появятся здесь."
+    "noOrdersYet": "Заказов пока нет. Как только покупатели оформят заказы, они появятся здесь.",
+    "viewStorefront": "Открыть витрину",
+    "starterKitInstalledHeadline": "Стартовая витрина запущена",
+    "starterKitInstallWarningHeadline": "Примечание о стартовой витрине",
+    "starterKitInstallFailedHeadline": "Ошибка импорта стартовой витрины",
+    "starterKitInstallFailedFallback": "Не удалось установить стартовую витрину сейчас. Вы также можете выполнить Настройки > uSync > Импорт.",
+    "installingStarterKit": "Установка..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Добро пожаловать в Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Заполняет магазин демонстрационными данными для нескольких складов (UK/EU/US), поставщиками, товарами, покупателями, скидками и счетами.",
     "configuringWithSampleData": "Настройка магазина и установка демоданных...",
     "configuringStore": "Настройка магазина...",
-    "keepTabOpen": "Пожалуйста, не закрывайте эту вкладку до завершения настройки."
+    "keepTabOpen": "Пожалуйста, не закрывайте эту вкладку до завершения настройки.",
+    "starterKitHeadline": "Стартовая витрина",
+    "starterKitDetectedBadge": "Обнаружен стартовый комплект",
+    "installStarterKitLabel": "Установить %0%",
+    "starterKitSampleDataHint": "Демо-данные магазина установятся автоматически, чтобы страницы категорий и товаров сразу были заполнены.",
+    "starterKitAlreadyInstalled": "%0% уже установлен и опубликован.",
+    "starterKitManualHeadline": "Ручной импорт витрины",
+    "configuringWithStarterKit": "Настройка магазина и импорт стартовой витрины...",
+    "configuringWithSampleDataAndStarterKit": "Настройка магазина, установка демо-данных и импорт стартовой витрины...",
+    "starterKitNoteHeadline": "Примечание о стартовой витрине",
+    "launchSuccessHeadline": "Ваша витрина запущена",
+    "launchSuccessSubtitle": "Всё настроено и опубликовано. Откройте витрину прямо сейчас или перейдите в панель Merchello.",
+    "launchSummaryStoreReady": "Настройки магазина, налоги и доставка сконфигурированы",
+    "launchSummarySampleDataReady": "Демо-каталог, варианты и студийные фото загружены",
+    "launchSummaryStarterReady": "Главная страница, корзина и страницы категорий опубликованы",
+    "viewLiveStorefront": "Открыть витрину",
+    "goToDashboard": "Перейти в панель"
   },
   "merchelloStores": {
     "modeSimple": "Простой",

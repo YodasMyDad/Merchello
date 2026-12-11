@@ -116,7 +116,13 @@
     "noNewCustomers": "暂无新客户",
     "recentOrders": "近期订单",
     "viewAllOrders": "查看所有订单",
-    "noOrdersYet": "暂无订单。客户完成结账后，近期订单将显示在此处。"
+    "noOrdersYet": "暂无订单。客户完成结账后，近期订单将显示在此处。",
+    "viewStorefront": "查看店面",
+    "starterKitInstalledHeadline": "入门店面已上线",
+    "starterKitInstallWarningHeadline": "入门店面提示",
+    "starterKitInstallFailedHeadline": "入门店面导入失败",
+    "starterKitInstallFailedFallback": "当前无法安装入门店面。您也可以在 设置 > uSync > 导入 中手动执行。",
+    "installingStarterKit": "正在安装..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "欢迎使用 Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "向您的商店填充英国/欧盟/美国多仓库示例数据、供应商、商品、客户、折扣和账单。",
     "configuringWithSampleData": "正在配置您的商店并安装示例数据...",
     "configuringStore": "正在配置您的商店...",
-    "keepTabOpen": "在设置完成前，请保持此标签页打开。"
+    "keepTabOpen": "在设置完成前，请保持此标签页打开。",
+    "starterKitHeadline": "入门店面",
+    "starterKitDetectedBadge": "已检测到入门套件",
+    "installStarterKitLabel": "安装 %0%",
+    "starterKitSampleDataHint": "将自动安装示例商店数据，以便立即填充入门分类页和商品视图。",
+    "starterKitAlreadyInstalled": "%0% 已安装并发布。",
+    "starterKitManualHeadline": "手动导入店面",
+    "configuringWithStarterKit": "正在配置商店并导入入门店面...",
+    "configuringWithSampleDataAndStarterKit": "正在配置商店、安装示例数据并导入入门店面...",
+    "starterKitNoteHeadline": "入门店面提示",
+    "launchSuccessHeadline": "您的店面已上线",
+    "launchSuccessSubtitle": "所有内容均已配置并发布。立即打开您的店面，或前往 Merchello 仪表板。",
+    "launchSummaryStoreReady": "已完成商店设置、税费与配送配置",
+    "launchSummarySampleDataReady": "已导入示例目录、变体与棚拍图片",
+    "launchSummaryStarterReady": "已发布入门首页、购物车与分类页面",
+    "viewLiveStorefront": "查看实时店面",
+    "goToDashboard": "前往仪表板"
   },
   "merchelloStores": {
     "modeSimple": "简易",

@@ -116,7 +116,13 @@
     "noNewCustomers": "Немає нових клієнтів",
     "recentOrders": "Останні замовлення",
     "viewAllOrders": "Переглянути всі замовлення",
-    "noOrdersYet": "Замовлень ще немає. Щойно клієнти оформлять замовлення, вони з'являться тут."
+    "noOrdersYet": "Замовлень ще немає. Щойно клієнти оформлять замовлення, вони з'являться тут.",
+    "viewStorefront": "Відкрити вітрину",
+    "starterKitInstalledHeadline": "Стартова вітрина працює",
+    "starterKitInstallWarningHeadline": "Примітка щодо стартової вітрини",
+    "starterKitInstallFailedHeadline": "Не вдалося імпортувати стартову вітрину",
+    "starterKitInstallFailedFallback": "Наразі не вдалося встановити стартову вітрину. Ви також можете запустити Налаштування > uSync > Імпорт.",
+    "installingStarterKit": "Встановлення..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Ласкаво просимо до Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Наповнює магазин тестовими даними з кількома складами (UK/EU/US), постачальниками, товарами, клієнтами, знижками та рахунками.",
     "configuringWithSampleData": "Налаштування магазину та встановлення тестових даних...",
     "configuringStore": "Налаштування магазину...",
-    "keepTabOpen": "Будь ласка, не закривайте цю вкладку, доки налаштування не завершиться."
+    "keepTabOpen": "Будь ласка, не закривайте цю вкладку, доки налаштування не завершиться.",
+    "starterKitHeadline": "Стартова вітрина",
+    "starterKitDetectedBadge": "Виявлено стартовий пакет",
+    "installStarterKitLabel": "Встановити %0%",
+    "starterKitSampleDataHint": "Демо-дані магазину встановляться автоматично, щоб сторінки категорій і товарів одразу були наповнені.",
+    "starterKitAlreadyInstalled": "%0% вже встановлено та опубліковано.",
+    "starterKitManualHeadline": "Ручний імпорт вітрини",
+    "configuringWithStarterKit": "Налаштування магазину та імпорт стартової вітрини...",
+    "configuringWithSampleDataAndStarterKit": "Налаштування магазину, встановлення демо-даних та імпорт стартової вітрини...",
+    "starterKitNoteHeadline": "Примітка щодо стартової вітрини",
+    "launchSuccessHeadline": "Ваша вітрина працює",
+    "launchSuccessSubtitle": "Усе налаштовано та опубліковано. Відкрийте вітрину зараз або перейдіть на панель Merchello.",
+    "launchSummaryStoreReady": "Налаштування магазину, податки та доставку сконфігуровано",
+    "launchSummarySampleDataReady": "Демо-каталог, варіанти та студійні фото додано",
+    "launchSummaryStarterReady": "Головну сторінку, кошик і сторінки категорій опубліковано",
+    "viewLiveStorefront": "Відкрити вітрину",
+    "goToDashboard": "Перейти на панель"
   },
   "merchelloStores": {
     "modeSimple": "Простий",

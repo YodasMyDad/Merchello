@@ -56,4 +56,9 @@ public class StoreSetupStatusDto
     public List<string> AvailablePaymentProviders { get; set; } = [];
 
     public List<SetupChecklistItemDto> Checklist { get; set; } = [];
+
+    /// <summary>
+    /// Detected starter storefront kit status, or null when no starter kit contributor is registered.
+    /// </summary>
+    public StarterKitSetupStatusDto? StarterKit { get; set; }
 }

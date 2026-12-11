@@ -9,6 +9,8 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { applyStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -64,6 +66,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
   @state() private _showUpgradeOverride = false;
   @state() private _isUpdatingChecklist = false;
   @state() private _isUpdatingUpgradeBanner = false;
+  @state() private _isInstallingStarterKit = false;
   @state() private _canReadOrders = false;
   @state() private _canReadStats = false;
   @state() private _canReadCatalog = false;
@@ -73,6 +76,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
   @state() private _pendingProposalsTotal = 0;
 
   #modalManager?: UmbModalManagerContext;
+  #notificationContext?: UmbNotificationContext;
   #pendingOAuthRequestId: string | null = null;
   #isConnected = false;
   #isApplyingOwnSettings = false;
@@ -94,6 +98,9 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
         this.#pendingOAuthRequestId = null;
         void this._openOAuthConsentModal(requestId);
       }
+    });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
+      this.#notificationContext = context;
     });
   }
 
@@ -364,6 +371,62 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     }
   }
 
+  private async _handleInstallStarterKit(): Promise<void> {
+    if (this._isInstallingStarterKit || !this._canWriteSettings) return;
+    this._isInstallingStarterKit = true;
+
+    const { data, error } = await MerchelloApi.installStarterKit();
+    if (!this.#isConnected) return;
+    this._isInstallingStarterKit = false;
+
+    if (error || !data || !data.success) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloDashboard_starterKitInstallFailedHeadline",
+            "Starter storefront import failed",
+          ),
+          message:
+            error?.message ||
+            data?.message ||
+            localizeTerm(
+              this,
+              "merchelloDashboard_starterKitInstallFailedFallback",
+              "Could not install the starter storefront right now. You can also run Settings > uSync > Import.",
+            ),
+        },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(
+          this,
+          "merchelloDashboard_starterKitInstalledHeadline",
+          "Starter storefront is live",
+        ),
+        message: data.message,
+      },
+    });
+
+    if (data.warning) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloDashboard_starterKitInstallWarningHeadline",
+            "Starter storefront note",
+          ),
+          message: data.warning,
+        },
+      });
+    }
+
+    await this._refreshSetupStatusOnly();
+  }
+
   private _getChangeClass(value: number): string {
     if (value > 0) return "positive";
     if (value < 0) return "negative";
@@ -585,13 +648,42 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                   <div class="checklist-description">${item.description}</div>
                 </div>
                 <div class="checklist-action">
-                  <uui-button
-                    look=${item.isCompleted ? "default" : "secondary"}
-                    compact
-                    label=${item.actionLabel}
-                    href=${getChecklistTargetHref(item.actionTarget)}>
-                    ${item.actionLabel}
-                  </uui-button>
+                  ${item.actionTarget === "install-starter-kit"
+                    ? html`
+                        <uui-button
+                          look="primary"
+                          color="positive"
+                          compact
+                          label=${item.actionLabel}
+                          .state=${this._isInstallingStarterKit ? "waiting" : undefined}
+                          ?disabled=${this._isInstallingStarterKit || !this._canWriteSettings}
+                          @click=${this._handleInstallStarterKit}>
+                          ${this._isInstallingStarterKit
+                            ? localizeTerm(this, "merchelloDashboard_installingStarterKit", "Installing...")
+                            : item.actionLabel}
+                        </uui-button>
+                      `
+                    : item.actionTarget === "storefront"
+                      ? html`
+                          <uui-button
+                            look="secondary"
+                            compact
+                            label=${item.actionLabel}
+                            href=${status.starterKit?.storefrontUrl || "/"}
+                            target="_blank"
+                            rel="noopener noreferrer">
+                            ${item.actionLabel}
+                          </uui-button>
+                        `
+                      : html`
+                          <uui-button
+                            look=${item.isCompleted ? "default" : "secondary"}
+                            compact
+                            label=${item.actionLabel}
+                            href=${getChecklistTargetHref(item.actionTarget)}>
+                            ${item.actionLabel}
+                          </uui-button>
+                        `}
                 </div>
               </div>
             `,
@@ -728,6 +820,18 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                   `}
             </div>
             <div class="overview-actions">
+              ${!isAllStores && status?.starterKit?.isInstalled && status.starterKit.storefrontUrl
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      label=${localizeTerm(this, "merchelloDashboard_viewStorefront", "View Storefront")}
+                      href=${status.starterKit.storefrontUrl}
+                      target="_blank"
+                      rel="noopener noreferrer">
+                      ${localizeTerm(this, "merchelloDashboard_viewStorefront", "View Storefront")}
+                    </uui-button>
+                  `
+                : nothing}
               ${isMultiStore && this._canReadSettings
                 ? html`
                     <uui-button look="secondary" label=${manageStoresLabel} href=${getStoresListHref()}>
