@@ -140,6 +140,24 @@ public class ExchangeRateProvidersApiController(
             existingValues,
             sensitiveKeys);
 
+        if (string.Equals(provider.Metadata.Alias, "frankfurter", StringComparison.OrdinalIgnoreCase) &&
+            mergedConfiguration.TryGetValue(FrankfurterExchangeRateProvider.BaseUrlKey, out var baseUrlRaw))
+        {
+            mergedConfiguration.Remove(FrankfurterExchangeRateProvider.BaseUrlKey);
+            if (!string.IsNullOrWhiteSpace(baseUrlRaw))
+            {
+                if (!FrankfurterExchangeRateProvider.TryValidateBaseUrl(
+                        baseUrlRaw,
+                        out var normalizedBaseUrl,
+                        out var baseUrlError))
+                {
+                    return BadRequest(baseUrlError);
+                }
+
+                mergedConfiguration[FrankfurterExchangeRateProvider.BaseUrlKey] = normalizedBaseUrl;
+            }
+        }
+
         var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);
         if (!success)
         {

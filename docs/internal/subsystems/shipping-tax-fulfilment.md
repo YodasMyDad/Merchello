@@ -67,7 +67,7 @@ External + CountryCode              → provider.CalculateOrderTaxAsync(IsEstima
 
 ## 3. Exchange Rate Providers & Caching
 
-- **Single-active (`IExchangeRateProviderManager`, default `"frankfurter"`):** `FrankfurterExchangeRateProvider` calls `https://api.frankfurter.dev/v1/latest?base={BASE}` (`SupportsHistoricalRates = true`, zero config, optional `baseUrl` for a self-hosted or same-shape host).
+- **Single-active (`IExchangeRateProviderManager`, default `"frankfurter"`):** `FrankfurterExchangeRateProvider` uses named `"Frankfurter"` `HttpClient` (30s timeout, `AllowAutoRedirect = false`, `UrlSecurityValidator.CreateMetadataSafeSocketsHttpHandler`) and calls `{baseUrl}/latest?base={BASE}` (default `https://api.frankfurter.dev/v1`, `SupportsHistoricalRates = true`, optional `baseUrl` validated on save + configure for self-hosted or compatible hosts).
 - **`IExchangeRateCache` (`Merchello:ExchangeRates`: `CacheTtlMinutes = 60`, `RefreshIntervalMinutes = 60`):** Key `merchello:exchange-rates:{STORE_CURRENCY}`, tag `merchello-exchange-rates`. Miss fallback: (1) DB `LastRatesJson` → (2) `RefreshAsync` → (3) `"none"` sentinel. Cross-rate (`1 Base = rate Target`): `from == to` → `1m`; `from == base` → `Rates[to]`; `to == base` → `1 / Rates[from]`; else `Rates[to] / Rates[from]`.
 - **`ExchangeRateRefreshJob`:** Waits one full interval, tracks `_consecutiveFailures`, publishes `ExchangeRatesRefreshedNotification` or `ExchangeRateFetchFailedNotification` (`ConsecutiveFailureCount`).
 

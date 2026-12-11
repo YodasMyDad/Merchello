@@ -33,9 +33,10 @@ Returns an [`ExchangeRateResult`](https://github.com/YodasMyDad/Merchello/blob/m
 
 ### Using Another Host
 
-Set **API Base URL** (`baseUrl`) in the provider settings to send the same requests to a [self-hosted Frankfurter](https://frankfurter.dev) or to any host that answers `{baseUrl}/latest?base=USD` with the same JSON, for example when `api.frankfurter.dev` is blocked or down. Leave it empty for the default.
+Set **API Base URL** (`baseUrl`) in the provider settings to point Merchello at a [self-hosted Frankfurter](https://frankfurter.dev) instance (for example, `http://frankfurter:8080/v1` in Docker or an internal/reverse-proxied endpoint) or any host exposing the same `{baseUrl}/latest?base={currency}` JSON contract, for example when `api.frankfurter.dev` is unreachable. Leave it empty to use the default `https://api.frankfurter.dev/v1`.
 
-One hosted example is `https://allratestoday.com/api/compat/frankfurter` (about 30 ECB currencies, no API key). It has a monthly request cap per IP and asks for a credit link where its rates are shown publicly. The default hourly refresh is too frequent for that cap, so raise `RefreshIntervalMinutes` to `720`; ECB rates change once per business day.
+- Must be an absolute `http://` or `https://` URL with no query string, fragment, or embedded credentials.
+- Automatic HTTP redirects are disabled and link-local or cloud metadata targets (such as `169.254.169.254` and `metadata.google.internal`) are blocked.
 
 ## Exchange Rate Cache
 
