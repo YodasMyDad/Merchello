@@ -14,7 +14,7 @@
 @if (invoiceId == null)
 {
     <!-- Order Not Found -->
-    <div class="max-w-2xl mx-auto text-center py-12">
+    <div class="w-full max-w-2xl mx-auto text-center py-12">
         <div class="mb-6">
             <div class="inline-flex items-center justify-center w-20 h-20 bg-red-100 rounded-full">
                 <svg class="w-10 h-10 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -34,7 +34,7 @@
 }
 else
 {
-    <div class="max-w-5xl mx-auto py-12" data-post-purchase data-invoice-id="@invoiceId" data-confirmation-url="@confirmationUrl">
+    <div class="w-full max-w-5xl mx-auto py-12" data-post-purchase data-invoice-id="@invoiceId" data-confirmation-url="@confirmationUrl">
         <div class="bg-white border border-gray-200 rounded-lg p-6 shadow-xl mb-8">
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
                 <div class="flex items-center gap-4">
