@@ -11,14 +11,14 @@ Code-verified architecture reference (`src/`). For coding rules see [AGENTS.md](
 | `src/Merchello` | RCL / NuGet host: `Startup.AddMerchello()`, modular `DependencyInjection/`, RBAC policies, controllers, Razor checkout/email views, SignalR hubs, backoffice client (`Client/` → `wwwroot/App_Plugins/Merchello/`), passive `ai/` & `automate/` manifests |
 | `src/Merchello.AI` | Optional `Umbraco.Community.Merchello.AI`: 6 `IAIEntityAdapter`s, 7 scopes, 25 RBAC `AIToolBase` tools (22 read + 3 stage), `MerchelloKnowledgeSet` (`MerchelloAIComposer`) |
 | `src/Merchello.Automate` | Optional `Umbraco.Community.Merchello.Automate`: 36 store-aware triggers, 30 actions, notification bridge (`2250`), RBAC middleware & dispatch authorizer (`MerchelloAutomateComposer`) |
-| `src/Merchello.uSync` / `Deploy` / `Testing` | Optional agency DevOps & testing packages: uSync config sync (`uSync/v18/Merchello/*`), Deploy UDI connector (`umb://merchello-store-config/{guid}`), fluent builders + SQLite `InMemoryMerchelloTestHost` |
+| `src/Merchello.uSync` / `Deploy` / `Testing` | Optional agency DevOps & testing packages: uSync config sync (`uSync/v19/Merchello/*`), Deploy UDI connector (`umb://merchello-store-config/{guid}`), fluent builders + SQLite `InMemoryMerchelloTestHost` |
 | `src/Merchello.Site` / `StarterSite.Template` | Example storefront & `dotnet new` starter template (opt out of CPM for standalone install) |
 | `src/Merchello.ActionExamples` | Reference `IMerchelloAction` plugin package (15 actions + 7 sidebar panels) |
 | `src/Merchello.ArchitectureAnalyzers` | 29 Roslyn analyzers enforcing layering, EF/SQLite safety, multi-currency, tax, factory, and notification invariants |
 | `src/Merchello.Tests` | xUnit + Moq + Shouldly unit & SQLite integration test suite |
 
 **Packaging & Releases:**
-- Central Package Management (`src/Directory.Packages.props`) pins Umbraco CMS `[18.0.0, 19.0.0)`, `Umbraco.AI.Core` `[18.9.0, 19.0.0)`, `Umbraco.Automate.Core`/`.Testing` `[18.6.0, 19.0.0)`, and `uSync.BackOffice` `[18.3.0, 19.0.0)`. Shared metadata/SourceLink/snupkg live in `src/Directory.Build.props`.
+- Central Package Management (`src/Directory.Packages.props`) pins Umbraco CMS `[19.0.0, 20.0.0)`, `Umbraco.AI.Core` `[19.0.0, 20.0.0)`, `Umbraco.Automate.Core`/`.Testing` `[19.0.0, 20.0.0)`, and `uSync.BackOffice` `[19.0.0, 20.0.0)`. Shared metadata/SourceLink/snupkg and `<Features>$(Features);runtime-async=on</Features>` live in `src/Directory.Build.props`.
 - `v17/main` (`main`) ships **`2.x`** (Umbraco 17 LTS, `net10.0`); `v18/main` ships **`3.x`** (Umbraco 18, `net10.0`); `v19/main` ships **`4.x`** (Umbraco 19, `net11.0`, compiled with `.NET 11` runtime async). `.github/workflows/release.yml` publishes all **10** packable packages (`Core`, `Core.Sqlite`, `Core.SqlServer`, `Testing`, `Merchello`, `AI`, `Automate`, `uSync`, `Deploy`, `StarterSite`) in dependency order via NuGet Trusted Publishing (OIDC, `leen3o`). `.github/workflows/docs.yml` runs `scripts/generate-llms-txt.ps1` + `mkdocs build --strict`.
 
 **Host Registration (`Startup.AddMerchello(IEnumerable<Assembly>? pluginAssemblies = null)`):**
