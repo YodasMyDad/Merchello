@@ -64,7 +64,7 @@ flowchart LR
 
 1. **Umbraco Member Login:** Enable Umbraco Member authentication for your storefront. When a visitor is unauthenticated, `/api/merchello/account/*` returns **`401` JSON** (never an HTML redirect) and `<merchello-account-portal>` displays a sign-in link to `login-url`.
 2. **Cross-Origin SPAs:** Configure `Merchello:Cookies` (`SameSite: "None"`), CORS with `.AllowCredentials()`, and Umbraco's `ConfigureApplicationCookie` over HTTPS, then pass `credentials="include"` ([Headless &amp; SPA Guide](../getting-started/headless-spa-guide.md)).
-3. **28 Languages &amp; Native RTL:** Strings and `dir="rtl"` resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + all 28 Umbraco v17 languages), or via `culture="..."`.
+3. **28 Languages &amp; Native RTL:** Strings and `dir="rtl"` resolve automatically via `ICheckoutLocalizationService` (Umbraco Dictionary `Merchello.*` overrides + all 28 Umbraco languages), or via `culture="..."`.
 4. **Multi-Store:** Automatically reads `store-key`, `window.merchelloStore.storeKey`, `<meta name="merchello-store">`, or `?storeId=` and sends `X-Merchello-Store` on every API request.
 
 ## Account Portal REST API (`/api/merchello/account`)

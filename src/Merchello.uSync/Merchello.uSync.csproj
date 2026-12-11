@@ -8,7 +8,7 @@
     <Product>Merchello uSync</Product>
     <PackageId>Umbraco.Community.Merchello.uSync</PackageId>
     <Title>Merchello uSync</Title>
-    <Description>uSync companion package for Merchello ecommerce on Umbraco v17+. Synchronizes deterministic, zero-PII, zero-secret Merchello store configuration (Store settings, Markets, Tax Groups, Custom Statuses, Document Templates, Email Templates) into uSync/v17/Merchello folders for Git-based Dev -> Staging -> Prod deployments.</Description>
+    <Description>uSync companion package for Merchello ecommerce on Umbraco v17 LTS, v18 &amp; v19. Synchronizes deterministic, zero-PII, zero-secret Merchello store configuration (Store settings, Markets, Tax Groups, Custom Statuses, Document Templates, Email Templates) into uSync/v{17,18,19}/Merchello folders for Git-based Dev -> Staging -> Prod deployments.</Description>
     <PackageTags>umbraco;usync;ecommerce;commerce;merchello;devops;config-sync</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>merchello.png</PackageIcon>

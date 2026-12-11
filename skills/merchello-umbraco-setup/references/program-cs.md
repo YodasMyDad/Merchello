@@ -6,19 +6,20 @@
 | --- | --- | --- |
 | Umbraco 17 LTS (`[17.4.0, 18.0.0)`) | `Umbraco.Community.Merchello` **`2.x`** | `net10.0` |
 | Umbraco 18 (`[18.0.0, 19.0.0)`) | `Umbraco.Community.Merchello` **`3.x`** | `net10.0` |
+| Umbraco 19 (`[19.0.0, 20.0.0)`) | `Umbraco.Community.Merchello` **`4.x`** | `net11.0` |
 
 ## Install via CLI
 
 ```bash
-# Option A: Brand-new Starter Site (2.* for Umbraco 17 LTS; 3.* for Umbraco 18)
-dotnet new install Umbraco.Community.Merchello.StarterSite@2.*
+# Option A: Brand-new Starter Site (@2.* for Umbraco 17 LTS, @3.* for Umbraco 18, @4.* for Umbraco 19 / .NET 11)
+dotnet new install Umbraco.Community.Merchello.StarterSite@4.*
 dotnet new merchello-starter -n MyStore
 cd MyStore && dotnet run --project MyStore.Web
 
-# Option B: Add to an existing Umbraco project (use --version 3.* for Umbraco 18)
+# Option B: Add to an existing Umbraco project (match 2.*, 3.*, or 4.*)
 dotnet add package Umbraco.Community.Merchello --version 2.*
 
-# Optional companions (match 2.* or 3.*)
+# Optional companions (match major versions: 17.*/2.*, 18.*/3.*, or 19.*/4.*)
 dotnet add package Umbraco.AI --version 17.*
 dotnet add package Umbraco.Community.Merchello.AI --version 2.*
 dotnet add package Umbraco.Automate --version 17.*

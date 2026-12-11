@@ -29,7 +29,7 @@ $mkdocsLines = Get-Content -Path $mkdocsPath -Encoding UTF8
 
 # Extract basic metadata from mkdocs.yml
 $siteName = "Merchello Documentation"
-$siteDescription = "Enterprise ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3)."
+$siteDescription = "Enterprise ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4)."
 $siteUrl = "https://YodasMyDad.github.io/Merchello/"
 $repoUrl = "https://github.com/YodasMyDad/Merchello"
 
@@ -187,7 +187,7 @@ $llmsLines.Add("# $siteName")
 $llmsLines.Add("")
 $llmsLines.Add("> $siteDescription")
 $llmsLines.Add("")
-$llmsLines.Add('Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`) and **3.x** for Umbraco 18 (`[18.0.0, 19.0.0)`), targeting `.NET 10` (`net10.0`). Both share Umbraco''s SQLite or SQL Server database and include a built-in OAuth 2.1 Streamable HTTP MCP server at `/merchello/mcp`.')
+$llmsLines.Add('Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`, `.NET 10`), **3.x** for Umbraco 18 (`[18.0.0, 19.0.0)`, `.NET 10`), and **4.x** for Umbraco 19 (`[19.0.0, 20.0.0)`, `.NET 11`). All three lines share Umbraco''s SQLite or SQL Server database with identical EF Core migrations and include a built-in OAuth 2.1 Streamable HTTP MCP server at `/merchello/mcp`.')
 $llmsLines.Add("")
 $llmsLines.Add("## Machine-Readable Bundles & Agent Skill")
 $llmsLines.Add("")

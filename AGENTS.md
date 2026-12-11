@@ -1,6 +1,6 @@
 # Merchello Agent Guide
 
-Enterprise ecommerce NuGet package for Umbraco v17+ (`net10.0`). Ethos: make enterprise ecommerce simple; avoid over-engineered code.
+Enterprise ecommerce NuGet package for Umbraco v17 LTS (`2.x`, `net10.0`), v18 (`3.x`, `net10.0`), and v19 (`4.x`, `net11.0`). Ethos: make enterprise ecommerce simple; avoid over-engineered code.
 
 ## Documentation Map (Read Only What Your Task Needs)
 
@@ -8,8 +8,8 @@ Enterprise ecommerce NuGet package for Umbraco v17+ (`net10.0`). Ethos: make ent
   - `docs/internal/architecture.md`: solution layout, CPM/release pipeline, domain model (`MerchelloDbContext.cs`), multi-currency & tax math, checkout flow, store settings single-owner model, Roslyn analyzers.
   - `docs/internal/services-and-apis.md`: canonical catalog of `ExtensionManager` plugins, Core services, singleton factories, public/backoffice APIs, and companion packages.
   - `docs/internal/events-jobs-caching.md`: notification families & handler priorities, email/webhook bridges, hosted background jobs, cache keys/tags, rate limiting.
-  - `docs/internal/ef-core-and-migrations.md`: dual-provider SQLite + SQL Server EF Core, dual-branch migration parity, `EFCoreScope`, filtered unique indexes, `HostedServiceRuntimeGate`.
-  - `docs/internal/backoffice-ui.md`: Umbraco v17 backoffice UI/UX rules (UUI/Umbraco primitives, `umb-property`, modals, tables, grouped RBAC sidebar, manifests, tokens, security).
+  - `docs/internal/ef-core-and-migrations.md`: dual-provider SQLite + SQL Server EF Core, tri-branch migration parity, `EFCoreScope`, filtered unique indexes, `HostedServiceRuntimeGate`.
+  - `docs/internal/backoffice-ui.md`: Umbraco v17/v18/v19 backoffice UI/UX rules (UUI/Umbraco primitives, `umb-property`, cookie auth, modals, tables, grouped RBAC sidebar, manifests, tokens, security).
 - **Subsystem deep dives (`docs/internal/subsystems/`):**
   - `checkout-and-payments.md`: checkout routing/Lit frontend/adapters, payment orchestration, all 17 providers, webhooks, refunds, payment links, vaulting.
   - `shipping-tax-fulfilment.md`: flat/dynamic shipping, tiers, grouping, tax orchestration/providers, exchange rates, ShipBob & Supplier Direct fulfilment.
@@ -24,11 +24,11 @@ Enterprise ecommerce NuGet package for Umbraco v17+ (`net10.0`). Ethos: make ent
 
 ## Build, Test, and Migrations
 
-- **Release branches:** `v17/main` (tracked by `main`) ships **`2.x`** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`); `v18/main` ships **`3.x`** for Umbraco 18 (`[18.0.0, 19.0.0)`); future Umbraco 19 ships **`4.x`** from `v19/main` on `.NET 11` (note `.NET 11` **runtime async** opt-in, **Umbraco Search** in core, and **v19 segments / Umbraco Engage** evaluation — see `docs/future/README.md`). CPM lives in `src/Directory.Packages.props` (`Merchello.Site` and `Merchello.StarterSite.Template` opt out); shared NuGet metadata lives in `src/Directory.Build.props`. `.github/workflows/ci.yml` runs client + .NET tests; `.github/workflows/release.yml` publishes all 10 packages via NuGet Trusted Publishing (OIDC, owner `leen3o`).
+- **Release branches:** `v17/main` (tracked by `main`) ships **`2.x`** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`, `net10.0`); `v18/main` ships **`3.x`** for Umbraco 18 (`[18.0.0, 19.0.0)`, `net10.0`); `v19/main` ships **`4.x`** for Umbraco 19 (`[19.0.0, 20.0.0)`, `net11.0`, compiled with `.NET 11` **runtime async** via `<Features>$(Features);runtime-async=on</Features>` matching Umbraco 19 — note clean rebuild is required whenever `<Features>` changes, `RunIsolatedAsync` isolation is guarded by `HostedServiceRuntimeGateTests`, and any new `ExecutionContext.SuppressFlow()` code must wrap `Task.Run`/`Timer` rather than calling an async method directly). Post-parity `4.x+` features (Umbraco Search, Core Segments, Library blocks, roadmap items) live in `docs/future/README.md`. CPM lives in `src/Directory.Packages.props` (`Merchello.Site` and `Merchello.StarterSite.Template` opt out); shared NuGet metadata lives in `src/Directory.Build.props`. `.github/workflows/ci.yml` runs client + .NET tests; `.github/workflows/release.yml` publishes all 10 packages via NuGet Trusted Publishing (OIDC, owner `leen3o`).
 
 ```powershell
 # Frontend (must build before packing Merchello NuGet so wwwroot/App_Plugins/Merchello is populated)
-Push-Location src/Merchello/Client; npm ci; npm run build; Pop-Location # runs build:checkout, build:widgets, build:backoffice
+Push-Location src/Merchello/Client; npm ci; npm run build; Pop-Location # runs test:run, build:backoffice, build:checkout, build:widgets
 Push-Location src/Merchello.ActionExamples/Client; npm ci; npm run build; Pop-Location
 
 # Backend
@@ -72,14 +72,14 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
    - **SQLite aggregates:** never use `Min()`/`Max()` in EF `Select` (`no such function: ef_min`); load minimal columns, aggregate in memory, patch DTOs.
    - **`JsonElement` unwrapping:** always call `.UnwrapJsonElement()` on `Dictionary<string, object>` (`ExtendedData`) before `Convert.*`/`.ToString()`.
    - **`EFCoreScope`:** never call `BeginTransactionAsync()` inside `ExecuteWithContextAsync()`, never `await` after `scope.Complete()`, never run `Task.WhenAll` over DB-touching service calls (`AsyncLocal` scope corruption), and **never** hold one `EFCoreScope` open across disk/HTTP I/O or nested service scopes and call `ExecuteWithContextAsync` a second time (causes 30s SQLite lock — use separate short read/write scopes). Rely on scope transaction + unique constraints + `DbUpdateException`.
-   - **Dual-branch migration parity:** generate each migration *once* on `v17/main` via `.\scripts\add-migration.ps1` and merge/cherry-pick the exact same migration IDs to `v18/main`.
+   - **Tri-branch migration parity:** generate each migration *once* on `v17/main` via `.\scripts\add-migration.ps1` and merge/cherry-pick the exact same migration IDs to `v18/main` and `v19/main` (never scaffold EF Core migrations on `v18/main` or `v19/main` — EF Core 11 snapshots are incompatible with EF Core 10).
    - **Background jobs:** inherit `BackgroundService`, use `HostedServiceRuntimeGate` (`RunIsolatedAsync`, `WaitForSchedulingNodeAsync` / `WaitForRunLevelAsync`, `ExecuteWithSqliteLockRetryAsync`) with `IServiceScopeFactory`, delay past startup migrations, skip DB work while `ISeedDataInstallationState.IsInstalling` is `true`, and iterate stores via `MultiStoreBackgroundJobHelper` / `IStoreContext.BeginScope(...)` (with per-store SQLite lock retry).
 8. **Store Settings Single-Owner Model (strict):**
    - Merchant-facing settings live in **Backoffice (`Merchello > Store Settings`, persisted in `MerchelloStore`)** and MUST be read via `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()` (never sync in async paths, never raw `IOptions<MerchelloSettings>`). Infrastructure/deployment settings stay in `appsettings.json`. Keep C#/DB/DTO/UI defaults identical (`DisplayPricesIncTax = false`, `ShowStockLevels = false`, `LowStockThreshold = 5`, `OrderTerms.ShowCheckbox/CheckboxRequired = false`, empty `StoreName`/`StoreAddress`).
 9. **Non-Breaking API Evolution & Upgrade Discipline:**
    - Never add abstract methods to existing public interfaces or required params to abstract provider bases — use C# Default Interface Methods, companion interfaces (`ISubscriptionPaymentProvider`, `IMerchelloMultiStoreService`), or optional `init` properties on RORO models. New `Merchello.*` verbs post-`v1` require a versioned idempotent backfill key in `EnsureMerchelloPermissionsHandler`. Preserve `UpgradeDetectionHelper.IsV1ToV2Upgrade`.
 10. **Security, RBAC, GDPR, MCP, AI & Automate (details in `docs/internal/subsystems/security-mcp-and-integrations.md`):**
-    - Backoffice controllers (`MerchelloApiControllerBase`) and `MerchelloPresenceHub` MUST enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` (never `SectionAccessContent`), explicit per-action granular policies (`BackofficeControllerAuthorizationCoverageTests`), and by-ID store scoping (`MatchesStoreScope(storeContext)`) on order/invoice/shipment/payment/action endpoints. Refunds enforce `IRefundAuthorizationService` store-currency caps inside a per-invoice lock (counting pending refunds), and `MerchelloUserGroupPrivilegeGuardHandler` fails closed and blocks removing cumulative caps.
+    - Backoffice controllers (`MerchelloApiControllerBase`) and `MerchelloPresenceHub` MUST enforce `MerchelloAuthorizationPolicies.SectionAccessMerchello` (never `SectionAccessContent`), explicit per-action granular policies (`BackofficeControllerAuthorizationCoverageTests`), and by-ID store scoping (`MatchesStoreScope(storeContext)`) on order/invoice/shipment/payment/action endpoints. On `v19/main` (Umbraco 19 cookie auth), `MerchelloAuthorizationPolicies` MUST register both `OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme` and `Constants.Security.BackOfficeAuthenticationType`; cookie auth has no antiforgery token, so backoffice `GET` actions MUST never mutate state. Refunds enforce `IRefundAuthorizationService` store-currency caps inside a per-invoice lock (counting pending refunds), and `MerchelloUserGroupPrivilegeGuardHandler` fails closed and blocks removing cumulative caps.
     - Checkout account creation/sign-in MUST NOT auto-link an unlinked guest `Customer` with prior history (`ICustomerService.HasCustomerHistoryAsync`). `FulfilmentProviderBase.ValidateWebhookAsync` fails closed (`false`) by default (`requireEnabled: true`).
     - Hard-delete customers only with zero financial/legal history; otherwise use `ICustomerPrivacyService.EraseCustomerAsync` (24 tables, zero-PII `IsAnonymized = true`).
     - MCP (`/merchello/mcp`) is off by default, exposes only read + `stage_*` tools (execution/provider handoff are Backoffice-only with 10 guardrails and hard secret rejection); never call `window.history.replaceState(...)` before `modalManager.open(...)` on `?mcp*` deep-links (defer to `finally`).
@@ -102,7 +102,7 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
 - **DTO Naming:** `Dtos/` = `*Dto`; `Models/` = internal contracts (`*Request`, `*Result`, no `Dto`). Patterns: `{Entity}Dto`, `{Entity}ListItemDto`, `{Entity}DetailDto`, `Create|Update|Edit{Entity}Dto`, `{Action}ResultDto`, `{Entity}PageDto`, `{Entity}QueryDto`, `Toggle{Entity}Dto`, `Add|Remove{Item}Dto`, `Delete|Export{Entity}Dto`.
 - **Testing:** `xUnit`, `Moq`, `Shouldly` (`result.ShouldBe(expected)`). Include integration tests and run tests after changes.
 
-## TypeScript & Frontend (Umbraco v17 / Lit / Vite)
+## TypeScript & Frontend (Umbraco v17 / v18 / v19 / Lit / Vite)
 
 - **Principles:** strict TS, no `any`, RORO, `interface` over `type`, explicit return types, small components + pure functions, booleans `isLoading`/`hasError`/`shouldFetch`, guard clauses first, typed errors (`code`, `message`), explicit error/empty/loading states, no client secrets, sanitize input, accessible (keyboard/ARIA/contrast).
 - **Backend-Frontend Contract:** backend is source of truth — use DTO `statusLabel`/`statusCssClass`, preview APIs for math, mirror C# field names, never `.toFixed()` (use `formatCurrency`/`formatNumber` from `@shared/utils/formatting.js`). Frontend validation is UX-only.

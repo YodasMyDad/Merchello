@@ -1,6 +1,6 @@
 ---
 title: Home
-description: Enterprise open-source ecommerce for Umbraco 17 LTS (v2) and Umbraco 18 (v3). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 17 payment gateways, subscriptions, bundles, AI, and automation.
+description: Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 17 payment gateways, subscriptions, bundles, AI, and automation.
 hide:
   - navigation
   - toc
@@ -12,7 +12,8 @@ hide:
 <div class="merch-hero__eyebrow">
   <span class="merch-pill merch-pill--accent">Umbraco 17 LTS &middot; v2.x</span>
   <span class="merch-pill merch-pill--emerald">Umbraco 18 &middot; v3.x</span>
-  <span class="merch-pill">.NET 10 &middot; 100% MIT Open Source</span>
+  <span class="merch-pill merch-pill--accent">Umbraco 19 &middot; v4.x</span>
+  <span class="merch-pill">.NET 10 / .NET 11 &middot; 100% MIT Open Source</span>
 </div>
 
 <h1>Enterprise ecommerce, built <span class="merch-gradient-text">natively for Umbraco.</span></h1>
@@ -333,8 +334,8 @@ Click any screenshot below to inspect it full-size.
 === "Starter Site Template (5 Minutes)"
 
     ```bash
-    # Umbraco 17 LTS (2.x) — append ::<version> for a specific 2.x or 3.x (Umbraco 18) release
-    dotnet new install Umbraco.Community.Merchello.StarterSite
+    # Pick your Umbraco major line: @2.* (Umbraco 17 LTS), @3.* (Umbraco 18), or @4.* (Umbraco 19 / .NET 11)
+    dotnet new install Umbraco.Community.Merchello.StarterSite@4.*
     dotnet new merchello-starter -n MyStore
     cd MyStore && dotnet run --project MyStore.Web
     ```
@@ -371,7 +372,7 @@ Click any screenshot below to inspect it full-size.
         .Build();
     ```
 
-All **10 lockstep NuGet packages** target Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`) on `.NET 10`, shipping on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
+All **10 lockstep NuGet packages** target Umbraco 17 LTS (`2.x`, `.NET 10`), Umbraco 18 (`3.x`, `.NET 10`), and Umbraco 19 (`4.x`, `.NET 11`), shipping on [nuget.org](https://www.nuget.org/packages/Umbraco.Community.Merchello) and [GitHub Releases](https://github.com/YodasMyDad/Merchello/releases):
 
 | Package | Purpose | Install |
 | --- | --- | --- |
@@ -379,7 +380,7 @@ All **10 lockstep NuGet packages** target Umbraco 17 LTS (`2.x`) and Umbraco 18 
 | **`Umbraco.Community.Merchello.StarterSite`** | Complete modern storefront `.NET` template with Razor views, built-in widgets, studio photography &amp; uSync content | `dotnet new install Umbraco.Community.Merchello.StarterSite` |
 | **`Umbraco.Community.Merchello.AI`** | Native **Umbraco.AI** companion: 6 entity adapters, 25 RBAC Copilot tools, 7 scopes, `MerchelloKnowledgeSet` (28 languages) | `dotnet add package Umbraco.Community.Merchello.AI` |
 | **`Umbraco.Community.Merchello.Automate`** | Native **Umbraco Automate** companion: 36 store-aware triggers, 30 actions, 5 Backoffice pickers, refund-cap guardrails | `dotnet add package Umbraco.Community.Merchello.Automate` |
-| **`Umbraco.Community.Merchello.uSync`** | Sync deterministic, zero-PII/zero-secret store config to `uSync/v17/Merchello/*` for Git Dev &rarr; Prod workflows | `dotnet add package Umbraco.Community.Merchello.uSync` |
+| **`Umbraco.Community.Merchello.uSync`** | Sync deterministic, zero-PII/zero-secret store config to `uSync/v{17,18,19}/Merchello/*` for Git Dev &rarr; Prod workflows | `dotnet add package Umbraco.Community.Merchello.uSync` |
 | **`Umbraco.Community.Merchello.Deploy`** | Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifact connector | `dotnet add package Umbraco.Community.Merchello.Deploy` |
 | **`Umbraco.Community.Merchello.Testing`** | Fluent test builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`) &amp; SQLite `InMemoryMerchelloTestHost` | `dotnet add package Umbraco.Community.Merchello.Testing` |
 

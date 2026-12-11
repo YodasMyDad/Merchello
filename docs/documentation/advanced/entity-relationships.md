@@ -1,5 +1,5 @@
 ---
-description: Complete MerchelloDbContext entity map covering all 86 DbSets across catalog, multi-store, pricing, localization, commerce, DataSync, MCP, and scaffolded 4.x tables.
+description: Complete MerchelloDbContext entity map covering all 86 DbSets across catalog, multi-store, pricing, localization, commerce, DataSync, MCP, and scaffolded post-parity 4.x+ tables.
 ---
 
 # Entity Relationships
@@ -103,12 +103,12 @@ Tracked stock lifecycle (`TrackStock = true`): **Reserve** (`ReservedStock += qt
 | `SigningKey`, `ProtocolSession`, `ProtocolIdempotencyRecord` | UCP ES256 keys, durable protocol sessions (`ConcurrencyStamp`), and idempotency records. |
 | `McpOAuthClient`, `McpOAuthAuthorizeRequest`, `McpOAuthAuthorizationCode`, `McpOAuthGrant`, `McpApiKey`, `McpActionProposal` | Built-in OAuth 2.1 + PKCE MCP server state, scoped API keys, and human-reviewed guarded action proposals (6 tables). |
 
-### Audit & Unbuilt `4.x` Scaffolded Tables (4)
+### Audit & Post-Parity `4.x+` Scaffolded Tables (4)
 
 | Entity | Status | Purpose |
 | --- | --- | --- |
-| `AuditTrailEntry` | **Active** *(UI in `4.x`)* | Active for MCP proposals, GDPR erasure, and Customer Merge; domain-wide Backoffice viewer targets `4.x`. |
-| `Return`, `ReturnLineItem`, `ReturnReason` | **Scaffolded (`4.x`)** | Reserved schema + GDPR/GiftCard hooks for future RMA workflow (see [Roadmap](../planned/planned-features.md)). |
+| `AuditTrailEntry` | **Active** *(UI in `4.x+`)* | Active for MCP proposals, GDPR erasure, and Customer Merge; domain-wide Backoffice viewer targets a future `4.x+` release. |
+| `Return`, `ReturnLineItem`, `ReturnReason` | **Scaffolded (`4.x+`)** | Reserved schema + GDPR/GiftCard hooks for future RMA workflow (see [Roadmap](../planned/planned-features.md)). |
 
 ## The Invoice–Order–Shipment Flow
 

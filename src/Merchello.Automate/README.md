@@ -1,6 +1,6 @@
 # Merchello Automate
 
-Native [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) integration for **Merchello** on Umbraco 17 LTS and Umbraco 18.
+Native [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) integration for **Merchello** on Umbraco 17 LTS, Umbraco 18, and Umbraco 19.
 
 Build visual, event-driven, and scheduled ecommerce workflows inside the Umbraco Backoffice — with human-in-the-loop approvals, conditional branching, single-use discount generation, multi-warehouse stock alerts, B2B payment links, and strict Umbraco RBAC + refund-cap guardrails.
 
@@ -20,23 +20,28 @@ Build visual, event-driven, and scheduled ecommerce workflows inside the Umbraco
 
 ## Version Compatibility
 
-| `Umbraco.Community.Merchello.Automate` | Umbraco CMS | `Umbraco.Automate.Core` |
-| --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| `Umbraco.Community.Merchello.Automate` | Target Framework | Umbraco CMS | `Umbraco.Automate.Core` |
+| --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 ## Installation
 
 Install matching major versions alongside `Umbraco.Community.Merchello` and `Umbraco.Automate`:
 
 ```bash
-# Umbraco 17 LTS (Merchello 2.x)
+# Umbraco 17 LTS (.NET 10, Merchello 2.x)
 dotnet add package Umbraco.Automate --version 17.*
 dotnet add package Umbraco.Community.Merchello.Automate --version 2.*
 
-# Umbraco 18 (Merchello 3.x)
+# Umbraco 18 (.NET 10, Merchello 3.x)
 dotnet add package Umbraco.Automate --version 18.*
 dotnet add package Umbraco.Community.Merchello.Automate --version 3.*
+
+# Umbraco 19 (.NET 11, Merchello 4.x)
+dotnet add package Umbraco.Automate --version 19.*
+dotnet add package Umbraco.Community.Merchello.Automate --version 4.*
 ```
 
 Configure Umbraco Automate's database connection (e.g., sharing Umbraco's connection string locally in `appsettings.Development.json`):

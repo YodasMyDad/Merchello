@@ -1,10 +1,10 @@
 ---
-description: Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS and Umbraco 18, covering Simple vs Advanced modes, Setup Wizard, all 7 provider families, 10 settings tabs, Umbraco.AI, and RBAC.
+description: Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS, Umbraco 18, and Umbraco 19, covering Simple vs Advanced modes, Setup Wizard, cookie auth, all 7 provider families, 10 settings tabs, Umbraco.AI, and RBAC.
 ---
 
 # Backoffice Overview
 
-Merchello registers a dedicated **Merchello** section inside Umbraco 17 LTS (`2.x`) and Umbraco 18 (`3.x`), built with TypeScript, Lit web components, Umbraco UI (`@umbraco-ui`), and Vite.
+Merchello registers a dedicated **Merchello** section inside Umbraco 17 LTS (`2.x`), Umbraco 18 (`3.x`), and Umbraco 19 (`4.x`), built with TypeScript, Lit web components, Umbraco UI (`@umbraco-ui`), and Vite. On **Umbraco 19**, Merchello's backoffice API client, SignalR hubs (`MerchelloPresenceHub` & `MerchelloDataSyncHub`), and server authorization policies use Umbraco 19's `httpOnly` cookie-based backoffice authentication (`credentials: "include"`, with OpenIddict bearer support preserved for OpenAPI/Management API clients) and wire `UMB_AUTH_SIGNALER_CONTEXT` to keep active backoffice sessions alive.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -28,7 +28,7 @@ Merchello registers a dedicated **Merchello** section inside Umbraco 17 LTS (`2.
 
 ![Merchello Order Workspace with SignalR Presence](../assets/screenshots/backoffice-order-detail.png){ loading=lazy }
 
-<figcaption><strong>Routable Workspaces &amp; SignalR Presence:</strong> Full-featured Umbraco v17/v18 workspaces with live editing avatars, contextual actions, and modal pickers.</figcaption>
+<figcaption><strong>Routable Workspaces &amp; SignalR Presence:</strong> Full-featured Umbraco v17/v18/v19 workspaces with live editing avatars, contextual actions, and modal pickers.</figcaption>
 </figure>
 </div>
 

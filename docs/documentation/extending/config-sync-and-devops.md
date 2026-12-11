@@ -10,7 +10,7 @@ Promoting store settings, tax groups, regional markets, custom order statuses, d
 Merchello provides **three tightly integrated DevOps layers** built on a single deterministic, zero-PII, zero-secret engine (`IStoreConfigSyncService`):
 
 1. **Built-In Backoffice JSON Config Sync** (`Configuration & Developer > Store Settings > Config Sync` + REST API)
-2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`)
+2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`, `uSync/v18/Merchello/*`, or `uSync/v19/Merchello/*` per Umbraco major line)
 3. **`Umbraco.Community.Merchello.Deploy`** (Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifacts)
 
 ## Dev &rarr; Staging &rarr; Prod Sync Pipeline
@@ -19,7 +19,7 @@ Merchello provides **three tightly integrated DevOps layers** built on a single 
 flowchart LR
     Dev["Dev Environment\nStore Settings, Markets, Tax Groups,\nStatuses, Document &amp; Email Templates"] --> Engine["IStoreConfigSyncService\nZero-PII &amp; Zero-Secret Snapshot\n(Provider SettingsJson NEVER exported)"]
     Engine --> JSON["Store Settings &gt; Config Sync<br/>Export / Dry-Run Diff Table / Apply"]
-    Engine --> USync["Umbraco.Community.Merchello.uSync\nuSync/v17/Merchello/{storeKey}.json + .config"]
+    Engine --> USync["Umbraco.Community.Merchello.uSync\nuSync/v{17,18,19}/Merchello/{storeKey}.json + .config"]
     Engine --> Deploy["Umbraco.Community.Merchello.Deploy\numb://merchello-store-config/{guid}\nSHA-256 Artifact Hash"]
     JSON --> Prod["Staging / Production\nIdempotent GUID/Alias Upsert\n+ Cache Invalidation"]
     USync --> Prod
@@ -64,7 +64,7 @@ flowchart LR
 dotnet add package Umbraco.Community.Merchello.uSync
 ```
 
-`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under `uSync/v17/Merchello/` (configurable via `Merchello:uSync:FolderPath`). Imports verify the constant-time SHA-256 digest in `{storeKey}.config` against `{storeKey}.json` to detect tampering, and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal.
+`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under the matching default folder (`uSync/v17/Merchello/` on `2.x`, `uSync/v18/Merchello/` on `3.x`, and `uSync/v19/Merchello/` on `4.x`; override via `Merchello:uSync:FolderPath`). Imports verify the constant-time SHA-256 digest in `{storeKey}.config` against `{storeKey}.json` to detect tampering, and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal. On Umbraco 19, uSync appears in its own top-level **Synchronisation** section (and `Umbraco.Community.Merchello.Deploy` `4.x` supports Umbraco Deploy 19).
 
 ### Option B: `Umbraco.Community.Merchello.Deploy`
 

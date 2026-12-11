@@ -166,7 +166,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `Merchello:Automate:AllowFinancialMutations` | `false` | Host safety switch required to enable automated `capturePayment`, `voidAuthorization`, and `processRefund` actions. |
 | `Merchello:Automate:MaxSearchResults` | `50` | Max items returned by search/list actions (clamped `1`–`100`). |
 | `Merchello:uSync:Enabled` | `true` | Hooks uSync Export/Import lifecycle notifications automatically (`MerchelloUSyncOptions`). |
-| `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` | Relative folder under content root for exported Merchello config files. |
+| `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` (`2.x`) / `"uSync/v18/Merchello"` (`3.x`) / `"uSync/v19/Merchello"` (`4.x`) | Relative folder under content root for exported Merchello config files. |
 
 ## Next Steps
 

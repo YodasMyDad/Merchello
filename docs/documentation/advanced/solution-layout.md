@@ -1,6 +1,6 @@
 ---
 title: Solution & Repository Layout
-description: Contributor and architect map of the Merchello solution projects, 46 Merchello.Core feature folders, 23 dual-provider EF Core migrations, and Merchello web/client build outputs.
+description: Contributor and architect map of the Merchello solution projects across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 46 Merchello.Core feature folders, 23 parity EF Core migrations, and Merchello web/client build outputs.
 ---
 
 # Solution &amp; Repository Layout
@@ -29,7 +29,7 @@ Merchello.Core/
   Accounting/       Invoices, orders, line items, custom order statuses, document templates, reminders, statements
   Actions/          IMerchelloAction abstractions & ActionResolver
   AddressLookup/    Address autocomplete providers (getAddress.io)
-  Auditing/         AuditTrailEntry (active for MCP/Privacy/Merge; full domain UI in 4.x)
+  Auditing/         AuditTrailEntry (active for MCP/Privacy/Merge; full domain UI in 4.x+)
   Authorization/    18 Merchello.* permissions, refund caps, RBAC policies
   Caching/          ICacheService, MerchelloCacheRefresher, StoreCacheKeyHelper
   Checkout/         Basket, checkout session, price freezer, order grouping, abandoned cart, custom uploads
@@ -57,7 +57,7 @@ Merchello.Core/
   Products/         ProductRoots, variants, bundles, options, collections, filters, publishing schedule, inventory ledger
   Protocols/        Universal Commerce Protocol (UCP v2026-08-25)
   Reporting/        Sales analytics, KPIs, best sellers
-  Returns/          Scaffolded 4.x RMA schema (unbuilt workflow)
+  Returns/          Scaffolded RMA schema (post-parity 4.x+ workflow)
   Search/           Pluggable search providers (Database, Lucene BM25)
   Settings/         Backoffice-persisted store configuration (MerchelloStore)
   Shared/           CrudResult<T>, MerchelloSettings, ExtensionManager, AtomicRateLimiter
@@ -73,7 +73,7 @@ Merchello.Core/
   Webhooks/         OutboundDelivery, HMAC signing, 56-topic registry
 ```
 
-Feature folders include only needed subdirectories: `Dtos/`, `Extensions/`, `Factories/`, `Mapping/` (custom, no AutoMapper), `Models/`, `Services/{Interfaces,Parameters}/`. Only `Returns/` (and domain-wide `Auditing/` UI) remain unbuilt `4.x` roadmap items ([Planned Features](../planned/planned-features.md)).
+Feature folders include only needed subdirectories: `Dtos/`, `Extensions/`, `Factories/`, `Mapping/` (custom, no AutoMapper), `Models/`, `Services/{Interfaces,Parameters}/`. Merchello ships across three active release branches (`v17/main` `2.x` on `.NET 10`, `v18/main` `3.x` on `.NET 10`, and `v19/main` `4.x` on `.NET 11`) with identical EF Core migrations; only `Returns/` and domain-wide `Auditing/` UI remain unbuilt post-parity `4.x+` roadmap items ([Planned Features](../planned/planned-features.md)).
 
 ## `Merchello/` (Web RCL) Layout
 

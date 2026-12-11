@@ -11,7 +11,7 @@
     <Product>Merchello</Product>
     <PackageId>Umbraco.Community.Merchello</PackageId>
     <Title>Merchello</Title>
-    <Description>Enterprise ecommerce for Umbraco v17 LTS &amp; v18. Integrated single-page checkout, 17 payment providers, 6 shipping providers, 4 tax providers, multi-store, markets &amp; gross VAT pricing, subscriptions, bundles, gift cards, headless catalog/search APIs, UCP, built-in MCP server, and optional Umbraco.AI &amp; Umbraco Automate companions.</Description>
+    <Description>Enterprise ecommerce for Umbraco v17 LTS, v18 &amp; v19. Integrated single-page checkout, 17 payment providers, 6 shipping providers, 4 tax providers, multi-store, markets &amp; gross VAT pricing, subscriptions, bundles, gift cards, headless catalog/search APIs, UCP, built-in MCP server, and optional Umbraco.AI &amp; Umbraco Automate companions.</Description>
     <PackageTags>umbraco;umbraco-marketplace;ecommerce;merchello</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>merchello.png</PackageIcon>

@@ -27,10 +27,10 @@ Point your AI coding assistant at Merchello's published `llms.txt` or install th
 
 ### 2. Install Merchello and Boot Umbraco
 
-Ask your coding agent to install the matching Merchello package (`2.x` for Umbraco 17 LTS, `3.x` for Umbraco 18) and wire `.AddMerchello()` in `Program.cs`:
+Ask your coding agent to install the matching Merchello package (`2.x` for Umbraco 17 LTS, `3.x` for Umbraco 18, `4.x` for Umbraco 19 / `.NET 11`) and wire `.AddMerchello()` in `Program.cs`:
 
 ```bash
-# Umbraco 17 LTS (use 3.* for Umbraco 18)
+# Umbraco 17 LTS (use 3.* for Umbraco 18, or 4.* for Umbraco 19 / .NET 11)
 dotnet add package Umbraco.Community.Merchello --version 2.*
 ```
 

@@ -98,6 +98,6 @@ All backoffice controllers inherit `MerchelloApiControllerBase` (`MerchelloAutho
 | --- | --- | --- |
 | `Umbraco.Community.Merchello.AI` | `src/Merchello.AI/` (`MerchelloAIComposer`) | 6 `IAIEntityAdapter`s, 7 scopes, 25 RBAC tools (22 read + 3 stage), `MerchelloKnowledgeSet`, `IMerchelloAIToolAuthorizer` + passive `Client/src/ai/` manifests |
 | `Umbraco.Community.Merchello.Automate` | `src/Merchello.Automate/` (`MerchelloAutomateComposer`) | 36 triggers, 30 actions, notification bridge (`2250`), RBAC middleware & dispatch authorizer + 5 passive `Client/src/automate/` pickers |
-| `Umbraco.Community.Merchello.uSync` | `src/Merchello.uSync/` (`MerchelloUSyncComposer`) | Zero-PII/zero-secret store config sync under `uSync/v17/Merchello/*` |
+| `Umbraco.Community.Merchello.uSync` | `src/Merchello.uSync/` (`MerchelloUSyncComposer`) | Zero-PII/zero-secret store config sync under `uSync/v{17,18,19}/Merchello/*` |
 | `Umbraco.Community.Merchello.Deploy` | `src/Merchello.Deploy/` (`MerchelloDeployComposer`) | `umb://merchello-store-config/{guid}` UDI artifact connector |
 | `Umbraco.Community.Merchello.Testing` | `src/Merchello.Testing/` (test lib) | Fluent builders (`Store`, `Customer`, `Product`, `Basket`, `Invoice`) + SQLite `InMemoryMerchelloTestHost` |

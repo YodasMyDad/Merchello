@@ -166,7 +166,8 @@ All five catalog property editors implement `IDeliveryApiPropertyValueConverter`
 `merchello-storefront` documents **all 13 public SPA controllers** (Storefront, Catalog, Account, Saved Payment Methods, Upsells, Checkout, Checkout Payments, Gift Cards, Checkout Log, Post-Purchase Upsells, Draft Order Checkout, Downloads, Public Feeds):
 
 ```bash
-# Umbraco 17: /umbraco/swagger/merchello-storefront/swagger.json (see OpenAPI docs for Umbraco 18 path)
+# Umbraco 17: /umbraco/swagger/merchello-storefront/swagger.json
+# Umbraco 18 & 19: /umbraco/openapi/merchello-storefront.json (OpenAPI 3.1)
 npx @openapitools/openapi-generator-cli generate \
   -i https://localhost:44350/umbraco/swagger/merchello-storefront/swagger.json \
   -g typescript-fetch -o src/api/merchello

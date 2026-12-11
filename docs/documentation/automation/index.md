@@ -5,7 +5,7 @@ description: Visual no-code/low-code commerce workflow automation for Merchello 
 
 # Automation (Umbraco Automate)
 
-**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS and Umbraco 18, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **22 native Backoffice pickers** (plus Umbraco CMS Member and Date pickers) so merchants never have to hunt for or paste raw GUIDs or provider aliases.
+**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **22 native Backoffice pickers** (plus Umbraco CMS Member and Date pickers) so merchants never have to hunt for or paste raw GUIDs or provider aliases.
 
 <div class="grid cards" markdown="1">
 
@@ -48,10 +48,11 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
 
 ## Installation & Database Setup
 
-| `Umbraco.Community.Merchello.Automate` | Umbraco CMS | `Umbraco.Automate.Core` |
-| --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| `Umbraco.Community.Merchello.Automate` | Target | Umbraco CMS | `Umbraco.Automate.Core` |
+| --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 === "Umbraco 17 LTS (Merchello 2.x)"
 
@@ -66,6 +67,16 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
     dotnet add package Umbraco.Automate --version 18.*
     dotnet add package Umbraco.Community.Merchello.Automate --version 3.*
     ```
+
+=== "Umbraco 19 (Merchello 4.x / .NET 11)"
+
+    ```bash
+    dotnet add package Umbraco.Automate --version 19.*
+    dotnet add package Umbraco.Community.Merchello.Automate --version 4.*
+    ```
+
+!!! note "Required picker settings on Umbraco Automate 19"
+    Umbraco Automate 19 no longer treats a picker's `min` count as "required" on its own — required Merchello action fields enforce explicit required validation in both the workflow editor and server-side action execution.
 
 ### Persistence (`appsettings.json`)
 

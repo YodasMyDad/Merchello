@@ -5,7 +5,7 @@ description: Install and configure Umbraco.Community.Merchello.AI for 6 contextu
 
 # Umbraco.AI Integration
 
-Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS and Umbraco 18 so editors and merchants can use **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells—with the same UX as native Umbraco CMS content.
+Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19 so editors and merchants can use **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells—with the same UX as native Umbraco CMS content.
 
 ## Two-Layer Zero-Coupling Architecture
 
@@ -15,7 +15,7 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
    - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/manifest.ts` using local TS interface mirrors (`uai-entity-adapter.types.ts`) — safely ignored when Umbraco.AI is absent: `Merchello.AI.EntityAdapter.{Product,Order,Customer,Discount,Email,Upsell}`.
    - Every routable Merchello workspace exposes a reactive RxJS `unique` observable (`id` / `"new"` / `undefined`) synced with `UmbEntityContext.setUnique(...)` so `UaiWorkspaceRegistryContext` tracks the active record.
    - `MerchelloProductsWorkspaceContext` implements Umbraco 17.8+'s content workspace surface (`IS_CONTENT_WORKSPACE_CONTEXT = true`, `UMB_CONTENT_WORKSPACE_CONTEXT`, `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT`, `contentTypeAliases`, `getContentTypeProperties`, `propertyStructureById`) with `<umb-property-dataset>` + `<umb-property>` so the **TipTap AI toolbar** and property-level Prompts attach to descriptions and custom [Element Type properties](../products/element-type-properties.md) automatically.
-   - Provides localization keys (`uaiToolScope_{camelCaseId}Label`/`Description`) for Merchello's 7 tool scopes across all **28 Umbraco v17 languages** and passive Merchello pickers (`StorePicker`, `ProductRootPicker`, `CollectionPicker`) used by Context Resource Types.
+   - Provides localization keys (`uaiToolScope_{camelCaseId}Label`/`Description`) for Merchello's 7 tool scopes across all **28 Umbraco languages** and passive Merchello pickers (`StorePicker`, `ProductRootPicker`, `CollectionPicker`) used by Context Resource Types.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
    - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping and custom order sub-status serialization on Orders).
    - Auto-registers **3 native `AIContextResourceTypeBase`** resources (**Merchello Store**, **Merchello Product**, **Merchello Collection**) selectable in **AI → Contexts** using native Merchello pickers.
@@ -23,10 +23,11 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
 
 ## Compatibility & Installation
 
-| `Umbraco.Community.Merchello.AI` | Umbraco CMS | `Umbraco.AI.Core` |
-| --- | --- | --- |
-| **`2.x`** | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
-| **`3.x`** | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+| `Umbraco.Community.Merchello.AI` | Target | Umbraco CMS | `Umbraco.AI.Core` |
+| --- | --- | --- | --- |
+| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
+| **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 === "Umbraco 17 LTS (Merchello 2.x)"
 
@@ -47,6 +48,19 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
     dotnet add package Umbraco.AI.Prompt --version 18.*
     dotnet add package Umbraco.AI.Agent.Copilot --version 18.*
     ```
+
+=== "Umbraco 19 (Merchello 4.x / .NET 11)"
+
+    ```bash
+    dotnet add package Umbraco.AI --version 19.*
+    dotnet add package Umbraco.Community.Merchello.AI --version 4.*
+    # Optional add-ons:
+    dotnet add package Umbraco.AI.Prompt --version 19.*
+    dotnet add package Umbraco.AI.Agent.Copilot --version 19.*
+    ```
+
+!!! tip "Umbraco.AI 19 Knowledge Set Opt-In"
+    On **Umbraco.AI 19**, Knowledge Sets are no longer injected globally into every agent/prompt by default. After installing `Umbraco.Community.Merchello.AI` `4.x`, verify **Merchello Commerce** (`merchello`) appears under **AI → Knowledge Sets** and explicitly opt it into each Agent or Prompt that should receive Merchello domain guidance.
 
 !!! note "Host dependencies & automatic composition"
     `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 25 tools, 7 scopes, 3 Context Resource Types, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters, tools, and context resource types as **singletons**, every Merchello implementation injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).

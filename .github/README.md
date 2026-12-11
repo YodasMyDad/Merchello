@@ -3,23 +3,23 @@
 [![NuGet](https://img.shields.io/nuget/vpre/Umbraco.Community.Merchello?color=0273B3)](https://www.nuget.org/packages/Umbraco.Community.Merchello)
 [![Downloads](https://img.shields.io/nuget/dt/Umbraco.Community.Merchello?color=cc9900)](https://www.nuget.org/packages/Umbraco.Community.Merchello/)
 
-**Enterprise open-source ecommerce for Umbraco v17 LTS & v18 (`net10.0`).** MIT-licensed commerce with Multi-Store & Multi-Language support, Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, 17 payment providers, Multi-Gateway Subscriptions, Product Bundles, Gift Cards, Draft Orders, Drop-In Web Components, built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI & Umbraco Automate companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
+**Enterprise open-source ecommerce for Umbraco v17 LTS (`net10.0`), v18 (`net10.0`) & v19 (`net11.0`).** MIT-licensed commerce with Multi-Store & Multi-Language support, Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, 17 payment providers, Multi-Gateway Subscriptions, Product Bundles, Gift Cards, Draft Orders, Drop-In Web Components, built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI & Umbraco Automate companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
 
 ## Documentation & Upgrade Guide
 
 - **Documentation:** [YodasMyDad.github.io/Merchello](https://YodasMyDad.github.io/Merchello/) — installation, starter-site walkthrough, configuration, checkout, custom providers, AI/MCP, Automate, DevOps, and API references.
-- **Upgrading from v1.x?** Read the [Upgrading Guide (v1.x → v2 / v3)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/) before updating packages.
+- **Upgrading?** Read the [Upgrading Guide (v1.x / v2.x / v3.x → v2 / v3 / v4)](https://YodasMyDad.github.io/Merchello/getting-started/upgrading/) before updating packages.
 - **AI Developer Onboarding:** Machine-readable [`llms.txt`](https://YodasMyDad.github.io/Merchello/llms.txt) / [`llms-full.txt`](https://YodasMyDad.github.io/Merchello/llms-full.txt) and the [`skills/merchello-umbraco-setup/`](../skills/merchello-umbraco-setup) Agent Skill (pairs with `@umbraco-cms/mcp-dev`).
 
 ## Umbraco Version Compatibility
 
 Each Merchello major version targets one Umbraco CMS major release line; all 10 packages ship in lockstep per release line:
 
-| Merchello | Branch | Umbraco CMS | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* |
-| --- | --- | --- | --- | --- |
-| **`2.x`** | `v17/main` *(tracked by `main`)* | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `v18/main` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
-| **`4.x`** *(planned)* | `v19/main` | Umbraco 19 | Matching `19.x` | Matching `19.x` |
+| Merchello | Branch | Target Framework | Umbraco CMS | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* |
+| --- | --- | --- | --- | --- | --- |
+| **`2.x`** | `v17/main` *(tracked by `main`)* | `net10.0` | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`3.x`** | `v18/main` | `net10.0` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`4.x`** | `v19/main` | `net11.0` | `[19.0.0, 20.0.0)` (Umbraco 19) | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 ## NuGet Packages
 
@@ -32,13 +32,13 @@ Each Merchello major version targets one Umbraco CMS major release line; all 10 
 | [`Umbraco.Community.Merchello.StarterSite`](https://www.nuget.org/packages/Umbraco.Community.Merchello.StarterSite) | `dotnet new merchello-starter` template with responsive Razor storefront, studio product media, and uSync starter content |
 | [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) | Native Umbraco.AI companion: 6 entity adapters, 25 permission-gated Copilot tools across 7 scopes, and `MerchelloKnowledgeSet` |
 | [`Umbraco.Community.Merchello.Automate`](https://www.nuget.org/packages/Umbraco.Community.Merchello.Automate) | Native Umbraco Automate companion: 36 store-aware triggers, 30 actions, RBAC/refund-cap guardrails, and loop protection |
-| [`Umbraco.Community.Merchello.uSync`](https://www.nuget.org/packages/Umbraco.Community.Merchello.uSync) | Zero-PII, zero-secret Git config sync into `uSync/v17/Merchello` during uSync Export/Import |
+| [`Umbraco.Community.Merchello.uSync`](https://www.nuget.org/packages/Umbraco.Community.Merchello.uSync) | Zero-PII, zero-secret Git config sync into `uSync/v{17,18,19}/Merchello` during uSync Export/Import |
 | [`Umbraco.Community.Merchello.Deploy`](https://www.nuget.org/packages/Umbraco.Community.Merchello.Deploy) | Umbraco Deploy / Cloud `umb://merchello-store-config/{guid}` UDI artifact connector |
 | [`Umbraco.Community.Merchello.Testing`](https://www.nuget.org/packages/Umbraco.Community.Merchello.Testing) | Fluent builders (`Store`, `Customer`, `Product`, `Basket`, `Invoice`) & SQLite `InMemoryMerchelloTestHost` |
 
 ## Example Starter Site
 
-`src/Merchello.Site` is a full working store (the source of the `.NET` template below) demonstrating product pages, faceted collections, variant swatches, basket, and checkout. Fork this repo (clearing existing DB connection strings if needed) or use the template, run the Umbraco installer, and import the starter content via **Settings → uSync** — see the walkthrough video below:
+`src/Merchello.Site` is a full working store (the source of the `.NET` template below) demonstrating product pages, faceted collections, variant swatches, basket, and checkout. Fork this repo (clearing existing DB connection strings if needed) or use the template, run the Umbraco installer, and import the starter content via the **Setup Wizard** or the **uSync** dashboard — see the walkthrough video below:
 
 [![Starter Site YouTube Video](https://img.youtube.com/vi/jRSXaJpZekE/0.jpg)](https://www.youtube.com/watch?v=jRSXaJpZekE)
 
@@ -49,12 +49,16 @@ Each Merchello major version targets one Umbraco CMS major release line; all 10 
 Scaffolds a complete Umbraco + Merchello site (`MyStore.Web`, customizable with `--projectName`) with Razor storefront views, 8 ViewComponents, studio imagery, and uSync content:
 
 ```bash
-# Umbraco 17 LTS (Merchello 2.x)
+# Umbraco 17 LTS (.NET 10, Merchello 2.x)
 dotnet new install Umbraco.Community.Merchello.StarterSite@2.*
 dotnet new merchello-starter -n MyStore
 
-# Umbraco 18 (Merchello 3.x)
+# Umbraco 18 (.NET 10, Merchello 3.x)
 dotnet new install Umbraco.Community.Merchello.StarterSite@3.*
+dotnet new merchello-starter -n MyStore
+
+# Umbraco 19 (.NET 11, Merchello 4.x)
+dotnet new install Umbraco.Community.Merchello.StarterSite@4.*
 dotnet new merchello-starter -n MyStore
 ```
 
@@ -63,10 +67,10 @@ dotnet new merchello-starter -n MyStore
 Installs the backoffice, APIs, providers, database, drop-in widgets, and optional checkout (no storefront views):
 
 ```bash
-# Umbraco 17 LTS (Merchello 2.x) — use --version 3.* for Umbraco 18
+# Umbraco 17 LTS (Merchello 2.x) — use 3.* for Umbraco 18, or 4.* for Umbraco 19 (.NET 11)
 dotnet add package Umbraco.Community.Merchello --version 2.*
 
-# Optional companions (match 2.* or 3.*)
+# Optional companions (match 2.*, 3.*, or 4.*)
 dotnet add package Umbraco.Community.Merchello.AI --version 2.*
 dotnet add package Umbraco.Community.Merchello.Automate --version 2.*
 dotnet add package Umbraco.Community.Merchello.uSync --version 2.*

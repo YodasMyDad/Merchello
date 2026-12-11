@@ -1,6 +1,6 @@
 ---
 title: Why Merchello?
-description: Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS and Umbraco 18 ecommerce—with visual proof of Multi-Store, 17 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
+description: Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS, Umbraco 18, and Umbraco 19 ecommerce—with visual proof of Multi-Store, 17 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
 ---
 
 # Why Merchello?
@@ -9,7 +9,7 @@ description: Executive and agency overview explaining why teams choose Merchello
   Choosing an ecommerce platform for Umbraco used to force an uncomfortable trade-off: pay recurring per-domain commercial licensing fees, bolt on a separate SaaS platform that breaks editorial workflows, or build custom order plumbing from scratch. <strong>Merchello eliminates that trade-off.</strong>
 </p>
 
-Merchello is **100% MIT open-source enterprise ecommerce** built natively for **Umbraco 17 LTS (`2.x`)** and **Umbraco 18 (`3.x`)** on `.NET 10`—delivering commercial-grade multi-store, multi-language (28 languages + RTL), fixed-price markets, gross/net tax, multi-gateway subscriptions, component bundles, 21 storefront widgets, 17 payment gateways, AI, automation, and DevOps capabilities directly inside your Umbraco solution with **zero per-domain license costs**.
+Merchello is **100% MIT open-source enterprise ecommerce** built natively for **Umbraco 17 LTS (`2.x`, `.NET 10`)**, **Umbraco 18 (`3.x`, `.NET 10`)**, and **Umbraco 19 (`4.x`, `.NET 11`)**—delivering commercial-grade multi-store, multi-language (28 languages + RTL), fixed-price markets, gross/net tax, multi-gateway subscriptions, component bundles, 21 storefront widgets, 17 payment gateways, AI, automation, and DevOps capabilities directly inside your Umbraco solution with **zero per-domain license costs**.
 
 ## How Merchello Fits Together
 
@@ -63,7 +63,7 @@ Storing 50,000 SKUs and variant combinations as Umbraco Document nodes slows dow
 - **Multi-Store &amp; Store Switcher:** Manage multiple brands/regions from a pinned Backoffice Active Store Switcher (plus `All Stores` aggregate queue) with per-store currencies, domains, provider overrides, webhooks, and User Group RBAC.
 - **Tax-Inclusive (Gross) Pricing + B2B VAT Stripping:** Enter retail VAT-inclusive prices (`£19.99`) with penny-accurate VAT back-out, automatic VAT stripping for authenticated `TaxExempt` B2B accounts, and optional EU OSS/IOSS cross-border dynamic VAT.
 - **Fixed Per-Currency Price Lists &amp; Markets:** Pin exact market prices (`£19.99` / `$24.99` / `€22.99`) with zero reverse-FX rounding drift, psychological `.99`/`.95` rounding rules, and Member Group &amp; Segment B2B pricing tiers.
-- **28-Language Localization &amp; Native RTL:** Full Backoffice, Checkout, and Storefront Widget parity across all 28 Umbraco v17 languages—including automatic `dir="rtl"` mirroring for Arabic and Hebrew.
+- **28-Language Localization &amp; Native RTL:** Full Backoffice, Checkout, and Storefront Widget parity across all 28 Umbraco languages—including automatic `dir="rtl"` mirroring for Arabic and Hebrew.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -111,7 +111,7 @@ Storing 50,000 SKUs and variant combinations as Umbraco Document nodes slows dow
 | **License &amp; Cost** | **MIT Open Source (Free, unlimited stores)** | Paid per-domain commercial license | Monthly SaaS + transaction/app fees |
 | **Multi-Store &amp; Markets** | Built-in + Fixed Price Lists + Store Switcher | Built-in (paid per domain/store) | Shopify Plus required for expansion stores |
 | **Gross (Tax-Inclusive) &amp; B2B VAT** | Built-in + Avalara, Stripe Tax, TaxJar | Built-in + add-ons | Built-in (limited B2B without Plus) |
-| **Languages &amp; RTL** | **28 Umbraco v17 languages + native RTL** | Partial / dictionary-driven | Theme &amp; app dependent |
+| **Languages &amp; RTL** | **28 Umbraco languages + native RTL** | Partial / dictionary-driven | Theme &amp; app dependent |
 | **Subscriptions** | **Multi-gateway (Stripe, PayPal, Braintree)** | Stripe-focused | Third-party paid apps |
 | **Product Bundles** | **True component warehouse inventory** | Bundle line grouping | Basic / app-dependent |
 | **Storefront Widgets &amp; Checkout** | **21 Zero-CDN Widgets + Self-Hosted Checkout** | Checkout add-on | Hosted externally (limited DOM control) |
