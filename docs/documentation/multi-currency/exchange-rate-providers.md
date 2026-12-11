@@ -23,13 +23,20 @@ Source: [`FrankfurterExchangeRateProvider.cs`](https://github.com/YodasMyDad/Mer
 | Alias | `frankfurter` |
 | Display Name | `Frankfurter (ECB Rates)` |
 | Endpoint | `GET https://api.frankfurter.dev/v1/latest?base={baseCurrency}` |
-| Configuration | None required (free, no API key) |
+| Configuration | None required (free, no API key). Optional `baseUrl`, see below |
 | `SupportsHistoricalRates` | `true` |
 | `SupportedCurrencies` | `[]` (all ECB-supported currencies) |
 
 Returns an [`ExchangeRateResult`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Models/ExchangeRateResult.cs) (`Success`, `BaseCurrency`, `Rates`, `TimestampUtc`, `ErrorMessage`).
 
 **Limitations:** ECB updates once per business day (~16:00 CET), weekends use Friday's rate, and some exotic/pegged currencies are unavailable. Build a custom provider if you need intraday rates, broader currency coverage, SLAs, or custom FX markups.
+
+### Using Another Host
+
+Set **API Base URL** (`baseUrl`) in the provider settings to point Merchello at a [self-hosted Frankfurter](https://frankfurter.dev) instance (for example, `http://frankfurter:8080/v1` in Docker or an internal/reverse-proxied endpoint) or any host exposing the same `{baseUrl}/latest?base={currency}` JSON contract, for example when `api.frankfurter.dev` is unreachable. Leave it empty to use the default `https://api.frankfurter.dev/v1`.
+
+- Must be an absolute `http://` or `https://` URL with no query string, fragment, or embedded credentials.
+- Automatic HTTP redirects are disabled and link-local or cloud metadata targets (such as `169.254.169.254` and `metadata.google.internal`) are blocked.
 
 ## Exchange Rate Cache
 
