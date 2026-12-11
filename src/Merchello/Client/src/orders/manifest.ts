@@ -125,7 +125,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@orders/components/orders-list.element.js"),
     weight: 100,
     meta: {
-      label: "Orders",
+      label: "#merchello_orders",
       pathname: "list",
       icon: "icon-list",
     },

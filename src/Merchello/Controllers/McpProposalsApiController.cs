@@ -34,10 +34,17 @@ public class McpProposalsApiController(
         [FromQuery] int pageSize = 25,
         CancellationToken ct = default)
     {
+        var user = currentUserPermissionService.GetCurrentUser();
+        if (user == null)
+        {
+            return Unauthorized();
+        }
+
         var result = await proposalService.QueryProposalsAsync(new McpProposalQueryParameters
         {
             Status = status,
             ActionKind = actionKind,
+            CurrentUser = user,
             Page = page,
             PageSize = pageSize
         }, ct);
@@ -51,7 +58,13 @@ public class McpProposalsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProposal(Guid id, CancellationToken ct = default)
     {
-        var proposal = await proposalService.GetProposalAsync(id, ct);
+        var user = currentUserPermissionService.GetCurrentUser();
+        if (user == null)
+        {
+            return Unauthorized();
+        }
+
+        var proposal = await proposalService.GetProposalForUserAsync(id, user, ct);
         return proposal == null ? NotFound() : Ok(proposal);
     }
 

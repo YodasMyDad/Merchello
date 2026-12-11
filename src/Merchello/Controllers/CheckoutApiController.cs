@@ -242,6 +242,7 @@ public class CheckoutApiController(
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         checkoutDtoMapper.EnrichOrderConfirmationDisplay(confirmation, displayContext, effectiveStoreCurrencyCode);
+        await checkoutDtoMapper.PopulateLineItemImagesAsync(confirmation.LineItems, ct);
 
         if (!confirmation.IsCancelled && !confirmation.IsRefunded && upsellEngine != null)
         {
@@ -750,7 +751,7 @@ public class CheckoutApiController(
 
         logger.LogInformation("Discount code {Code} applied to basket {BasketId}", request.Code, basket.Id);
 
-        var basketDto = updatedBasket != null ? checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext) : null;
+        var basketDto = updatedBasket != null ? await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct) : null;
         var warnings = result.Messages
             .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
             .Select(m => m.Message!)
@@ -799,7 +800,8 @@ public class CheckoutApiController(
             ? request.StateCode
             : request.RegionCode;
 
-        var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(Core.Constants.Cookies.Currency);
+        var currencyCookieName = StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.Currency, storeContext);
+        var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(currencyCookieName);
         storefrontContext.SetShippingCountry(request.CountryCode, resolvedStateCode);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
@@ -855,7 +857,7 @@ public class CheckoutApiController(
             var errorResult = result.ResultObject;
             var errorDisplayContext = await storefrontContext.GetDisplayContextAsync(ct);
             var errorBasketDto = errorResult?.Basket != null
-                ? checkoutDtoMapper.MapBasketToDto(errorResult.Basket, errorDisplayContext)
+                ? await checkoutDtoMapper.MapBasketToDtoAsync(errorResult.Basket, errorDisplayContext, ct)
                 : null;
             var partialGroups = errorResult?.GroupingResult?.Groups.Count > 0 && errorResult.Basket != null
                 ? checkoutDtoMapper.MapOrderGroupsToDto(
@@ -905,7 +907,7 @@ public class CheckoutApiController(
         return Ok(new InitializeCheckoutResponseDto
         {
             Success = true,
-            Basket = checkoutDtoMapper.MapBasketToDto(initResult.Basket, displayContext),
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(initResult.Basket, displayContext, ct),
             ShippingGroups = shippingGroups,
             CombinedShippingTotal = displayCombinedShippingTotal,
             FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
@@ -978,7 +980,7 @@ public class CheckoutApiController(
         return Ok(new SelectShippingResponseDto
         {
             Success = true,
-            Basket = checkoutDtoMapper.MapBasketToDto(basket, displayContext),
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(basket, displayContext, ct),
             ShippingGroups = shippingGroups
         });
     }
@@ -1090,7 +1092,7 @@ public class CheckoutApiController(
         {
             Success = true,
             Message = "Shipping selections saved successfully.",
-            Basket = checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext),
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct),
             ShippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                 updatedGroupingResult,
                 updatedSession.SelectedShippingOptions,
@@ -1164,7 +1166,7 @@ public class CheckoutApiController(
 
         logger.LogInformation("Discount {DiscountId} removed from basket {BasketId}", discountId, basket.Id);
 
-        var basketDto = updatedBasket != null ? checkoutDtoMapper.MapBasketToDto(updatedBasket, displayContext) : null;
+        var basketDto = updatedBasket != null ? await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct) : null;
 
         return Ok(new ApplyDiscountResponseDto
         {
@@ -1724,41 +1726,47 @@ public class CheckoutApiController(
             return StatusCode(503, new { success = false, message = "Cart recovery service is not available." });
         }
 
-        var result = await abandonedCheckoutService.RestoreBasketFromRecoveryAsync(token, ct);
-
-        if (result.ResultObject == null)
+        // Validate recovery token read-only BEFORE checking ownership so unauthenticated prefetchers/scanners
+        // never overwrite a member's live basket or prematurely mark AbandonedCheckout as Recovered.
+        var validationResult = await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct);
+        if (validationResult?.ResultObject == null)
         {
-            var errorMessage = result.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
+            var errorMessage = validationResult?.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
             return NotFound(new { success = false, message = errorMessage });
         }
 
-        var basket = result.ResultObject;
+        var validatedBasket = validationResult.ResultObject;
         var isOwnerAuthenticated = false;
-        if (basket.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
+        if (validatedBasket.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
         {
             var currentMember = await memberManager.GetCurrentMemberAsync();
-            if (currentMember != null)
+            if (currentMember != null && customerService != null)
             {
-                if (customerService != null)
-                {
-                    var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
-                    isOwnerAuthenticated = signedInCustomer != null && signedInCustomer.Id == basket.CustomerId.Value;
-                }
-                else
-                {
-                    isOwnerAuthenticated = true;
-                }
+                var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
+                isOwnerAuthenticated = signedInCustomer != null && signedInCustomer.Id == validatedBasket.CustomerId.Value;
             }
         }
 
-        var isUnownedCustomerBasket = basket.CustomerId.HasValue && !isOwnerAuthenticated;
+        var isUnownedCustomerBasket = validatedBasket.CustomerId.HasValue && !isOwnerAuthenticated;
 
         // Protect saved street/phone/email PII and B2B TaxExempt privileges when an unauthenticated device
         // or different logged-in member opens a customer-owned recovery link: clone into a fresh guest basket
-        // so the original customer basket remains untouched and CustomerId/TaxExempt are never inherited.
+        // without mutating the original customer basket or marking the abandoned checkout as Recovered.
+        Basket basket;
         if (isUnownedCustomerBasket)
         {
-            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(basket, ct);
+            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(validatedBasket, ct);
+        }
+        else
+        {
+            var result = await abandonedCheckoutService.RestoreBasketFromRecoveryAsync(token, ct);
+            if (result.ResultObject == null)
+            {
+                var errorMessage = result.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
+                return NotFound(new { success = false, message = errorMessage });
+            }
+
+            basket = result.ResultObject;
         }
 
         // Refresh catalog prices, totals, and promotional discounts
@@ -1953,7 +1961,7 @@ public class CheckoutApiController(
         var ip = HttpContext?.Connection.RemoteIpAddress?.ToString();
         if (string.IsNullOrWhiteSpace(ip))
         {
-            return true;
+            ip = "unknown";
         }
 
         var result = rateLimiter.TryAcquire($"checkout-flow:{bucket}:{ip}", MaxCheckoutFlowRequestsPerMinute, TimeSpan.FromMinutes(1));

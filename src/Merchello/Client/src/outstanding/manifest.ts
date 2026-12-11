@@ -29,7 +29,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@outstanding/components/outstanding-list.element.js"),
     weight: 100,
     meta: {
-      label: "Outstanding",
+      label: "#merchello_outstanding",
       pathname: "list",
       icon: "icon-timer",
     },

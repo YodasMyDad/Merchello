@@ -16,6 +16,8 @@ import { MERCHELLO_SHIPMENT_EDIT_MODAL } from "@orders/modals/shipment-edit-moda
 import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+import { localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
 
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
@@ -167,7 +169,10 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Shipment updated", message: "Tracking and delivery details saved." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_shipmentUpdated", "Shipment updated"),
+          message: localizeTerm(this, "merchelloOrders_shipmentUpdatedMessage", "Tracking and delivery details saved."),
+        },
       });
       await this._loadShipments();
       if (this._invoiceId) {
@@ -179,16 +184,26 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   private async _handleDeleteShipment(shipment: ShipmentDetailDto): Promise<void> {
     if (this._deletingShipmentId) return;
 
+    const localizedShipmentStatus = localizeStatusLabel(this, shipment.statusLabel, shipment.statusCssClass);
     const statusWarning =
       shipment.status === ShipmentStatus.Shipped || shipment.status === ShipmentStatus.Delivered
-        ? `This shipment is already marked as ${shipment.statusLabel.toLowerCase()}. Deleting it will remove the record and release its items back to unfulfilled.`
-        : "Delete this shipment? Its items will be released back to unfulfilled.";
+        ? localizeTerm(
+            this,
+            "merchelloOrders_deleteShippedWarning",
+            "This shipment is already marked as %0%. Deleting it will remove the record and release its items back to unfulfilled.",
+            localizedShipmentStatus.toLowerCase(),
+          )
+        : localizeTerm(
+            this,
+            "merchelloOrders_deleteShipmentConfirm",
+            "Delete this shipment? Its items will be released back to unfulfilled.",
+          );
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Shipment",
+        headline: localizeTerm(this, "merchelloOrders_deleteShipmentHeadline", "Delete Shipment"),
         content: statusWarning,
-        confirmLabel: "Delete",
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -209,13 +224,20 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"), message: error.message },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Shipment deleted", message: "Items have been released back to unfulfilled." },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_shipmentDeleted", "Shipment deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloOrders_shipmentDeletedMessage",
+          "Items have been released back to unfulfilled.",
+        ),
+      },
     });
 
     this._loadShipments();
@@ -248,7 +270,14 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     const trimmedTrackingUrl = this._trackingForm.trackingUrl.trim();
     if (trimmedTrackingUrl && !getSafeHttpUrl(trimmedTrackingUrl)) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Invalid tracking URL", message: "Tracking URL must start with http:// or https://" },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_invalidTrackingUrl", "Invalid tracking URL"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_invalidTrackingUrlMessage",
+            "Tracking URL must start with http:// or https://",
+          ),
+        },
       });
       return;
     }
@@ -268,13 +297,16 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to update status", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloOrders_failedToUpdateStatus", "Failed to update status"), message: error.message },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Shipment marked as shipped", message: "Status updated successfully" },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_shipmentMarkedShipped", "Shipment marked as shipped"),
+        message: localizeTerm(this, "merchelloOrders_statusUpdatedMessage", "Status updated successfully"),
+      },
     });
 
     this._expandedShipmentId = null;
@@ -289,9 +321,13 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   private async _handleMarkAsDelivered(shipment: ShipmentDetailDto): Promise<void> {
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Mark Shipment as Delivered",
-        content: "Confirm that this shipment has been delivered? When all shipments are delivered, the order will be marked as completed.",
-        confirmLabel: "Mark as Delivered",
+        headline: localizeTerm(this, "merchelloOrders_markDeliveredHeadline", "Mark Shipment as Delivered"),
+        content: localizeTerm(
+          this,
+          "merchelloOrders_markDeliveredConfirm",
+          "Confirm that this shipment has been delivered? When all shipments are delivered, the order will be marked as completed.",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloOrders_markAsDelivered", "Mark as Delivered"),
         color: "positive",
       },
     });
@@ -315,13 +351,16 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to update status", message: error.message },
+        data: { headline: localizeTerm(this, "merchelloOrders_failedToUpdateStatus", "Failed to update status"), message: error.message },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Shipment marked as delivered", message: "Status updated successfully" },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_shipmentMarkedDelivered", "Shipment marked as delivered"),
+        message: localizeTerm(this, "merchelloOrders_statusUpdatedMessage", "Status updated successfully"),
+      },
     });
 
     this._loadShipments();
@@ -332,11 +371,16 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleCancelShipment(shipment: ShipmentDetailDto): Promise<void> {
+    const cancelShipmentLabel = localizeTerm(this, "merchelloOrders_cancelShipmentHeadline", "Cancel Shipment");
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Cancel Shipment",
-        content: "Cancel this shipment? Its items will be released back to unfulfilled.",
-        confirmLabel: "Cancel Shipment",
+        headline: cancelShipmentLabel,
+        content: localizeTerm(
+          this,
+          "merchelloOrders_cancelShipmentConfirm",
+          "Cancel this shipment? Its items will be released back to unfulfilled.",
+        ),
+        confirmLabel: cancelShipmentLabel,
         color: "danger",
       },
     });
@@ -360,13 +404,23 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to cancel shipment", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_failedToCancelShipment", "Failed to cancel shipment"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Shipment cancelled", message: "Items released back to unfulfilled" },
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_shipmentCancelled", "Shipment cancelled"),
+        message: localizeTerm(
+          this,
+          "merchelloOrders_itemsReleasedToUnfulfilled",
+          "Items released back to unfulfilled",
+        ),
+      },
     });
 
     this._loadShipments();
@@ -382,15 +436,21 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     const isDeleting = this._deletingShipmentId === shipment.id;
     const safeTrackingUrl = getSafeHttpUrl(shipment.trackingUrl);
 
+    const copyTrackingLabel = localizeTerm(this, "merchelloOrders_copyTrackingNumber", "Copy tracking number");
+
     return html`
       <div class="shipment-card">
         <div class="shipment-header">
           <div class="header-left">
-            <span class="shipment-status-badge ${shipment.statusCssClass}">${shipment.statusLabel}</span>
+            <span class="shipment-status-badge ${shipment.statusCssClass}">
+              ${localizeStatusLabel(this, shipment.statusLabel, shipment.statusCssClass)}
+            </span>
             ${shipment.carrier
               ? html`<span class="carrier-badge ${carrierBadgeClass}">${shipment.carrier}</span>`
               : nothing}
-            <span class="shipment-date">Created ${formatShortDate(shipment.dateCreated)}</span>
+            <span class="shipment-date">
+              ${localizeTerm(this, "merchelloOrders_createdDate", "Created %0%", formatShortDate(shipment.dateCreated))}
+            </span>
           </div>
           ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil)
             ? html`
@@ -400,12 +460,12 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                         <uui-button
                           look="secondary"
                           compact
-                          label="Edit shipment"
+                          label=${localizeTerm(this, "merchelloOrders_editShipmentLabel", "Edit shipment")}
                           ?disabled=${this._isUpdatingStatus || isDeleting}
                           @click=${() => this._handleEditShipment(shipment)}
                         >
                           <uui-icon name="icon-edit"></uui-icon>
-                          Edit
+                          ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                         </uui-button>
                       `
                     : nothing}
@@ -414,13 +474,15 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                         <uui-button
                           look="secondary"
                           compact
-                          label="Delete shipment"
-                          title="Permanently remove shipment record"
+                          label=${localizeTerm(this, "merchelloOrders_deleteShipmentLabel", "Delete shipment")}
+                          title=${localizeTerm(this, "merchelloOrders_deleteShipmentTooltip", "Permanently remove shipment record")}
                           color="danger"
                           ?disabled=${this._isUpdatingStatus || isDeleting}
                           @click=${() => this._handleDeleteShipment(shipment)}
                         >
-                          ${isDeleting ? "Deleting..." : "Delete"}
+                          ${isDeleting
+                            ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                            : localizeTerm(this, "merchelloCommon_delete", "Delete")}
                         </uui-button>
                       `
                     : nothing}
@@ -435,7 +497,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
           ${!isSimpleMode()
             ? html`
                 <div class="detail-row">
-                  <span class="label">Warehouse:</span>
+                  <span class="label">${localizeTerm(this, "merchelloOrders_warehouseLabel", "Warehouse")}:</span>
                   <span class="value">${orderWarehouse}</span>
                 </div>
               `
@@ -443,7 +505,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
           ${shipment.shippedDate
             ? html`
                 <div class="detail-row">
-                  <span class="label">Shipped:</span>
+                  <span class="label">${localizeTerm(this, "merchelloOrders_shippedLabel", "Shipped")}:</span>
                   <span class="value">${formatShortDate(shipment.shippedDate)}</span>
                 </div>
               `
@@ -451,7 +513,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
           ${shipment.trackingNumber
             ? html`
                 <div class="detail-row">
-                  <span class="label">Tracking:</span>
+                  <span class="label">${localizeTerm(this, "merchelloOrders_trackingLabel", "Tracking")}:</span>
                   <span class="value tracking-value">
                     ${safeTrackingUrl
                       ? html`<a href=${safeTrackingUrl} target="_blank" rel="noopener noreferrer"
@@ -461,8 +523,8 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                     <uui-button
                       look="secondary"
                       compact
-                      label="Copy tracking number"
-                      title="Copy tracking number"
+                      label=${copyTrackingLabel}
+                      title=${copyTrackingLabel}
                       @click=${() => this._copyToClipboard(shipment.trackingNumber!)}
                     >
                       <uui-icon name="icon-documents"></uui-icon>
@@ -474,7 +536,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
           ${shipment.actualDeliveryDate
             ? html`
                 <div class="detail-row">
-                  <span class="label">Delivered:</span>
+                  <span class="label">${localizeTerm(this, "merchelloOrders_deliveredLabel", "Delivered")}:</span>
                   <span class="value delivered">${formatShortDate(shipment.actualDeliveryDate)}</span>
                 </div>
               `
@@ -482,7 +544,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="shipment-items">
-          <h4>Items in shipment</h4>
+          <h4>${localizeTerm(this, "merchelloOrders_itemsInShipment", "Items in shipment")}</h4>
           ${shipment.lineItems.map(
             (item) => html`
               <div class="item-row">
@@ -511,6 +573,9 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       return nothing;
     }
 
+    const markAsShippedLabel = localizeTerm(this, "merchelloOrders_markAsShipped", "Mark as Shipped");
+    const markAsDeliveredLabel = localizeTerm(this, "merchelloOrders_markAsDelivered", "Mark as Delivered");
+
     return html`
       <div class="status-actions">
         ${shipment.canMarkAsShipped && !this._isCancelled
@@ -519,13 +584,13 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                 look="primary"
                 color="positive"
                 compact
-                label="Mark as Shipped"
+                label=${markAsShippedLabel}
                 aria-expanded=${isExpanded ? "true" : "false"}
                 ?disabled=${this._isUpdatingStatus}
                 @click=${() => this._toggleMarkAsShippedForm(shipment)}
               >
                 <uui-icon name="icon-truck"></uui-icon>
-                Mark as Shipped
+                ${markAsShippedLabel}
               </uui-button>
             `
           : nothing}
@@ -535,12 +600,12 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                 look="primary"
                 color="positive"
                 compact
-                label="Mark as Delivered"
+                label=${markAsDeliveredLabel}
                 ?disabled=${this._isUpdatingStatus}
                 @click=${() => this._handleMarkAsDelivered(shipment)}
               >
                 <uui-icon name="icon-check"></uui-icon>
-                Mark as Delivered
+                ${markAsDeliveredLabel}
               </uui-button>
             `
           : nothing}
@@ -550,11 +615,11 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                 look="secondary"
                 color="danger"
                 compact
-                label="Cancel Shipment"
+                label=${localizeTerm(this, "merchelloOrders_cancelShipmentHeadline", "Cancel Shipment")}
                 ?disabled=${this._isUpdatingStatus}
                 @click=${() => this._handleCancelShipment(shipment)}
               >
-                Cancel
+                ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
               </uui-button>
             `
           : nothing}
@@ -568,39 +633,44 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     const carrierId = `carrier-${shipment.id}`;
     const trackingId = `tracking-${shipment.id}`;
     const trackingUrlId = `tracking-url-${shipment.id}`;
+    const carrierLabel = localizeTerm(this, "merchelloOrders_carrier", "Carrier");
+    const trackingNumberLabel = localizeTerm(this, "merchelloOrders_trackingNumber", "Tracking Number");
+    const trackingUrlLabel = localizeTerm(this, "merchelloOrders_trackingUrl", "Tracking URL");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const confirmShippedLabel = localizeTerm(this, "merchelloOrders_confirmShipped", "Confirm Shipped");
 
     return html`
       <div class="tracking-form">
-        <h4>Add tracking information (optional)</h4>
+        <h4>${localizeTerm(this, "merchelloOrders_addTrackingInfoHeading", "Add tracking information (optional)")}</h4>
         <div class="form-row">
           <uui-form-layout-item>
-            <uui-label slot="label" for=${carrierId}>Carrier</uui-label>
+            <uui-label slot="label" for=${carrierId}>${carrierLabel}</uui-label>
             <uui-input
               id=${carrierId}
-              label="Carrier"
-              placeholder="e.g., UPS, FedEx, DHL"
+              label=${carrierLabel}
+              placeholder=${localizeTerm(this, "merchelloOrders_carrierPlaceholder", "e.g., UPS, FedEx, DHL")}
               .value=${this._trackingForm.carrier}
               @input=${(e: InputEvent) =>
                 this._handleTrackingFormChange("carrier", (e.target as HTMLInputElement).value)}
             ></uui-input>
           </uui-form-layout-item>
           <uui-form-layout-item>
-            <uui-label slot="label" for=${trackingId}>Tracking Number</uui-label>
+            <uui-label slot="label" for=${trackingId}>${trackingNumberLabel}</uui-label>
             <uui-input
               id=${trackingId}
-              label="Tracking Number"
-              placeholder="Tracking number"
+              label=${trackingNumberLabel}
+              placeholder=${localizeTerm(this, "merchelloOrders_trackingNumberPlaceholder", "Tracking number")}
               .value=${this._trackingForm.trackingNumber}
               @input=${(e: InputEvent) =>
                 this._handleTrackingFormChange("trackingNumber", (e.target as HTMLInputElement).value)}
             ></uui-input>
           </uui-form-layout-item>
           <uui-form-layout-item>
-            <uui-label slot="label" for=${trackingUrlId}>Tracking URL</uui-label>
+            <uui-label slot="label" for=${trackingUrlId}>${trackingUrlLabel}</uui-label>
             <uui-input
               id=${trackingUrlId}
               type="url"
-              label="Tracking URL"
+              label=${trackingUrlLabel}
               placeholder="https://..."
               .value=${this._trackingForm.trackingUrl}
               @input=${(e: InputEvent) =>
@@ -611,20 +681,20 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
         <div class="form-actions">
           <uui-button
             look="secondary"
-            label="Cancel"
+            label=${cancelLabel}
             ?disabled=${this._isUpdatingStatus}
             @click=${() => this._toggleMarkAsShippedForm(shipment)}
           >
-            Cancel
+            ${cancelLabel}
           </uui-button>
           <uui-button
             look="primary"
             color="positive"
-            label="Confirm Shipped"
+            label=${confirmShippedLabel}
             ?disabled=${this._isUpdatingStatus}
             @click=${() => this._handleMarkAsShipped(shipment)}
           >
-            ${this._isUpdatingStatus ? html`<uui-loader-circle></uui-loader-circle>` : "Confirm Shipped"}
+            ${this._isUpdatingStatus ? html`<uui-loader-circle></uui-loader-circle>` : confirmShippedLabel}
           </uui-button>
         </div>
       </div>
@@ -646,11 +716,17 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     try {
       await navigator.clipboard.writeText(text);
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Copied", message: "Tracking number copied to clipboard" },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_copied", "Copied"),
+          message: localizeTerm(this, "merchelloOrders_trackingCopiedMessage", "Tracking number copied to clipboard"),
+        },
       });
     } catch {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Copy failed", message: "Unable to copy tracking number" },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_copyFailed", "Copy failed"),
+          message: localizeTerm(this, "merchelloOrders_unableToCopyTracking", "Unable to copy tracking number"),
+        },
       });
     }
   }
@@ -667,11 +743,18 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       <div class="payment-warning" role="status" aria-live="polite">
         <uui-icon name="icon-alert"></uui-icon>
         <div class="payment-warning-content">
-          <strong>Payment outstanding</strong>
+          <strong>${localizeTerm(this, "merchelloOrders_paymentOutstandingHeading", "Payment outstanding")}</strong>
           <p>
-            ${paymentStatus ? `${paymentStatus}.` : "This invoice is not fully paid."}
-            Shipping actions are available for this order.
-            Outstanding balance: <strong>${formattedBalanceDue}</strong>.
+            ${paymentStatus
+              ? `${localizeStatusLabel(this, paymentStatus)}.`
+              : localizeTerm(this, "merchelloOrders_invoiceNotFullyPaid", "This invoice is not fully paid.")}
+            ${localizeTerm(this, "merchelloOrders_shippingActionsAvailable", "Shipping actions are available for this order.")}
+            ${localizeTerm(
+              this,
+              "merchelloOrders_outstandingBalanceAmount",
+              "Outstanding balance: %0%.",
+              formattedBalanceDue,
+            )}
           </p>
         </div>
       </div>
@@ -684,19 +767,20 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     }
 
     if (this._errorMessage) {
+      const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
       return html`
         <div class="error" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" compact label="Retry" @click=${this._loadShipments}>
-            Retry
+          <uui-button look="secondary" compact label=${retryLabel} @click=${this._loadShipments}>
+            ${retryLabel}
           </uui-button>
         </div>
       `;
     }
 
     if (!this._fulfillmentData) {
-      return html`<div class="empty">No order data available</div>`;
+      return html`<div class="empty">${localizeTerm(this, "merchelloOrders_noOrderDataAvailable", "No order data available")}</div>`;
     }
 
     const allShipments: { shipment: ShipmentDetailDto; warehouseName: string }[] = [];
@@ -714,6 +798,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil) &&
       !this._isCancelled &&
       (this._canFulfill || hasRemainingItems);
+    const createShipmentLabel = localizeTerm(this, "merchelloOrders_createShipment", "Create Shipment");
 
     if (allShipments.length === 0) {
       return html`
@@ -721,23 +806,31 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
           ${this._renderOutstandingPaymentWarning()}
           <div class="empty-state">
             <uui-icon name="icon-box"></uui-icon>
-            <h3>No shipments yet</h3>
+            <h3>${localizeTerm(this, "merchelloOrders_noShipmentsYet", "No shipments yet")}</h3>
             <p>
               ${canCreateShipment
-                ? "Create a shipment to pack and dispatch items for this order."
+                ? localizeTerm(
+                    this,
+                    "merchelloOrders_noShipmentsCreatePrompt",
+                    "Create a shipment to pack and dispatch items for this order.",
+                  )
                 : this._isCancelled
-                  ? "This order has been cancelled."
-                  : "There are no shippable physical items remaining on this order."}
+                  ? localizeTerm(this, "merchelloOrders_orderHasBeenCancelled", "This order has been cancelled.")
+                  : localizeTerm(
+                      this,
+                      "merchelloOrders_noShippableItemsRemaining",
+                      "There are no shippable physical items remaining on this order.",
+                    )}
             </p>
             ${canCreateShipment
               ? html`
                   <uui-button
                     look="primary"
                     color="positive"
-                    label="Create Shipment"
+                    label=${createShipmentLabel}
                     @click=${this._openFulfillmentModal}
                   >
-                    Create Shipment
+                    ${createShipmentLabel}
                   </uui-button>
                 `
               : nothing}
@@ -750,22 +843,26 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       <div class="shipments-view">
         ${this._renderOutstandingPaymentWarning()}
         <div class="header">
-          <h2>Shipments</h2>
+          <h2>${localizeTerm(this, "merchelloOrders_shipments", "Shipments")}</h2>
           <div class="summary">
             <span class="status-badge ${this._fulfillmentData.overallStatusCssClass}">
-              ${this._fulfillmentData.overallStatus}
+              ${localizeFulfilmentStatusLabel(this, this._fulfillmentData.overallStatus)}
             </span>
-            <span class="count">${allShipments.length} shipment${allShipments.length !== 1 ? "s" : ""}</span>
+            <span class="count">
+              ${allShipments.length === 1
+                ? localizeTerm(this, "merchelloOrders_shipmentSingular", "%0% shipment", allShipments.length)
+                : localizeTerm(this, "merchelloOrders_shipmentPlural", "%0% shipments", allShipments.length)}
+            </span>
             ${canCreateShipment
               ? html`
                   <uui-button
                     look="primary"
                     color="positive"
                     compact
-                    label="Create Shipment"
+                    label=${createShipmentLabel}
                     @click=${this._openFulfillmentModal}
                   >
-                    Create Shipment
+                    ${createShipmentLabel}
                   </uui-button>
                 `
               : nothing}
@@ -808,7 +905,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       --uui-icon-color: var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       padding: var(--uui-size-space-3);

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Mail;
 using System.Text.RegularExpressions;
 using Merchello.Core.Accounting;
@@ -42,6 +43,9 @@ public class MerchelloStoreSettingsService(
 {
     private const string DefaultStoreKey = "default";
     private const string ProtocolsCacheTag = "protocols";
+    private static readonly TimeSpan RuntimeSnapshotTtl = TimeSpan.FromMinutes(5);
+    private static readonly ConcurrentDictionary<string, (MerchelloStoreRuntimeSettings Settings, DateTime ExpiresAtUtc)> RuntimeSnapshotCache =
+        new(StringComparer.OrdinalIgnoreCase);
 
     private string GetActiveStoreKey() => NormalizeStoreKey(storeContext?.CurrentStoreKey);
     private const string DefaultOrderTermsCheckboxText =
@@ -73,9 +77,22 @@ public class MerchelloStoreSettingsService(
     public MerchelloStoreRuntimeSettings GetRuntimeSettings() =>
         GetRuntimeSettingsAsync().GetAwaiter().GetResult();
 
+    public MerchelloStoreRuntimeSettings? TryGetCachedRuntimeSettings()
+    {
+        var storeKey = GetActiveStoreKey();
+        if (RuntimeSnapshotCache.TryGetValue(storeKey, out var entry) &&
+            entry.ExpiresAtUtc > DateTime.UtcNow)
+        {
+            return entry.Settings;
+        }
+
+        return null;
+    }
+
     public async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default)
     {
-        var store = await ResolveStoreAsync(GetActiveStoreKey(), ct);
+        var activeStoreKey = GetActiveStoreKey();
+        var store = await ResolveStoreAsync(activeStoreKey, ct);
         var existsInDb = store.IsPersistedInDatabase;
 
         var checkoutSection = store.Checkout ?? new MerchelloStoreCheckoutSettings();
@@ -184,7 +201,7 @@ public class MerchelloStoreSettingsService(
         runtimeUcp.TermsUrl = effectiveTermsUrl;
         runtimeUcp.PrivacyUrl = effectivePrivacyUrl;
 
-        return new MerchelloStoreRuntimeSettings
+        var runtimeSettings = new MerchelloStoreRuntimeSettings
         {
             StoreMode = store.StoreMode,
             DefaultWarehouseId = store.DefaultWarehouseId,
@@ -201,6 +218,9 @@ public class MerchelloStoreSettingsService(
             Ucp = runtimeUcp,
             Mcp = CloneMcpSettings(mcpSection)
         };
+
+        RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
+        return runtimeSettings;
     }
 
     public async Task<CrudResult<StoreConfigurationDto>> SaveStoreConfigurationAsync(
@@ -208,6 +228,11 @@ public class MerchelloStoreSettingsService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
+
         if (configuration == null)
         {
             result.AddErrorMessage("Configuration is required.");
@@ -248,6 +273,7 @@ public class MerchelloStoreSettingsService(
         var persisted = await PersistStoreConfigurationAsync(configuration, normalizedStoreKey, existingStore, ct);
         EnsureStoreSections(persisted);
 
+        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
         await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
@@ -267,6 +293,11 @@ public class MerchelloStoreSettingsService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
+
         var normalizedStoreKey = GetActiveStoreKey();
 
         var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
@@ -353,6 +384,7 @@ public class MerchelloStoreSettingsService(
 
         EnsureStoreSections(outcome.Store);
         outcome.Store.IsPersistedInDatabase = true;
+        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
         await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
@@ -367,6 +399,11 @@ public class MerchelloStoreSettingsService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
+
         if (parameters == null)
         {
             result.AddErrorMessage("Setup parameters are required.");
@@ -437,6 +474,7 @@ public class MerchelloStoreSettingsService(
 
         EnsureStoreSections(persisted);
         persisted.IsPersistedInDatabase = true;
+        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
         await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
@@ -460,6 +498,11 @@ public class MerchelloStoreSettingsService(
     public async Task<CrudResult<StoreConfigurationDto>> MarkSetupSkippedAsync(CancellationToken ct = default)
     {
         var result = new CrudResult<StoreConfigurationDto>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
+
         var normalizedStoreKey = GetActiveStoreKey();
         var now = DateTime.UtcNow;
 
@@ -501,6 +544,7 @@ public class MerchelloStoreSettingsService(
 
         EnsureStoreSections(outcome.Store!);
         outcome.Store!.IsPersistedInDatabase = true;
+        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
         return result;
@@ -509,6 +553,11 @@ public class MerchelloStoreSettingsService(
     public async Task<CrudResult<bool>> SetGettingStartedDismissedAsync(bool dismissed, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
+
         var normalizedStoreKey = GetActiveStoreKey();
         var resolvedStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var now = DateTime.UtcNow;
@@ -524,9 +573,22 @@ public class MerchelloStoreSettingsService(
             },
             ct);
 
+        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         result.ResultObject = dismissed;
         return result;
+    }
+
+    private bool EnsureNotAllStoresScope<T>(CrudResult<T> result)
+    {
+        if (storeContext is { IsAllStoresScope: true })
+        {
+            result.AddErrorMessage(
+                "Store configuration conflict: cannot modify store settings while 'All Stores' is selected. Select a specific store first.");
+            return false;
+        }
+
+        return true;
     }
 
     private async Task<MerchelloStore> PersistStoreConfigurationAsync(

@@ -6,6 +6,7 @@ import {
   state,
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { localizeTerm } from "@localization/utils/localize.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
@@ -140,7 +141,8 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
           aovResult.error,
           breakdownResult.error,
         ].filter(Boolean);
-        this._errorMessage = errors[0]?.message ?? "Failed to load analytics data";
+        this._errorMessage =
+          errors[0]?.message ?? localizeTerm(this, "merchelloAnalytics_failedToLoad", "Failed to load analytics data");
         this._isLoading = false;
         return;
       }
@@ -151,7 +153,10 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
       this._breakdown = breakdownResult.data ?? null;
     } catch (error) {
       if (!this.#isConnected || requestId !== this.#loadRequestId) return;
-      this._errorMessage = error instanceof Error ? error.message : "An unexpected error occurred";
+      this._errorMessage =
+        error instanceof Error
+          ? error.message
+          : localizeTerm(this, "merchelloAnalytics_unexpectedError", "An unexpected error occurred");
     } finally {
       if (this.#isConnected && requestId === this.#loadRequestId) {
         this._isLoading = false;
@@ -194,7 +199,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     return html`
       <div class="kpi-grid">
         <merchello-analytics-kpi-card
-          label="Gross sales"
+          label=${localizeTerm(this, "merchelloAnalytics_grossSales", "Gross sales")}
           value=${isLoading ? "—" : this._formatCurrency(this._summary!.grossSales)}
           change=${this._summary?.grossSalesChange ?? 0}
           .sparklineData=${this._summary?.grossSalesSparkline ?? []}
@@ -203,7 +208,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         </merchello-analytics-kpi-card>
 
         <merchello-analytics-kpi-card
-          label="Returning customer rate"
+          label=${localizeTerm(this, "merchelloAnalytics_returningCustomerRate", "Returning customer rate")}
           value=${isLoading ? "—" : this._formatPercent(this._summary!.returningCustomerRate)}
           change=${this._summary?.returningCustomerRateChange ?? 0}
           .sparklineData=${this._summary?.returningCustomerSparkline ?? []}
@@ -212,7 +217,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         </merchello-analytics-kpi-card>
 
         <merchello-analytics-kpi-card
-          label="Orders fulfilled"
+          label=${localizeTerm(this, "merchelloAnalytics_ordersFulfilled", "Orders fulfilled")}
           value=${isLoading ? "—" : this._formatNumber(this._summary!.ordersFulfilled)}
           change=${this._summary?.ordersFulfilledChange ?? 0}
           .sparklineData=${this._summary?.ordersFulfilledSparkline ?? []}
@@ -221,7 +226,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         </merchello-analytics-kpi-card>
 
         <merchello-analytics-kpi-card
-          label="Orders"
+          label=${localizeTerm(this, "merchello_orders", "Orders")}
           value=${isLoading ? "—" : this._formatNumber(this._summary!.totalOrders)}
           change=${this._summary?.totalOrdersChange ?? 0}
           .sparklineData=${this._summary?.totalOrdersSparkline ?? []}
@@ -237,7 +242,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
 
     return html`
       <merchello-analytics-line-chart
-        headline="Total sales over time"
+        headline=${localizeTerm(this, "merchelloAnalytics_totalSalesOverTime", "Total sales over time")}
         valuePrefix=${this._currencySymbol}
         currencyCode=${this._currencyCode}
         .data=${this._salesResult?.dataPoints ?? []}
@@ -249,7 +254,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
 
       <div class="bottom-section">
         <merchello-analytics-line-chart
-          headline="Average order value over time"
+          headline=${localizeTerm(this, "merchelloAnalytics_aovOverTime", "Average order value over time")}
           valuePrefix=${this._currencySymbol}
           currencyCode=${this._currencyCode}
           .data=${this._aovResult?.dataPoints ?? []}
@@ -271,6 +276,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   }
 
   private _renderError(): unknown {
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
     return html`
       <uui-box role="alert">
         <div class="error-state">
@@ -279,8 +285,8 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
           <uui-button
             look="secondary"
             @click=${() => this._loadAllData()}
-            label="Retry">
-            Retry
+            label=${retryLabel}>
+            ${retryLabel}
           </uui-button>
         </div>
       </uui-box>

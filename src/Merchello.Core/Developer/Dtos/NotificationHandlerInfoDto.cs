@@ -38,7 +38,7 @@ public record NotificationHandlerInfoDto
 
     /// <summary>
     /// Whether another handler for the same notification shares this priority value.
-    /// Indicates non-deterministic execution ordering between the duplicates.
+    /// Execution order between handlers sharing a priority follows DI registration order.
     /// </summary>
     public bool HasDuplicatePriority { get; init; }
 }

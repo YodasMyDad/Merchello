@@ -22,7 +22,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@shipping/components/shipping-providers-list.element.js"),
     weight: 90,
     meta: {
-      label: "Shipping",
+      label: "#merchello_shipping",
       pathname: "shipping",
       icon: "icon-truck",
     },

@@ -13,6 +13,7 @@ import type { WarehousePickerModalData, WarehousePickerModalValue } from "@wareh
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-warehouse-picker-modal")
 export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
@@ -86,22 +87,23 @@ export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
 
   private get _tableColumns(): Array<UmbTableColumn> {
     return [
-      { name: "Warehouse", alias: "warehouseName" },
-      { name: "Code", alias: "warehouseCode", width: "150px" },
-      { name: "Supplier", alias: "supplierName", width: "220px" },
-      { name: "Regions", alias: "serviceRegionCount", width: "110px", align: "right" },
-      { name: "Options", alias: "shippingOptionCount", width: "110px", align: "right" },
+      { name: localizeTerm(this, "merchelloWarehouses_warehouse", "Warehouse"), alias: "warehouseName" },
+      { name: localizeTerm(this, "merchelloCommon_code", "Code"), alias: "warehouseCode", width: "150px" },
+      { name: localizeTerm(this, "merchelloSuppliers_supplier", "Supplier"), alias: "supplierName", width: "220px" },
+      { name: localizeTerm(this, "merchelloWarehouses_regions", "Regions"), alias: "serviceRegionCount", width: "110px", align: "right" },
+      { name: localizeTerm(this, "merchelloWarehouses_options", "Options"), alias: "shippingOptionCount", width: "110px", align: "right" },
     ];
   }
 
   private _createTableItems(warehouses: WarehouseListDto[]): Array<UmbTableItem> {
+    const unnamedLabel = localizeTerm(this, "merchelloWarehouses_unnamedWarehouse", "Unnamed Warehouse");
     return warehouses.map((warehouse) => ({
       id: warehouse.id,
       icon: "icon-box",
       data: [
         {
           columnAlias: "warehouseName",
-          value: warehouse.name ?? "Unnamed Warehouse",
+          value: warehouse.name ?? unnamedLabel,
         },
         {
           columnAlias: "warehouseCode",
@@ -167,9 +169,10 @@ export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
       .map((id) => warehouseById.get(id))
       .filter((warehouse): warehouse is WarehouseListDto => Boolean(warehouse));
 
+    const unnamedLabel = localizeTerm(this, "merchelloWarehouses_unnamedWarehouse", "Unnamed Warehouse");
     this.value = {
       selectedIds: selectedWarehouses.map((warehouse) => warehouse.id),
-      selectedNames: selectedWarehouses.map((warehouse) => warehouse.name ?? "Unnamed Warehouse"),
+      selectedNames: selectedWarehouses.map((warehouse) => warehouse.name ?? unnamedLabel),
     };
     this.modalContext?.submit();
   }
@@ -188,19 +191,22 @@ export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
         <div class="error-banner" role="alert">
           <uui-icon name="icon-alert"></uui-icon>
           <span>${this._errorMessage}</span>
-          <uui-button look="secondary" label="Retry loading warehouses" @click=${() => this._loadWarehouses()}>
-            Retry
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloWarehouses_retryLoadingWarehouses", "Retry loading warehouses")}
+            @click=${() => this._loadWarehouses()}>
+            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
       `;
     }
 
     if (this._warehouses.length === 0) {
-      return html`<p class="empty-state">No warehouses available.</p>`;
+      return html`<p class="empty-state">${localizeTerm(this, "merchelloWarehouses_noWarehousesAvailable", "No warehouses available.")}</p>`;
     }
 
     if (this._filteredWarehouses.length === 0) {
-      return html`<p class="empty-state">No warehouses match your search.</p>`;
+      return html`<p class="empty-state">${localizeTerm(this, "merchelloWarehouses_noWarehousesMatchSearch", "No warehouses match your search.")}</p>`;
     }
 
     return html`
@@ -217,16 +223,18 @@ export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
 
   override render() {
     const selectedCount = this._selectedIds.length;
-    const submitLabel = this._isMultiSelect ? `Add Selected (${selectedCount})` : "Add Warehouse";
+    const submitLabel = this._isMultiSelect
+      ? localizeTerm(this, "merchelloWarehouses_addSelectedCount", "Add Selected (%0%)", selectedCount)
+      : localizeTerm(this, "merchelloWarehouses_addWarehouse", "Add Warehouse");
 
     return html`
-      <umb-body-layout headline="Select Warehouses">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloWarehouses_selectWarehouses", "Select Warehouses")}>
         <div id="main">
           <div class="toolbar">
             <uui-input
               type="search"
-              label="Search warehouses"
-              placeholder="Search by warehouse name, code, or supplier"
+              label=${localizeTerm(this, "merchelloWarehouses_searchWarehouses", "Search warehouses")}
+              placeholder=${localizeTerm(this, "merchelloWarehouses_searchWarehousesPlaceholder", "Search by warehouse name, code, or supplier")}
               .value=${this._searchTerm}
               @input=${this._handleSearchInput}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -236,7 +244,7 @@ export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear warehouse search"
+                      label=${localizeTerm(this, "merchelloWarehouses_clearWarehouseSearch", "Clear warehouse search")}
                       @click=${this._handleSearchClear}>
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
@@ -247,8 +255,12 @@ export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
           <div class="results-container">${this._renderContent()}</div>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"
@@ -282,7 +294,7 @@ export class MerchelloWarehousePickerModalElement extends UmbModalBaseElement<
     }
 
     .toolbar uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
     }
 
     .results-container {

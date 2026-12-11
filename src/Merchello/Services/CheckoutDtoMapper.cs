@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -14,6 +15,9 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.PublishedCache;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Services;
 
@@ -21,14 +25,94 @@ public class CheckoutDtoMapper(
     IStorefrontContextService storefrontContext,
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> merchelloSettings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutDtoMapper
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IProductService? productService = null,
+    IPublishedMediaCache? mediaCache = null,
+    IMediaService? mediaService = null,
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null) : ICheckoutDtoMapper
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
     public async Task<CheckoutBasketDto> MapBasketToDtoWithCurrencyAsync(Basket basket, CancellationToken ct = default)
     {
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-        return MapBasketToDto(basket, displayContext);
+        return await MapBasketToDtoAsync(basket, displayContext, ct);
+    }
+
+    public async Task<CheckoutBasketDto> MapBasketToDtoAsync(
+        Basket basket,
+        StorefrontDisplayContext displayContext,
+        CancellationToken ct = default)
+    {
+        var dto = MapBasketToDto(basket, displayContext);
+        await PopulateLineItemImagesAsync(dto.LineItems, ct);
+        return dto;
+    }
+
+    public async Task PopulateLineItemImagesAsync(
+        IEnumerable<CheckoutLineItemDto> lineItems,
+        CancellationToken ct = default)
+    {
+        var itemList = lineItems as IList<CheckoutLineItemDto> ?? lineItems.ToList();
+        if (itemList.Count == 0)
+        {
+            return;
+        }
+
+        // First normalize any explicit ImageUrl already present (e.g. an Umbraco Media GUID in ExtendedData)
+        foreach (var item in itemList)
+        {
+            if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+            {
+                item.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                    item.ImageUrl,
+                    mediaCache,
+                    mediaService,
+                    mediaUrlGenerators,
+                    width: 240,
+                    height: 240);
+            }
+        }
+
+        if (productService == null)
+        {
+            return;
+        }
+
+        var missingProductIds = itemList
+            .Where(item => string.IsNullOrWhiteSpace(item.ImageUrl) &&
+                           item.ProductId is Guid pid &&
+                           pid != Guid.Empty)
+            .Select(item => item.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (missingProductIds.Count == 0)
+        {
+            return;
+        }
+
+        var imagesByProductId = await productService.GetProductImagesAsync(missingProductIds, ct);
+        if (imagesByProductId == null || imagesByProductId.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in itemList)
+        {
+            if (string.IsNullOrWhiteSpace(item.ImageUrl) &&
+                item.ProductId is Guid productId &&
+                imagesByProductId.TryGetValue(productId, out var rawImage))
+            {
+                item.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                    rawImage,
+                    mediaCache,
+                    mediaService,
+                    mediaUrlGenerators,
+                    width: 240,
+                    height: 240);
+            }
+        }
     }
 
     public CheckoutBasketDto MapBasketToDto(Basket basket, StorefrontDisplayContext displayContext)
@@ -541,7 +625,7 @@ public class CheckoutDtoMapper(
         {
             try
             {
-                var runtimeCurrency = storeSettingsService.GetRuntimeSettings().Merchello.StoreCurrencyCode;
+                var runtimeCurrency = storeSettingsService.TryGetCachedRuntimeSettings()?.Merchello.StoreCurrencyCode;
                 if (!string.IsNullOrWhiteSpace(runtimeCurrency))
                 {
                     return runtimeCurrency;

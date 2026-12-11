@@ -5,6 +5,7 @@ namespace Merchello.Core.DataSync.Models;
 public class DataSyncSession
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
     public DataSyncEntityType EntityType { get; set; }
     public string SourceAdapterAlias { get; set; } = "shopify-csv";
     public DataSyncSessionStatus Status { get; set; } = DataSyncSessionStatus.Uploaded;

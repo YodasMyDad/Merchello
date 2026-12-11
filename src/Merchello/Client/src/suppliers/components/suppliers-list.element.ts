@@ -12,6 +12,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-suppliers-list")
 export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
@@ -98,9 +99,14 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Supplier",
-        content: `Deleting "${supplier.name}" removes its association from linked warehouses.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloSuppliers_deleteSupplierHeadline", "Delete Supplier"),
+        content: localizeTerm(
+          this,
+          "merchelloSuppliers_deleteSupplierConfirm",
+          'Deleting "%0%" removes its association from linked warehouses.',
+          supplier.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -121,15 +127,32 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
     this._isDeleting = null;
 
     if (error) {
-      this._errorMessage = `Failed to delete supplier: ${error.message}`;
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloSuppliers_failedToDeleteSupplierDetail",
+        "Failed to delete supplier: %0%",
+        error.message,
+      );
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete supplier" },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloSuppliers_couldNotDeleteSupplier", "Could not delete supplier"),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Supplier deleted", message: "The supplier has been deleted successfully" },
+      data: {
+        headline: localizeTerm(this, "merchelloSuppliers_supplierDeletedHeadline", "Supplier deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloSuppliers_supplierDeletedMessage",
+          "The supplier has been deleted successfully",
+        ),
+      },
     });
     this._loadSuppliers();
   }
@@ -177,8 +200,11 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
-        <uui-button look="secondary" label="Retry loading suppliers" @click=${() => this._loadSuppliers()}>
-          Retry
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloSuppliers_retryLoadingSuppliers", "Retry loading suppliers")}
+          @click=${() => this._loadSuppliers()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -188,8 +214,12 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-truck"
-        headline="No suppliers configured"
-        message="Add suppliers to track where your inventory comes from and link them to warehouses.">
+        headline=${localizeTerm(this, "merchelloSuppliers_noSuppliersHeadline", "No suppliers configured")}
+        message=${localizeTerm(
+          this,
+          "merchelloSuppliers_noSuppliersMessage",
+          "Add suppliers to track where your inventory comes from and link them to warehouses.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -198,10 +228,19 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-search"
-        headline="No suppliers found"
-        message=${`No suppliers match "${this._searchTerm.trim()}".`}>
-        <uui-button slot="actions" look="secondary" label="Clear search" @click=${this._handleSearchClear}>
-          Clear Search
+        headline=${localizeTerm(this, "merchelloSuppliers_noSuppliersFound", "No suppliers found")}
+        message=${localizeTerm(
+          this,
+          "merchelloSuppliers_noSuppliersMatchQuery",
+          'No suppliers match "%0%".',
+          this._searchTerm.trim(),
+        )}>
+        <uui-button
+          slot="actions"
+          look="secondary"
+          label=${localizeTerm(this, "merchelloSuppliers_clearSearch", "Clear Search")}
+          @click=${this._handleSearchClear}>
+          ${localizeTerm(this, "merchelloSuppliers_clearSearch", "Clear Search")}
         </uui-button>
       </merchello-empty-state>
     `;
@@ -230,7 +269,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
                   <uui-button
                     look="secondary"
                     compact
-                    label=${`Edit ${supplier.name}`}
+                    label=${localizeTerm(this, "merchelloSuppliers_editNamedItem", "Edit %0%", supplier.name)}
                     @click=${(e: Event) => {
                       e.stopPropagation();
                       this._handleEditSupplier(supplier);
@@ -241,7 +280,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
                     look="secondary"
                     color="danger"
                     compact
-                    label=${`Delete ${supplier.name}`}
+                    label=${localizeTerm(this, "merchelloSuppliers_deleteNamedItem", "Delete %0%", supplier.name)}
                     ?disabled=${isDeleting}
                     @click=${(e: Event) => this._handleDelete(e, supplier)}>
                     <uui-icon name="${isDeleting ? "icon-hourglass" : "icon-trash"}"></uui-icon>
@@ -261,10 +300,10 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
       <div class="table-container">
         <uui-table class="supplier-table">
           <uui-table-head>
-            <uui-table-head-cell>Supplier</uui-table-head-cell>
-            <uui-table-head-cell>Warehouses</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloSuppliers_supplier", "Supplier")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchello_warehouses", "Warehouses")}</uui-table-head-cell>
             ${canWriteSettings
-              ? html`<uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>`
+              ? html`<uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
               : nothing}
           </uui-table-head>
           ${this._filteredSuppliers.map((supplier) => this._renderSupplierRow(supplier, canWriteSettings))}
@@ -301,8 +340,8 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
               <div class="search-box">
                 <uui-input
                   type="search"
-                  label="Search suppliers"
-                  placeholder="Search by supplier name or code"
+                  label=${localizeTerm(this, "merchelloSuppliers_searchSuppliers", "Search suppliers")}
+                  placeholder=${localizeTerm(this, "merchelloSuppliers_searchSuppliersPlaceholder", "Search by supplier name or code")}
                   .value=${this._searchTerm}
                   @input=${this._handleSearchInput}>
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -312,7 +351,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
                           slot="append"
                           compact
                           look="secondary"
-                          label="Clear supplier search"
+                          label=${localizeTerm(this, "merchelloSuppliers_clearSupplierSearch", "Clear supplier search")}
                           @click=${this._handleSearchClear}>
                           <uui-icon name="icon-wrong"></uui-icon>
                         </uui-button>
@@ -322,14 +361,20 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
               </div>
               <span class="results-summary">
                 ${this._isLoading
-                  ? "Loading suppliers..."
-                  : `${filteredCount} of ${supplierCount} supplier${supplierCount === 1 ? "" : "s"}`}
+                  ? localizeTerm(this, "merchelloSuppliers_loadingSuppliers", "Loading suppliers...")
+                  : supplierCount === 1
+                    ? localizeTerm(this, "merchelloSuppliers_countOfTotalSingular", "%0% of %1% supplier", filteredCount, supplierCount)
+                    : localizeTerm(this, "merchelloSuppliers_countOfTotalPlural", "%0% of %1% suppliers", filteredCount, supplierCount)}
               </span>
               ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
                 ? html`
                     <div class="header-actions">
-                      <uui-button look="primary" color="positive" label="Add Supplier" @click=${this._handleAddSupplier}>
-                        Add Supplier
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        label=${localizeTerm(this, "merchelloSuppliers_addSupplier", "Add Supplier")}
+                        @click=${this._handleAddSupplier}>
+                        ${localizeTerm(this, "merchelloSuppliers_addSupplier", "Add Supplier")}
                       </uui-button>
                     </div>
                   `
@@ -340,10 +385,13 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
           <uui-box>
             <div class="header-content">
               <div class="header-copy">
-                <h2>Suppliers</h2>
+                <h2>${localizeTerm(this, "merchello_suppliers", "Suppliers")}</h2>
                 <p>
-                  Suppliers represent the companies or sources that provide your inventory. Link suppliers to
-                  warehouses to track where your stock comes from.
+                  ${localizeTerm(
+                    this,
+                    "merchelloSuppliers_introDescription",
+                    "Suppliers represent the companies or sources that provide your inventory. Link suppliers to warehouses to track where your stock comes from.",
+                  )}
                 </p>
               </div>
             </div>
@@ -432,7 +480,7 @@ export class MerchelloSuppliersListElement extends UmbElementMixin(LitElement) {
       }
 
       .actions-header {
-        text-align: right;
+        text-align: end;
       }
 
       .actions-cell {

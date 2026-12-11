@@ -8,6 +8,8 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
+import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-search-providers-tab")
 export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitElement) {
@@ -17,6 +19,7 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
   @state() private _isBusy = false;
   @state() private _isRebuilding = false;
   @state() private _draftConfigs: Record<string, Record<string, string>> = {};
+  @state() private _savedSecretKeys: Record<string, Set<string>> = {};
 
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
@@ -59,7 +62,14 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
 
     if (providersRes.error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to load search providers", message: providersRes.error.message },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_failedToLoadSearchProviders",
+            "Failed to load search providers",
+          ),
+          message: providersRes.error.message,
+        },
       });
       return;
     }
@@ -69,14 +79,24 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
     this._stats = statsRes.data ?? null;
 
     const drafts: Record<string, Record<string, string>> = {};
+    const savedSecrets: Record<string, Set<string>> = {};
     for (const p of providers) {
       const cfg: Record<string, string> = {};
+      const secretKeys = new Set<string>();
       for (const field of p.configurationFields ?? []) {
-        cfg[field.key] = p.configuration?.[field.key] ?? field.defaultValue ?? "";
+        const rawValue = p.configuration?.[field.key];
+        if (field.isSensitive && isMaskedProviderSecret(rawValue)) {
+          secretKeys.add(field.key);
+          cfg[field.key] = "";
+        } else {
+          cfg[field.key] = rawValue ?? field.defaultValue ?? "";
+        }
       }
       drafts[p.key] = cfg;
+      savedSecrets[p.key] = secretKeys;
     }
     this._draftConfigs = drafts;
+    this._savedSecretKeys = savedSecrets;
   }
 
   private async _activateProvider(provider: SearchProviderInfoDto): Promise<void> {
@@ -88,13 +108,32 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Activation failed", message: error.message },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_activationFailedHeadline",
+            "Activation failed",
+          ),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Search provider activated", message: `${provider.displayName} is now active.` },
+      data: {
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_searchProviderActivatedHeadline",
+          "Search provider activated",
+        ),
+        message: localizeTerm(
+          this,
+          "merchelloSettings_searchProviderActivatedMessage",
+          "%0% is now active.",
+          provider.displayName,
+        ),
+      },
     });
     await this._loadAll();
   }
@@ -109,13 +148,24 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Save failed", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloSettings_saveFailedHeadline", "Save failed"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Settings saved", message: `Saved configuration for ${provider.displayName}.` },
+      data: {
+        headline: localizeTerm(this, "merchelloSettings_settingsSavedHeadline", "Settings saved"),
+        message: localizeTerm(
+          this,
+          "merchelloSettings_searchProviderConfigSaved",
+          "Saved configuration for %0%.",
+          provider.displayName,
+        ),
+      },
     });
     await this._loadAll();
   }
@@ -129,7 +179,14 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Index rebuild failed", message: error.message },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_indexRebuildFailedHeadline",
+            "Index rebuild failed",
+          ),
+          message: error.message,
+        },
       });
       return;
     }
@@ -139,8 +196,17 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
     }
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Search index rebuilt",
-        message: `Indexed ${data?.indexedDocumentCount ?? 0} product document(s).`,
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_indexRebuiltHeadline",
+          "Search index rebuilt",
+        ),
+        message: localizeTerm(
+          this,
+          "merchelloSettings_indexRebuiltMessage",
+          "Indexed %0% product document(s).",
+          data?.indexedDocumentCount ?? 0,
+        ),
       },
     });
   }
@@ -169,30 +235,61 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
               <div class="scope-notice" role="status">
                 <uui-icon name="icon-info"></uui-icon>
                 <span>
-                  <strong>System-wide setting:</strong> The active search provider and product index are shared across all stores.
-                  Storefront search queries automatically filter results to each store's assigned catalog.
+                  <strong>${localizeTerm(
+                    this,
+                    "merchelloSettings_systemWideSettingLabel",
+                    "System-wide setting:",
+                  )}</strong>
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_searchSystemWideNotice",
+                    "The active search provider and product index are shared across all stores. Storefront search queries automatically filter results to each store's assigned catalogue.",
+                  )}
                 </span>
               </div>
             `
           : nothing}
-        <uui-box headline="Search Index Status">
+        <uui-box
+          headline=${localizeTerm(
+            this,
+            "merchelloSettings_searchIndexStatusHeadline",
+            "Search Index Status",
+          )}>
           <div class="stats-row">
             <div class="stat">
-              <span class="stat-label">Active Provider</span>
+              <span class="stat-label">
+                ${localizeTerm(this, "merchelloSettings_activeProviderLabel", "Active Provider")}
+              </span>
               <strong>${this._stats?.providerKey || "database"}</strong>
             </div>
             <div class="stat">
-              <span class="stat-label">Indexed Documents</span>
+              <span class="stat-label">
+                ${localizeTerm(
+                  this,
+                  "merchelloSettings_indexedDocumentsLabel",
+                  "Indexed Documents",
+                )}
+              </span>
               <strong>${this._stats?.indexedDocumentCount ?? 0}</strong>
             </div>
             <div class="stat">
-              <span class="stat-label">Last Rebuilt</span>
-              <strong>${this._stats?.lastRebuiltUtc ? formatDateTime(this._stats.lastRebuiltUtc) : "Never"}</strong>
+              <span class="stat-label">
+                ${localizeTerm(this, "merchelloSettings_lastRebuiltLabel", "Last Rebuilt")}
+              </span>
+              <strong>
+                ${this._stats?.lastRebuiltUtc
+                  ? formatDateTime(this._stats.lastRebuiltUtc)
+                  : localizeTerm(this, "merchelloCommon_never", "Never")}
+              </strong>
             </div>
             <div class="stat">
-              <span class="stat-label">Health</span>
+              <span class="stat-label">
+                ${localizeTerm(this, "merchelloSettings_healthLabel", "Health")}
+              </span>
               <uui-tag color=${this._stats?.isHealthy !== false ? "positive" : "danger"} look="secondary">
-                ${this._stats?.isHealthy !== false ? "Healthy" : "Degraded"}
+                ${this._stats?.isHealthy !== false
+                  ? localizeTerm(this, "merchelloStatus_healthy", "Healthy")
+                  : localizeTerm(this, "merchelloSettings_healthDegraded", "Degraded")}
               </uui-tag>
             </div>
           </div>
@@ -202,21 +299,44 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
                 <div class="actions">
                   <uui-button
                     look="primary"
-                    label="Rebuild Search Index"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloSettings_rebuildSearchIndex",
+                      "Rebuild Search Index",
+                    )}
                     ?disabled=${this._isRebuilding}
                     @click=${() => void this._rebuildIndex()}
                   >
-                    ${this._isRebuilding ? "Rebuilding..." : "Rebuild Search Index"}
+                    ${this._isRebuilding
+                      ? localizeTerm(
+                          this,
+                          "merchelloSettings_rebuildingSearchIndex",
+                          "Rebuilding...",
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloSettings_rebuildSearchIndex",
+                          "Rebuild Search Index",
+                        )}
                   </uui-button>
                 </div>
               `
             : nothing}
         </uui-box>
 
-        <uui-box headline="Discovered Search Providers">
+        <uui-box
+          headline=${localizeTerm(
+            this,
+            "merchelloSettings_discoveredSearchProvidersHeadline",
+            "Discovered Search Providers",
+          )}>
           <p class="hint">
-            Select the active storefront catalog search backend. Third-party providers (Algolia, Elasticsearch, Meilisearch, Azure AI Search)
-            register automatically via <code>ISearchProvider</code>.
+            ${localizeTerm(
+              this,
+              "merchelloSettings_discoveredSearchProvidersHintPrefix",
+              "Select the active storefront catalogue search backend. Third-party providers (Algolia, Elasticsearch, Meilisearch, Azure AI Search) register automatically via",
+            )}
+            <code>ISearchProvider</code>.
           </p>
 
           <div class="providers-list">
@@ -226,12 +346,36 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
                   <div class="provider-header">
                     <div>
                       <strong>${provider.displayName}</strong> <code>${provider.key}</code>
-                      ${provider.isActive ? html`<uui-tag color="positive" look="primary">Active</uui-tag>` : nothing}
+                      ${provider.isActive
+                        ? html`<uui-tag color="positive" look="primary">${localizeTerm(
+                            this,
+                            "merchelloCommon_active",
+                            "Active",
+                          )}</uui-tag>`
+                        : nothing}
                       <p class="desc">${provider.description}</p>
                       <div class="caps">
-                        ${provider.supportsFacets ? html`<uui-tag look="secondary">Facets</uui-tag>` : nothing}
-                        ${provider.supportsSuggestions ? html`<uui-tag look="secondary">Autocomplete</uui-tag>` : nothing}
-                        ${provider.supportsIncrementalIndexing ? html`<uui-tag look="secondary">Incremental Sync</uui-tag>` : nothing}
+                        ${provider.supportsFacets
+                          ? html`<uui-tag look="secondary">${localizeTerm(
+                              this,
+                              "merchelloSettings_capFacets",
+                              "Facets",
+                            )}</uui-tag>`
+                          : nothing}
+                        ${provider.supportsSuggestions
+                          ? html`<uui-tag look="secondary">${localizeTerm(
+                              this,
+                              "merchelloSettings_capAutocomplete",
+                              "Autocomplete",
+                            )}</uui-tag>`
+                          : nothing}
+                        ${provider.supportsIncrementalIndexing
+                          ? html`<uui-tag look="secondary">${localizeTerm(
+                              this,
+                              "merchelloSettings_capIncrementalSync",
+                              "Incremental Sync",
+                            )}</uui-tag>`
+                          : nothing}
                       </div>
                     </div>
                     ${this._canManageProviders && !provider.isActive
@@ -239,11 +383,16 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
                           <uui-button
                             look="primary"
                             color="positive"
-                            label="Activate ${provider.displayName}"
+                            label=${localizeTerm(
+                              this,
+                              "merchelloSettings_activateNamedProvider",
+                              "Activate %0%",
+                              provider.displayName,
+                            )}
                             ?disabled=${this._isBusy}
                             @click=${() => void this._activateProvider(provider)}
                           >
-                            Activate
+                            ${localizeTerm(this, "merchelloCommon_activate", "Activate")}
                           </uui-button>
                         `
                       : nothing}
@@ -252,13 +401,24 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
                   ${provider.configurationFields && provider.configurationFields.length > 0
                     ? html`
                         <div class="config-fields">
-                          ${provider.configurationFields.map(
-                            (field) => html`
+                          ${provider.configurationFields.map((field) => {
+                            const hasSavedSecret =
+                              Boolean(field.isSensitive) &&
+                              Boolean(this._savedSecretKeys[provider.key]?.has(field.key));
+                            const placeholder = hasSavedSecret
+                              ? localizeTerm(
+                                  this,
+                                  "merchelloProviders_leaveBlankKeepSecret",
+                                  "Leave blank to keep existing secret",
+                                )
+                              : "";
+                            return html`
                               <uui-form-layout-item>
-                                <uui-label slot="label" ?required=${field.isRequired}>${field.label}</uui-label>
+                                <uui-label slot="label" ?required=${field.isRequired && !hasSavedSecret}>${field.label}</uui-label>
                                 <uui-input
                                   label=${field.label}
                                   type=${field.isSensitive ? "password" : "text"}
+                                  placeholder=${placeholder}
                                   .value=${this._draftConfigs[provider.key]?.[field.key] ?? ""}
                                   ?disabled=${!this._canManageProviders}
                                   @input=${(e: Event) =>
@@ -266,18 +426,27 @@ export class MerchelloSearchProvidersTabElement extends UmbElementMixin(LitEleme
                                 ></uui-input>
                                 ${field.description ? html`<div slot="description">${field.description}</div>` : nothing}
                               </uui-form-layout-item>
-                            `,
-                          )}
+                            `;
+                          })}
                           ${this._canManageProviders
                             ? html`
                                 <div class="actions">
                                   <uui-button
                                     look="secondary"
-                                    label="Save ${provider.displayName} settings"
+                                    label=${localizeTerm(
+                                      this,
+                                      "merchelloSettings_saveNamedProviderSettings",
+                                      "Save %0% settings",
+                                      provider.displayName,
+                                    )}
                                     ?disabled=${this._isBusy}
                                     @click=${() => void this._saveProviderSettings(provider)}
                                   >
-                                    Save Provider Settings
+                                    ${localizeTerm(
+                                      this,
+                                      "merchelloSettings_saveProviderSettings",
+                                      "Save Provider Settings",
+                                    )}
                                   </uui-button>
                                 </div>
                               `

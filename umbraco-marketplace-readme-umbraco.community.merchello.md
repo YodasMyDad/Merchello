@@ -93,7 +93,7 @@ On first login, open **Merchello** to run the **Setup Wizard** (store identity, 
 
 - **Multi-Store:** unlimited regional brands/B2B portals from one Umbraco install with a pinned sidebar Active Store switcher (including `All Stores` triage), `Store Picker`, domain/path-prefix/Umbraco-root bindings, built-in catalog & warehouse pickers, per-store checkout branding & `~/Views/Checkout/{storeKey}/` Razor overrides, Global vs. Store Override providers, store-scoped webhooks, and per-store User Group RBAC
 - **Markets, Fixed Price Lists & Multi-Currency:** exact manual market prices (`£19.99` / `$24.99` / `€22.99`) with zero reverse-FX rounding drift, Member Group / Segment B2B pricing tiers, psychological rounding (`Dot99`/`Dot95`), live exchange rates (Frankfurter built-in, pluggable providers), and country-to-currency mapping with rate locking at checkout
-- **Multi-Language (i18n):** catalog, URL, shipping, checkout, and email translations synced with Umbraco Languages plus community Backoffice languages (`da`, `de`, `nl`, `fr`, `es`)
+- **Multi-Language (i18n) & RTL:** catalog, URL, shipping, checkout, widget, and email translations synced with Umbraco Languages, plus full **28-language Umbraco v17 parity** across both Backoffice and Storefront (`ar`, `bs`, `cs`, `cy`, `da`, `de`, `en`, `en-US`, `es`, `fr`, `he`, `hr`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh`, `zh-TW`) with automatic RTL (`dir="rtl"`) layout support
 
 ### Payments (17 Built-in Providers)
 
@@ -135,7 +135,7 @@ Expose your store to AI agents via [UCP](https://ucp.dev/) `v2026-08-25` (co-dev
 
 Connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude Code** directly to `/merchello/mcp` via Streamable HTTP with **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys** (configured under **Merchello → Store Settings → AI & MCP**, off by default with an `appsettings.json` kill-switch):
 
-- **63 tools, 7 `merchello://store/*` resources, and 8 guided prompts** (`setup_new_store`, `import_catalog`, `setup_payment_provider`, `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`)
+- **91 tools, 9 `merchello://store/*` resources, 5 resource templates, and 11 guided prompts** (`setup_new_store`, `import_catalog`, `setup_payment_provider`, `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`, and more)
 - **10-layer write guardrails:** MCP exposes only read + `stage_*` tools (zero direct deletes, refunds, GDPR erasures, RBAC edits, or auto-commits); staged proposals open Backoffice diff modals requiring typed confirmation, `SnapshotHash` optimistic concurrency, atomic CAS execution, and live Umbraco RBAC intersection
 - **Zero-secret provider handoff:** secrets are hard-rejected on MCP input; merchants enter gateway keys directly in Backoffice password inputs encrypted via `IProviderSettingsProtector`
 - **Developer onboarding:** [`llms.txt`](https://YodasMyDad.github.io/Merchello/llms.txt) / [`llms-full.txt`](https://YodasMyDad.github.io/Merchello/llms-full.txt) and the installable [`skills/merchello-umbraco-setup/`](https://github.com/YodasMyDad/Merchello/tree/main/skills/merchello-umbraco-setup) Agent Skill (pairs with `@umbraco-cms/mcp-dev`)

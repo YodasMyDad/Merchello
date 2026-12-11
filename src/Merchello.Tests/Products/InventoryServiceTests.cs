@@ -293,14 +293,16 @@ public class InventoryServiceTests
         // Act - Allocate more than stock
         var result = await _inventoryService.AllocateStockAsync(product.Id, warehouse.Id, 20);
 
-        // Assert
-        result.ResultObject.ShouldBeTrue();
+        // Assert - Rejects shortfall cleanly without letting stock go negative or silently clamping
+        result.ResultObject.ShouldBeFalse();
+        result.Success.ShouldBeFalse();
+        result.Messages.ShouldContain(m => m.Message != null && m.Message.Contains("Insufficient stock"));
         // Clear change tracker and reload from database
         _fixture.DbContext.ChangeTracker.Clear();
         var updatedPw = await _fixture.DbContext.ProductWarehouses
             .FirstOrDefaultAsync(pw => pw.ProductId == product.Id && pw.WarehouseId == warehouse.Id);
-        updatedPw!.Stock.ShouldBe(0); // Clamped to 0
-        updatedPw.ReservedStock.ShouldBe(0); // Clamped to 0
+        updatedPw!.Stock.ShouldBe(10);
+        updatedPw.ReservedStock.ShouldBe(5);
     }
 
     #endregion

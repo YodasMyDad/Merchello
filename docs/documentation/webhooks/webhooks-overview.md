@@ -19,7 +19,7 @@ Notification -> WebhookNotificationHandler (priority 2200; 60 notifications)
   -> OutboundDeliveryJob retries due rows & recovers stale Sending rows
 ```
 
-- [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) handles **60** notifications across **13** categories, catching and logging all errors without rethrowing so webhook failures never break the triggering operation.
+- [`WebhookNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Webhooks/Handlers/WebhookNotificationHandler.cs) handles **60** notifications across **13** categories, catching and logging all errors without rethrowing so webhook failures never break the triggering operation. When deliveries are queued, it sets `notification.State["WebhooksQueued"]` and `notification.State["LastWebhookDeliveryId"]` (used by `AbandonedCheckoutService` to track webhook-driven recovery outreach).
 - Subscriptions match by `Topic` and `IsActive = true`. *(Note: `FilterExpression` is persisted on `WebhookSubscription` and exposed via the API, but is not evaluated during runtime dispatch.)*
 - `QueueDeliveryAsync` persists rows for every matching active subscription before bounded inline delivery (5s shared budget). If a subscriber's longer `TimeoutSeconds` exceeds the 5s inline budget, the delivery is cleanly requeued to `Pending` without burning an attempt so `OutboundDeliveryJob` executes it with the full configured timeout.
 
@@ -30,7 +30,7 @@ Registered in [`WebhookTopicRegistry`](https://github.com/YodasMyDad/Merchello/b
 | Category | Topics |
 | --- | --- |
 | **Orders** | `order.created`, `order.updated`, `order.status_changed`, `order.custom_status_changed`, `order.cancelled` *(from `InvoiceCancelledNotification`)*, `draft_order.created`, `draft_order.link_sent`, `draft_order.converted`, `draft_order.expired` |
-| **Invoices** | `invoice.created` *(from `InvoiceSavedNotification`)*, `invoice.paid` *(from `PaymentCreatedNotification`)*, `invoice.refunded` *(from `PaymentRefundedNotification`)*, `invoice.deleted` |
+| **Invoices** | `invoice.created` *(from `InvoiceSavedNotification`)*, `invoice.paid` *(from `PaymentCreatedNotification` and `PaymentCapturedNotification` when invoice status is `Paid`)*, `invoice.refunded` *(from `PaymentRefundedNotification`)*, `invoice.deleted` |
 | **Products** | `product.created`, `product.updated`, `product.deleted` |
 | **Inventory** | `inventory.adjusted`, `inventory.low_stock`, `inventory.reserved`, `inventory.allocated` |
 | **Customers** | `customer.created`, `customer.updated` *(from `CustomerSavedNotification`)*, `customer.deleted`, `customer.merged` *(from `CustomersMergedNotification`)*, `customer.erased` *(zero-PII GDPR erasure from `CustomerErasedNotification`)* |

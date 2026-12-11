@@ -1,3 +1,5 @@
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+
 /**
  * Shared pagination types for all paginated API responses and components.
  * All paged queries return PaginatedResponse<T> from the server.
@@ -56,11 +58,14 @@ export function toPaginationState<T>(response: PaginatedResponse<T>, pageSize: n
  */
 export function getPaginationRangeText(state: PaginationState): string {
   if (state.totalItems === 0) {
-    return "0 items";
+    return lookupLocalizedTerm("merchelloShared_zeroItems") ?? "0 items";
   }
   const start = (state.page - 1) * state.pageSize + 1;
   const end = Math.min(state.page * state.pageSize, state.totalItems);
-  return `${start}-${end} of ${state.totalItems}`;
+  return (
+    lookupLocalizedTerm("merchelloShared_paginationRange", start, end, state.totalItems) ??
+    `${start}-${end} of ${state.totalItems}`
+  );
 }
 
 /**

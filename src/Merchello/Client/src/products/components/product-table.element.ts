@@ -10,13 +10,14 @@ import type {
   ProductSortDir,
   ProductSortChangeEventDetail,
 } from "@products/types/product.types.js";
-import { PRODUCT_COLUMN_LABELS, DEFAULT_PRODUCT_COLUMNS } from "@products/types/product.types.js";
+import { DEFAULT_PRODUCT_COLUMNS } from "@products/types/product.types.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getProductDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import type { WarningItem } from "@shared/types/index.js";
 import "@shared/components/warning-popover.element.js";
 import "@shared/components/product-image.element.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 // Re-export event types for backwards compatibility
 export type {
@@ -156,6 +157,42 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
     this._handleRowClick(e, product);
   }
 
+  private _getColumnLabel(column: ProductColumnKey): string {
+    switch (column) {
+      case "rootName":
+        return localizeTerm(this, "merchelloProducts_columnProduct", "Product");
+      case "productType":
+        return localizeTerm(this, "merchelloCommon_type", "Type");
+      case "sku":
+        return localizeTerm(this, "merchelloCommon_sku", "SKU");
+      case "price":
+        return localizeTerm(this, "merchelloCommon_price", "Price");
+      case "purchaseable":
+        return localizeTerm(this, "merchelloCommon_status", "Status");
+      case "variants":
+        return localizeTerm(this, "merchelloProducts_columnVariants", "Variants");
+      default:
+        return "";
+    }
+  }
+
+  private _localizePurchaseStatusLabel(label: string | undefined, cssClass?: string): string {
+    const trimmed = (label ?? "").trim();
+    if (!trimmed) return "";
+    switch (trimmed.toLowerCase()) {
+      case "available":
+        return localizeTerm(this, "merchelloProducts_available", trimmed);
+      case "unavailable":
+        return localizeTerm(this, "merchelloProducts_unavailable", trimmed);
+      case "purchaseable":
+        return localizeTerm(this, "merchelloProducts_purchaseable", trimmed);
+      case "not purchaseable":
+        return localizeTerm(this, "merchelloProducts_notPurchaseable", trimmed);
+      default:
+        return localizeStatusLabel(this, trimmed, cssClass);
+    }
+  }
+
   private _renderHeaderCell(column: ProductColumnKey): unknown {
     if (column === "select") {
       const visibleSelectedCount = this._getVisibleSelectedCount();
@@ -165,7 +202,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       return html`
         <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
-            aria-label="Select all products"
+            aria-label="${localizeTerm(this, "merchelloProducts_selectAllProducts", "Select all products")}"
             .indeterminate=${partiallySelected}
             ?checked=${allVisibleSelected}
             @change=${this._handleSelectAll}>
@@ -174,6 +211,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       `;
     }
 
+    const columnLabel = this._getColumnLabel(column);
     const sortKey = this.sortable ? SORTABLE_COLUMN_MAP[column] : undefined;
     if (sortKey) {
       const isActive = this.sortBy === sortKey;
@@ -183,9 +221,9 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
           <button
             type="button"
             class="sort-header-btn ${isActive ? "active" : ""}"
-            aria-label="Sort by ${PRODUCT_COLUMN_LABELS[column]}"
+            aria-label=${localizeTerm(this, "merchelloProducts_sortByColumn", "Sort by %0%", columnLabel)}
             @click=${() => this._handleSortClick(sortKey)}>
-            <span>${PRODUCT_COLUMN_LABELS[column]}</span>
+            <span>${columnLabel}</span>
             <uui-icon
               class="sort-icon ${isActive ? this.sortDir : "inactive"}"
               name="icon-arrow-down">
@@ -195,7 +233,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       `;
     }
 
-    return html`<uui-table-head-cell class=${column === "price" ? "price-col" : ""}>${PRODUCT_COLUMN_LABELS[column]}</uui-table-head-cell>`;
+    return html`<uui-table-head-cell class=${column === "price" ? "price-col" : ""}>${columnLabel}</uui-table-head-cell>`;
   }
 
   private _renderCell(product: ProductListItemDto, column: ProductColumnKey): unknown {
@@ -206,7 +244,12 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
         return html`
           <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
             <uui-checkbox
-              aria-label="Select ${product.rootName || product.id}"
+              aria-label="${localizeTerm(
+                this,
+                "merchelloProducts_selectProductLabel",
+                "Select %0%",
+                product.rootName || product.id,
+              )}"
               ?checked=${this.selectedIds.includes(product.id)}
               @change=${(e: Event) => this._handleSelectProduct(product.id, e)}
               @click=${(e: Event) => e.stopPropagation()}></uui-checkbox>
@@ -225,7 +268,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
                 class="product-thumb"
                 .mediaKey=${product.imageUrl}
                 size="small"
-                .alt=${product.rootName || "Product"}>
+                .alt=${product.rootName || localizeTerm(this, "merchelloProducts_columnProduct", "Product")}>
               </merchello-product-image>
               <div class="product-identity-text">
                 <div class="product-title-row">
@@ -233,7 +276,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
                     ${product.rootName}
                   </a>
                   ${product.isDigitalProduct
-                    ? html`<span class="digital-pill">Digital</span>`
+                    ? html`<span class="digital-pill">${localizeTerm(this, "merchelloProducts_digital", "Digital")}</span>`
                     : nothing}
                   ${inlineWarnings.length > 0
                     ? html`<merchello-warning-popover .warnings=${inlineWarnings}></merchello-warning-popover>`
@@ -258,7 +301,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       case "price":
         return html`<uui-table-cell class="price-cell">${this._formatPriceRange(product)}</uui-table-cell>`;
       case "purchaseable":
-        return html`<uui-table-cell><span class="badge ${product.purchaseStatusCssClass}">${product.purchaseStatusLabel}</span></uui-table-cell>`;
+        return html`<uui-table-cell><span class="badge ${product.purchaseStatusCssClass}">${this._localizePurchaseStatusLabel(product.purchaseStatusLabel, product.purchaseStatusCssClass)}</span></uui-table-cell>`;
       case "variants":
         return html`<uui-table-cell class="variants-cell"><span class="badge badge-default">${product.variantCount}</span></uui-table-cell>`;
       case "warnings":
@@ -280,7 +323,11 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
     if (!product.hasWarehouse) {
       warnings.push({
         type: "error",
-        message: "No warehouse assigned. This product cannot be fulfilled.",
+        message: localizeTerm(
+          this,
+          "merchelloProducts_noWarehouseAssignedWarning",
+          "No warehouse assigned. This product cannot be fulfilled.",
+        ),
       });
     }
 
@@ -288,7 +335,11 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
     if (product.hasWarehouse && !product.hasShippingOptions) {
       warnings.push({
         type: "warning",
-        message: "No shipping options configured for assigned warehouses.",
+        message: localizeTerm(
+          this,
+          "merchelloProducts_noShippingOptionsWarning",
+          "No shipping options configured for assigned warehouses.",
+        ),
       });
     }
 

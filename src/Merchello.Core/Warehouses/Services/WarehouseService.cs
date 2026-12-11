@@ -41,6 +41,25 @@ public class WarehouseService(
     private const int MaxConcurrencyRetries = 3;
     private const int MaxInClauseBatchSize = 500;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
+
+    private async Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken ct)
+    {
+        if (multiStoreService == null ||
+            storeContext == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+    }
+
+    private async Task<bool> IsWarehouseAllowedInActiveStoreAsync(Guid warehouseId, CancellationToken ct)
+    {
+        var allowed = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+        return allowed == null || allowed.Contains(warehouseId);
+    }
     /// <summary>
     /// Selects the best warehouse for a product based on priority, region serviceability, and stock availability.
     /// If no single warehouse can fulfill the full quantity, attempts multi-warehouse allocation.
@@ -421,7 +440,7 @@ public class WarehouseService(
         var creatingNotification = new WarehouseCreatingNotification(warehouse);
         if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
         {
-            result.AddErrorMessage("Warehouse creation was cancelled by a notification handler");
+            result.AddErrorMessage(creatingNotification.CancelReason ?? "Warehouse creation was cancelled by a notification handler");
             return result;
         }
 
@@ -487,6 +506,24 @@ public class WarehouseService(
             return result;
         }
 
+        // If created while scoped to a warehouse-restricted store, auto-assign it so immediate follow-up reads succeed
+        if (multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowed = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+            if (allowed != null && !allowed.Contains(warehouse.Id))
+            {
+                var updatedIds = new List<Guid>(allowed) { warehouse.Id };
+                await multiStoreService.SetStoreWarehousesAsync(
+                    storeContext.CurrentStoreId,
+                    true,
+                    updatedIds,
+                    cancellationToken);
+            }
+        }
+
         await InvalidateLocationCachesAsync(cancellationToken);
 
         // Publish created notification
@@ -504,6 +541,16 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Warehouse>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(parameters.WarehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
         Warehouse? warehouse = null;
 
         bool saved;
@@ -594,6 +641,16 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
         string? warehouseName = null;
 
         bool deleted;
@@ -735,6 +792,15 @@ public class WarehouseService(
         var priorityOrder = parameters.PriorityOrder;
 
         var result = new CrudResult<bool>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -808,6 +874,15 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -868,6 +943,15 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(parameters.WarehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
@@ -911,6 +995,12 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<int>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.AddErrorMessage("Warehouse not found");
+            return result;
+        }
+
         var addedCount = 0;
 
         var uniqueProductRootIds = productRootIds.Distinct().ToList();
@@ -1014,6 +1104,11 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<int>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.AddErrorMessage("Warehouse not found");
+            return result;
+        }
 
         if (productRootIds.Count == 0)
         {
@@ -1109,6 +1204,16 @@ public class WarehouseService(
         var reorderQuantity = parameters.ReorderQuantity;
 
         var result = new CrudResult<bool>();
+
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         if (stock < 0)
         {
@@ -1345,6 +1450,16 @@ public class WarehouseService(
     {
         var result = new CrudResult<bool>();
 
+        if (!await IsWarehouseAllowedInActiveStoreAsync(parameters.WarehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
         if (parameters.Adjustment == 0)
         {
             result.Messages.Add(new Shared.Models.ResultMessage
@@ -1534,6 +1649,18 @@ public class WarehouseService(
         var quantity = parameters.Quantity;
 
         var result = new CrudResult<bool>();
+
+        var allowedWarehouses = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouses != null &&
+            (!allowedWarehouses.Contains(fromWarehouseId) || !allowedWarehouses.Contains(toWarehouseId)))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         if (quantity <= 0)
         {
@@ -1834,11 +1961,25 @@ public class WarehouseService(
         Guid productId,
         CancellationToken cancellationToken = default)
     {
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds is { Count: 0 })
+        {
+            return [];
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductWarehouses
+        {
+            var query = db.ProductWarehouses
                 .AsNoTracking()
-                .Where(pw => pw.ProductId == productId)
+                .Where(pw => pw.ProductId == productId);
+
+            if (allowedWarehouseIds != null)
+            {
+                query = query.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
+            }
+
+            return await query
                 .Include(pw => pw.Warehouse)
                 .Select(pw => new ProductStockLevel
                 {
@@ -1851,7 +1992,8 @@ public class WarehouseService(
                     ReorderPoint = pw.ReorderPoint,
                     ReorderQuantity = pw.ReorderQuantity
                 })
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken);
+        });
         scope.Complete();
         return result;
     }
@@ -1864,11 +2006,16 @@ public class WarehouseService(
         bool lowStockOnly = false,
         CancellationToken cancellationToken = default)
     {
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            return [];
+        }
+
         var fallbackLowStockThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await QueryWarehouseInventoryAsync(db, warehouseId, lowStockOnly, fallbackLowStockThreshold, cancellationToken));
+            await QueryWarehouseInventoryAsync(db, warehouseId, allowedWarehouseIds: null, lowStockOnly, fallbackLowStockThreshold, cancellationToken));
         scope.Complete();
         return result;
     }
@@ -1880,11 +2027,20 @@ public class WarehouseService(
         Guid? warehouseId = null,
         CancellationToken cancellationToken = default)
     {
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null)
+        {
+            if (allowedWarehouseIds.Count == 0 || (warehouseId.HasValue && !allowedWarehouseIds.Contains(warehouseId.Value)))
+            {
+                return [];
+            }
+        }
+
         var fallbackLowStockThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await QueryWarehouseInventoryAsync(db, warehouseId, lowStockOnly: true, fallbackLowStockThreshold, cancellationToken));
+            await QueryWarehouseInventoryAsync(db, warehouseId, allowedWarehouseIds, lowStockOnly: true, fallbackLowStockThreshold, cancellationToken));
         scope.Complete();
         return result;
     }
@@ -1904,6 +2060,7 @@ public class WarehouseService(
     private static async Task<List<WarehouseInventoryItem>> QueryWarehouseInventoryAsync(
         MerchelloDbContext db,
         Guid? warehouseId,
+        HashSet<Guid>? allowedWarehouseIds,
         bool lowStockOnly,
         int? fallbackLowStockThreshold,
         CancellationToken cancellationToken)
@@ -1914,6 +2071,10 @@ public class WarehouseService(
         if (warehouseId.HasValue)
         {
             query = query.Where(pw => pw.WarehouseId == warehouseId.Value);
+        }
+        else if (allowedWarehouseIds != null)
+        {
+            query = query.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
         }
 
         if (lowStockOnly)
@@ -1965,15 +2126,29 @@ public class WarehouseService(
     /// </summary>
     public async Task<List<WarehouseListDto>> GetWarehouseListAsync(CancellationToken cancellationToken = default)
     {
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds is { Count: 0 })
+        {
+            return [];
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Warehouses
+        {
+            var query = db.Warehouses
                 .AsNoTracking()
                 .Include(w => w.Supplier)
                 .Include(w => w.FulfilmentProviderConfiguration)
-                
                 .Include(w => w.ShippingOptions)
                 .AsSplitQuery()
+                .AsQueryable();
+
+            if (allowedWarehouseIds != null)
+            {
+                query = query.Where(w => allowedWarehouseIds.Contains(w.Id));
+            }
+
+            return await query
                 .OrderBy(w => w.Name)
                 .Select(w => new WarehouseListDto
                 {
@@ -1987,7 +2162,8 @@ public class WarehouseService(
                     AddressSummary = BuildAddressSummary(w.Address),
                     DateUpdated = w.DateUpdated
                 })
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken);
+        });
         scope.Complete();
         return result;
     }
@@ -1997,6 +2173,11 @@ public class WarehouseService(
     /// </summary>
     public async Task<WarehouseDetailDto?> GetWarehouseDetailAsync(Guid warehouseId, CancellationToken cancellationToken = default)
     {
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            return null;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -2048,6 +2229,11 @@ public class WarehouseService(
     /// </summary>
     public async Task<Warehouse?> GetWarehouseByIdAsync(Guid warehouseId, CancellationToken cancellationToken = default)
     {
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            return null;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
             await db.Warehouses
@@ -2140,6 +2326,15 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<WarehouseServiceRegion>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -2226,6 +2421,15 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<WarehouseServiceRegion>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -2318,6 +2522,15 @@ public class WarehouseService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
 
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -2394,6 +2607,18 @@ public class WarehouseService(
     {
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
+        if (!await IsWarehouseAllowedInActiveStoreAsync(parameters.WarehouseId, cancellationToken))
+        {
+            return new WarehouseInventoryPageDto
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0
+            };
+        }
+
         var fallbackThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -2490,6 +2715,20 @@ public class WarehouseService(
     {
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null &&
+            (allowedWarehouseIds.Count == 0 ||
+             (parameters.WarehouseId.HasValue && !allowedWarehouseIds.Contains(parameters.WarehouseId.Value))))
+        {
+            return new InventoryMovementPageDto
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0
+            };
+        }
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -2503,6 +2742,10 @@ public class WarehouseService(
             if (parameters.WarehouseId.HasValue)
             {
                 query = query.Where(m => m.WarehouseId == parameters.WarehouseId.Value);
+            }
+            else if (allowedWarehouseIds != null)
+            {
+                query = query.Where(m => allowedWarehouseIds.Contains(m.WarehouseId));
             }
 
             if (parameters.ProductId.HasValue)

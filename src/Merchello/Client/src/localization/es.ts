@@ -1,33 +1,25 @@
-import type { UmbLocalizationDictionary } from "@umbraco-cms/backoffice/localization-api";
+import { composeLocalizationDictionary } from "@localization/dictionaries/types.js";
+import core from "@localization/dictionaries/es/core.json";
+import shell from "@localization/dictionaries/es/shell.json";
+import sales from "@localization/dictionaries/es/sales.json";
+import customers from "@localization/dictionaries/es/customers.json";
+import catalog from "@localization/dictionaries/es/catalog.json";
+import marketing from "@localization/dictionaries/es/marketing.json";
+import logistics from "@localization/dictionaries/es/logistics.json";
+import providers from "@localization/dictionaries/es/providers.json";
+import settings from "@localization/dictionaries/es/settings.json";
 
-export default {
-  merchello: {
-    sectionName: "Merchello",
-    products: "Productos",
-    orders: "Pedidos",
-    customers: "Clientes",
-    discounts: "Descuentos",
-    emails: "Correos electrónicos",
-    upsells: "Ventas adicionales",
-    warehouses: "Almacenes",
-    suppliers: "Proveedores",
-    webhooks: "Webhooks",
-    productFeeds: "Feeds de productos",
-    markets: "Mercados y listas de precios",
-    settingsUcpTab: "UCP",
-    settingsUcpHeadline: "Universal Commerce Protocol (UCP)",
-    settingsUcpFlowTesterHeadline: "Probador de flujo UCP",
-  },
-  user: {
-    permissionsEntityGroup_merchello: "Permisos de Merchello",
-  },
-  actionCategories: {
-    merchelloCatalog: "Catálogo",
-    merchelloOrders: "Pedidos y envíos",
-    merchelloRefunds: "Reembolsos",
-    merchelloDiscounts: "Descuentos y promoción",
-    merchelloCustomers: "Clientes y privacidad",
-    merchelloReports: "Informes y analítica",
-    merchelloSettings: "Ajustes y proveedores",
-  },
-} as UmbLocalizationDictionary;
+/**
+ * Spanish — (`es`) Backoffice localization dictionary for Merchello.
+ */
+export default composeLocalizationDictionary(
+  core,
+  shell,
+  sales,
+  customers,
+  catalog,
+  marketing,
+  logistics,
+  providers,
+  settings,
+);

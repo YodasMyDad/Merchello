@@ -339,7 +339,8 @@ export interface ExpressCheckoutConfigDto {
   shipping: number;
   tax: number;
   currency: string;
-  country: string;
+  countryCode?: string | null;
+  country?: string;
   decimalPlaces: number;
   basketId?: string;
   isDigitalOnly?: boolean;

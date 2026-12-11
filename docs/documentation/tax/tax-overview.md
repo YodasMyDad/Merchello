@@ -23,7 +23,7 @@ Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates*
 | Store Scenario | Recommended Provider | How to Configure |
 | --- | --- | --- |
 | **Single-rate domestic store** | **Manual Tax Rates** (default) | **Merchello > Providers > Tax > Manual Tax Rates > Configure**: create one Tax Group (e.g., `"Standard"`) and assign it to every product. |
-| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create **Standard**, **Reduced**, and **Zero-Rated** groups; add country rate overrides (`GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** (or **Prices Include Tax**) in **Merchello > Settings**; set shipping tax to **Proportional** ([Shipping Tax](shipping-tax.md)). |
+| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create **Standard**, **Reduced**, and **Zero-Rated** groups; add country rate overrides (`GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** (or **Prices Include Tax**) in **Merchello > Store Settings**; set shipping tax to **Proportional** ([Shipping Tax](shipping-tax.md)). |
 | **US sales tax (multi-state / local)** | **Avalara AvaTax**, **Stripe Tax**, or **TaxJar** | Keep **Display Prices Including Tax** off, enter fallback Manual rates, and map every Tax Group to provider tax codes in [Tax Providers](tax-providers.md). |
 
 ## Tax Groups and Geographic Rates
@@ -54,7 +54,19 @@ Resolved rates cache for 5 minutes via `ICacheService` (`merchello:tax-rate:` / 
 
 ## Tax-Inclusive (Gross) vs. Tax-Exclusive (Net) Pricing
 
-Configure under **Merchello > Settings > Store** (with live Gross/Net calculator preview) or per `Market`:
+Configure under **Merchello &rarr; Store Settings &rarr; Store** (with live Gross/Net calculator preview) or per `Market`:
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root (UK Flagship)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Live Gross Pricing and B2B Tax-Exempt Preview](../assets/screenshots/backoffice-gross-pricing.png){ loading=lazy }
+
+<figcaption><strong>Live Gross / Tax-Inclusive VAT Preview:</strong> Verify exact net back-out (<code>£16.66</code> + 20% VAT <code>£3.33</code> = <code>£19.99</code>), cross-border dynamic VAT, and B2B tax-exempt pricing live in Store Settings.</figcaption>
+</figure>
 
 - **Net Base Pricing (`PricesIncludeTax = false`, default):** Prices store net of tax; enable `DisplayPricesIncTax = true` to multiply net prices by the visitor's rate for display.
 - **Gross Base Pricing (`PricesIncludeTax = true`):** Enter retail VAT-inclusive prices directly (e.g., `£19.99` @ 20% VAT). `ITaxCalculationService` backs out tax penny-accurately (`net = Round(gross / (1 + rate))`, `tax = gross - net` → Net `£16.66` + VAT `£3.33` = `£19.99`), applies discounts to gross before VAT back-out, and backs out proportional shipping VAT when `ShippingPricesIncludeTax = true`.
@@ -85,20 +97,21 @@ When an external provider is active, `IsTaxEstimated = true` signals a temporary
 ## Tax Pipeline Flow
 
 1. `ProductRoot.TaxGroupId` is captured by `LineItemFactory` (with default `TaxRate`) on basket line items.
-2. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs and invokes [`ITaxOrchestrationService.CalculateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
-3. For `manual`, orchestration delegates to centralized `ITaxCalculationService`; for external providers (`avalara`, `stripe-tax`, `taxjar`), it invokes `provider.CalculateOrderTaxAsync()`.
-4. On success, authoritative line and shipping tax amounts apply; on external API failure, orchestration falls back to Manual estimates (`AllowEstimate = true`) or fails closed (`AllowEstimate = false`).
-5. Invoice creation locks tax amounts onto the invoice and order line items.
+2. [`CheckoutService.CalculateBasketAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/CheckoutService.cs) (or `InvoiceService` / `InvoiceEditService`) builds `TaxableLineItem` inputs (plus optional warehouse `OriginAddress`) and invokes [`ITaxOrchestrationService.CalculateAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/Interfaces/ITaxOrchestrationService.cs) ([`TaxOrchestrationService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Services/TaxOrchestrationService.cs)).
+3. For `manual`, orchestration delegates to centralized `ITaxCalculationService`; for external providers (`avalara`, `stripe-tax`, `taxjar`), it forwards `OriginAddress` and invokes `provider.CalculateOrderTaxAsync()`.
+4. On success, authoritative line and shipping tax amounts apply (`IsTaxEstimated = false`); on external API failure, orchestration falls back to Manual estimates (`AllowEstimate = true`, `IsTaxEstimated = true`) or fails closed (`AllowEstimate = false`).
+5. Invoice creation locks tax amounts and provider transaction metadata onto the invoice and order line items. When opt-in transaction lifecycle sync is enabled (`commitTransactions` in Avalara, `recordTransactions` in Stripe Tax / TaxJar), `TaxTransactionLifecycleHandler` commits/records paid invoices, voids cancellations, and records refunds automatically.
 
 !!! warning "Orchestration boundary"
     Controllers must never call `ITaxProvider` directly — always go through `ITaxOrchestrationService` or checkout services. Only `Product`, `Custom`, and `Addon` line types are sent to external tax providers (`Discount` lines are excluded).
 
 ## Customer Tax Exemptions
 
-Set `Customer.TaxExempt = true` and optional certificate/VAT ID in `Customer.TaxExemptionNumber` under **Merchello > Customers** or `POST/PUT /umbraco/api/v1/customers`:
+Set `Customer.TaxExempt = true` and optional certificate/VAT ID in `Customer.TaxExemptionNumber` under **Merchello &rarr; Sales &rarr; Customers** or `POST/PUT /umbraco/api/v1/customers`:
 
 - `BasketCalculationService`, `InvoiceService`, and `InvoiceEditService` set `TaxOrchestrationRequest.IsTaxExempt = true` and forward `TaxExemptionNumber` (e.g., Avalara `exemptionNo`).
-- Product and shipping tax resolve to `0` (`TaxableShipping = 0`, `Tax = 0`).
+- Product and shipping tax resolve to `0` (`TaxableShipping = 0`, `Tax = 0`), and under Gross Pricing embedded home VAT is stripped cleanly (`gross / (1 + homeRate)`).
+- **Storefront Authentication Security Invariant:** On storefront checkout, Merchello grants `Customer.TaxExempt` **only** to authenticated Umbraco Member-linked customers (`MemberKey != null && basket.CustomerId == customer.Id`) so anonymous guests cannot claim tax-exempt status merely by typing a B2B email address. Backoffice manual orders and Draft Orders are unaffected and honor the assigned customer's exemption directly.
 - GDPR erasure scrubs `TaxExemptionNumber` as PII while preserving historical invoice totals and tax jurisdiction codes.
 
 ## Admin API, Service & Notifications

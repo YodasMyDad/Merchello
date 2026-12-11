@@ -32,7 +32,7 @@ Sources: [AbandonedCheckoutService.cs](https://github.com/YodasMyDad/Merchello/b
 
 ## Configuration
 
-Thresholds and email delays are owned in **Merchello → Settings → Checkout** and resolved via `IMerchelloStoreSettingsService` (`appsettings.json` keys under `Merchello:AbandonedCheckout`—or legacy `Merchello:Checkout:AbandonedCart`—act only as pre-DB bootstrap defaults). Only `RecoveryUrlBase` lives in `appsettings.json` ([Configuration Reference](../getting-started/configuration-reference.md)):
+Thresholds and email delays are owned in **Merchello → Store Settings → Checkout** and resolved via `IMerchelloStoreSettingsService` (`appsettings.json` keys under `Merchello:AbandonedCheckout`—or legacy `Merchello:Checkout:AbandonedCart`—act only as pre-DB bootstrap defaults). Only `RecoveryUrlBase` lives in `appsettings.json` ([Configuration Reference](../getting-started/configuration-reference.md)):
 
 | Setting | Owner | Default | Notes / Minimum |
 |---------|-------|---------|-----------------|

@@ -4,6 +4,7 @@ import type {
 } from "@umbraco-cms/backoffice/extension-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 import { UMB_CURRENT_USER_CONTEXT } from "@umbraco-cms/backoffice/current-user";
+import { umbLocalizationManager } from "@umbraco-cms/backoffice/localization-api";
 import { setApiConfig } from "@api/merchello-api.js";
 import { preloadSettings } from "@api/store-settings.js";
 import {
@@ -16,6 +17,7 @@ import {
   setActiveStoreUserId,
 } from "@stores/services/active-store.store.js";
 import { preloadLanguages } from "@localization/services/languages.store.js";
+import { setLocalizationManager } from "@localization/utils/localize.js";
 
 const MERCHELLO_MODAL_WIDTH_STYLE_ID = "merchello-modal-width";
 const MERCHELLO_MODAL_DIALOG_SELECTOR = "uui-modal-dialog";
@@ -44,7 +46,7 @@ const MERCHELLO_SELECT_FIX_STYLES = `
   #native {
     appearance: none;
     -webkit-appearance: none;
-    padding-right: calc(var(--uui-select-padding-x, var(--uui-size-2)) + 22px);
+    padding-inline-end: calc(var(--uui-select-padding-x, var(--uui-size-2)) + 22px);
   }
 
   #native::picker-icon {
@@ -55,7 +57,7 @@ const MERCHELLO_SELECT_FIX_STYLES = `
   :host(:not([readonly]))::after {
     content: "";
     position: absolute;
-    right: 10px;
+    inset-inline-end: 10px;
     top: 50%;
     width: 12px;
     height: 12px;
@@ -326,6 +328,7 @@ function preloadAuthenticatedCaches(): void {
 
 // load up the manifests here
 export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
+  setLocalizationManager(umbLocalizationManager);
   if (typeof document !== "undefined") {
     document.documentElement.style.setProperty("--merchello-color-warning-status-background", "#8a6500");
   }
@@ -379,6 +382,7 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
 };
 
 export const onUnload: UmbEntryPointOnUnload = (_host, _extensionRegistry) => {
+  setLocalizationManager(undefined);
   authStateSubscription?.unsubscribe();
   authStateSubscription = null;
   currentUserSubscription?.unsubscribe();

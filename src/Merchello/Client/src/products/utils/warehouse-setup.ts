@@ -1,4 +1,5 @@
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 export interface WarehouseSetupState {
   hasServiceRegions: boolean;
@@ -28,11 +29,15 @@ export function getWarehouseSetupState(warehouse: WarehouseListDto): WarehouseSe
 
   let warningMessage: string | null = null;
   if (isMissingRegions && isMissingShippingOptions) {
-    warningMessage = "No service regions or shipping options configured";
+    warningMessage =
+      lookupLocalizedTerm("merchelloProducts_noServiceRegionsOrShippingOptions") ??
+      "No service regions or shipping options configured";
   } else if (isMissingRegions) {
-    warningMessage = "No service regions configured";
+    warningMessage =
+      lookupLocalizedTerm("merchelloProducts_noServiceRegionsConfigured") ?? "No service regions configured";
   } else if (isMissingShippingOptions) {
-    warningMessage = "No shipping options configured";
+    warningMessage =
+      lookupLocalizedTerm("merchelloProducts_noShippingOptionsConfigured") ?? "No shipping options configured";
   }
 
   return {

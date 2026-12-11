@@ -15,6 +15,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-tax-providers-list")
 export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement) {
@@ -71,7 +72,10 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
       this._providers = data ?? [];
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to load providers";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(this, "merchelloProviders_failedToLoadProviders", "Failed to load providers");
     }
 
     this._isLoading = false;
@@ -86,15 +90,23 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Success",
-        message: `${provider.displayName} is now the active tax provider`,
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(
+          this,
+          "merchelloTax_providerNowActive",
+          "%0% is now the active tax provider",
+          provider.displayName,
+        ),
       },
     });
 
@@ -154,15 +166,18 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
 
           <div class="provider-actions">
             ${provider.isActive
-              ? html`<span class="active-badge"><uui-icon name="icon-check"></uui-icon> Active</span>`
+              ? html`<span class="active-badge">
+                  <uui-icon name="icon-check"></uui-icon>
+                  ${localizeTerm(this, "merchelloCommon_active", "Active")}
+                </span>`
               : canManage
                 ? html`
                     <uui-button
                       look="secondary"
-                      label="Set Active"
+                      label=${localizeTerm(this, "merchelloProviders_setActive", "Set Active")}
                       @click=${() => this._activateProvider(provider)}
                     >
-                      Set Active
+                      ${localizeTerm(this, "merchelloProviders_setActive", "Set Active")}
                     </uui-button>
                   `
                 : nothing}
@@ -170,21 +185,39 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
               ? html`
                   <uui-button
                     look="secondary"
-                    label="Test ${provider.displayName}"
-                    title="Test this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_testNamed",
+                      "Test %0%",
+                      provider.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_testThisProvider",
+                      "Test this provider",
+                    )}
                     @click=${() => this._openTestModal(provider)}
                   >
                     <uui-icon name="icon-lab"></uui-icon>
-                    Test
+                    ${localizeTerm(this, "merchelloCommon_test", "Test")}
                   </uui-button>
                   <uui-button
                     look="secondary"
-                    label="Configure ${provider.displayName}"
-                    title="Configure this provider"
+                    label=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureNamed",
+                      "Configure %0%",
+                      provider.displayName,
+                    )}
+                    title=${localizeTerm(
+                      this,
+                      "merchelloProviders_configureThisProvider",
+                      "Configure this provider",
+                    )}
                     @click=${() => this._openConfigModal(provider)}
                   >
                     <uui-icon name="icon-settings"></uui-icon>
-                    Configure
+                    ${localizeTerm(this, "merchelloCommon_configure", "Configure")}
                   </uui-button>
                 `
               : nothing}
@@ -202,7 +235,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
           <div class="content layout-container">
             <div class="loading">
               <uui-loader></uui-loader>
-              <span>Loading tax providers...</span>
+              <span>${localizeTerm(this, "merchelloTax_loadingProviders", "Loading tax providers...")}</span>
             </div>
           </div>
         </umb-body-layout>
@@ -217,8 +250,12 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
               <div class="error">
                 <uui-icon name="icon-alert"></uui-icon>
                 <span>${this._errorMessage}</span>
-                <uui-button look="secondary" label="Retry" @click=${this._loadData}>
-                  Retry
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${this._loadData}
+                >
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
                 </uui-button>
               </div>
             </uui-box>
@@ -230,17 +267,34 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="content layout-container">
-          <uui-box headline="Available Providers">
+          <uui-box
+            headline=${localizeTerm(this, "merchelloProviders_availableProviders", "Available Providers")}
+          >
             <p class="section-description">
-              Select which tax provider to use for tax calculations.
-              Only one provider can be active at a time.
+              ${localizeTerm(
+                this,
+                "merchelloTax_availableProvidersDescription",
+                "Select which tax provider to use for tax calculations. Only one provider can be active at a time.",
+              )}
             </p>
             ${this._providers.length === 0
               ? html`
                   <div class="empty-state">
                     <uui-icon name="icon-calculator"></uui-icon>
-                    <p>No tax providers discovered.</p>
-                    <p class="empty-hint">Tax providers are discovered automatically from installed packages.</p>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloTax_noProvidersDiscovered",
+                        "No tax providers discovered.",
+                      )}
+                    </p>
+                    <p class="empty-hint">
+                      ${localizeTerm(
+                        this,
+                        "merchelloTax_noProvidersHint",
+                        "Tax providers are discovered automatically from installed packages.",
+                      )}
+                    </p>
                   </div>
                 `
               : html`
@@ -331,7 +385,7 @@ export class MerchelloTaxProvidersListElement extends UmbElementMixin(LitElement
     }
 
     .provider-card.active {
-      border-left: 4px solid var(--uui-color-positive);
+      border-inline-start: 4px solid var(--uui-color-positive);
       background: var(--uui-color-surface);
     }
 

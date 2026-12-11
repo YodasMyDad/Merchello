@@ -20,6 +20,7 @@ import { MerchelloPermissionsController } from "@permissions/controllers/permiss
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 type FilterTab = "all" | "overdue" | "dueThisWeek" | "dueThisMonth";
 type OutstandingSortBy = NonNullable<OutstandingInvoicesQueryParams["sortBy"]>;
@@ -468,15 +469,41 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     if (result.warnings && result.warnings.length > 0) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: `Marked ${result.successCount} invoice${result.successCount === 1 ? "" : "s"} as paid with warnings`,
+          headline:
+            result.successCount === 1
+              ? localizeTerm(
+                  this,
+                  "merchelloOutstanding_markedWithWarningsSingular",
+                  "Marked %0% invoice as paid with warnings",
+                  result.successCount,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOutstanding_markedWithWarningsPlural",
+                  "Marked %0% invoices as paid with warnings",
+                  result.successCount,
+                ),
           message: result.warnings.join(" "),
         },
       });
     } else {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Payments recorded",
-          message: `Successfully marked ${result.successCount} invoice${result.successCount === 1 ? "" : "s"} as paid.`,
+          headline: localizeTerm(this, "merchelloOutstanding_paymentsRecorded", "Payments recorded"),
+          message:
+            result.successCount === 1
+              ? localizeTerm(
+                  this,
+                  "merchelloOutstanding_markedPaidSingular",
+                  "Successfully marked %0% invoice as paid.",
+                  result.successCount,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOutstanding_markedPaidPlural",
+                  "Successfully marked %0% invoices as paid.",
+                  result.successCount,
+                ),
         },
       });
     }
@@ -486,6 +513,16 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   }
 
   private _renderFilterSection(): unknown {
+    const accountCustomersOnlyLabel = localizeTerm(
+      this,
+      "merchelloOutstanding_accountCustomersOnly",
+      "Account customers only",
+    );
+    const allTabLabel = localizeTerm(this, "merchelloOutstanding_tabAll", "All outstanding");
+    const overdueTabLabel = localizeTerm(this, "merchelloStatus_overdue", "Overdue");
+    const dueThisWeekLabel = localizeTerm(this, "merchelloOutstanding_tabDueThisWeek", "Due this week");
+    const dueThisMonthLabel = localizeTerm(this, "merchelloOutstanding_tabDueThisMonth", "Due this month");
+
     return html`
       <div class="filters">
         <div class="filters-top">
@@ -493,8 +530,12 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
             <uui-input
               type="text"
               .value=${this._pendingSearchTerm}
-              placeholder="Search by invoice number, customer name, or email..."
-              label="Search outstanding invoices"
+              placeholder=${localizeTerm(
+                this,
+                "merchelloOutstanding_searchPlaceholder",
+                "Search by invoice number, customer name, or email...",
+              )}
+              label=${localizeTerm(this, "merchelloOutstanding_searchLabel", "Search outstanding invoices")}
               @input=${this._handleSearchInput}
             >
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
@@ -504,7 +545,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
                       slot="append"
                       compact
                       look="secondary"
-                      label="Clear search"
+                      label=${localizeTerm(this, "merchelloOutstanding_clearSearch", "Clear search")}
                       @click=${this._handleSearchClear}
                     >
                       <uui-icon name="icon-wrong"></uui-icon>
@@ -519,11 +560,11 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
               ? html`
                   <span class="active-filter-chip">
                     <uui-icon name="icon-user"></uui-icon>
-                    <span>Filtered by customer</span>
+                    <span>${localizeTerm(this, "merchelloOutstanding_filteredByCustomer", "Filtered by customer")}</span>
                     <uui-button
                       compact
                       look="secondary"
-                      label="Clear customer filter"
+                      label=${localizeTerm(this, "merchelloOutstanding_clearCustomerFilter", "Clear customer filter")}
                       @click=${this._handleClearCustomerFilter}
                     >
                       <uui-icon name="icon-wrong"></uui-icon>
@@ -532,43 +573,43 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
                 `
               : nothing}
             <uui-toggle
-              label="Account customers only"
+              label=${accountCustomersOnlyLabel}
               .checked=${this._accountCustomersOnly}
               @change=${this._handleAccountToggle}
             >
-              Account customers only
+              ${accountCustomersOnlyLabel}
             </uui-toggle>
           </div>
         </div>
 
         <uui-tab-group class="tabs">
           <uui-tab
-            label="All outstanding"
+            label=${allTabLabel}
             ?active=${this._activeTab === "all"}
             @click=${() => this._handleTabClick("all")}
           >
-            All outstanding
+            ${allTabLabel}
           </uui-tab>
           <uui-tab
-            label="Overdue"
+            label=${overdueTabLabel}
             ?active=${this._activeTab === "overdue"}
             @click=${() => this._handleTabClick("overdue")}
           >
-            Overdue
+            ${overdueTabLabel}
           </uui-tab>
           <uui-tab
-            label="Due this week"
+            label=${dueThisWeekLabel}
             ?active=${this._activeTab === "dueThisWeek"}
             @click=${() => this._handleTabClick("dueThisWeek")}
           >
-            Due this week
+            ${dueThisWeekLabel}
           </uui-tab>
           <uui-tab
-            label="Due this month"
+            label=${dueThisMonthLabel}
             ?active=${this._activeTab === "dueThisMonth"}
             @click=${() => this._handleTabClick("dueThisMonth")}
           >
-            Due this month
+            ${dueThisMonthLabel}
           </uui-tab>
         </uui-tab-group>
       </div>
@@ -579,26 +620,35 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)) return nothing;
     if (this._isLoading || this._errorMessage || this._selectedInvoiceIds.size === 0) return nothing;
     const totalInfo = this._getSelectedTotalInfo();
+    const formattedTotal = formatCurrency(totalInfo.amount, totalInfo.currencyCode);
 
     return html`
       <div class="selection-bar">
         <div class="selection-meta">
-          <span class="selection-count">${this._selectedInvoiceIds.size} selected</span>
+          <span class="selection-count">
+            ${localizeTerm(this, "merchelloCommon_itemsSelected", "%0% selected", this._selectedInvoiceIds.size)}
+          </span>
           <span class="selection-total">
             ${totalInfo.hasUnconvertedMultiCurrency
-              ? "Mixed currencies selected"
-              : `${totalInfo.isApproximate ? "≈ " : ""}${formatCurrency(totalInfo.amount, totalInfo.currencyCode)} ${
-                  totalInfo.isApproximate ? `(${totalInfo.currencyCode} est. total)` : "total"
-                }`}
+              ? localizeTerm(this, "merchelloOutstanding_mixedCurrenciesSelected", "Mixed currencies selected")
+              : totalInfo.isApproximate
+                ? localizeTerm(
+                    this,
+                    "merchelloOutstanding_estimatedTotal",
+                    "≈ %0% (%1% est. total)",
+                    formattedTotal,
+                    totalInfo.currencyCode,
+                  )
+                : localizeTerm(this, "merchelloOutstanding_selectedTotal", "%0% total", formattedTotal)}
           </span>
         </div>
         <uui-button
           look="primary"
           color="positive"
-          label="Mark selected invoices as paid"
+          label=${localizeTerm(this, "merchelloOutstanding_markSelectedAsPaidLabel", "Mark selected invoices as paid")}
           @click=${this._handleMarkAsPaid}
         >
-          Mark as paid
+          ${localizeTerm(this, "merchelloOutstanding_markAsPaid", "Mark as paid")}
         </uui-button>
       </div>
     `;
@@ -609,8 +659,12 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       <div class="error-state" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
-        <uui-button look="secondary" label="Retry loading outstanding invoices" @click=${this._handleRetry}>
-          Retry
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloOutstanding_retryLoadingLabel", "Retry loading outstanding invoices")}
+          @click=${this._handleRetry}
+        >
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -618,19 +672,24 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
   private _renderEmptyState(): unknown {
     if (this._hasActiveFilters()) {
+      const clearFiltersLabel = localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters");
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No invoices match these filters"
-          message="Try changing search or filters to find outstanding invoices."
+          headline=${localizeTerm(this, "merchelloOutstanding_noMatchingInvoices", "No invoices match these filters")}
+          message=${localizeTerm(
+            this,
+            "merchelloOutstanding_noMatchingInvoicesMessage",
+            "Try changing search or filters to find outstanding invoices.",
+          )}
         >
           <uui-button
             slot="actions"
             look="secondary"
-            label="Clear filters"
+            label=${clearFiltersLabel}
             @click=${this._handleClearAllFilters}
           >
-            Clear filters
+            ${clearFiltersLabel}
           </uui-button>
         </merchello-empty-state>
       `;
@@ -639,8 +698,8 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     return html`
       <merchello-empty-state
         icon="icon-check"
-        headline="No outstanding invoices"
-        message="All invoices are currently paid."
+        headline=${localizeTerm(this, "merchelloOutstanding_noOutstandingInvoices", "No outstanding invoices")}
+        message=${localizeTerm(this, "merchelloOutstanding_allInvoicesPaid", "All invoices are currently paid.")}
       ></merchello-empty-state>
     `;
   }
@@ -649,24 +708,28 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     if (daysUntilDue == null) return null;
     if (daysUntilDue < 0) {
       const overdueDays = Math.abs(daysUntilDue);
-      return `${overdueDays} day${overdueDays === 1 ? "" : "s"} overdue`;
+      return overdueDays === 1
+        ? localizeTerm(this, "merchelloOutstanding_dayOverdue", "%0% day overdue", overdueDays)
+        : localizeTerm(this, "merchelloOutstanding_daysOverdue", "%0% days overdue", overdueDays);
     }
     if (daysUntilDue === 0) {
-      return "Due today";
+      return localizeTerm(this, "merchelloOutstanding_dueToday", "Due today");
     }
-    return `Due in ${daysUntilDue} day${daysUntilDue === 1 ? "" : "s"}`;
+    return daysUntilDue === 1
+      ? localizeTerm(this, "merchelloOutstanding_dueInDay", "Due in %0% day", daysUntilDue)
+      : localizeTerm(this, "merchelloOutstanding_dueInDays", "Due in %0% days", daysUntilDue);
   }
 
   private _renderStatus(invoice: OrderListItemDto): unknown {
     const paymentBadge = invoice.paymentStatusDisplay
-      ? html`<span class="badge ${invoice.paymentStatusCssClass || "default"}">${invoice.paymentStatusDisplay}</span>`
+      ? html`<span class="badge ${invoice.paymentStatusCssClass || "default"}">${localizeStatusLabel(this, invoice.paymentStatusDisplay, invoice.paymentStatusCssClass)}</span>`
       : nothing;
 
     if (invoice.isOverdue) {
       return html`
         <div class="status-badges">
           ${paymentBadge}
-          <span class="badge badge-danger">Overdue</span>
+          <span class="badge badge-danger">${localizeTerm(this, "merchelloStatus_overdue", "Overdue")}</span>
         </div>
       `;
     }
@@ -675,14 +738,16 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       return html`
         <div class="status-badges">
           ${paymentBadge}
-          <span class="badge badge-warning">Due soon</span>
+          <span class="badge badge-warning">${localizeTerm(this, "merchelloOutstanding_dueSoon", "Due soon")}</span>
         </div>
       `;
     }
 
     return html`
       <div class="status-badges">
-        ${paymentBadge !== nothing ? paymentBadge : html`<span class="badge badge-default">Unpaid</span>`}
+        ${paymentBadge !== nothing
+          ? paymentBadge
+          : html`<span class="badge badge-default">${localizeTerm(this, "merchelloStatus_unpaid", "Unpaid")}</span>`}
       </div>
     `;
   }
@@ -696,7 +761,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
         <button
           type="button"
           class="sort-header-btn ${isActive ? "active" : ""}"
-          aria-label="Sort by ${label}"
+          aria-label=${localizeTerm(this, "merchelloOutstanding_sortBy", "Sort by %0%", label)}
           @click=${() => this._handleSortClick(column)}
         >
           <span>${label}</span>
@@ -725,7 +790,12 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
           ? html`
               <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
                 <uui-checkbox
-                  aria-label="Select invoice ${invoice.invoiceNumber || invoice.id}"
+                  aria-label=${localizeTerm(
+                    this,
+                    "merchelloOutstanding_selectInvoiceLabel",
+                    "Select invoice %0%",
+                    invoice.invoiceNumber || invoice.id,
+                  )}
                   ?checked=${isSelected}
                   @change=${(e: Event) => this._handleSelectInvoice(invoice.id, e)}
                 ></uui-checkbox>
@@ -737,7 +807,9 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
             ${invoice.invoiceNumber || invoice.id}
           </a>
         </uui-table-cell>
-        <uui-table-cell>${invoice.customerName || "Unknown customer"}</uui-table-cell>
+        <uui-table-cell>
+          ${invoice.customerName || localizeTerm(this, "merchelloOutstanding_unknownCustomer", "Unknown customer")}
+        </uui-table-cell>
         <uui-table-cell class="amount-cell">
           <div class="amount-primary">
             ${formatCurrency(amount, invoice.currencyCode || this._currencyCode, invoice.currencySymbol)}
@@ -763,7 +835,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
                     : nothing}
                 </div>
               `
-            : html`<span class="no-due-date">No due date</span>`}
+            : html`<span class="no-due-date">${localizeTerm(this, "merchelloOutstanding_noDueDate", "No due date")}</span>`}
         </uui-table-cell>
         <uui-table-cell>${this._renderStatus(invoice)}</uui-table-cell>
       </uui-table-row>
@@ -786,7 +858,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
               ? html`
                   <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
                     <uui-checkbox
-                      aria-label="Select all outstanding invoices"
+                      aria-label=${localizeTerm(this, "merchelloOutstanding_selectAllLabel", "Select all outstanding invoices")}
                       ?checked=${allSelected}
                       .indeterminate=${someSelected}
                       @change=${this._handleSelectAll}
@@ -794,11 +866,11 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
                   </uui-table-head-cell>
                 `
               : nothing}
-            ${this._renderSortableHeader("invoiceNumber", "Invoice")}
-            ${this._renderSortableHeader("customer", "Customer")}
-            ${this._renderSortableHeader("total", "Amount due")}
-            ${this._renderSortableHeader("dueDate", "Due date")}
-            <uui-table-head-cell>Status</uui-table-head-cell>
+            ${this._renderSortableHeader("invoiceNumber", localizeTerm(this, "merchelloOutstanding_colInvoice", "Invoice"))}
+            ${this._renderSortableHeader("customer", localizeTerm(this, "merchelloOutstanding_colCustomer", "Customer"))}
+            ${this._renderSortableHeader("total", localizeTerm(this, "merchelloOutstanding_colAmountDue", "Amount due"))}
+            ${this._renderSortableHeader("dueDate", localizeTerm(this, "merchelloOutstanding_colDueDate", "Due date"))}
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
           </uui-table-head>
           ${this._invoices.map((invoice) => this._renderRow(invoice, canSelect))}
         </uui-table>
@@ -809,7 +881,11 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   private _renderContent(): unknown {
     if (this._isLoading) {
       return html`
-        <div class="loading" role="status" aria-label="Loading outstanding invoices">
+        <div
+          class="loading"
+          role="status"
+          aria-label=${localizeTerm(this, "merchelloOutstanding_loadingLabel", "Loading outstanding invoices")}
+        >
           <uui-loader></uui-loader>
         </div>
       `;

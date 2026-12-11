@@ -1,3 +1,5 @@
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+
 export interface StoreConfigSettingsSnapshotDto {
   storeKey: string;
   displayName?: string | null;
@@ -77,6 +79,17 @@ export function getDiffBadgeColor(changeType: string): "positive" | "warning" | 
 }
 
 export function formatDiffSummaryText(diff: ConfigSyncDiffResultDto): string {
-  const mode = diff.dryRun ? "Dry-run preview" : "Applied";
-  return `${mode}: ${diff.createCount} to create, ${diff.updateCount} to update, ${diff.unchangedCount} unchanged.`;
+  const mode = diff.dryRun
+    ? (lookupLocalizedTerm("merchelloSettings_configSyncDiffDryRunMode") ?? "Dry-run preview")
+    : (lookupLocalizedTerm("merchelloSettings_configSyncDiffAppliedMode") ?? "Applied");
+  return (
+    lookupLocalizedTerm(
+      "merchelloSettings_configSyncDiffSummary",
+      mode,
+      diff.createCount,
+      diff.updateCount,
+      diff.unchangedCount,
+    ) ??
+    `${mode}: ${diff.createCount} to create, ${diff.updateCount} to update, ${diff.unchangedCount} unchanged.`
+  );
 }

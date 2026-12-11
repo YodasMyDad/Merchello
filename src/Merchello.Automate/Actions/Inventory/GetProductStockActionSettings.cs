@@ -22,4 +22,13 @@ public sealed class GetProductStockActionSettings
         SupportsBindings = true,
         SortOrder = 2)]
     public string? WarehouseId { get; set; }
+
+    [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        SupportsBindings = true,
+        Group = "Advanced",
+        SortOrder = 9)]
+    public string? StoreId { get; set; }
 }

@@ -1,5 +1,5 @@
 ---
-description: Merchello's priority-ordered notification pipeline, custom INotificationAsyncHandler registration, cancelable before-events, shared state, lifecycle sequences, and full 196-notification catalog.
+description: Merchello's priority-ordered notification pipeline, custom async and sync handler registration, cancelable before-events, shared state, lifecycle sequences, and full 196-notification catalog.
 ---
 
 # Notification System & Handlers
@@ -31,7 +31,7 @@ All notifications inherit one of three base classes in [`Merchello.Core/Notifica
 
 ## Writing, Canceling, State Sharing & Registration
 
-Implement `INotificationAsyncHandler<T>`, decorate with `[NotificationHandlerPriority(N)]`, and catch/log locally. Notification handlers are **not** auto-discovered by [Extension Manager](../extending/extension-manager.md) — register explicitly via `IComposer` or `Program.cs` ([`MerchelloBuilderExtensions.Notifications.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Notifications.cs)):
+Implement `INotificationAsyncHandler<T>` (recommended for async/I/O work) or synchronous `INotificationHandler<T>`, decorate with `[NotificationHandlerPriority(N)]`, and catch/log locally. Notification handlers are **not** auto-discovered by [Extension Manager](../extending/extension-manager.md) — register explicitly via `IComposer` or `Program.cs` ([`MerchelloBuilderExtensions.Notifications.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Notifications.cs)):
 
 ```csharp
 // 1. Before-event validation (100-500) & mutation
@@ -64,19 +64,20 @@ public class MyNotificationComposer : IComposer
     {
         builder.AddNotificationAsyncHandler<ProductCreatingNotification, ValidateProductHandler>();
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, EnrichOrderHandler>();
+        // Synchronous handlers are also supported via AddNotificationHandler<TNotification, THandler>()
     }
 }
 ```
 
 ## Critical Rules & Common Mistakes
 
-!!! warning "Must Implement `INotificationAsyncHandler<T>` (Not `INotificationHandler<T>`)"
-    `MerchelloNotificationPublisher` resolves **only** `INotificationAsyncHandler<TNotification>`. Synchronous `INotificationHandler<T>` registrations compile without error but are **silently ignored**.
+!!! tip "Async (`INotificationAsyncHandler<T>`) & Synchronous (`INotificationHandler<T>`) Handlers"
+    `MerchelloNotificationPublisher` resolves **both** `INotificationAsyncHandler<TNotification>` (recommended for database, HTTP, or other async work) and synchronous `INotificationHandler<TNotification>`, executing them together in unified `[NotificationHandlerPriority]` order (preserving DI registration order when priorities tie). Both handler kinds appear in **Merchello > Notifications** and are checked by Roslyn analyzers `MERCH017` and `MERCH020`.
 
-- **DI scope:** Publisher creates a fresh `IServiceScope` per publish; constructor-inject `Scoped` services safely.
-- **Short-circuiting:** `PublishCancelableAsync` returns `true` immediately on the first `CancelOperation(reason)`; higher-numbered handlers do not run. Place validators at `100–500`.
-- **State lifetime:** `notification.State` is scoped to one notification instance — never copied from `*Saving` to `*Saved`.
-- **Fault tolerance (`MERCH017`):** Always wrap side-effect handlers in `try`/`catch` and log without rethrowing (publisher also isolates exceptions per handler; `MERCH017` flags missing `try`/`catch`).
+- **DI scope:** Publisher creates a fresh `AsyncServiceScope` (`CreateAsyncScope()`) per publish; constructor-inject `Scoped` services (including `IAsyncDisposable` services) safely.
+- **Short-circuiting & cancellation:** `PublishCancelableAsync` returns `true` immediately if `notification.Cancel` is already set or on the first `CancelOperation(reason)` (even if that handler subsequently throws); higher-numbered handlers do not run. Caller-requested `CancellationToken` cancellation propagates as `OperationCanceledException`. Place validators in the Validation tier (`100–500`, i.e., `<= 500`).
+- **State lifetime & built-in keys:** `notification.State` is scoped to a single notification instance across priority tiers — never copied from `*Saving` to `*Saved`. Built-in handlers use `State["UpsellSuggestions"]`, `State["EmailsQueued"]` / `State["LastEmailDeliveryId"]`, `State["WebhooksQueued"]` / `State["LastWebhookDeliveryId"]`, and `State["RecoveryHandled"]`.
+- **Fault tolerance (`MERCH017`):** Always wrap side-effect handlers in `try`/`catch` and log without rethrowing (publisher also isolates exceptions per handler; `MERCH017` flags missing `try`/`catch` on both async and sync handlers).
 - **Don't block checkout / avoid `*Saved` recursion / EF scope rules:** Offload slow HTTP calls to [Outbound Webhooks](../webhooks/webhooks-overview.md) or [Background Jobs](../background-jobs/background-jobs.md); guard re-saves in `*Saved` handlers; never call `BeginTransactionAsync()` inside `EFCoreScope` or parallelize DB calls with `Task.WhenAll` ([Umbraco EF Core Notes](../advanced/umbraco-ef-core.md)).
 
 ## Handler Priorities & Lifecycle Sequences
@@ -87,14 +88,15 @@ public class MyNotificationComposer : IComposer
 | ---: | --- | --- |
 | `100–500` | Validation / pre-mutation | Custom validators (`CancelOperation`) & entity enrichment |
 | `1000` | Core business logic | Default priority, startup handlers |
-| `1500` | Post-payment core | `AbandonedCheckoutConversionHandler` (completes/converts abandoned carts on `PaymentCreated` & PO `InvoiceSaved`), `DigitalProductPaymentHandler` (creates download links & auto-completes digital-only orders), `DraftOrderCheckoutCompletionHandler` (marks draft converted & revokes token) |
+| `1500` | Post-payment core | `AbandonedCheckoutConversionHandler` (completes/converts abandoned carts on `PaymentCreated`, `PaymentCaptured` & PO `InvoiceSaved`), `DigitalProductPaymentHandler` (creates download links & auto-completes digital-only orders on `PaymentCreated`/`PaymentCaptured`), `DraftOrderCheckoutCompletionHandler` (marks draft converted & revokes token) |
 | `1550` | Specialized fulfilment | `GiftCardPurchaseFulfilmentHandler` (idempotently issues/activates purchased `LineItemType.GiftCard` on Paid), `SubscriptionCheckoutHandler` (provisions recurring `Subscription` records) |
 | `1600` | Risk / disputes | `PaymentDisputeOrderHoldHandler` (puts unshipped orders `OnHold` on `PaymentDisputeOpened`) |
 | `1700` | Post-purchase upsells | `PaymentPostPurchaseHandler` (opens post-purchase hold window before 3PL `1800`) |
-| `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid orders), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
-| `1900` | Post-fulfilment / links | `FulfilmentAutoShipmentHandler` (creates `Preparing` shipment), `PaymentLinkLifecycleHandler` (deactivates links on cancel/paid) |
+| `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid orders on `PaymentCreated`/`PaymentCaptured`), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
+| `1850` | Tax transaction sync | `TaxTransactionLifecycleHandler` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s on `PaymentCreated`/`PaymentCaptured`/`InvoiceCancelled`/`PaymentRefunded`) |
+| `1900` | Post-fulfilment / links | `FulfilmentAutoShipmentHandler` (creates `Preparing` shipment), `PaymentLinkLifecycleHandler` (deactivates links on `InvoiceCancelled`/`PaymentCreated`/`PaymentCaptured`) |
 | `2000` | Audit & timeline | `InvoiceTimelineHandler`, `FulfilmentTimelineHandler` |
-| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `OrderCreatedNotification.State["UpsellSuggestions"]`) |
+| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `State["UpsellSuggestions"]` on `OrderCreated`, `InvoiceSaved`, `PaymentCreated`, `PaymentCaptured`) |
 | `2100` | Email dispatch | `EmailNotificationHandler` (**30** notifications across **34** email topics) |
 | `2150` | Search indexing | `SearchIndexNotificationHandler` (syncs active `ISearchProvider` on `ProductCreated`/`Saved`/`Deleted`) |
 | `2200` | Webhooks & analytics | `WebhookNotificationHandler` (**60** notifications across **56** webhook topics), `UpsellConversionHandler` |
@@ -104,10 +106,10 @@ public class MyNotificationComposer : IComposer
 
 ### Key Lifecycle Sequences
 
-- **Checkout:** `CheckoutAddressesChanging`/`Changed` → `OrderGroupingModifying`/`OrderGrouping` → `ShippingSelectionChanging`/`Changed` → `DiscountCodeApplying`/`Applied` → `InvoiceSaving` → `OrderCreating`
-- **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (handlers `1500` → `1550` → `1700` → `1800` → `1900` → `2000` → `2050` → `2100` → `2200` → `2250`) → deferred `InvoiceSaved` & `OrderCreated`
+- **Checkout:** `CheckoutAddressesChanging`/`Changed` → `OrderGroupingModifying`/`OrderGrouping` → `ShippingSelectionChanging`/`Changed` → `DiscountCodeApplying`/`Applied` → `InvoiceSaving` → `OrderCreating` → `OrderSaving`
+- **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (handlers `1500` → `1550` → `1700` → `1800` → `1850` → `1900` → `2000` → `2050` → `2100` → `2200` → `2250`) → deferred `InvoiceSaved` & `OrderCreated`
 - **Fulfilment & Shipping:** `FulfilmentSubmitting`/`Submitted` (`1900` → `2000` → `2200`) → `ShipmentCreating`/`Created` → `ShipmentStatusChanging`/`Changed` → `OrderStatusChanging`/`Changed` / `OrderCustomStatusChanging`/`Changed`
-- **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, cancels payment links, emails/webhooks)
+- **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`1850`/`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, voids external tax transactions, cancels payment links, emails/webhooks)
 
 ## Available Notifications (196 Domain Classes)
 
@@ -127,7 +129,7 @@ Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`
 | **Fulfilment, Digital & FX** | `FulfilmentSubmitting*`/`Submitted`, `FulfilmentSubmissionAttemptFailed`, `FulfilmentSubmissionFailed`, `FulfilmentInventoryUpdated`, `FulfilmentProductSynced`, `SupplierOrder`, `DigitalProductDelivered`, `ExchangeRatesRefreshed`, `ExchangeRateFetchFailed` |
 | **Protocols (UCP) & Cache** | `AgentAuthenticating*`/`Authenticated`, `ProtocolCartCreating*`/`Created`/`Updating*`/`Updated`/`Canceled`, `ProtocolSessionCreating*`/`Created`/`Updating*`/`Updated`/`Completing*`/`Completed`, `ProtocolWebhookSending*`/`Sent`, `MerchelloCacheRefresherNotification` |
 
-Browse all discovered notifications (including custom subclasses in host/plugin assemblies) and handlers live under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`) with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority search.
+Browse all discovered notifications (including custom subclasses in host/plugin assemblies and domains such as `ExchangeRates`) and both async & sync registered handlers live under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`) with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority search.
 
 ## Related Topics
 

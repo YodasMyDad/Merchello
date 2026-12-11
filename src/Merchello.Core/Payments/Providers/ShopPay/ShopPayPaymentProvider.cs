@@ -826,10 +826,17 @@ public partial class ShopPayPaymentProvider(
             return Task.FromResult(false);
         }
 
-        // Verify X-Shopify-Shop-Domain matches configured ShopDomain when present (prevents cross-store replay on shared Partner app secrets)
-        if (!string.IsNullOrWhiteSpace(config?.ShopDomain) &&
-            TryGetHeader(headers, "X-Shopify-Shop-Domain", out var webhookShopDomain))
+        // Require and verify X-Shopify-Shop-Domain against configured ShopDomain (fail closed if header is missing or mismatched)
+        if (!string.IsNullOrWhiteSpace(config?.ShopDomain))
         {
+            if (!TryGetHeader(headers, "X-Shopify-Shop-Domain", out var webhookShopDomain))
+            {
+                logger.LogWarning(
+                    "Shop Pay webhook validation failed: missing X-Shopify-Shop-Domain header for configured shop '{ConfiguredDomain}'.",
+                    config.ShopDomain);
+                return Task.FromResult(false);
+            }
+
             var normalizedIncomingDomain = NormalizeShopDomain(webhookShopDomain);
             if (!string.Equals(normalizedIncomingDomain, config.ShopDomain, StringComparison.OrdinalIgnoreCase))
             {
@@ -1237,6 +1244,23 @@ public partial class ShopPayPaymentProvider(
         var eventId = !string.IsNullOrWhiteSpace(webhookId)
             ? webhookId
             : $"{topic}:{transactionId}";
+
+        if (amount is null or <= 0m)
+        {
+            logger.LogInformation(
+                "Ignoring Shop Pay refunds/create webhook {EventId} for transaction {TransactionId}: no successful or pending positive refund transaction amount was reported.",
+                eventId,
+                transactionId);
+
+            return WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.Unknown,
+                transactionId: transactionId,
+                invoiceId: invoiceId,
+                amount: null,
+                eventId: eventId,
+                currencyCode: currency,
+                originalTransactionId: originalTransactionId);
+        }
 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.RefundCompleted,

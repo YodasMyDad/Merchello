@@ -1,0 +1,15 @@
+@model MerchelloMiniCartViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
+}
+<merchello-mini-cart class="@Model.CssClass"
+                     api-base="@Model.ApiBase"
+                     checkout-url="@Model.CheckoutUrl"
+                     basket-url="@Model.BasketUrl"
+                     store-key="@Model.StoreKey"
+                     show-trigger="@(Model.ShowTrigger ? "true" : "false")"
+                     trigger-label="@Model.TriggerLabel"
+                     open-on-add="@(Model.OpenOnAdd ? "true" : "false")"
+                     show-promo-code="@(Model.ShowPromoCode ? "true" : "false")"
+                     free-shipping-threshold="@Model.FreeShippingThreshold.ToString(CultureInfo.InvariantCulture)"></merchello-mini-cart>

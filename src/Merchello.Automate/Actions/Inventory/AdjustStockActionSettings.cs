@@ -48,6 +48,15 @@ public sealed class AdjustStockActionSettings
     public string? Reason { get; set; }
 
     [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        SupportsBindings = true,
+        Group = "Advanced",
+        SortOrder = 9)]
+    public string? StoreId { get; set; }
+
+    [Field(
         Label = "Suppress Re-Triggering",
         Description = "When checked, suppresses Merchello Automate trigger bridging for this stock change to prevent loops.",
         Group = "Advanced",

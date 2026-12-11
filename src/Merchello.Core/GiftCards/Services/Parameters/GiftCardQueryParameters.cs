@@ -11,4 +11,10 @@ public class GiftCardQueryParameters
     public Guid? CustomerId { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 25;
+
+    /// <summary>
+    /// When true, restricts <see cref="Search"/> so it never matches raw gift card codes
+    /// or recipient emails (preventing substring brute-force oracles on masked fields).
+    /// </summary>
+    public bool ExcludeSensitiveCodeSearch { get; init; }
 }

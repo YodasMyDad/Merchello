@@ -13,11 +13,12 @@ import type { EmailDeliveryDto } from "@email/types/email.types.js";
 import type { AddressDto } from "@shared/types/address.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { formatRelativeDate } from "@shared/utils/formatting.js";
+import { formatItemCount, formatRelativeDate } from "@shared/utils/formatting.js";
 import { getOrderDetailHref } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-status-badge.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-abandoned-checkout-detail-modal")
 export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseElement<
@@ -59,7 +60,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
   private async _loadDetail(): Promise<void> {
     const checkoutId = this.data?.checkoutId;
     if (!checkoutId) {
-      this._errorMessage = "No checkout ID provided";
+      this._errorMessage = localizeTerm(this, "merchelloAbandoned_noCheckoutId", "No checkout ID provided");
       this._isLoading = false;
       return;
     }
@@ -102,12 +103,22 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       await navigator.clipboard.writeText(this._detail.recoveryLink);
       if (!this.isConnected) return;
       this.#notificationContext?.peek("positive", {
-        data: { headline: "Recovery link copied", message: "Link copied to clipboard." },
+        data: {
+          headline: localizeTerm(this, "merchelloAbandoned_linkCopiedHeadline", "Recovery link copied"),
+          message: localizeTerm(this, "merchelloAbandoned_detailLinkCopiedMessage", "Link copied to clipboard."),
+        },
       });
     } catch {
       if (!this.isConnected) return;
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Copy failed", message: "Could not copy link to clipboard." },
+        data: {
+          headline: localizeTerm(this, "merchelloAbandoned_copyFailedHeadline", "Copy failed"),
+          message: localizeTerm(
+            this,
+            "merchelloAbandoned_detailCopyFailedMessage",
+            "Could not copy link to clipboard.",
+          ),
+        },
       });
     } finally {
       if (this.isConnected) {
@@ -121,10 +132,13 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
     const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Regenerate recovery link?",
-        content:
+        headline: localizeTerm(this, "merchelloAbandoned_regenerateConfirmHeadline", "Regenerate recovery link?"),
+        content: localizeTerm(
+          this,
+          "merchelloAbandoned_regenerateConfirmMessage",
           "Generating a new recovery link immediately invalidates any links previously emailed to this customer. Continue?",
-        confirmLabel: "Regenerate Link",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloAbandoned_regenerateLink", "Regenerate Link"),
         color: "danger",
       },
     });
@@ -144,8 +158,10 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (error || !data?.recoveryLink) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Regeneration failed",
-          message: error?.message || "Failed to regenerate recovery link.",
+          headline: localizeTerm(this, "merchelloAbandoned_regenerateFailedHeadline", "Regeneration failed"),
+          message:
+            error?.message ||
+            localizeTerm(this, "merchelloAbandoned_regenerateFailedMessage", "Failed to regenerate recovery link."),
         },
       });
       return;
@@ -158,15 +174,19 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       await navigator.clipboard?.writeText(data.recoveryLink);
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Recovery link regenerated",
-          message: "New recovery link created and copied to your clipboard.",
+          headline: localizeTerm(this, "merchelloAbandoned_regeneratedHeadline", "Recovery link regenerated"),
+          message: localizeTerm(
+            this,
+            "merchelloAbandoned_regeneratedCopiedMessage",
+            "New recovery link created and copied to your clipboard.",
+          ),
         },
       });
     } catch {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Recovery link regenerated",
-          message: "New recovery link created.",
+          headline: localizeTerm(this, "merchelloAbandoned_regeneratedHeadline", "Recovery link regenerated"),
+          message: localizeTerm(this, "merchelloAbandoned_regeneratedMessage", "New recovery link created."),
         },
       });
     }
@@ -187,8 +207,11 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (error || !data?.success) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Failed to send",
-          message: error?.message || data?.message || "Failed to send recovery email.",
+          headline: localizeTerm(this, "merchelloAbandoned_failedToSend", "Failed to send"),
+          message:
+            error?.message ||
+            data?.message ||
+            localizeTerm(this, "merchelloAbandoned_emailSendFailedMessage", "Failed to send recovery email."),
         },
       });
       return;
@@ -198,8 +221,10 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     this._syncModalValue();
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Email sent",
-        message: data.message || "Recovery email sent successfully.",
+        headline: localizeTerm(this, "merchelloAbandoned_emailSent", "Email sent"),
+        message:
+          data.message ||
+          localizeTerm(this, "merchelloAbandoned_emailSentMessage", "Recovery email sent successfully."),
       },
     });
 
@@ -211,10 +236,13 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
     const confirm = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Expire abandoned checkout?",
-        content:
+        headline: localizeTerm(this, "merchelloAbandoned_expireConfirmHeadline", "Expire abandoned checkout?"),
+        content: localizeTerm(
+          this,
+          "merchelloAbandoned_expireConfirmMessage",
           "This will stop any further automated recovery emails and invalidate the customer's recovery link. This action cannot be undone.",
-        confirmLabel: "Expire Checkout",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloAbandoned_expireCheckout", "Expire Checkout"),
         color: "danger",
       },
     });
@@ -234,8 +262,10 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Expire failed",
-          message: error.message || "Could not expire this checkout.",
+          headline: localizeTerm(this, "merchelloAbandoned_expireFailedHeadline", "Expire failed"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloAbandoned_expireFailedMessage", "Could not expire this checkout."),
         },
       });
       return;
@@ -245,8 +275,12 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     this._syncModalValue();
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: "Checkout expired",
-        message: "Recovery emails stopped and recovery link invalidated.",
+        headline: localizeTerm(this, "merchelloAbandoned_expiredHeadline", "Checkout expired"),
+        message: localizeTerm(
+          this,
+          "merchelloAbandoned_expiredMessage",
+          "Recovery emails stopped and recovery link invalidated.",
+        ),
       },
     });
 
@@ -269,9 +303,9 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
   }
 
   private _formatDate(dateStr: string | null): string {
-    if (!dateStr) return "N/A";
+    if (!dateStr) return localizeTerm(this, "merchelloAbandoned_notAvailable", "N/A");
     const date = new Date(dateStr);
-    return Number.isNaN(date.getTime()) ? dateStr : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? dateStr : date.toLocaleString(getActiveBackofficeLocale(this));
   }
 
   private _formatExpiryDate(dateStr: string): string {
@@ -280,21 +314,30 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
     const diffMs = target.getTime() - Date.now();
     if (diffMs <= 0) {
-      return `Expired ${formatRelativeDate(dateStr)}`;
+      return localizeTerm(
+        this,
+        "merchelloAbandoned_expiredRelative",
+        "Expired %0%",
+        formatRelativeDate(dateStr),
+      );
     }
 
     const diffMinutes = Math.round(diffMs / 60000);
     if (diffMinutes < 60) {
-      return `Expires in ${diffMinutes} min`;
+      return localizeTerm(this, "merchelloAbandoned_expiresInMinutes", "Expires in %0% min", diffMinutes);
     }
 
     const diffHours = Math.round(diffMinutes / 60);
     if (diffHours < 48) {
-      return `Expires in ${diffHours} hour${diffHours === 1 ? "" : "s"}`;
+      return diffHours === 1
+        ? localizeTerm(this, "merchelloAbandoned_expiresInHour", "Expires in %0% hour", diffHours)
+        : localizeTerm(this, "merchelloAbandoned_expiresInHours", "Expires in %0% hours", diffHours);
     }
 
     const diffDays = Math.round(diffHours / 24);
-    return `Expires in ${diffDays} day${diffDays === 1 ? "" : "s"}`;
+    return diffDays === 1
+      ? localizeTerm(this, "merchelloAbandoned_expiresInDay", "Expires in %0% day", diffDays)
+      : localizeTerm(this, "merchelloAbandoned_expiresInDays", "Expires in %0% days", diffDays);
   }
 
   private _formatAddress(address: AddressDto | null): string[] {
@@ -308,7 +351,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (cityState) lines.push(cityState);
     if (address.postalCode) lines.push(address.postalCode);
     if (address.country) lines.push(address.country);
-    if (address.phone) lines.push(`Phone: ${address.phone}`);
+    if (address.phone) lines.push(localizeTerm(this, "merchelloAbandoned_phonePrefix", "Phone: %0%", address.phone));
     return lines;
   }
 
@@ -345,7 +388,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     return html`
       <div class="loading-container">
         <uui-loader></uui-loader>
-        <span>Loading checkout details...</span>
+        <span>${localizeTerm(this, "merchelloAbandoned_loadingDetails", "Loading checkout details...")}</span>
       </div>
     `;
   }
@@ -361,11 +404,11 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
             .label=${this._detail.statusDisplay}
           ></merchello-status-badge>
           <span class="header-total">${this._detail.formattedTotal}</span>
-          <span class="header-items">${this._detail.itemCount} item${this._detail.itemCount !== 1 ? "s" : ""}</span>
+          <span class="header-items">${formatItemCount(this._detail.itemCount)}</span>
           ${this._detail.isUnsubscribed
-            ? html`<uui-tag color="danger" look="secondary">Unsubscribed</uui-tag>`
+            ? html`<uui-tag color="danger" look="secondary">${localizeTerm(this, "merchelloAbandoned_unsubscribed", "Unsubscribed")}</uui-tag>`
             : this._detail.acceptsMarketing
-              ? html`<uui-tag color="positive" look="secondary">Marketing Opt-in</uui-tag>`
+              ? html`<uui-tag color="positive" look="secondary">${localizeTerm(this, "merchelloAbandoned_marketingOptIn", "Marketing Opt-in")}</uui-tag>`
               : nothing}
         </div>
       </div>
@@ -377,12 +420,12 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (!this._detail.customerEmail && !this._detail.customerName) return nothing;
 
     return html`
-      <uui-box headline="Customer">
+      <uui-box headline=${localizeTerm(this, "merchelloAbandoned_colCustomer", "Customer")}>
         <div class="info-grid">
           ${this._detail.customerName
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Name</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloCommon_name", "Name")}</span>
                   <span class="info-value">${this._detail.customerName}</span>
                 </div>
               `
@@ -390,7 +433,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           ${this._detail.customerEmail
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Email</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloCommon_email", "Email")}</span>
                   <span class="info-value">
                     <a href="mailto:${this._detail.customerEmail}">${this._detail.customerEmail}</a>
                   </span>
@@ -398,15 +441,19 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
               `
             : nothing}
           <div class="info-row">
-            <span class="info-label">Marketing Consent</span>
-            <span class="info-value">${this._detail.acceptsMarketing ? "Opted in" : "Not opted in"}</span>
+            <span class="info-label">${localizeTerm(this, "merchelloAbandoned_marketingConsent", "Marketing Consent")}</span>
+            <span class="info-value">
+              ${this._detail.acceptsMarketing
+                ? localizeTerm(this, "merchelloAbandoned_optedIn", "Opted in")
+                : localizeTerm(this, "merchelloAbandoned_notOptedIn", "Not opted in")}
+            </span>
           </div>
           ${this._detail.isUnsubscribed
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Recovery Emails</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloAbandoned_recoveryEmails", "Recovery Emails")}</span>
                   <span class="info-value unsubscribed-note">
-                    Unsubscribed${this._detail.dateUnsubscribedUtc
+                    ${localizeTerm(this, "merchelloAbandoned_unsubscribed", "Unsubscribed")}${this._detail.dateUnsubscribedUtc
                       ? ` (${this._formatDate(this._detail.dateUnsubscribedUtc)})`
                       : ""}
                   </span>
@@ -422,16 +469,16 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (!this._detail) return nothing;
 
     const dates: { label: string; value: string | null }[] = [
-      { label: "Created", value: this._detail.dateCreated },
-      { label: "Last Activity", value: this._detail.lastActivityUtc },
-      { label: "Abandoned", value: this._detail.dateAbandoned },
-      { label: "Recovered", value: this._detail.dateRecovered },
-      { label: "Converted", value: this._detail.dateConverted },
-      { label: "Expired", value: this._detail.dateExpired },
+      { label: localizeTerm(this, "merchelloCommon_created", "Created"), value: this._detail.dateCreated },
+      { label: localizeTerm(this, "merchelloAbandoned_colLastActivity", "Last Activity"), value: this._detail.lastActivityUtc },
+      { label: localizeTerm(this, "merchelloStatus_abandoned", "Abandoned"), value: this._detail.dateAbandoned },
+      { label: localizeTerm(this, "merchelloStatus_recovered", "Recovered"), value: this._detail.dateRecovered },
+      { label: localizeTerm(this, "merchelloStatus_converted", "Converted"), value: this._detail.dateConverted },
+      { label: localizeTerm(this, "merchelloStatus_expired", "Expired"), value: this._detail.dateExpired },
     ];
 
     return html`
-      <uui-box headline="Timeline">
+      <uui-box headline=${localizeTerm(this, "merchelloAbandoned_timeline", "Timeline")}>
         <div class="info-grid">
           ${dates
             .filter((d) => d.value)
@@ -459,7 +506,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       <div class="addresses-grid">
         ${billingLines.length > 0
           ? html`
-              <uui-box headline="Billing Address">
+              <uui-box headline=${localizeTerm(this, "merchelloAbandoned_billingAddress", "Billing Address")}>
                 <div class="address-lines">
                   ${billingLines.map((line) => html`<div>${line}</div>`)}
                 </div>
@@ -468,7 +515,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           : nothing}
         ${shippingLines.length > 0
           ? html`
-              <uui-box headline="Shipping Address">
+              <uui-box headline=${localizeTerm(this, "merchelloAbandoned_shippingAddress", "Shipping Address")}>
                 <div class="address-lines">
                   ${shippingLines.map((line) => html`<div>${line}</div>`)}
                 </div>
@@ -481,25 +528,30 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
   private _renderLineItems(): unknown {
     if (!this._detail) return nothing;
+    const basketItemsHeadline = localizeTerm(this, "merchelloAbandoned_basketItems", "Basket Items");
 
     if (this._detail.lineItems.length === 0) {
       return html`
-        <uui-box headline="Basket Items">
+        <uui-box headline=${basketItemsHeadline}>
           <div class="empty-items">
-            ${this._detail.basketId ? "No items found" : "Basket no longer available"}
+            ${this._detail.basketId
+              ? localizeTerm(this, "merchelloAbandoned_noItemsFound", "No items found")
+              : localizeTerm(this, "merchelloAbandoned_basketUnavailable", "Basket no longer available")}
           </div>
         </uui-box>
       `;
     }
 
+    const totalLabel = localizeTerm(this, "merchelloCommon_total", "Total");
+
     return html`
-      <uui-box headline="Basket Items">
+      <uui-box headline=${basketItemsHeadline}>
         <uui-table>
           <uui-table-head>
-            <uui-table-head-cell>Product</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">Qty</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">Price</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">Total</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colProduct", "Product")}</uui-table-head-cell>
+            <uui-table-head-cell class="num-col">${localizeTerm(this, "merchelloAbandoned_colQty", "Qty")}</uui-table-head-cell>
+            <uui-table-head-cell class="num-col">${localizeTerm(this, "merchelloCommon_price", "Price")}</uui-table-head-cell>
+            <uui-table-head-cell class="num-col">${totalLabel}</uui-table-head-cell>
           </uui-table-head>
           ${this._detail.lineItems.map(
             (item) => html`
@@ -529,7 +581,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           <uui-table-row class="total-row">
             <uui-table-cell></uui-table-cell>
             <uui-table-cell></uui-table-cell>
-            <uui-table-cell class="num-col total-label">Total</uui-table-cell>
+            <uui-table-cell class="num-col total-label">${totalLabel}</uui-table-cell>
             <uui-table-cell class="num-col total-value">${this._detail.formattedTotal}</uui-table-cell>
           </uui-table-row>
         </uui-table>
@@ -543,16 +595,16 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     const canWriteOrders = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
 
     return html`
-      <uui-box headline="Recovery">
+      <uui-box headline=${localizeTerm(this, "merchelloAbandoned_recoverySection", "Recovery")}>
         <div class="info-grid">
           <div class="info-row">
-            <span class="info-label">Emails Sent</span>
+            <span class="info-label">${localizeTerm(this, "merchelloAbandoned_colEmailsSent", "Emails Sent")}</span>
             <span class="info-value tabular">${this._detail.recoveryEmailsSent} / ${maxEmails}</span>
           </div>
           ${this._detail.lastRecoveryEmailSentUtc
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Last Email</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloAbandoned_lastEmail", "Last Email")}</span>
                   <span class="info-value" title=${this._formatDate(this._detail.lastRecoveryEmailSentUtc)}>
                     ${formatRelativeDate(this._detail.lastRecoveryEmailSentUtc)}
                   </span>
@@ -562,7 +614,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           ${this._detail.recoveryTokenExpiresUtc
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Link Expiry</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloAbandoned_linkExpiry", "Link Expiry")}</span>
                   <span class="info-value" title=${this._formatDate(this._detail.recoveryTokenExpiresUtc)}>
                     ${this._formatExpiryDate(this._detail.recoveryTokenExpiresUtc)}
                   </span>
@@ -572,14 +624,14 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
           ${this._detail.recoveredInvoiceId
             ? html`
                 <div class="info-row">
-                  <span class="info-label">Converted Order</span>
+                  <span class="info-label">${localizeTerm(this, "merchelloAbandoned_convertedOrder", "Converted Order")}</span>
                   <span class="info-value">
                     <a
                       href=${getOrderDetailHref(this._detail.recoveredInvoiceId)}
                       title=${this._detail.recoveredInvoiceId}
                       @click=${this._handleClose}
                     >
-                      View Order
+                      ${localizeTerm(this, "merchelloAbandoned_viewOrder", "View Order")}
                     </a>
                   </span>
                 </div>
@@ -595,11 +647,13 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                       <uui-button
                         look="secondary"
                         compact
-                        label="Regenerate Recovery Link"
+                        label=${localizeTerm(this, "merchelloAbandoned_regenerateLinkLabel", "Regenerate Recovery Link")}
                         ?disabled=${this._isRegenerateBusy}
                         @click=${this._handleRegenerateLink}>
                         <uui-icon name="icon-refresh"></uui-icon>
-                        ${this._isRegenerateBusy ? "Regenerating..." : "Regenerate Link"}
+                        ${this._isRegenerateBusy
+                          ? localizeTerm(this, "merchelloAbandoned_regenerating", "Regenerating...")
+                          : localizeTerm(this, "merchelloAbandoned_regenerateLink", "Regenerate Link")}
                       </uui-button>
                     `
                   : nothing}
@@ -609,11 +663,13 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                         look="secondary"
                         color="danger"
                         compact
-                        label="Expire Checkout"
+                        label=${localizeTerm(this, "merchelloAbandoned_expireCheckout", "Expire Checkout")}
                         ?disabled=${this._isExpireBusy}
                         @click=${this._handleExpire}>
                         <uui-icon name="icon-block"></uui-icon>
-                        ${this._isExpireBusy ? "Expiring..." : "Expire / Dismiss"}
+                        ${this._isExpireBusy
+                          ? localizeTerm(this, "merchelloAbandoned_expiring", "Expiring...")
+                          : localizeTerm(this, "merchelloAbandoned_expireDismiss", "Expire / Dismiss")}
                       </uui-button>
                     `
                   : nothing}
@@ -628,17 +684,23 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     if (!this._detail) return nothing;
 
     return html`
-      <uui-box headline="Recovery Email History">
+      <uui-box headline=${localizeTerm(this, "merchelloAbandoned_deliveryHistoryHeadline", "Recovery Email History")}>
         ${this._isLoadingDeliveries
           ? html`<uui-loader-bar></uui-loader-bar>`
           : this._deliveries.length === 0
-            ? html`<div class="empty-items">No recovery email deliveries recorded for this checkout.</div>`
+            ? html`<div class="empty-items">
+                ${localizeTerm(
+                  this,
+                  "merchelloAbandoned_noDeliveries",
+                  "No recovery email deliveries recorded for this checkout.",
+                )}
+              </div>`
             : html`
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Topic / Subject</uui-table-head-cell>
-                    <uui-table-head-cell>Status</uui-table-head-cell>
-                    <uui-table-head-cell>Sent</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colTopicSubject", "Topic / Subject")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloStatus_sent", "Sent")}</uui-table-head-cell>
                   </uui-table-head>
                   ${this._deliveries.map(
                     (delivery) => html`
@@ -674,9 +736,10 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     const canCopy =
       !!this._detail?.recoveryLink &&
       (this._detail.status === "Abandoned" || this._detail.status === "Recovered");
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
 
     return html`
-      <umb-body-layout headline="Abandoned Checkout">
+      <umb-body-layout headline=${localizeTerm(this, "merchelloAbandoned_detailHeadline", "Abandoned Checkout")}>
         <div id="main">
           ${this._errorMessage
             ? html`
@@ -700,8 +763,8 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
               `}
         </div>
 
-        <uui-button slot="actions" type="button" label="Close" look="secondary" @click=${this._handleClose}>
-          Close
+        <uui-button slot="actions" type="button" label=${closeLabel} look="secondary" @click=${this._handleClose}>
+          ${closeLabel}
         </uui-button>
         ${canCopy
           ? html`
@@ -709,10 +772,10 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                 slot="actions"
                 type="button"
                 look="secondary"
-                label="Copy Recovery Link"
+                label=${localizeTerm(this, "merchelloAbandoned_copyLinkLabel", "Copy recovery link")}
                 ?disabled=${this._isCopyBusy}
                 @click=${this._handleCopyLink}>
-                <uui-icon name="icon-documents"></uui-icon> Copy Link
+                <uui-icon name="icon-documents"></uui-icon> ${localizeTerm(this, "merchelloAbandoned_copyLink", "Copy link")}
               </uui-button>
             `
           : nothing}
@@ -723,12 +786,12 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                 type="button"
                 look="primary"
                 color="positive"
-                label="Resend Recovery Email"
+                label=${localizeTerm(this, "merchelloAbandoned_resendEmailLabel", "Resend recovery email")}
                 ?disabled=${this._isResendBusy}
                 @click=${this._handleResendEmail}>
                 ${this._isResendBusy
-                  ? html`<uui-loader-circle></uui-loader-circle> Sending...`
-                  : html`<uui-icon name="icon-message"></uui-icon> Resend Email`}
+                  ? html`<uui-loader-circle></uui-loader-circle> ${localizeTerm(this, "merchelloCommon_sending", "Sending...")}`
+                  : html`<uui-icon name="icon-message"></uui-icon> ${localizeTerm(this, "merchelloAbandoned_resendEmail", "Resend Email")}`}
               </uui-button>
             `
           : nothing}
@@ -824,7 +887,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       }
 
       .num-col {
-        text-align: right;
+        text-align: end;
       }
 
       .unsubscribed-note {
@@ -912,7 +975,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       }
 
       .recovery-actions uui-button uui-icon {
-        margin-right: var(--uui-size-space-1);
+        margin-inline-end: var(--uui-size-space-1);
       }
 
       .delivery-subject {

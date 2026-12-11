@@ -19,7 +19,7 @@
     Root directory of your Umbraco/Merchello project or solution. Defaults to the current directory.
 
 .PARAMETER TargetVersion
-    Target Merchello 2.x NuGet version when using -ApplyFixes. Defaults to '2.3.0'.
+    Target Merchello 2.x NuGet version when using -ApplyFixes. Defaults to '2.*' (latest 2.x release).
 
 .PARAMETER ApplyFixes
     Opt-in switch to apply safe, mechanical local source fixes (bumping Merchello 1.x package references to
@@ -32,12 +32,12 @@
     .\scripts\upgrade-v1-to-v2.ps1 -Path C:\Projects\MyStore
 
 .EXAMPLE
-    .\scripts\upgrade-v1-to-v2.ps1 -Path C:\Projects\MyStore -ApplyFixes -TargetVersion 2.3.0
+    .\scripts\upgrade-v1-to-v2.ps1 -Path C:\Projects\MyStore -ApplyFixes -TargetVersion 2.*
 #>
 [CmdletBinding()]
 param(
     [string]$Path = ".",
-    [string]$TargetVersion = "2.3.0",
+    [string]$TargetVersion = "2.*",
     [switch]$ApplyFixes,
     [switch]$Json
 )

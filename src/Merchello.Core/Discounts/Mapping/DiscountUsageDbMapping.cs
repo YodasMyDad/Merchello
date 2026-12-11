@@ -42,6 +42,10 @@ public class DiscountUsageDbMapping : IEntityTypeConfiguration<DiscountUsage>
         // Optional customer
         builder.Property(x => x.CustomerId).IsRequired(false);
 
+        // Optional bulk coupon code reference for accurate multi-use redemption rollbacks
+        builder.Property(x => x.DiscountCouponCodeId).IsRequired(false);
+        builder.HasIndex(x => x.DiscountCouponCodeId);
+
         // Amount
         builder.Property(x => x.Amount)
             .HasPrecision(18, 4)

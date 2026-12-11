@@ -21,6 +21,7 @@ import { MerchelloPermissionsController } from "@permissions/controllers/permiss
 import "@customers/components/segment-members-table.element.js";
 import "@customers/components/segment-criteria-builder.element.js";
 import "@customers/components/segment-preview.element.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // Stub component for router (actual content is rendered in tab methods)
 function stubComponent(): HTMLElement {
@@ -131,12 +132,16 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
     const errors: Record<string, string> = {};
 
     if (!this._formData.name?.trim()) {
-      errors.name = "Name is required";
+      errors.name = localizeTerm(this, "merchelloCustomers_segmentNameRequired", "Name is required");
     }
 
     if (this._formData.segmentType === "Automated") {
       if (!this._formData.criteria || this._formData.criteria.length === 0) {
-        errors.criteria = "At least one criterion is required for automated segments";
+        errors.criteria = localizeTerm(
+          this,
+          "merchelloCustomers_criterionRequired",
+          "At least one criterion is required for automated segments",
+        );
       }
     }
 
@@ -147,7 +152,10 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   private async _handleSave(): Promise<void> {
     if (!this._validate()) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation error", message: "Please fix the errors before saving." }
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_validationErrorHeadline", "Validation error"),
+          message: localizeTerm(this, "merchelloCustomers_validationErrorMessage", "Please fix the errors before saving."),
+        },
       });
       return;
     }
@@ -168,7 +176,10 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
         if (error) {
           this.#notificationContext?.peek("danger", {
-            data: { headline: "Create failed", message: error.message }
+            data: {
+              headline: localizeTerm(this, "merchelloCustomers_createFailedHeadline", "Create failed"),
+              message: error.message,
+            },
           });
           return;
         }
@@ -176,7 +187,15 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         if (data) {
           this.#workspaceContext?.updateSegment(data);
           this.#notificationContext?.peek("positive", {
-            data: { headline: "Segment created", message: `"${data.name}" has been created.` }
+            data: {
+              headline: localizeTerm(this, "merchelloCustomers_segmentCreatedHeadline", "Segment created"),
+              message: localizeTerm(
+                this,
+                "merchelloCustomers_segmentCreatedMessage",
+                '"%0%" has been created.',
+                data.name,
+              ),
+            },
           });
           // Replace create URL with edit URL so browser Back returns to segments list
           replaceToSegmentDetail(data.id);
@@ -194,7 +213,10 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
         if (error) {
           this.#notificationContext?.peek("danger", {
-            data: { headline: "Update failed", message: error.message }
+            data: {
+              headline: localizeTerm(this, "merchelloCustomers_updateFailedHeadline", "Update failed"),
+              message: error.message,
+            },
           });
           return;
         }
@@ -202,7 +224,10 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         if (data) {
           this.#workspaceContext?.updateSegment(data);
           this.#notificationContext?.peek("positive", {
-            data: { headline: "Segment saved", message: "Changes have been saved." }
+            data: {
+              headline: localizeTerm(this, "merchelloCustomers_segmentSavedHeadline", "Segment saved"),
+              message: localizeTerm(this, "merchelloCustomers_changesSavedMessage", "Changes have been saved."),
+            },
           });
         }
       }
@@ -221,18 +246,18 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
     return html`
       <uui-tab-group slot="header">
         <uui-tab
-          label="Details"
+          label=${localizeTerm(this, "merchelloCustomers_detailsTab", "Details")}
           href="${this._routerPath}/tab/details"
           ?active=${this._activePath.includes("tab/details")}>
-          Details
+          ${localizeTerm(this, "merchelloCustomers_detailsTab", "Details")}
           ${this._hasDetailsErrors() ? html`<uui-badge slot="extra" color="danger" attention>!</uui-badge>` : nothing}
         </uui-tab>
         ${isAutomated && !this._isNew ? html`
           <uui-tab
-            label="Preview"
+            label=${localizeTerm(this, "merchelloCommon_preview", "Preview")}
             href="${this._routerPath}/tab/preview"
             ?active=${this._activePath.includes("tab/preview")}>
-            Preview
+            ${localizeTerm(this, "merchelloCommon_preview", "Preview")}
           </uui-tab>
         ` : nothing}
       </uui-tab-group>
@@ -248,30 +273,44 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
   private _renderDetailsTab() {
     return html`
-      <uui-box headline="Basic Information">
+      <uui-box headline=${localizeTerm(this, "merchelloCustomers_basicInformation", "Basic information")}>
         ${this._fieldErrors.name
           ? html`<div class="error-message" role="alert">${this._fieldErrors.name}</div>`
           : nothing}
-        <umb-property-layout label="Description" description="Optional description for this segment">
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloCommon_description", "Description")}
+          description=${localizeTerm(this, "merchelloCustomers_segmentDescriptionHint", "Optional description for this segment")}>
           <uui-textarea
             slot="editor"
-            label="Description"
+            label=${localizeTerm(this, "merchelloCommon_description", "Description")}
             .value=${this._formData.description || ""}
             @input=${this._handleDescriptionChange}
-            placeholder="Describe the purpose of this segment...">
+            placeholder=${localizeTerm(this, "merchelloCustomers_segmentDescriptionPlaceholder", "Describe the purpose of this segment...")}>
           </uui-textarea>
         </umb-property-layout>
 
         <umb-property-layout
-          label="Segment Type"
-          description="Manual segments let you hand-pick specific customers (e.g., VIPs, beta testers). Automated segments automatically include customers based on criteria rules."
+          label=${localizeTerm(this, "merchelloCustomers_segmentType", "Segment type")}
+          description=${localizeTerm(
+            this,
+            "merchelloCustomers_segmentTypeDescription",
+            "Manual segments let you hand-pick specific customers (e.g., VIPs, beta testers). Automated segments automatically include customers based on criteria rules.",
+          )}
           ?mandatory=${this._isNew}>
           <uui-select
             slot="editor"
-            label="Segment type"
+            label=${localizeTerm(this, "merchelloCustomers_segmentType", "Segment type")}
             .options=${[
-              { name: "Manual", value: "Manual", selected: this._formData.segmentType === "Manual" },
-              { name: "Automated", value: "Automated", selected: this._formData.segmentType === "Automated" },
+              {
+                name: localizeTerm(this, "merchelloCustomers_segmentTypeManual", "Manual"),
+                value: "Manual",
+                selected: this._formData.segmentType === "Manual",
+              },
+              {
+                name: localizeTerm(this, "merchelloCustomers_segmentTypeAutomated", "Automated"),
+                value: "Automated",
+                selected: this._formData.segmentType === "Automated",
+              },
             ]}
             @change=${this._handleTypeChange}
             ?disabled=${!this._isNew}>
@@ -280,20 +319,32 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
         ${this._formData.segmentType === "Manual" && this._isNew ? html`
           <div class="helper-text">
-            After saving, you'll be able to add customers to this segment below.
+            ${localizeTerm(
+              this,
+              "merchelloCustomers_manualSegmentSaveHint",
+              "After saving, you'll be able to add customers to this segment below.",
+            )}
           </div>
         ` : nothing}
 
         ${this._formData.segmentType === "Automated" ? html`
           <umb-property-layout
-            label="Match Mode"
-            description="How criteria rules are combined">
+            label=${localizeTerm(this, "merchelloCustomers_matchMode", "Match mode")}
+            description=${localizeTerm(this, "merchelloCustomers_matchModeDescription", "How criteria rules are combined")}>
             <uui-select
               slot="editor"
-              label="Match mode"
+              label=${localizeTerm(this, "merchelloCustomers_matchMode", "Match mode")}
               .options=${[
-                { name: "All conditions (AND)", value: "All", selected: this._formData.matchMode === "All" },
-                { name: "Any condition (OR)", value: "Any", selected: this._formData.matchMode === "Any" },
+                {
+                  name: localizeTerm(this, "merchelloCustomers_matchModeAll", "All conditions (AND)"),
+                  value: "All",
+                  selected: this._formData.matchMode === "All",
+                },
+                {
+                  name: localizeTerm(this, "merchelloCustomers_matchModeAny", "Any condition (OR)"),
+                  value: "Any",
+                  selected: this._formData.matchMode === "Any",
+                },
               ]}
               @change=${this._handleMatchModeChange}>
             </uui-select>
@@ -313,7 +364,13 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       ` : nothing}
 
       ${this._formData.segmentType === "Manual" && !this._isNew && this._segment?.id ? html`
-        <uui-box headline="Members (${this._segment?.memberCount ?? 0})">
+        <uui-box
+          headline=${localizeTerm(
+            this,
+            "merchelloCustomers_membersCountHeadline",
+            "Members (%0%)",
+            this._segment?.memberCount ?? 0,
+          )}>
           <merchello-segment-members-table
             .segmentId=${this._segment.id}
             @members-changed=${() => this.#workspaceContext?.reloadSegment()}>
@@ -321,22 +378,32 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         </uui-box>
       ` : nothing}
 
-      <uui-box headline="Status">
-        <umb-property-layout label="Active" description="Inactive segments are not evaluated for membership">
+      <uui-box headline=${localizeTerm(this, "merchelloCommon_status", "Status")}>
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloCommon_active", "Active")}
+          description=${localizeTerm(
+            this,
+            "merchelloCustomers_segmentActiveDescription",
+            "Inactive segments are not evaluated for membership",
+          )}>
           <uui-toggle
             slot="editor"
-            label="Active"
+            label=${localizeTerm(this, "merchelloCommon_active", "Active")}
             .checked=${this._formData.isActive ?? true}
             @change=${this._handleActiveChange}>
-            <uui-visually-hidden>Active</uui-visually-hidden>
+            <uui-visually-hidden>${localizeTerm(this, "merchelloCommon_active", "Active")}</uui-visually-hidden>
           </uui-toggle>
         </umb-property-layout>
       </uui-box>
 
       ${this._segment?.isSystemSegment ? html`
-        <uui-box headline="System Segment">
+        <uui-box headline=${localizeTerm(this, "merchelloCustomers_systemSegment", "System segment")}>
           <p class="system-info">
-            This is a system segment and cannot be deleted. Some settings may be restricted.
+            ${localizeTerm(
+              this,
+              "merchelloCustomers_systemSegmentNotice",
+              "This is a system segment and cannot be deleted. Some settings may be restricted.",
+            )}
           </p>
         </uui-box>
       ` : nothing}
@@ -346,8 +413,10 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   private _renderPreviewTab() {
     if (!this._segment?.id) {
       return html`
-        <uui-box headline="Preview">
-          <p class="system-info">Save this segment first to preview matching customers.</p>
+        <uui-box headline=${localizeTerm(this, "merchelloCommon_preview", "Preview")}>
+          <p class="system-info">
+            ${localizeTerm(this, "merchelloCustomers_saveFirstToPreview", "Save this segment first to preview matching customers.")}
+          </p>
         </uui-box>
       `;
     }
@@ -360,19 +429,30 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
     if (this._loadError && !this._segment) {
       return html`
         <umb-body-layout header-fit-height>
-          <uui-button slot="header" compact href=${getSegmentsListHref()} label="Back to Segments" class="back-button">
+          <uui-button
+            slot="header"
+            compact
+            href=${getSegmentsListHref()}
+            label=${localizeTerm(this, "merchelloCustomers_backToSegments", "Back to segments")}
+            class="back-button">
             <uui-icon name="icon-arrow-left"></uui-icon>
           </uui-button>
           <div class="error-state" role="alert">
             <uui-icon name="icon-alert"></uui-icon>
-            <h3>Unable to load segment</h3>
+            <h3>${localizeTerm(this, "merchelloCustomers_unableToLoadSegment", "Unable to load segment")}</h3>
             <p>${this._loadError}</p>
             <div class="error-actions">
-              <uui-button look="secondary" href=${getSegmentsListHref()} label="Back to Segments">
-                Back to Segments
+              <uui-button
+                look="secondary"
+                href=${getSegmentsListHref()}
+                label=${localizeTerm(this, "merchelloCustomers_backToSegments", "Back to segments")}>
+                ${localizeTerm(this, "merchelloCustomers_backToSegments", "Back to segments")}
               </uui-button>
-              <uui-button look="primary" label="Retry" @click=${() => void this.#workspaceContext?.reloadSegment()}>
-                Retry
+              <uui-button
+                look="primary"
+                label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                @click=${() => void this.#workspaceContext?.reloadSegment()}>
+                ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
               </uui-button>
             </div>
           </div>
@@ -387,7 +467,12 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <!-- Back button -->
-        <uui-button slot="header" compact href=${getSegmentsListHref()} label="Back to Segments" class="back-button">
+        <uui-button
+          slot="header"
+          compact
+          href=${getSegmentsListHref()}
+          label=${localizeTerm(this, "merchelloCustomers_backToSegments", "Back to segments")}
+          class="back-button">
           <uui-icon name="icon-arrow-left"></uui-icon>
         </uui-button>
 
@@ -396,13 +481,15 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
           <umb-icon name="icon-filter"></umb-icon>
           <uui-input
             id="name-input"
-            label="Segment name"
+            label=${localizeTerm(this, "merchelloCustomers_segmentName", "Segment name")}
             .value=${this._formData.name || ""}
             @input=${this._handleNameChange}
-            placeholder="Enter segment name..."
+            placeholder=${localizeTerm(this, "merchelloCustomers_enterSegmentNamePlaceholder", "Enter segment name...")}
             ?invalid=${!!this._fieldErrors.name}>
           </uui-input>
-          ${this._segment.isSystemSegment ? html`<uui-tag look="secondary">System</uui-tag>` : nothing}
+          ${this._segment.isSystemSegment
+            ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloCustomers_systemBadge", "System")}</uui-tag>`
+            : nothing}
         </div>
 
         <!-- Inner layout with tabs -->
@@ -428,12 +515,18 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
               <umb-footer-layout slot="footer">
                 <uui-button
                   slot="actions"
-                  label=${this._isNew ? "Create segment" : "Save changes"}
+                  label=${this._isNew
+                    ? localizeTerm(this, "merchelloCustomers_createSegment", "Create segment")
+                    : localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")}
                   look="primary"
                   color="positive"
                   @click=${this._handleSave}
                   ?disabled=${this._isSaving}>
-                  ${this._isSaving ? "Saving..." : this._isNew ? "Create Segment" : "Save Changes"}
+                  ${this._isSaving
+                    ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                    : this._isNew
+                      ? localizeTerm(this, "merchelloCustomers_createSegment", "Create segment")
+                      : localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")}
                 </uui-button>
               </umb-footer-layout>
             `
@@ -471,7 +564,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       }
 
       .back-button {
-        margin-right: var(--uui-size-space-2);
+        margin-inline-end: var(--uui-size-space-2);
       }
 
       #header {

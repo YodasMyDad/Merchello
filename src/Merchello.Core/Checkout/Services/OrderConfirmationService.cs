@@ -12,6 +12,7 @@ using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -31,7 +32,9 @@ public class OrderConfirmationService(
     IOptions<MerchelloSettings> settings,
     IPaymentService? paymentService = null,
     IDigitalProductService? digitalProductService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IOrderConfirmationService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IProductService? productService = null,
+    IMediaUrlResolver? mediaUrlResolver = null) : IOrderConfirmationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -134,6 +137,8 @@ public class OrderConfirmationService(
                 }
             }
         }
+
+        await PopulateLineItemImagesAsync(lineItems, cancellationToken);
 
         foreach (var lineItem in lineItems)
         {
@@ -400,6 +405,86 @@ public class OrderConfirmationService(
             string s => bool.TryParse(s, out var parsed) && parsed,
             _ => false
         };
+    }
+
+    private async Task PopulateLineItemImagesAsync(
+        List<CheckoutLineItemDto> lineItems,
+        CancellationToken cancellationToken)
+    {
+        if (lineItems.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in lineItems)
+        {
+            if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+            {
+                item.ImageUrl = ResolveImageUrl(item.ImageUrl);
+            }
+        }
+
+        if (productService == null)
+        {
+            return;
+        }
+
+        var missingProductIds = lineItems
+            .Where(item => string.IsNullOrWhiteSpace(item.ImageUrl) &&
+                           item.ProductId is Guid pid &&
+                           pid != Guid.Empty)
+            .Select(item => item.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (missingProductIds.Count == 0)
+        {
+            return;
+        }
+
+        var imagesByProductId = await productService.GetProductImagesAsync(missingProductIds, cancellationToken);
+        if (imagesByProductId == null || imagesByProductId.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in lineItems)
+        {
+            if (string.IsNullOrWhiteSpace(item.ImageUrl) &&
+                item.ProductId is Guid productId &&
+                imagesByProductId.TryGetValue(productId, out var rawImage))
+            {
+                item.ImageUrl = ResolveImageUrl(rawImage);
+            }
+        }
+    }
+
+    private string? ResolveImageUrl(string? rawImage)
+    {
+        if (string.IsNullOrWhiteSpace(rawImage))
+        {
+            return null;
+        }
+
+        var trimmed = rawImage.Trim();
+        if (trimmed.Contains('\\'))
+        {
+            return null;
+        }
+
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return trimmed;
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return uri.AbsoluteUri;
+        }
+
+        return mediaUrlResolver?.ResolveMediaUrl(trimmed);
     }
 
     private async Task<AddressDto> MapAddressAsync(Locality.Models.Address address)

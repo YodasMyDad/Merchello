@@ -1,49 +1,76 @@
 ---
 title: Markets & Fixed Price Lists
-description: Set exact per-currency prices (£19.99 / $24.99 / €22.99) with zero FX rounding drift, psychological rounding rules, and B2B Member Group / Customer Segment tier pricing.
+description: Set exact per-currency prices (£19.99 / $24.99 / €22.99) with zero FX rounding drift, psychological rounding rules, B2B Member Group / Customer Segment tier pricing, quantity breaks, and basket price freezing.
 ---
 
 # Markets &amp; Fixed Price Lists
 
-Live FX conversion turns a clean `£19.99` product into an awkward `$25.43` or `€23.17`—and B2B wholesale buyers often expect dedicated negotiated contract pricing when signed in.
+<p class="merch-lead">
+  Live FX conversion turns a clean <code>£19.99</code> product into an awkward <code>$25.43</code> or <code>€23.17</code>—and B2B wholesale buyers expect negotiated contract prices and bulk quantity breaks. <strong>Markets &amp; Fixed Price Lists</strong> give merchants exact regional and B2B price control with zero reverse-FX rounding drift at checkout.
+</p>
 
-Merchello's **Markets &amp; Fixed Price Lists** engine gives merchants exact control over regional pricing, psychological rounding, gross/net tax overrides, and B2B member-tier pricing—while preserving Merchello's strict multi-currency accounting invariants (`*InStoreCurrency` reporting and zero reverse-FX rounding drift at checkout).
+<div class="merch-gallery" markdown="1">
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-markets</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Regional Markets Configuration](../assets/screenshots/backoffice-markets.png){ loading=lazy }
+
+<figcaption><strong>Regional Markets:</strong> Group destination countries with local currency, default culture, percentage uplift/discount, psychological rounding (<code>.99</code> / <code>.95</code>), and optional tax-mode overrides.</figcaption>
+</figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-markets (Price Lists)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Fixed Per-Currency Price Lists with Product Picker](../assets/screenshots/backoffice-price-lists.png){ loading=lazy }
+
+<figcaption><strong>Fixed Price Lists:</strong> Pin exact presentment prices (<code>€22.99</code> / <code>€14.99</code>), compare-at prices, and minimum-quantity bulk breaks per Market, Customer Segment, or Umbraco Member Group.</figcaption>
+</figure>
+</div>
 
 ## Price Resolution Priority Pipeline
 
 ```mermaid
 flowchart TD
-    Start["IPriceResolutionService.ResolveProductPriceAsync()"] --> S1{"1. Member Group or Customer Segment\nFixed PriceListEntry?"}
-    S1 -- Found --> Exact["Return Exact Fixed Price\n(PresentmentUnitPriceOverride locked to checkout)"]
-    S1 -- None --> S2{"2. Active Market Fixed\nPriceListEntry for (Product, Currency)?"}
+    Start["IPriceResolutionService.ResolveProductPriceAsync()"] --> S1{"1. Member Group or Customer Segment<br/>Fixed PriceListEntry (matching MinQuantity)?"}
+    S1 -- Found --> Exact["Return Exact Fixed Price<br/>(PresentmentUnitPriceOverride locked to checkout)"]
+    S1 -- None --> S2{"2. Active Market Fixed<br/>PriceListEntry for (Product, Currency)?"}
     S2 -- Found --> Exact
-    S2 -- None --> S3{"3. Active Market % Adjustment\n+ FX Rate + Rounding Rule?"}
-    S3 -- Found --> MarketCalc["basePrice * (1 + pct%) * fxRate\n-> Apply Dot99 / Dot95 / NearestWhole"]
-    S3 -- None --> Fallback["4. Standard Live FX Conversion\n(ICurrencyConversionService)"]
+    S2 -- None --> S3{"3. Active Market % Adjustment<br/>+ FX Rate + MarketRoundingRule?"}
+    S3 -- Found --> MarketCalc["basePrice * (1 + pct%) * fxRate<br/>→ Apply None / NearestWhole / Dot99 / Dot95"]
+    S3 -- None --> Fallback["4. Standard Live FX Conversion<br/>(ICurrencyConversionService)"]
 ```
 
-## Exact Presentment Charging + Locked Store Reporting
+## Exact Presentment Charging, Locked Reporting &amp; Price Freeze
 
-When a shopper matches a **Fixed Price List** (for example, Store base currency `GBP`, US Market fixed price `$29.99`):
+When a shopper matches a **Fixed Price List** (for example, Store base currency `USD`, EU Market fixed price `€22.99`):
 
-1. Merchello stores `PresentmentUnitPriceOverride = 29.99` and `PriceListId` on the basket line item.
-2. The customer is charged **exactly `$29.99`**—never drifting to `$29.98` or `$30.00` from reverse FX division.
-3. At invoice creation, Merchello locks `PricingExchangeRate` and populates `Invoice.*InStoreCurrency` (`Round(29.99 / fxRate)`) for accurate single-currency accounting and analytics.
+1. Merchello stores `PresentmentUnitPriceOverride = 22.99`, `PriceListId`, and `MarketId` on the basket line item.
+2. The customer is charged **exactly `€22.99`**—never drifting to `€22.98` or `€23.00` from reverse FX division.
+3. At invoice creation, Merchello locks `PricingExchangeRate` and populates `Invoice.*InStoreCurrency` (`Round(22.99 / fxRate)`) for accurate single-currency accounting and analytics.
+4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Store Settings &rarr; Store** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
 
 ## Merchant Setup (Backoffice First)
 
 In multi-store installations, Markets and Price Lists are **scoped per store**—select the target store in the sidebar **Active Store** switcher first.
 
-1. Navigate to **Merchello &gt; Catalog &amp; Marketing &gt; Markets &amp; Price Lists**.
-2. Click **Create Market**, enter a **Name** (the **Alias** auto-slugifies, e.g., `European Union` &rarr; `european-union`), add covered **Countries** using the Country picker dropdown (rendered as removable chips), pick the **Currency** from the dropdown, optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Override**, **Percentage Adjustment** (e.g., `+5%`), and **Rounding Rule** (`None`, `NearestWhole`, `Dot99`, `Dot95`).
+1. Navigate to **Merchello &rarr; Catalog &amp; Marketing &rarr; Markets &amp; Price Lists**.
+2. Click **Create market**, enter a **Name**, pick covered **Countries**, choose the **Currency**, optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Mode** override, **Percentage Adjustment** (e.g. `+5%`), and **Rounding Rule** (`MarketRoundingRule`: `None = 0`, `NearestWhole = 10`, `Dot99 = 20`, `Dot95 = 30`).
 3. Switch to the **Price Lists** tab to create fixed per-currency or B2B price lists:
-   - Assign a Price List to a **Market** (dropdown), a **Customer Segment** (dropdown), or an **Umbraco Member Group** (B2B/VIP tiers).
-   - Select any Price List and use **Select Product Variant...** (Merchello's built-in Product Picker modal) to add exact SKU price overrides with optional `CompareAtPrice` and `MinQuantity` bulk breaks. Saved overrides display the product name and SKU directly in the table.
+   - Assign via `PriceListAssignmentType`: **`Market` (`0`)**, **`CustomerSegment` (`10`)**, or **`MemberGroup` (`20`)** (B2B/VIP tiers).
+   - Click **Entries** &rarr; **Select product variant...** to add exact SKU overrides with optional `CompareAtPrice` (strike-through retail price) and `MinQuantity` bulk breaks (e.g., `1+` at `€22.99`, `10+` at `€19.99`, `50+` at `€16.50`).
 
 !!! tip "Zero Impact on Existing Single-Currency Stores"
     If no Markets or Price Lists are created, Merchello falls back automatically to your store's base prices and live `ICurrencyConversionService` FX rates with zero configuration overhead.
 
-## Developer Customization (C#)
+## Developer Usage (C# &amp; Admin API)
 
 ```csharp
 var resolved = await priceResolutionService.ResolveProductPriceAsync(
@@ -55,19 +82,25 @@ var resolved = await priceResolutionService.ResolveProductPriceAsync(
         TargetCurrencyCode = "EUR",
         CountryCode = "DE",
         CustomerId = currentCustomerId,
-        Quantity = 5
+        Quantity = 10 // automatically matches MinQuantity = 10 bulk break if configured
     },
     cancellationToken);
 
-// resolved.UnitPrice -> exact Price List override or rounded Market price
+// resolved.UnitPrice                  -> exact Price List override or rounded Market price
+// resolved.CompareAtPrice             -> optional PriceListEntry.CompareAtPrice
 // resolved.IsFixedPresentmentOverride -> true when backed by a PriceListEntry
 // resolved.PriceListId / resolved.MarketId -> provenance for checkout & analytics
 ```
 
+### Backoffice REST Endpoints (`MarketsApiController`, `/umbraco/api/v1`)
+
+| Resource | Endpoints |
+| --- | --- |
+| **Markets** | `GET /markets?includeInactive=true`, `GET /markets/{id}`, `POST /markets`, `PUT /markets/{id}`, `DELETE /markets/{id}` |
+| **Price Lists** | `GET /price-lists?includeInactive=true`, `GET /price-lists/{id}`, `POST /price-lists`, `PUT /price-lists/{id}`, `DELETE /price-lists/{id}` |
+| **Price List Entries** | `PUT /price-lists/{id}/entries` (`List<UpsertPriceListEntryDto>`), `DELETE /price-lists/{id}/entries/{entryId}` |
+
 ## Related Guides
 
-- [Multi-Store Overview &amp; Backoffice Setup](multi-store.md)
-- [Multi-Store Storefront, Routing &amp; Checkout](multi-store-storefront.md)
-- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md)
-- [Tax Overview (Gross &amp; Net)](../tax/tax-overview.md)
-- [Price Display](../storefront/price-display.md)
+- [Multi-Store Overview &amp; Backoffice Setup](multi-store.md) &middot; [Multi-Store Storefront &amp; Routing](multi-store-storefront.md)
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) &middot; [Tax Overview (Gross &amp; Net)](../tax/tax-overview.md) &middot; [Price Display](../storefront/price-display.md)

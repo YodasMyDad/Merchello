@@ -23,7 +23,10 @@ export interface McpQuickConnectSnippetsDto {
   mcpServerUrl: string;
   claudeDesktopJson: string;
   cursorJson: string;
+  vsCodeJson?: string;
   claudeCodeCommand: string;
+  pairedUmbracoMcpJson?: string;
+  filteringHint?: string;
   localhostTunnelHint: string;
 }
 
@@ -52,6 +55,7 @@ export interface McpSelfTestResultDto {
   serverVersion: string;
   toolCount: number;
   resourceCount: number;
+  resourceTemplateCount?: number;
   promptCount: number;
   errorMessage?: string | null;
   steps: string[];
@@ -185,6 +189,7 @@ export interface McpProposalListItemDto {
   isExpired: boolean;
   dateCreatedUtc: string;
   executedAtUtc?: string | null;
+  requiredPermissions?: string[];
 }
 
 export interface McpProposalDetailDto extends McpProposalListItemDto {

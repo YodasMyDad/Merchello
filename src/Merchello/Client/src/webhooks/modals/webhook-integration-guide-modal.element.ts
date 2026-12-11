@@ -8,39 +8,10 @@ import type {
   WebhookIntegrationGuideModalData,
   WebhookIntegrationGuideModalValue,
 } from "@webhooks/modals/webhook-integration-guide-modal.token.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
-const INTEGRATION_GUIDE_CONTENT = `
-## Headers
-
-Every webhook request includes these headers:
-
-| Header | Description |
-|--------|-------------|
-| \`X-Merchello-Hmac-SHA256\` | Base64 HMAC-SHA256 signature (when using HMAC-SHA256 auth) |
-| \`X-Merchello-Hmac-SHA512\` | Base64 HMAC-SHA512 signature (when using HMAC-SHA512 auth) |
-| \`X-Merchello-Topic\` | Event type (e.g., \`order.created\`, \`shipment.status_changed\`, or \`test.ping\`) |
-| \`X-Merchello-Delivery-Id\` | Unique delivery GUID — use this key to make your handler idempotent |
-| \`X-Merchello-Timestamp\` | Unix timestamp (seconds, UTC) when the delivery attempt was sent |
-| \`Content-Type\` | \`application/json\` (default) |
-| \`User-Agent\` | \`Merchello-Webhooks/1.0\` |
-
-Other authentication modes send:
-- **Bearer Token:** \`Authorization: Bearer <token>\`
-- **API Key:** \`<AuthHeaderName>: <key>\` (defaults to \`X-Api-Key\`)
-- **Basic Auth:** \`Authorization: Basic <base64(username:password)>\`
-
----
-
-## Verifying HMAC Signatures
-
-To verify a webhook is genuinely from Merchello and hasn't been tampered with:
-
-1. Read the **exact raw request body bytes** (before JSON parsing or formatting)
-2. Read the signature from \`X-Merchello-Hmac-SHA256\` (or \`X-Merchello-Hmac-SHA512\` if configured for SHA-512)
-3. Compute the Base64-encoded HMAC over the raw UTF-8 body using your subscription secret
-4. Compare signatures using **constant-time comparison** (and reject missing or different-length headers)
-
-### C# (ASP.NET Core)
+const CODE_SNIPPETS = {
+  csharp: `### C# (ASP.NET Core)
 
 \`\`\`csharp
 using System.Security.Cryptography;
@@ -75,9 +46,8 @@ public async Task<IActionResult> HandleWebhook()
     // Process the webhook...
     return Ok();
 }
-\`\`\`
-
-### Node.js (Express)
+\`\`\``,
+  node: `### Node.js (Express)
 
 \`\`\`javascript
 const crypto = require('crypto');
@@ -113,9 +83,8 @@ app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
   // Process the webhook...
   res.status(200).send('OK');
 });
-\`\`\`
-
-### Python (Flask)
+\`\`\``,
+  python: `### Python (Flask)
 
 \`\`\`python
 import base64
@@ -147,15 +116,8 @@ def handle_webhook():
     payload = request.get_json()
     # Process the webhook...
     return 'OK', 200
-\`\`\`
-
----
-
-## Payload Structure
-
-Every event is wrapped in a standard JSON envelope:
-
-\`\`\`json
+\`\`\``,
+  payload: `\`\`\`json
 {
   "id": "0194f2b0-0000-7000-8000-000000000001",
   "topic": "order.created",
@@ -166,24 +128,8 @@ Every event is wrapped in a standard JSON envelope:
     "invoiceId": "..."
   }
 }
-\`\`\`
-
-Test deliveries sent from the backoffice use \`topic: "test.ping"\` with \`X-Merchello-Topic: test.ping\`.
-
----
-
-## Best Practices
-
-1. **Always verify signatures** — Reject unsigned or invalid requests with \`401 Unauthorized\` before parsing or acting on the payload.
-
-2. **Respond quickly with 2xx** — Return a \`2xx\` status within 5 seconds (queue heavy work asynchronously). Merchello treats any non-2xx response as a failure.
-
-3. **Use final URLs (no redirects)** — For SSRF security, Merchello does not follow \`301\`/\`302\`/\`307\`/\`308\` redirects. Configure the exact final HTTPS endpoint URL.
-
-4. **Handle retries idempotently** — Failed deliveries are retried automatically with backoff (default: 1m, 5m, 15m, 1h) and honor \`Retry-After\` on \`429\`/\`503\`. Deduplicate using \`X-Merchello-Delivery-Id\`.
-
-5. **Check timestamps** — Optionally reject deliveries whose \`X-Merchello-Timestamp\` is older than 5 minutes to limit replay windows.
-`;
+\`\`\``,
+};
 
 @customElement("merchello-webhook-integration-guide-modal")
 export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseElement<
@@ -194,7 +140,135 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._renderMarkdown();
+    void this._renderMarkdown();
+  }
+
+  private _buildGuideMarkdown(): string {
+    return [
+      `## ${localizeTerm(this, "merchelloWebhooks_guideHeadersHeading", "Headers")}`,
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideHeadersIntro",
+        "Every webhook request includes these headers:",
+      ),
+      "",
+      `| ${localizeTerm(this, "merchelloWebhooks_guideHeaderCol", "Header")} | ${localizeTerm(this, "merchelloCommon_description", "Description")} |`,
+      "|--------|-------------|",
+      `| \`X-Merchello-Hmac-SHA256\` | ${localizeTerm(this, "merchelloWebhooks_guideHeaderHmac256Desc", "Base64 HMAC-SHA256 signature (when using HMAC-SHA256 auth)")} |`,
+      `| \`X-Merchello-Hmac-SHA512\` | ${localizeTerm(this, "merchelloWebhooks_guideHeaderHmac512Desc", "Base64 HMAC-SHA512 signature (when using HMAC-SHA512 auth)")} |`,
+      `| \`X-Merchello-Topic\` | ${localizeTerm(this, "merchelloWebhooks_guideHeaderTopicDesc", "Event type (e.g., `order.created`, `shipment.status_changed`, or `test.ping`)")} |`,
+      `| \`X-Merchello-Delivery-Id\` | ${localizeTerm(this, "merchelloWebhooks_guideHeaderDeliveryIdDesc", "Unique delivery GUID — use this key to make your handler idempotent")} |`,
+      `| \`X-Merchello-Timestamp\` | ${localizeTerm(this, "merchelloWebhooks_guideHeaderTimestampDesc", "Unix timestamp (seconds, UTC) when the delivery attempt was sent")} |`,
+      `| \`Content-Type\` | ${localizeTerm(this, "merchelloWebhooks_guideHeaderContentTypeDesc", "`application/json` (default)")} |`,
+      "| `User-Agent` | `Merchello-Webhooks/1.0` |",
+      "",
+      localizeTerm(this, "merchelloWebhooks_guideOtherAuthIntro", "Other authentication modes send:"),
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideOtherAuthBearer",
+        "- **Bearer Token:** `Authorization: Bearer <token>`",
+      ),
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideOtherAuthApiKey",
+        "- **API Key:** `<AuthHeaderName>: <key>` (defaults to `X-Api-Key`)",
+      ),
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideOtherAuthBasic",
+        "- **Basic Auth:** `Authorization: Basic <base64(username:password)>`",
+      ),
+      "",
+      "---",
+      "",
+      `## ${localizeTerm(this, "merchelloWebhooks_guideVerifyHeading", "Verifying HMAC Signatures")}`,
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideVerifyIntro",
+        "To verify a webhook is genuinely from Merchello and hasn't been tampered with:",
+      ),
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideVerifyStep1",
+        "1. Read the **exact raw request body bytes** (before JSON parsing or formatting)",
+      ),
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideVerifyStep2",
+        "2. Read the signature from `X-Merchello-Hmac-SHA256` (or `X-Merchello-Hmac-SHA512` if configured for SHA-512)",
+      ),
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideVerifyStep3",
+        "3. Compute the Base64-encoded HMAC over the raw UTF-8 body using your subscription secret",
+      ),
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideVerifyStep4",
+        "4. Compare signatures using **constant-time comparison** (and reject missing or different-length headers)",
+      ),
+      "",
+      CODE_SNIPPETS.csharp,
+      "",
+      CODE_SNIPPETS.node,
+      "",
+      CODE_SNIPPETS.python,
+      "",
+      "---",
+      "",
+      `## ${localizeTerm(this, "merchelloWebhooks_guidePayloadHeading", "Payload Structure")}`,
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guidePayloadIntro",
+        "Every event is wrapped in a standard JSON envelope:",
+      ),
+      "",
+      CODE_SNIPPETS.payload,
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guidePayloadTestNote",
+        'Test deliveries sent from the backoffice use `topic: "test.ping"` with `X-Merchello-Topic: test.ping`.',
+      ),
+      "",
+      "---",
+      "",
+      `## ${localizeTerm(this, "merchelloWebhooks_guideBestPracticesHeading", "Best Practices")}`,
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guidePractice1",
+        "1. **Always verify signatures** — Reject unsigned or invalid requests with `401 Unauthorized` before parsing or acting on the payload.",
+      ),
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guidePractice2",
+        "2. **Respond quickly with 2xx** — Return a `2xx` status within 5 seconds (queue heavy work asynchronously). Merchello treats any non-2xx response as a failure.",
+      ),
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guidePractice3",
+        "3. **Use final URLs (no redirects)** — For SSRF security, Merchello does not follow `301`/`302`/`307`/`308` redirects. Configure the exact final HTTPS endpoint URL.",
+      ),
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guidePractice4",
+        "4. **Handle retries idempotently** — Failed deliveries are retried automatically with backoff (default: 1m, 5m, 15m, 1h) and honour `Retry-After` on `429`/`503`. Deduplicate using `X-Merchello-Delivery-Id`.",
+      ),
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guidePractice5",
+        "5. **Check timestamps** — Optionally reject deliveries whose `X-Merchello-Timestamp` is older than 5 minutes to limit replay windows.",
+      ),
+    ].join("\n");
   }
 
   private async _renderMarkdown(): Promise<void> {
@@ -203,7 +277,7 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
       gfm: true,
     });
 
-    const parsed = await marked.parse(INTEGRATION_GUIDE_CONTENT);
+    const parsed = await marked.parse(this._buildGuideMarkdown());
     this._renderedContent = DOMPurify.sanitize(parsed);
   }
 
@@ -212,8 +286,14 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
   }
 
   override render() {
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
     return html`
-      <umb-body-layout headline="Webhook Integration Guide">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloWebhooks_integrationGuideHeadline",
+          "Webhook Integration Guide",
+        )}>
         <div id="main">
           <uui-box>
             <div class="markdown-content">
@@ -224,8 +304,8 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
           </uui-box>
         </div>
 
-        <uui-button slot="actions" label="Close" look="secondary" @click=${this._handleClose}>
-          Close
+        <uui-button slot="actions" label=${closeLabel} look="secondary" @click=${this._handleClose}>
+          ${closeLabel}
         </uui-button>
       </umb-body-layout>
     `;
@@ -281,7 +361,7 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
     .markdown-content ul,
     .markdown-content ol {
       margin: var(--uui-size-space-3) 0;
-      padding-left: var(--uui-size-space-6);
+      padding-inline-start: var(--uui-size-space-6);
     }
 
     .markdown-content li {
@@ -321,7 +401,7 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
     .markdown-content td {
       border: 1px solid var(--uui-color-border);
       padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      text-align: left;
+      text-align: start;
     }
 
     .markdown-content th {

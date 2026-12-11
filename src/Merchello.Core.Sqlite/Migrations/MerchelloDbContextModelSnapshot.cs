@@ -15,7 +15,7 @@ namespace Merchello.Core.Sqlite.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("Merchello.Core.Accounting.Models.CustomOrderStatus", b =>
                 {
@@ -1687,6 +1687,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(0);
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("SummaryJson")
                         .HasColumnType("TEXT");
 
@@ -1707,6 +1710,8 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("StartedAtUtc");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("StoreId");
 
                     b.ToTable("merchelloDataSyncRuns", (string)null);
                 });
@@ -1828,6 +1833,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(0);
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("TotalRows")
                         .HasColumnType("INTEGER");
 
@@ -1841,6 +1849,8 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("EntityType");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("StoreId");
 
                     b.ToTable("merchelloDataSyncSessions", (string)null);
                 });
@@ -2136,6 +2146,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<DateTime>("DateCreated")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("DiscountCouponCodeId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("DiscountId")
                         .HasColumnType("TEXT");
 
@@ -2143,6 +2156,8 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DiscountCouponCodeId");
 
                     b.HasIndex("DiscountId");
 
@@ -4058,6 +4073,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(0);
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("WarningCount")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -4072,6 +4090,8 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("StartedAtUtc");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("StoreId");
 
                     b.ToTable("merchelloProductSyncRuns", (string)null);
                 });
@@ -4727,6 +4747,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("TEXT");
 
@@ -4743,6 +4766,9 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasIndex("LinkedCartId")
                         .HasDatabaseName("IX_merchelloProtocolSessions_LinkedCartId");
+
+                    b.HasIndex("StoreId")
+                        .HasDatabaseName("IX_merchelloProtocolSessions_StoreId");
 
                     b.ToTable("merchelloProtocolSessions", (string)null);
                 });

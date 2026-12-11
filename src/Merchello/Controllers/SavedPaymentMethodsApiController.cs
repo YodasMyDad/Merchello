@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Payments;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -177,34 +178,8 @@ public class SavedPaymentMethodsApiController(
     }
 
     private static string? FormatExpiry(int? month, int? year)
-    {
-        if (!month.HasValue || !year.HasValue || month.Value is < 1 or > 12 || year.Value < 0)
-        {
-            return null;
-        }
-        // Format as MM/YY
-        return $"{month.Value:D2}/{year.Value % 100:D2}";
-    }
+        => SavedPaymentMethodExpiryHelper.FormatExpiry(month, year);
 
     private static bool IsExpired(int? month, int? year)
-    {
-        if (!month.HasValue || !year.HasValue)
-        {
-            return false;
-        }
-
-        var normalizedYear = year.Value is >= 0 and < 100
-            ? 2000 + year.Value
-            : year.Value;
-
-        if (month.Value is < 1 or > 12 || normalizedYear is < 1900 or > 9998)
-        {
-            return false;
-        }
-
-        var now = DateTime.UtcNow;
-        // Card expires at the end of the expiry month
-        var expiryDate = new DateTime(normalizedYear, month.Value, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
-        return now >= expiryDate;
-    }
+        => SavedPaymentMethodExpiryHelper.IsExpired(month, year);
 }

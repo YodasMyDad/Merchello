@@ -6,7 +6,10 @@ import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import {
   DiscountCategory,
   DISCOUNT_CATEGORIES,
+  getDiscountCategoryDescription,
+  getDiscountCategoryLabel,
 } from "@discounts/types/discount.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type {
   SelectDiscountTypeModalData,
   SelectDiscountTypeModalValue,
@@ -36,10 +39,14 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
 
   override render() {
     return html`
-      <uui-dialog-layout headline="Create Discount">
+      <uui-dialog-layout headline=${localizeTerm(this, "merchelloDiscounts_createDiscountHeadline", "Create Discount")}>
         <div id="main">
           <p class="description">
-            Select the type of discount you want to create.
+            ${localizeTerm(
+              this,
+              "merchelloDiscounts_selectTypeDescription",
+              "Select the type of discount you want to create.",
+            )}
           </p>
 
           <div class="category-grid">
@@ -56,8 +63,8 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
                     <uui-icon name="${cat.icon}"></uui-icon>
                   </div>
                   <div class="category-content">
-                    <div class="category-label">${cat.label}</div>
-                    <div class="category-description">${cat.description}</div>
+                    <div class="category-label">${getDiscountCategoryLabel(this, cat.category, cat.label)}</div>
+                    <div class="category-description">${getDiscountCategoryDescription(this, cat.category, cat.description)}</div>
                   </div>
                 </button>
               `
@@ -67,21 +74,21 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
 
         <uui-button
           slot="actions"
-          label="Cancel"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           look="secondary"
           @click=${this._handleCancel}
         >
-          Cancel
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"
-          label="Continue"
+          label=${localizeTerm(this, "merchelloCommon_continue", "Continue")}
           look="primary"
           color="positive"
           @click=${this._handleContinue}
           ?disabled=${this._selectedCategory === null}
         >
-          Continue
+          ${localizeTerm(this, "merchelloCommon_continue", "Continue")}
         </uui-button>
       </uui-dialog-layout>
     `;
@@ -122,7 +129,7 @@ export class MerchelloSelectDiscountTypeModalElement extends UmbModalBaseElement
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-surface);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
       transition: border-color 0.15s ease, background-color 0.15s ease;
     }
 

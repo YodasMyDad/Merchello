@@ -455,4 +455,322 @@ public class PaymentCaptureAndWebhookReconciliationTests : IClassFixture<Service
                 It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    [Fact]
+    public async Task NetsEasy_AuthorizeCaptureThenChargeCreatedWebhook_DoesNotInsertDuplicatePayment()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 100m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var (managerMock, providerMock) = CreateAuthCaptureProviderMock("nets-easy");
+        providerMock
+            .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PaymentResult.Authorized("nets_pay_100", 100m));
+        providerMock
+            .Setup(p => p.CapturePaymentAsync("nets_pay_100", 100m, invoice.CurrencyCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PaymentCaptureResult.Successful("nets_pay_100", 100m, replacePaymentTransactionId: false));
+        providerMock
+            .Setup(p => p.ValidateWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        providerMock
+            .Setup(p => p.ProcessWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.PaymentCompleted,
+                transactionId: "nets_pay_100",
+                invoiceId: invoice.Id,
+                amount: 100m,
+                eventId: "evt_nets_chg_1",
+                currencyCode: invoice.CurrencyCode,
+                isAuthorizedOnly: false));
+
+        var service = CreateService(managerMock.Object);
+
+        // 1. Authorize -> 2. Manual capture (retains nets_pay_100)
+        var auth = await service.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = "nets-easy",
+            Amount = 100m
+        });
+        auth.Success.ShouldBeTrue();
+
+        var cap = await service.CapturePaymentAsync(new CapturePaymentParameters
+        {
+            PaymentId = auth.ResultObject!.Id,
+            Amount = 100m
+        });
+        cap.Success.ShouldBeTrue();
+        cap.ResultObject!.TransactionId.ShouldBe("nets_pay_100");
+
+        // 3. Subsequent payment.charge.created.v2 webhook arrives with TransactionId = nets_pay_100
+        var securityMock = new Mock<IWebhookSecurityService>();
+        securityMock.Setup(s => s.TryMarkAsProcessingAsync("nets-easy", "evt_nets_chg_1", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var controller = new PaymentWebhookController(
+            managerMock.Object,
+            service,
+            _invoiceService,
+            securityMock.Object,
+            NullLogger<PaymentWebhookController>.Instance);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
+        var bytes = Encoding.UTF8.GetBytes("""{"id":"evt_nets_chg_1"}""");
+        httpContext.Request.Body = new MemoryStream(bytes);
+        httpContext.Request.ContentLength = bytes.Length;
+        httpContext.Request.ContentType = "application/json";
+        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+
+        var response = await controller.HandleWebhook("nets-easy");
+        response.ShouldBeOfType<OkObjectResult>();
+
+        var payments = (await service.GetPaymentsForInvoiceAsync(invoice.Id)).ToList();
+        payments.Count.ShouldBe(1);
+        payments[0].TransactionId.ShouldBe("nets_pay_100");
+        payments[0].CaptureStatus.ShouldBe(PaymentCaptureStatus.Captured);
+    }
+
+    [Fact]
+    public async Task WorldPay_CheckoutLinkDataThenSentForSettlementWebhookWithPaymentId_ReconcilesWithoutDuplicateRow()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 75m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var recorded = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = "worldpay",
+            TransactionId = "link_data_tok_xyz",
+            Amount = 75m,
+            CaptureStatus = PaymentCaptureStatus.Authorized
+        });
+        recorded.Success.ShouldBeTrue();
+
+        var (managerMock, providerMock) = CreateAuthCaptureProviderMock("worldpay");
+        providerMock
+            .Setup(p => p.ValidateWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        providerMock
+            .Setup(p => p.ProcessWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.PaymentCompleted,
+                transactionId: "wp_payment_id_999",
+                invoiceId: invoice.Id,
+                amount: 75m,
+                eventId: "evt_wp_settled_1",
+                currencyCode: invoice.CurrencyCode,
+                isAuthorizedOnly: false));
+
+        var securityMock = new Mock<IWebhookSecurityService>();
+        securityMock.Setup(s => s.TryMarkAsProcessingAsync("worldpay", "evt_wp_settled_1", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var controller = new PaymentWebhookController(
+            managerMock.Object,
+            _paymentService,
+            _invoiceService,
+            securityMock.Object,
+            NullLogger<PaymentWebhookController>.Instance);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
+        var bytes = Encoding.UTF8.GetBytes("""{"eventId":"evt_wp_settled_1"}""");
+        httpContext.Request.Body = new MemoryStream(bytes);
+        httpContext.Request.ContentLength = bytes.Length;
+        httpContext.Request.ContentType = "application/json";
+        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+
+        var response = await controller.HandleWebhook("worldpay");
+        response.ShouldBeOfType<OkObjectResult>();
+
+        var payments = (await _paymentService.GetPaymentsForInvoiceAsync(invoice.Id)).ToList();
+        payments.Count.ShouldBe(1);
+        payments[0].TransactionId.ShouldBe("link_data_tok_xyz");
+        payments[0].CaptureStatus.ShouldBe(PaymentCaptureStatus.Captured);
+    }
+
+    [Fact]
+    public async Task CaptureWebhookWithOriginalTransactionId_AndBuckarooCancelAuthorize_TransitionExistingAuthorizedPayment()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice1 = dataBuilder.CreateInvoice(total: 90m);
+        var invoice2 = dataBuilder.CreateInvoice(total: 45m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // 1. PayPal / Buckaroo capture webhook with OriginalTransactionId transitions Authorized -> Captured without duplicating
+        var auth1 = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice1.Id,
+            ProviderAlias = "paypal",
+            TransactionId = "AUTH-PP-1",
+            Amount = 90m,
+            CaptureStatus = PaymentCaptureStatus.Authorized
+        });
+        auth1.Success.ShouldBeTrue();
+
+        var capRecord = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice1.Id,
+            ProviderAlias = "paypal",
+            TransactionId = "CAP-PP-1",
+            OriginalTransactionId = "AUTH-PP-1",
+            Amount = 90m,
+            CaptureStatus = PaymentCaptureStatus.Captured
+        });
+        capRecord.Success.ShouldBeTrue();
+
+        var inv1Payments = (await _paymentService.GetPaymentsForInvoiceAsync(invoice1.Id)).ToList();
+        inv1Payments.Count.ShouldBe(1);
+        inv1Payments[0].TransactionId.ShouldBe("CAP-PP-1");
+        inv1Payments[0].CaptureStatus.ShouldBe(PaymentCaptureStatus.Captured);
+
+        // 2. Buckaroo CancelAuthorize webhook carries TransactionId = BRQ-VOID-1 and OriginalTransactionId = BRQ-AUTH-2
+        var auth2 = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice2.Id,
+            ProviderAlias = "buckaroo",
+            TransactionId = "BRQ-AUTH-2",
+            Amount = 45m,
+            CaptureStatus = PaymentCaptureStatus.Authorized
+        });
+        auth2.Success.ShouldBeTrue();
+
+        var (managerMock, providerMock) = CreateAuthCaptureProviderMock("buckaroo");
+        providerMock
+            .Setup(p => p.ValidateWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        providerMock
+            .Setup(p => p.ProcessWebhookAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.PaymentCancelled,
+                transactionId: "BRQ-VOID-1",
+                invoiceId: invoice2.Id,
+                amount: 45m,
+                eventId: "evt_brq_cancel_1",
+                currencyCode: invoice2.CurrencyCode,
+                originalTransactionId: "BRQ-AUTH-2"));
+
+        var securityMock = new Mock<IWebhookSecurityService>();
+        securityMock.Setup(s => s.TryMarkAsProcessingAsync("buckaroo", "evt_brq_cancel_1", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var controller = new PaymentWebhookController(
+            managerMock.Object,
+            _paymentService,
+            _invoiceService,
+            securityMock.Object,
+            NullLogger<PaymentWebhookController>.Instance);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
+        var bytes = Encoding.UTF8.GetBytes("""{"event":"cancel"}""");
+        httpContext.Request.Body = new MemoryStream(bytes);
+        httpContext.Request.ContentLength = bytes.Length;
+        httpContext.Request.ContentType = "application/json";
+        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+
+        var cancelResponse = await controller.HandleWebhook("buckaroo");
+        cancelResponse.ShouldBeOfType<OkObjectResult>();
+
+        var inv2Payments = (await _paymentService.GetPaymentsForInvoiceAsync(invoice2.Id)).ToList();
+        inv2Payments.Count.ShouldBe(1);
+        inv2Payments[0].CaptureStatus.ShouldBe(PaymentCaptureStatus.Voided);
+        inv2Payments[0].PaymentSuccess.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RecordWebhookRefundAsync_WithNullOrZeroAmountWithoutExplicitIsFullRefund_DoesNotFabricateFullRefund()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var invoice = dataBuilder.CreateInvoice(total: 100m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var recorded = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = "shoppay",
+            TransactionId = "sp_paid_100",
+            Amount = 100m
+        });
+        recorded.Success.ShouldBeTrue();
+
+        var nullAmountRefund = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
+        {
+            ProviderAlias = "shoppay",
+            RefundTransactionId = "sp_ref_null",
+            OriginalTransactionId = "sp_paid_100",
+            Amount = null,
+            IsFullRefund = false,
+            CurrencyCode = invoice.CurrencyCode,
+            WebhookEventId = "evt_sp_ref_null"
+        });
+
+        nullAmountRefund.ResultObject.ShouldBeNull();
+        (await _paymentService.GetInvoicePaymentStatusAsync(invoice.Id)).ShouldBe(InvoicePaymentStatus.Paid);
+
+        var explicitFullRefund = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
+        {
+            ProviderAlias = "shoppay",
+            RefundTransactionId = "sp_ref_full",
+            OriginalTransactionId = "sp_paid_100",
+            Amount = null,
+            IsFullRefund = true,
+            CurrencyCode = invoice.CurrencyCode,
+            WebhookEventId = "evt_sp_ref_full"
+        });
+
+        explicitFullRefund.Success.ShouldBeTrue();
+        explicitFullRefund.ResultObject.ShouldNotBeNull();
+        explicitFullRefund.ResultObject!.Amount.ShouldBe(-100m);
+        (await _paymentService.GetInvoicePaymentStatusAsync(invoice.Id)).ShouldBe(InvoicePaymentStatus.Refunded);
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_OrderLinesIncludeShippingTaxAndNeverEmitZeroRateWithPositiveTax()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var warehouse = dataBuilder.CreateWarehouse("Main", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 10m);
+        var invoice = dataBuilder.CreateInvoice(total: 132m);
+        invoice.SubTotal = 100m;
+        invoice.Discount = 0m;
+        invoice.Tax = 22m; // £20 item VAT + £2 shipping VAT (20% on £10 shipping)
+        invoice.Total = 132m;
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);
+        order.ShippingCost = 10m;
+        dataBuilder.CreateLineItem(order, name: "Widget", quantity: 1, amount: 100m, isTaxable: true, taxRate: 20m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        PaymentRequest? capturedRequest = null;
+        var (managerMock, providerMock) = CreateAuthCaptureProviderMock("klarna");
+        providerMock
+            .Setup(p => p.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<PaymentRequest, CancellationToken>((req, _) => capturedRequest = req)
+            .ReturnsAsync(PaymentSessionResult.Redirect("https://klarna.test/hpp", "sess_1"));
+
+        var service = CreateService(managerMock.Object);
+        var session = await service.CreatePaymentSessionAsync(new CreatePaymentSessionParameters
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = "klarna",
+            MethodAlias = "klarna-pay-later",
+            ReturnUrl = "https://shop.test/return",
+            CancelUrl = "https://shop.test/cancel"
+        });
+
+        session.Success.ShouldBeTrue();
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest!.OrderLines.ShouldNotBeNull();
+        capturedRequest.OrderLines!.Sum(l => l.TotalAmount).ShouldBe(132m);
+
+        var shippingLine = capturedRequest.OrderLines.Single(l => l.Type == "shipping_fee");
+        shippingLine.TotalAmount.ShouldBe(12m);
+        shippingLine.TaxAmount.ShouldBe(2m);
+        shippingLine.TaxRate.ShouldBe(20m);
+
+        // Invariant: NEVER emit a line with TaxRate == 0 and TaxAmount > 0
+        capturedRequest.OrderLines.ShouldNotContain(l => l.TaxRate == 0m && l.TaxAmount > 0m);
+    }
 }

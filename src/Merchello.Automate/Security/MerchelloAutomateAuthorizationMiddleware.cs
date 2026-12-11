@@ -1,13 +1,16 @@
 using System.Reflection;
 using Merchello.Automate.Configuration;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Data;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Automate.Core.Actions;
 using Umbraco.Automate.Core.Actions.Middleware;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Automate.Security;
 
@@ -59,11 +62,11 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
         }
 
         var requestedStore = ExtractStoreIdSetting(context.Settings);
-        Guid? resolvedStoreId = null;
+        Guid? requestedStoreId = null;
         if (!string.IsNullOrWhiteSpace(requestedStore))
         {
-            resolvedStoreId = await ResolveStoreIdAsync(requestedStore, cancellationToken);
-            if (!resolvedStoreId.HasValue || resolvedStoreId.Value == Guid.Empty)
+            requestedStoreId = await ResolveStoreIdAsync(requestedStore, cancellationToken);
+            if (!requestedStoreId.HasValue || requestedStoreId.Value == Guid.Empty)
             {
                 var reason = $"Requested store '{requestedStore}' was not found.";
                 context.LogError(reason);
@@ -72,9 +75,29 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
                     StepRunErrorCategory.Authentication);
             }
         }
-        else if (serviceScopeFactory is not null)
+
+        Guid? entityStoreId = null;
+        if (serviceScopeFactory is not null)
         {
-            resolvedStoreId = await ResolveTargetEntityOrDefaultStoreIdAsync(context.Settings, cancellationToken);
+            entityStoreId = await ResolveTargetEntityStoreIdAsync(context.Settings, cancellationToken);
+        }
+
+        if (requestedStoreId.HasValue &&
+            entityStoreId.HasValue &&
+            entityStoreId.Value != Guid.Empty &&
+            requestedStoreId.Value != entityStoreId.Value)
+        {
+            const string reason = "Requested store does not match the target entity's owning store.";
+            context.LogError(reason);
+            return ActionResult.Failed(
+                new UnauthorizedAccessException(reason),
+                StepRunErrorCategory.Authentication);
+        }
+
+        var resolvedStoreId = requestedStoreId ?? entityStoreId;
+        if ((!resolvedStoreId.HasValue || resolvedStoreId.Value == Guid.Empty) && serviceScopeFactory is not null)
+        {
+            resolvedStoreId = await ResolveDefaultStoreIdAsync(cancellationToken);
         }
 
         if (resolvedStoreId.HasValue && resolvedStoreId.Value != Guid.Empty)
@@ -91,6 +114,21 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
                 return ActionResult.Failed(
                     new UnauthorizedAccessException(reason),
                     StepRunErrorCategory.Authentication);
+            }
+
+            if (serviceScopeFactory is not null)
+            {
+                var allowlistError = await ValidateCatalogAndWarehouseAllowlistsAsync(
+                    resolvedStoreId.Value,
+                    context.Settings,
+                    cancellationToken);
+                if (allowlistError is not null)
+                {
+                    context.LogError(allowlistError);
+                    return ActionResult.Failed(
+                        new UnauthorizedAccessException(allowlistError),
+                        StepRunErrorCategory.Authentication);
+                }
             }
         }
 
@@ -137,9 +175,27 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
         return store?.Id;
     }
 
-    private async Task<Guid?> ResolveTargetEntityOrDefaultStoreIdAsync(object? settings, CancellationToken cancellationToken)
+    private async Task<Guid?> ResolveDefaultStoreIdAsync(CancellationToken cancellationToken)
     {
         if (serviceScopeFactory is null)
+        {
+            return null;
+        }
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+        if (multiStoreService is null)
+        {
+            return null;
+        }
+
+        var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+        return defaultStore?.Id;
+    }
+
+    private async Task<Guid?> ResolveTargetEntityStoreIdAsync(object? settings, CancellationToken cancellationToken)
+    {
+        if (serviceScopeFactory is null || settings is null)
         {
             return null;
         }
@@ -191,14 +247,114 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
             var sub = subService is not null ? await subService.GetByIdAsync(subId, cancellationToken) : null;
             entityStoreId = sub?.StoreId;
         }
-
-        if (entityStoreId.HasValue && entityStoreId.Value != Guid.Empty)
+        else if (TryExtractGuidSetting(settings, "ShipmentId", out var shipmentId))
         {
-            return entityStoreId.Value;
+            var efScopeProvider = sp.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+            if (efScopeProvider is not null)
+            {
+                using var efScope = efScopeProvider.CreateScope();
+                entityStoreId = await efScope.ExecuteWithContextAsync(async db =>
+                    await db.Shipments
+                        .AsNoTracking()
+                        .Where(s => s.Id == shipmentId)
+                        .Select(s => s.Order.StoreId ?? (s.Order.Invoice != null ? s.Order.Invoice.StoreId : null))
+                        .FirstOrDefaultAsync(cancellationToken));
+                efScope.Complete();
+            }
+        }
+        else if (TryExtractGuidSetting(settings, "FeedId", out var feedId))
+        {
+            var efScopeProvider = sp.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+            if (efScopeProvider is not null)
+            {
+                using var efScope = efScopeProvider.CreateScope();
+                entityStoreId = await efScope.ExecuteWithContextAsync(async db =>
+                    await db.ProductFeeds
+                        .AsNoTracking()
+                        .Where(f => f.Id == feedId)
+                        .Select(f => f.StoreId)
+                        .FirstOrDefaultAsync(cancellationToken));
+                efScope.Complete();
+            }
         }
 
-        var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
-        return defaultStore?.Id;
+        return entityStoreId.HasValue && entityStoreId.Value != Guid.Empty
+            ? entityStoreId.Value
+            : null;
+    }
+
+    private async Task<string?> ValidateCatalogAndWarehouseAllowlistsAsync(
+        Guid storeId,
+        object? settings,
+        CancellationToken cancellationToken)
+    {
+        if (serviceScopeFactory is null || settings is null)
+        {
+            return null;
+        }
+
+        var hasWarehouseId = TryExtractGuidSetting(settings, "WarehouseId", out var warehouseId);
+        var hasProductRootId = TryExtractGuidSetting(settings, "ProductRootId", out var productRootId);
+        var hasProductId = TryExtractGuidSetting(settings, "ProductId", out var productId);
+        if (!hasWarehouseId && !hasProductRootId && !hasProductId)
+        {
+            return null;
+        }
+
+        using var scope = serviceScopeFactory.CreateScope();
+        var sp = scope.ServiceProvider;
+        var multiStoreService = sp.GetService<IMerchelloMultiStoreService>();
+        if (multiStoreService is null)
+        {
+            return null;
+        }
+
+        if (hasWarehouseId)
+        {
+            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeId, cancellationToken);
+            if (allowedWarehouseIds is not null && !allowedWarehouseIds.Contains(warehouseId))
+            {
+                return $"Warehouse '{warehouseId}' is not assigned to store '{storeId}'.";
+            }
+        }
+
+        if (hasProductRootId || hasProductId)
+        {
+            var allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeId, cancellationToken);
+            if (allowedProductRootIds is not null)
+            {
+                if (hasProductRootId && !allowedProductRootIds.Contains(productRootId))
+                {
+                    return $"Product root '{productRootId}' is not assigned to store '{storeId}'.";
+                }
+
+                if (hasProductId)
+                {
+                    var efScopeProvider = sp.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+                    if (efScopeProvider is not null)
+                    {
+                        Guid? owningRootId;
+                        using (var efScope = efScopeProvider.CreateScope())
+                        {
+                            owningRootId = await efScope.ExecuteWithContextAsync(async db =>
+                                await db.Products
+                                    .AsNoTracking()
+                                    .Where(p => p.Id == productId)
+                                    .Select(p => (Guid?)p.ProductRootId)
+                                    .FirstOrDefaultAsync(cancellationToken));
+                            efScope.Complete();
+                        }
+
+                        if (owningRootId.HasValue && !allowedProductRootIds.Contains(owningRootId.Value))
+                        {
+                            return $"Product '{productId}' is not assigned to store '{storeId}'.";
+                        }
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     private static bool TryExtractGuidSetting(object? settings, string propertyName, out Guid value)

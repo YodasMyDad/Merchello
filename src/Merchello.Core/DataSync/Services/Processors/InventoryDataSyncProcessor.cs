@@ -8,6 +8,7 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
@@ -22,7 +23,9 @@ public class InventoryDataSyncProcessor(
     IWarehouseService warehouseService,
     DataSyncIssueFactory issueFactory,
     DataSyncRunRecordFactory recordFactory,
-    ILogger<InventoryDataSyncProcessor> logger) : IDataSyncEntityProcessor
+    ILogger<InventoryDataSyncProcessor> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
 {
     public DataSyncEntityType EntityType => DataSyncEntityType.Inventory;
 
@@ -37,12 +40,15 @@ public class InventoryDataSyncProcessor(
             .ToList();
 
         var warehouses = await warehouseService.GetWarehouses(ct);
+        var allowedWarehouseIds = warehouses.Select(w => w.Id).ToHashSet();
         var warehousesByName = warehouses
             .Where(w => !string.IsNullOrWhiteSpace(w.Name))
             .GroupBy(w => w.Name!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
 
-        var defaultWarehouseId = opts.DefaultWarehouseId ?? warehouses.FirstOrDefault()?.Id;
+        var defaultWarehouseId = opts.DefaultWarehouseId.HasValue && allowedWarehouseIds.Contains(opts.DefaultWarehouseId.Value)
+            ? opts.DefaultWarehouseId.Value
+            : warehouses.FirstOrDefault()?.Id;
         if (!defaultWarehouseId.HasValue)
         {
             result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import,
@@ -50,15 +56,26 @@ public class InventoryDataSyncProcessor(
             return result;
         }
 
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
+
         // Preload SKU -> (ProductId, ProductRootId, ExistingStockByWarehouse)
         Dictionary<string, (Guid ProductId, Guid ProductRootId, Dictionary<Guid, int> WarehouseStocks)> skuLookup;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             skuLookup = await scope.ExecuteWithContextAsync(async db =>
             {
-                var products = await db.Products.AsNoTracking()
+                var query = db.Products.AsNoTracking()
                     .Include(p => p.ProductWarehouses)
-                    .Where(p => p.Sku != null && p.Sku != "")
+                    .Where(p => p.Sku != null && p.Sku != "");
+
+                if (allowedProductRootIds != null)
+                {
+                    query = allowedProductRootIds.Count == 0
+                        ? query.Where(_ => false)
+                        : query.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
+                }
+
+                var products = await query
                     .Select(p => new
                     {
                         p.Id,
@@ -106,7 +123,7 @@ public class InventoryDataSyncProcessor(
             }
 
             var locationName = row.Get("Location");
-            var warehouseId = ResolveWarehouseId(locationName, opts, warehousesByName, defaultWarehouseId.Value);
+            var warehouseId = ResolveWarehouseId(locationName, opts, warehousesByName, allowedWarehouseIds, defaultWarehouseId.Value);
 
             var stockQty = opts.InventoryStockSource == DataSyncInventoryStockSource.OnHand
                 ? (row.GetInt("OnHand") ?? row.GetInt("Available"))
@@ -260,6 +277,14 @@ public class InventoryDataSyncProcessor(
         int[] itemCounter,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
+        var allowedWarehouseIds = await ResolveAllowedWarehouseIdsAsync(cancellationToken);
+        if ((allowedProductRootIds != null && allowedProductRootIds.Count == 0) ||
+            (allowedWarehouseIds != null && allowedWarehouseIds.Count == 0))
+        {
+            yield break;
+        }
+
         var batchSize = Math.Max(1, ExportBatchSize);
         (Guid ProductId, Guid WarehouseId)? lastKey = null;
 
@@ -273,6 +298,16 @@ public class InventoryDataSyncProcessor(
                 batch = await scope.ExecuteWithContextAsync(async db =>
                 {
                     var query = db.ProductWarehouses.AsNoTracking();
+                    if (allowedProductRootIds != null)
+                    {
+                        query = query.Where(pw => allowedProductRootIds.Contains(pw.Product.ProductRootId));
+                    }
+
+                    if (allowedWarehouseIds != null)
+                    {
+                        query = query.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
+                    }
+
                     if (lastKey.HasValue)
                     {
                         var lastProductId = lastKey.Value.ProductId;
@@ -346,11 +381,13 @@ public class InventoryDataSyncProcessor(
         string? locationName,
         DataSyncImportOptionsDto opts,
         Dictionary<string, Guid> warehousesByName,
+        HashSet<Guid> allowedWarehouseIds,
         Guid fallbackWarehouseId)
     {
         if (!string.IsNullOrWhiteSpace(locationName))
         {
-            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId))
+            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId) &&
+                allowedWarehouseIds.Contains(mappedId))
             {
                 return mappedId;
             }
@@ -362,5 +399,31 @@ public class InventoryDataSyncProcessor(
         }
 
         return fallbackWarehouseId;
+    }
+
+    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+    }
+
+    private async Task<HashSet<Guid>?> ResolveAllowedWarehouseIdsAsync(CancellationToken ct)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
     }
 }

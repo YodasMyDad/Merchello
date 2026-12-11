@@ -7,7 +7,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
     name: "Merchello Filter Value Picker",
     element: () => import("@property-editors/filter-value-picker/property-editor-ui-filter-value-picker.element.js"),
     meta: {
-      label: "Filter Value Picker",
+      label: "#merchelloPropertyEditors_filterValuePickerLabel",
       icon: "icon-tags",
       group: "Merchello",
       propertyEditorSchemaAlias: "Umbraco.Plain.String",
@@ -15,17 +15,15 @@ export const manifests: ManifestPropertyEditorUi[] = [
         properties: [
           {
             alias: "maxItems",
-            label: "Maximum items",
-            description:
-              "Maximum filters allowed (1 = single select, 0 = unlimited)",
+            label: "#merchelloPropertyEditors_maxItemsLabel",
+            description: "{#merchelloPropertyEditors_maxFiltersDescription}",
             propertyEditorUiAlias: "Umb.PropertyEditorUi.Integer",
             config: [{ alias: "min", value: 0 }],
           },
           {
             alias: "filterGroupId",
-            label: "Restrict to Group",
-            description:
-              "Optional: Only show filters from this group",
+            label: "#merchelloPropertyEditors_restrictToGroupLabel",
+            description: "{#merchelloPropertyEditors_restrictToGroupDescription}",
             propertyEditorUiAlias: "Merchello.PropertyEditorUi.FilterGroupPicker",
           },
         ],

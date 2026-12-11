@@ -39,4 +39,13 @@ public sealed class GetCustomerActionSettings
         VisibleWhenValues = ["MemberKey"],
         SortOrder = 4)]
     public string? MemberKey { get; set; }
+
+    [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope for order count and spend metrics. Leave blank to use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        SupportsBindings = true,
+        Group = "Advanced",
+        SortOrder = 9)]
+    public string? StoreId { get; set; }
 }

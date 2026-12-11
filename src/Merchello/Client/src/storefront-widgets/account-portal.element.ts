@@ -1,5 +1,18 @@
-import { LitElement, html, css, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { LitElement, html, css, nothing, type PropertyValues } from "lit";
+import { property, state } from "lit/decorators.js";
+import {
+  MERCHELLO_EVENTS,
+  buildRequestInit,
+  defineCustomElement,
+  dispatchMerchelloEvent,
+  formatWidgetString,
+  resolveCheckoutUrl,
+  resolveSafeExternalUrl,
+  resolveSafeUrl,
+  resolveStoreKey,
+  resolveWidgetCulture,
+  resolveWidgetDirection,
+} from "./widget-utils.js";
 
 export interface PortalProfile {
   id: string;
@@ -135,9 +148,9 @@ function normalizeSubscriptionStatus(status: number | string): string {
   return status;
 }
 
-function formatMoney(amount: number, currencyCode: string): string {
+function formatMoney(amount: number, currencyCode: string, locale?: string): string {
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(locale?.trim() || undefined, {
       style: "currency",
       currency: currencyCode || "USD",
     }).format(amount);
@@ -147,23 +160,11 @@ function formatMoney(amount: number, currencyCode: string): string {
 }
 
 export function getSafeTrackingUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.href;
-    }
-  } catch {
-    // Invalid URL
-  }
-  return null;
+  return resolveSafeExternalUrl(url);
 }
 
 type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
 
-@customElement("merchello-account-portal")
 export class MerchelloAccountPortalElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/account";
@@ -180,6 +181,9 @@ export class MerchelloAccountPortalElement extends LitElement {
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
 
+  @property({ type: String })
+  public culture = "";
+
   @state() private _activeTab: PortalTab = "orders";
   @state() private _loading = true;
   @state() private _unauthenticated = false;
@@ -195,6 +199,11 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _downloads: PortalDownload[] = [];
   @state() private _paymentMethods: PortalSavedMethod[] = [];
   @state() private _subscriptions: PortalSubscription[] = [];
+  @state() private _strings: Record<string, string> = {};
+  @state() private _dir: "ltr" | "rtl" = "ltr";
+
+  private _loadedLocalizationCulture: string | null = null;
+  private _localizationPromise: Promise<void> | null = null;
 
   // Profile edit fields
   @state() private _firstName = "";
@@ -213,43 +222,134 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _addrCountry = "US";
   @state() private _addrDefault = true;
 
+  private _refreshRequestId = 0;
+  private _refreshAbortController: AbortController | null = null;
+  private _orderDetailRequestId = 0;
+  private _orderDetailAbortController: AbortController | null = null;
+
   override connectedCallback(): void {
     super.connectedCallback();
     void this.refresh();
   }
 
-  private _resolveStoreKey(): string | null {
-    const explicit = this.storeKey?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { storeKey?: string | null } }).merchelloStore?.storeKey?.trim();
-    if (fromWindow) return fromWindow;
-    const fromMeta = document.querySelector<HTMLMetaElement>('meta[name="merchello-store"]')?.content?.trim();
-    if (fromMeta) return fromMeta;
-    const fromQuery = new URLSearchParams(window.location.search).get("storeId")?.trim();
-    return fromQuery || null;
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._refreshAbortController?.abort();
+    this._refreshAbortController = null;
+    this._orderDetailAbortController?.abort();
+    this._orderDetailAbortController = null;
   }
 
+  protected override updated(changedProperties: PropertyValues): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("culture")) {
+      this._dir = resolveWidgetDirection(this.culture);
+      void this._ensureLocalizationLoaded();
+    }
+  }
+
+  private _resolveCulture(): string {
+    return resolveWidgetCulture(this.culture);
+  }
+
+  private _storefrontApiUrl(path: string): string {
+    const base = this.apiBase.replace(/\/+$/, "");
+    if (/\/account$/i.test(base)) {
+      return `${base.replace(/\/account$/i, "/storefront")}${path}`;
+    }
+    return `/api/merchello/storefront${path}`;
+  }
+
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    return formatWidgetString(this._strings, key, fallback, ...args);
+  }
+
+  private _formatDate(iso: string): string {
+    const locale = this._resolveCulture() || undefined;
+    try {
+      return new Date(iso).toLocaleDateString(locale);
+    } catch {
+      return new Date(iso).toLocaleDateString();
+    }
+  }
+
+  private _formatSubscriptionStatus(statusName: string, statusLabel?: string): string {
+    const knownKeys: Record<string, string> = {
+      Trialing: "account.statusTrialing",
+      Active: "account.statusActive",
+      PastDue: "account.statusPastDue",
+      Paused: "account.statusPaused",
+      Cancelled: "account.statusCancelled",
+      Ended: "account.statusEnded",
+      Unpaid: "account.statusUnpaid",
+    };
+    const key = knownKeys[statusName];
+    if (key && (!statusLabel || statusLabel.toLowerCase() === statusName.toLowerCase())) {
+      return this._t(key, statusLabel || statusName);
+    }
+    return statusLabel || statusName;
+  }
+
+  private async _ensureLocalizationLoaded(): Promise<void> {
+    const targetCulture = this._resolveCulture();
+    this._dir = resolveWidgetDirection(targetCulture);
+    if (this._loadedLocalizationCulture === targetCulture) {
+      if (this._localizationPromise) {
+        await this._localizationPromise;
+      }
+      return;
+    }
+
+    this._loadedLocalizationCulture = targetCulture;
+    const query = targetCulture ? `?culture=${encodeURIComponent(targetCulture)}` : "";
+    const url = this._storefrontApiUrl(`/localization${query}`);
+
+    const loadTask = (async () => {
+      try {
+        const res = await fetch(url, this._buildRequestInit());
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as {
+          culture?: unknown;
+          direction?: unknown;
+          isRtl?: unknown;
+          strings?: unknown;
+        } | null;
+        if (
+          data &&
+          typeof data === "object" &&
+          data.strings &&
+          typeof data.strings === "object" &&
+          !Array.isArray(data.strings)
+        ) {
+          this._strings = data.strings as Record<string, string>;
+          const explicitDir =
+            typeof data.direction === "string"
+              ? data.direction
+              : data.isRtl === true
+                ? "rtl"
+                : data.isRtl === false
+                  ? "ltr"
+                  : undefined;
+          const resolvedCulture = typeof data.culture === "string" ? data.culture : targetCulture;
+          this._dir = resolveWidgetDirection(resolvedCulture, explicitDir);
+        }
+      } catch {
+        // Gracefully fall back to built-in English strings when /localization is unavailable
+      }
+    })();
+
+    this._localizationPromise = loadTask;
+    await loadTask;
+    if (this._localizationPromise === loadTask) {
+      this._localizationPromise = null;
+    }
+  }
   private _resolveCheckoutUrl(): string {
-    const explicit = this.checkoutUrl?.trim();
-    if (explicit) return explicit;
-    const fromWindow = (window as { merchelloStore?: { checkoutUrl?: string | null } }).merchelloStore?.checkoutUrl?.trim();
-    return fromWindow || "/checkout";
+    return resolveCheckoutUrl(this.checkoutUrl);
   }
 
   private _buildRequestInit(init: RequestInit = {}): RequestInit {
-    const storeKey = this._resolveStoreKey();
-    const requestInit: RequestInit = {
-      credentials: this.credentials,
-      ...init,
-    };
-    if (storeKey) {
-      const headers: Record<string, string> = {
-        ...((init.headers as Record<string, string> | undefined) ?? {}),
-        "X-Merchello-Store": storeKey,
-      };
-      requestInit.headers = headers;
-    }
-    return requestInit;
+    return buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, init);
   }
 
   private _url(path: string): string {
@@ -257,22 +357,34 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   public async refresh(): Promise<void> {
+    const requestId = ++this._refreshRequestId;
+    this._refreshAbortController?.abort();
+    const controller = new AbortController();
+    this._refreshAbortController = controller;
+
     this._loading = true;
     this._errorMessage = "";
     try {
-      const profileRes = await fetch(this._url("/profile"), this._buildRequestInit());
+      const [, profileRes] = await Promise.all([
+        this._ensureLocalizationLoaded(),
+        fetch(this._url("/profile"), this._buildRequestInit({ signal: controller.signal })),
+      ]);
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
       if (profileRes.status === 401) {
         this._unauthenticated = true;
-        this._loading = false;
         return;
       }
       if (!profileRes.ok) {
-        this._errorMessage = "Unable to load account details.";
-        this._loading = false;
+        this._errorMessage = this._t("account.loadError", "Unable to load account details.");
         return;
       }
 
       const profile = (await profileRes.json()) as PortalProfile;
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
       this._unauthenticated = false;
       this._profile = profile;
       this._firstName = profile.firstName ?? "";
@@ -280,39 +392,71 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._acceptsMarketing = profile.acceptsMarketing;
 
       await Promise.all([
-        this._loadOrders(),
-        this._loadSubscriptions(),
-        this._loadAddresses(),
-        this._loadGiftCards(),
-        this._loadDownloads(),
-        this._loadPaymentMethods(),
+        this._loadOrders(controller.signal, requestId),
+        this._loadSubscriptions(controller.signal, requestId),
+        this._loadAddresses(controller.signal, requestId),
+        this._loadGiftCards(controller.signal, requestId),
+        this._loadDownloads(controller.signal, requestId),
+        this._loadPaymentMethods(controller.signal, requestId),
       ]);
-    } catch {
-      this._errorMessage = "Network error loading your account.";
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (requestId === this._refreshRequestId) {
+        this._errorMessage = this._t("account.loadNetworkError", "Network error loading your account.");
+      }
     } finally {
-      this._loading = false;
+      if (requestId === this._refreshRequestId) {
+        this._loading = false;
+      }
     }
   }
 
-  private async _loadOrders(): Promise<void> {
-    const res = await fetch(this._url("/orders?page=1&pageSize=25"), this._buildRequestInit());
+  private async _loadOrders(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/orders?page=1&pageSize=25"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
       const data = (await res.json()) as { orders?: PortalOrderItem[]; items?: PortalOrderItem[] };
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
       this._orders = data.orders ?? data.items ?? [];
     }
   }
 
   private async _loadOrderDetail(invoiceId: string): Promise<void> {
+    const requestId = ++this._orderDetailRequestId;
+    this._orderDetailAbortController?.abort();
+    const controller = new AbortController();
+    this._orderDetailAbortController = controller;
+
     this._errorMessage = "";
     try {
-      const res = await fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}`), this._buildRequestInit());
-      if (!res.ok) {
-        this._errorMessage = "Unable to load order details.";
+      const res = await fetch(
+        this._url(`/orders/${encodeURIComponent(invoiceId)}`),
+        this._buildRequestInit({ signal: controller.signal }),
+      );
+      if (requestId !== this._orderDetailRequestId || controller.signal.aborted) {
         return;
       }
-      this._selectedOrder = (await res.json()) as PortalOrderDetail;
-    } catch {
-      this._errorMessage = "Network error loading order details.";
+      if (!res.ok) {
+        this._errorMessage = this._t("account.loadOrderDetailError", "Unable to load order details.");
+        return;
+      }
+      const detail = (await res.json()) as PortalOrderDetail;
+      if (requestId !== this._orderDetailRequestId || controller.signal.aborted) {
+        return;
+      }
+      this._selectedOrder = detail;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (requestId === this._orderDetailRequestId) {
+        this._errorMessage = this._t("account.loadOrderDetailNetworkError", "Network error loading order details.");
+      }
     }
   }
 
@@ -333,51 +477,85 @@ export class MerchelloAccountPortalElement extends LitElement {
         error?: string;
       };
       if (!res.ok || !data.success) {
-        this._errorMessage = data.message ?? data.error ?? "Unable to reorder items.";
+        this._errorMessage = data.message ?? data.error ?? this._t("account.reorderError", "Unable to reorder items.");
         return;
       }
-      this._statusMessage = data.message ?? `Added ${data.addedItemCount ?? 0} item(s) to your cart.`;
-      window.dispatchEvent(new CustomEvent("merchello:cart-updated"));
+      this._statusMessage =
+        data.message ?? this._t("account.reorderedItems", "Added {0} item(s) to your cart.", data.addedItemCount ?? 0);
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+        source: "account-portal",
+        action: "add",
+      });
     } catch {
       this._statusMessage = "";
-      this._errorMessage = "Network error reordering items.";
+      this._errorMessage = this._t("account.reorderNetworkError", "Network error reordering items.");
     } finally {
       this._busyAction = null;
     }
   }
 
-  private async _loadAddresses(): Promise<void> {
-    const res = await fetch(this._url("/addresses"), this._buildRequestInit());
+  private async _loadAddresses(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/addresses"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._addresses = (await res.json()) as PortalAddress[];
+      const data = (await res.json()) as PortalAddress[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._addresses = data;
     }
   }
 
-  private async _loadGiftCards(): Promise<void> {
-    const res = await fetch(this._url("/gift-cards"), this._buildRequestInit());
+  private async _loadGiftCards(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/gift-cards"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._giftCards = (await res.json()) as PortalGiftCard[];
+      const data = (await res.json()) as PortalGiftCard[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._giftCards = data;
     }
   }
 
-  private async _loadDownloads(): Promise<void> {
-    const res = await fetch(this._url("/downloads"), this._buildRequestInit());
+  private async _loadDownloads(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/downloads"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._downloads = (await res.json()) as PortalDownload[];
+      const data = (await res.json()) as PortalDownload[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._downloads = data;
     }
   }
 
-  private async _loadPaymentMethods(): Promise<void> {
-    const res = await fetch(this._url("/payment-methods"), this._buildRequestInit());
+  private async _loadPaymentMethods(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/payment-methods"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._paymentMethods = (await res.json()) as PortalSavedMethod[];
+      const data = (await res.json()) as PortalSavedMethod[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._paymentMethods = data;
     }
   }
 
-  private async _loadSubscriptions(): Promise<void> {
-    const res = await fetch(this._url("/subscriptions"), this._buildRequestInit());
+  private async _loadSubscriptions(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/subscriptions"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (res.ok) {
-      this._subscriptions = (await res.json()) as PortalSubscription[];
+      const data = (await res.json()) as PortalSubscription[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._subscriptions = data;
     }
   }
 
@@ -400,7 +578,8 @@ export class MerchelloAccountPortalElement extends LitElement {
       );
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        this._errorMessage = errData.error ?? errData.message ?? `Unable to ${action} subscription.`;
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.subscriptionActionError", "Unable to update subscription.");
         return;
       }
       if (action === "cancel") {
@@ -408,14 +587,14 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
       this._statusMessage =
         action === "pause"
-          ? "Subscription paused."
+          ? this._t("account.subscriptionPaused", "Subscription paused.")
           : action === "resume"
-            ? "Subscription resumed."
-            : "Subscription scheduled to cancel at end of billing period.";
+            ? this._t("account.subscriptionResumed", "Subscription resumed.")
+            : this._t("account.subscriptionCancelScheduled", "Subscription scheduled to cancel at end of billing period.");
       await this._loadSubscriptions();
     } catch {
       this._statusMessage = "";
-      this._errorMessage = `Network error trying to ${action} subscription.`;
+      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
     } finally {
       this._busyAction = null;
     }
@@ -436,18 +615,21 @@ export class MerchelloAccountPortalElement extends LitElement {
         }),
       );
       if (!res.ok) {
-        this._errorMessage = "Billing portal is not available for this payment provider.";
+        this._errorMessage = this._t(
+          "account.billingPortalUnavailable",
+          "Billing portal is not available for this payment provider.",
+        );
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { url?: string; portalUrl?: string };
       const safePortalUrl = getSafeTrackingUrl(data.url ?? data.portalUrl);
       if (!safePortalUrl) {
-        this._errorMessage = "Billing portal link is unavailable.";
+        this._errorMessage = this._t("account.billingPortalLinkUnavailable", "Billing portal link is unavailable.");
         return;
       }
       window.location.assign(safePortalUrl);
     } catch {
-      this._errorMessage = "Network error opening billing portal.";
+      this._errorMessage = this._t("account.billingPortalNetworkError", "Network error opening billing portal.");
     } finally {
       this._busyAction = null;
     }
@@ -474,13 +656,13 @@ export class MerchelloAccountPortalElement extends LitElement {
       );
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        this._errorMessage = errData.error ?? errData.message ?? "Unable to update profile.";
+        this._errorMessage = errData.error ?? errData.message ?? this._t("account.profileUpdateError", "Unable to update profile.");
         return;
       }
       this._profile = (await res.json()) as PortalProfile;
-      this._statusMessage = "Profile updated.";
+      this._statusMessage = this._t("account.profileUpdated", "Profile updated.");
     } catch {
-      this._errorMessage = "Network error updating profile.";
+      this._errorMessage = this._t("account.profileUpdateNetworkError", "Network error updating profile.");
     } finally {
       this._busyAction = null;
     }
@@ -544,16 +726,24 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
         this._errorMessage =
-          errData.error ?? errData.message ?? (isEdit ? "Unable to update address." : "Unable to save address.");
+          errData.error ??
+          errData.message ??
+          (isEdit
+            ? this._t("account.addressUpdateError", "Unable to update address.")
+            : this._t("account.addressSaveError", "Unable to save address."));
         return;
       }
       this._showAddAddress = false;
       this._resetAddressForm();
-      this._statusMessage = isEdit ? "Address updated." : "Address saved.";
+      this._statusMessage = isEdit
+        ? this._t("account.addressUpdated", "Address updated.")
+        : this._t("account.addressSaved", "Address saved.");
       await this._loadAddresses();
     } catch {
       this._statusMessage = "";
-      this._errorMessage = isEdit ? "Network error updating address." : "Network error saving address.";
+      this._errorMessage = isEdit
+        ? this._t("account.addressUpdateNetworkError", "Network error updating address.")
+        : this._t("account.addressSaveNetworkError", "Network error saving address.");
     } finally {
       this._busyAction = null;
     }
@@ -570,14 +760,14 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._buildRequestInit({ method: "DELETE" }),
       );
       if (!res.ok) {
-        this._errorMessage = "Unable to delete address.";
+        this._errorMessage = this._t("account.addressDeleteError", "Unable to delete address.");
         return;
       }
-      this._statusMessage = "Address deleted.";
+      this._statusMessage = this._t("account.addressDeleted", "Address deleted.");
       await this._loadAddresses();
     } catch {
       this._statusMessage = "";
-      this._errorMessage = "Network error deleting address.";
+      this._errorMessage = this._t("account.addressDeleteNetworkError", "Network error deleting address.");
     } finally {
       this._busyAction = null;
     }
@@ -594,14 +784,14 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._buildRequestInit({ method: "POST" }),
       );
       if (!res.ok) {
-        this._errorMessage = "Unable to set default address.";
+        this._errorMessage = this._t("account.defaultAddressError", "Unable to set default address.");
         return;
       }
-      this._statusMessage = "Default address updated.";
+      this._statusMessage = this._t("account.defaultAddressUpdated", "Default address updated.");
       await this._loadAddresses();
     } catch {
       this._statusMessage = "";
-      this._errorMessage = "Network error updating default address.";
+      this._errorMessage = this._t("account.defaultAddressNetworkError", "Network error updating default address.");
     } finally {
       this._busyAction = null;
     }
@@ -609,41 +799,48 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   override render() {
     if (this._loading) {
-      return html`<div class="portal"><p class="muted">Loading your account...</p></div>`;
+      return html`<div class="portal" part="portal" dir=${this._dir}><p class="muted">${this._t("account.loading", "Loading your account...")}</p></div>`;
     }
 
     if (this._unauthenticated) {
+      const safeLoginUrl = resolveSafeUrl(this.loginUrl, true) ?? "/login";
       return html`
-        <div class="portal auth-card">
-          <h2>Sign in to view your account</h2>
-          <p class="muted">Track orders, manage saved addresses, view gift card balances, and access downloads.</p>
-          <a class="btn primary" href=${this.loginUrl}>Sign In</a>
+        <div class="portal auth-card" part="portal" dir=${this._dir}>
+          <h2>${this._t("account.signInTitle", "Sign in to view your account")}</h2>
+          <p class="muted">
+            ${this._t(
+              "account.signInDescription",
+              "Track orders, manage saved addresses, view gift card balances, and access downloads.",
+            )}
+          </p>
+          <a class="btn primary" part="button" href=${safeLoginUrl}>${this._t("account.signInButton", "Sign In")}</a>
         </div>
       `;
     }
 
     return html`
-      <div class="portal">
-        <header class="portal-header">
+      <div class="portal" part="portal" dir=${this._dir}>
+        <header class="portal-header" part="header">
           <div>
-            <h2>My Account</h2>
+            <h2>${this._t("account.title", "My Account")}</h2>
             ${this._profile ? html`<p class="muted">${this._profile.email}</p>` : nothing}
           </div>
-          <nav class="tabs" aria-label="Account sections">
+          <nav class="tabs" part="tabs" aria-label=${this._t("account.sectionsAriaLabel", "Account sections")}>
             ${(
               [
-                ["orders", "Orders"],
-                ["subscriptions", "Subscriptions"],
-                ["addresses", "Addresses"],
-                ["profile", "Profile"],
-                ["gift-cards", "Gift Cards"],
-                ["downloads", "Downloads"],
-                ["payment-methods", "Saved Cards"],
+                ["orders", this._t("account.orders", "Orders")],
+                ["subscriptions", this._t("account.subscriptions", "Subscriptions")],
+                ["addresses", this._t("account.addresses", "Addresses")],
+                ["profile", this._t("account.profile", "Profile")],
+                ["gift-cards", this._t("account.giftCards", "Gift Cards")],
+                ["downloads", this._t("account.downloads", "Downloads")],
+                ["payment-methods", this._t("account.savedCards", "Saved Cards")],
               ] as Array<[PortalTab, string]>
             ).map(
               ([id, label]) => html`
                 <button
                   type="button"
+                  part="tab"
                   class="tab ${this._activeTab === id ? "active" : ""}"
                   @click=${() => {
                     this._activeTab = id;
@@ -657,10 +854,10 @@ export class MerchelloAccountPortalElement extends LitElement {
           </nav>
         </header>
 
-        ${this._errorMessage ? html`<div role="alert" class="banner error">${this._errorMessage}</div>` : nothing}
-        ${this._statusMessage ? html`<div role="status" class="banner ok">${this._statusMessage}</div>` : nothing}
+        ${this._errorMessage ? html`<div role="alert" class="banner error" part="banner">${this._errorMessage}</div>` : nothing}
+        ${this._statusMessage ? html`<div role="status" class="banner ok" part="banner">${this._statusMessage}</div>` : nothing}
 
-        <section class="panel">
+        <section class="panel" part="panel">
           ${this._activeTab === "orders" ? this._renderOrders() : nothing}
           ${this._activeTab === "subscriptions" ? this._renderSubscriptions() : nothing}
           ${this._activeTab === "addresses" ? this._renderAddresses() : nothing}
@@ -679,9 +876,19 @@ export class MerchelloAccountPortalElement extends LitElement {
       const o = this._selectedOrder;
       return html`
         <div>
-          <button type="button" class="btn" @click=${() => (this._selectedOrder = null)}>← Back to Orders</button>
-          <h3>Order ${o.invoiceNumber}</h3>
-          <p class="muted">${new Date(o.dateCreated).toLocaleDateString()} • ${o.paymentStatus} • ${o.fulfillmentStatus}</p>
+          <button
+            type="button"
+            class="btn"
+            @click=${() => {
+              this._orderDetailRequestId += 1;
+              this._orderDetailAbortController?.abort();
+              this._selectedOrder = null;
+            }}
+          >
+            ${this._t("account.backToOrders", "← Back to Orders")}
+          </button>
+          <h3>${this._t("account.orderHeading", "Order {0}", o.invoiceNumber)}</h3>
+          <p class="muted">${this._formatDate(o.dateCreated)} • ${o.paymentStatus} • ${o.fulfillmentStatus}</p>
           <ul class="list">
             ${o.lineItems.map(
               (li) => html`<li><span>${li.quantity} × ${li.name}</span><strong>${li.formattedTotal ?? li.formattedLineTotal ?? ""}</strong></li>`,
@@ -689,7 +896,7 @@ export class MerchelloAccountPortalElement extends LitElement {
           </ul>
           ${o.shipments.length > 0
             ? html`
-                <h4>Shipments</h4>
+                <h4>${this._t("account.shipments", "Shipments")}</h4>
                 <ul class="list">
                   ${o.shipments.map(
                     (s) => {
@@ -697,9 +904,9 @@ export class MerchelloAccountPortalElement extends LitElement {
                       const safeTrackingUrl = getSafeTrackingUrl(s.trackingUrl);
                       return html`
                         <li>
-                          <span>${s.carrier || "Carrier"} — ${s.status}${shipped ? ` (${new Date(shipped).toLocaleDateString()})` : ""}</span>
+                          <span>${s.carrier || this._t("account.carrier", "Carrier")} — ${s.status}${shipped ? ` (${this._formatDate(shipped)})` : ""}</span>
                           ${safeTrackingUrl
-                            ? html`<a href=${safeTrackingUrl} target="_blank" rel="noopener noreferrer">${s.trackingNumber || "Track"}</a>`
+                            ? html`<a href=${safeTrackingUrl} target="_blank" rel="noopener noreferrer">${s.trackingNumber || this._t("account.track", "Track")}</a>`
                             : html`<span>${s.trackingNumber || ""}</span>`}
                         </li>
                       `;
@@ -715,16 +922,16 @@ export class MerchelloAccountPortalElement extends LitElement {
               ?disabled=${isBusy}
               @click=${() => void this._handleReorder(o.id ?? o.invoiceId ?? "")}
             >
-              Reorder Items
+              ${this._t("account.reorderItems", "Reorder Items")}
             </button>
-            <a class="btn" href=${this._resolveCheckoutUrl()}>Go to Checkout</a>
+            <a class="btn" href=${this._resolveCheckoutUrl()}>${this._t("account.goToCheckout", "Go to Checkout")}</a>
           </div>
         </div>
       `;
     }
 
     if (this._orders.length === 0) {
-      return html`<p class="muted">You haven't placed any orders yet.</p>`;
+      return html`<p class="muted">${this._t("account.noOrders", "You haven't placed any orders yet.")}</p>`;
     }
 
     return html`
@@ -738,16 +945,20 @@ export class MerchelloAccountPortalElement extends LitElement {
                   <strong>${o.invoiceNumber}</strong>
                   <strong>${o.formattedTotal}</strong>
                 </div>
-                <p class="muted">${new Date(o.dateCreated).toLocaleDateString()} • ${o.itemCount} item(s) • ${o.paymentStatus}</p>
+                <p class="muted">
+                  ${this._formatDate(o.dateCreated)} • ${this._t("account.itemCount", "{0} item(s)", o.itemCount)} • ${o.paymentStatus}
+                </p>
                 <div class="actions">
-                  <button type="button" class="btn" @click=${() => void this._loadOrderDetail(orderId)}>View Details</button>
+                  <button type="button" class="btn" @click=${() => void this._loadOrderDetail(orderId)}>
+                    ${this._t("account.viewDetails", "View Details")}
+                  </button>
                   <button
                     type="button"
                     class="btn primary"
                     ?disabled=${isBusy}
                     @click=${() => void this._handleReorder(orderId)}
                   >
-                    Reorder
+                    ${this._t("account.reorder", "Reorder")}
                   </button>
                 </div>
               </article>
@@ -777,44 +988,55 @@ export class MerchelloAccountPortalElement extends LitElement {
               }
             }}
           >
-            ${this._showAddAddress ? "Cancel" : "+ Add Address"}
+            ${this._showAddAddress ? this._t("account.cancel", "Cancel") : this._t("account.addAddress", "+ Add Address")}
           </button>
         </div>
 
         ${this._showAddAddress
           ? html`
               <form class="form" @submit=${(e: Event) => void this._saveAddress(e)}>
-                <input placeholder="Label (Home, Office)" .value=${this._addrLabel} @input=${(e: Event) => (this._addrLabel = (e.target as HTMLInputElement).value)} />
-                <input required placeholder="Full Name" .value=${this._addrName} @input=${(e: Event) => (this._addrName = (e.target as HTMLInputElement).value)} />
-                <input required placeholder="Address Line 1" .value=${this._addrLine1} @input=${(e: Event) => (this._addrLine1 = (e.target as HTMLInputElement).value)} />
-                <input required placeholder="City" .value=${this._addrCity} @input=${(e: Event) => (this._addrCity = (e.target as HTMLInputElement).value)} />
-                <input required placeholder="Postal Code" .value=${this._addrPostal} @input=${(e: Event) => (this._addrPostal = (e.target as HTMLInputElement).value)} />
-                <input required placeholder="Country Name (e.g. United States)" .value=${this._addrCountryName} @input=${(e: Event) => (this._addrCountryName = (e.target as HTMLInputElement).value)} />
-                <input required placeholder="Country Code (US, GB)" .value=${this._addrCountry} @input=${(e: Event) => (this._addrCountry = (e.target as HTMLInputElement).value)} />
-                <label><input type="checkbox" .checked=${this._addrDefault} @change=${(e: Event) => (this._addrDefault = (e.target as HTMLInputElement).checked)} /> Set as default</label>
-                <button type="submit" class="btn primary" ?disabled=${isBusy}>${this._editingAddressId ? "Update Address" : "Save Address"}</button>
+                <input placeholder=${this._t("account.addressLabelPlaceholder", "Label (Home, Office)")} .value=${this._addrLabel} @input=${(e: Event) => (this._addrLabel = (e.target as HTMLInputElement).value)} />
+                <input required placeholder=${this._t("account.fullNamePlaceholder", "Full Name")} .value=${this._addrName} @input=${(e: Event) => (this._addrName = (e.target as HTMLInputElement).value)} />
+                <input required placeholder=${this._t("account.addressLine1Placeholder", "Address Line 1")} .value=${this._addrLine1} @input=${(e: Event) => (this._addrLine1 = (e.target as HTMLInputElement).value)} />
+                <input required placeholder=${this._t("account.cityPlaceholder", "City")} .value=${this._addrCity} @input=${(e: Event) => (this._addrCity = (e.target as HTMLInputElement).value)} />
+                <input required placeholder=${this._t("account.postalCodePlaceholder", "Postal Code")} .value=${this._addrPostal} @input=${(e: Event) => (this._addrPostal = (e.target as HTMLInputElement).value)} />
+                <input required placeholder=${this._t("account.countryNamePlaceholder", "Country Name (e.g. United States)")} .value=${this._addrCountryName} @input=${(e: Event) => (this._addrCountryName = (e.target as HTMLInputElement).value)} />
+                <input required placeholder=${this._t("account.countryCodePlaceholder", "Country Code (US, GB)")} .value=${this._addrCountry} @input=${(e: Event) => (this._addrCountry = (e.target as HTMLInputElement).value)} />
+                <label>
+                  <input type="checkbox" .checked=${this._addrDefault} @change=${(e: Event) => (this._addrDefault = (e.target as HTMLInputElement).checked)} />
+                  ${this._t("account.setAsDefault", "Set as default")}
+                </label>
+                <button type="submit" class="btn primary" ?disabled=${isBusy}>
+                  ${this._editingAddressId
+                    ? this._t("account.updateAddress", "Update Address")
+                    : this._t("account.saveAddress", "Save Address")}
+                </button>
               </form>
             `
           : nothing}
 
         ${this._addresses.length === 0
-          ? html`<p class="muted">No saved addresses yet.</p>`
+          ? html`<p class="muted">${this._t("account.noSavedAddresses", "No saved addresses yet.")}</p>`
           : html`
               <div class="cards">
                 ${this._addresses.map(
                   (a) => html`
                     <article class="card">
                       <div class="card-row">
-                        <strong>${a.label || a.name || "Saved Address"}</strong>
-                        ${a.isDefault ? html`<span class="badge">Default</span>` : nothing}
+                        <strong>${a.label || a.name || this._t("account.savedAddressFallback", "Saved Address")}</strong>
+                        ${a.isDefault ? html`<span class="badge">${this._t("account.defaultBadge", "Default")}</span>` : nothing}
                       </div>
                       <p class="muted">${[a.addressOne, a.townCity, a.postalCode, a.country || a.countryCode].filter(Boolean).join(", ")}</p>
                       <div class="actions">
-                        <button type="button" class="btn" ?disabled=${isBusy} @click=${() => this._startEditAddress(a)}>Edit</button>
+                        <button type="button" class="btn" ?disabled=${isBusy} @click=${() => this._startEditAddress(a)}>
+                          ${this._t("account.edit", "Edit")}
+                        </button>
                         ${!a.isDefault
-                          ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._setDefaultAddress(a.id)}>Make Default</button>`
+                          ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._setDefaultAddress(a.id)}>${this._t("account.makeDefault", "Make Default")}</button>`
                           : nothing}
-                        <button type="button" class="btn danger" ?disabled=${isBusy} @click=${() => void this._deleteAddress(a.id)}>Delete</button>
+                        <button type="button" class="btn danger" ?disabled=${isBusy} @click=${() => void this._deleteAddress(a.id)}>
+                          ${this._t("account.delete", "Delete")}
+                        </button>
                       </div>
                     </article>
                   `,
@@ -829,17 +1051,21 @@ export class MerchelloAccountPortalElement extends LitElement {
     const isBusy = Boolean(this._busyAction);
     return html`
       <form class="form" @submit=${(e: Event) => void this._saveProfile(e)}>
-        <label>First Name <input .value=${this._firstName} @input=${(e: Event) => (this._firstName = (e.target as HTMLInputElement).value)} /></label>
-        <label>Last Name <input .value=${this._lastName} @input=${(e: Event) => (this._lastName = (e.target as HTMLInputElement).value)} /></label>
-        <label><input type="checkbox" .checked=${this._acceptsMarketing} @change=${(e: Event) => (this._acceptsMarketing = (e.target as HTMLInputElement).checked)} /> Receive promotional emails</label>
-        <button type="submit" class="btn primary" ?disabled=${isBusy}>Save Profile</button>
+        <label>${this._t("account.firstName", "First Name")} <input .value=${this._firstName} @input=${(e: Event) => (this._firstName = (e.target as HTMLInputElement).value)} /></label>
+        <label>${this._t("account.lastName", "Last Name")} <input .value=${this._lastName} @input=${(e: Event) => (this._lastName = (e.target as HTMLInputElement).value)} /></label>
+        <label>
+          <input type="checkbox" .checked=${this._acceptsMarketing} @change=${(e: Event) => (this._acceptsMarketing = (e.target as HTMLInputElement).checked)} />
+          ${this._t("account.receivePromotionalEmails", "Receive promotional emails")}
+        </label>
+        <button type="submit" class="btn primary" ?disabled=${isBusy}>${this._t("account.saveProfile", "Save Profile")}</button>
       </form>
     `;
   }
 
   private _renderGiftCards() {
+    const locale = this._resolveCulture() || undefined;
     if (this._giftCards.length === 0) {
-      return html`<p class="muted">You do not have any gift cards associated with your account.</p>`;
+      return html`<p class="muted">${this._t("account.noGiftCards", "You do not have any gift cards associated with your account.")}</p>`;
     }
     return html`
       <div class="cards">
@@ -848,9 +1074,12 @@ export class MerchelloAccountPortalElement extends LitElement {
             <article class="card">
               <div class="card-row">
                 <code>${gc.maskedCode}</code>
-                <strong>${gc.formattedBalance ?? gc.formattedCurrentBalance ?? formatMoney(gc.currentBalance, gc.currencyCode)}</strong>
+                <strong>${gc.formattedBalance ?? gc.formattedCurrentBalance ?? formatMoney(gc.currentBalance, gc.currencyCode, locale)}</strong>
               </div>
-              <p class="muted">Status: ${gc.status} ${gc.expirationDate ? `• Expires ${new Date(gc.expirationDate).toLocaleDateString()}` : ""}</p>
+              <p class="muted">
+                ${this._t("account.statusLabel", "Status: {0}", gc.status)}
+                ${gc.expirationDate ? ` • ${this._t("account.expiresOn", "Expires {0}", this._formatDate(gc.expirationDate))}` : ""}
+              </p>
             </article>
           `,
         )}
@@ -860,35 +1089,36 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private _renderDownloads() {
     if (this._downloads.length === 0) {
-      return html`<p class="muted">No digital downloads available.</p>`;
+      return html`<p class="muted">${this._t("account.noDownloads", "No digital downloads available.")}</p>`;
     }
     return html`
       <ul class="list">
-        ${this._downloads.map(
-          (d) => html`
+        ${this._downloads.map((d) => {
+          const safeDownloadUrl = resolveSafeUrl(d.downloadUrl, true);
+          return html`
             <li>
               <span>${d.fileName}</span>
-              ${d.isExpired || d.isDownloadLimitReached
-                ? html`<span class="muted">Unavailable</span>`
-                : html`<a class="btn" href=${d.downloadUrl}>Download</a>`}
+              ${d.isExpired || d.isDownloadLimitReached || !safeDownloadUrl
+                ? html`<span class="muted">${this._t("account.unavailable", "Unavailable")}</span>`
+                : html`<a class="btn" href=${safeDownloadUrl}>${this._t("account.download", "Download")}</a>`}
             </li>
-          `,
-        )}
+          `;
+        })}
       </ul>
     `;
   }
 
   private _renderPaymentMethods() {
     if (this._paymentMethods.length === 0) {
-      return html`<p class="muted">No saved payment methods on file.</p>`;
+      return html`<p class="muted">${this._t("account.noPaymentMethods", "No saved payment methods on file.")}</p>`;
     }
     return html`
       <ul class="list">
         ${this._paymentMethods.map(
           (m) => html`
             <li>
-              <span>${m.displayLabel} ${m.expiryFormatted ? `(exp ${m.expiryFormatted})` : ""}</span>
-              ${m.isDefault ? html`<span class="badge">Default</span>` : nothing}
+              <span>${m.displayLabel} ${m.expiryFormatted ? `(${this._t("account.expShort", "exp {0}", m.expiryFormatted)})` : ""}</span>
+              ${m.isDefault ? html`<span class="badge">${this._t("account.defaultBadge", "Default")}</span>` : nothing}
             </li>
           `,
         )}
@@ -897,8 +1127,9 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private _renderSubscriptions() {
+    const locale = this._resolveCulture() || undefined;
     if (this._subscriptions.length === 0) {
-      return html`<p class="muted">You do not have any active subscriptions.</p>`;
+      return html`<p class="muted">${this._t("account.noSubscriptions", "You do not have any active subscriptions.")}</p>`;
     }
     const isBusy = Boolean(this._busyAction);
     return html`
@@ -906,38 +1137,43 @@ export class MerchelloAccountPortalElement extends LitElement {
         ${this._subscriptions.map(
           (sub) => {
             const statusName = normalizeSubscriptionStatus(sub.status);
+            const displayStatus = this._formatSubscriptionStatus(statusName, sub.statusLabel);
             const isConfirmingCancel = this._confirmCancelSubscriptionId === sub.id;
             return html`
               <article class="card">
                 <div class="card-row">
                   <strong>${sub.planName}</strong>
-                  <strong>${formatMoney(sub.amount, sub.currencyCode)}</strong>
+                  <strong>${formatMoney(sub.amount, sub.currencyCode, locale)}</strong>
                 </div>
                 <p class="muted">
-                  Status: ${sub.statusLabel || statusName} • Qty ${sub.quantity}
-                  ${sub.nextBillingDate ? ` • Next billing ${new Date(sub.nextBillingDate).toLocaleDateString()}` : ""}
-                  ${sub.cancelAtPeriodEnd ? " • Cancels at period end" : ""}
+                  ${this._t("account.statusLabel", "Status: {0}", displayStatus)} • ${this._t("account.qtyShort", "Qty {0}", sub.quantity)}
+                  ${sub.nextBillingDate ? ` • ${this._t("account.nextBilling", "Next billing {0}", this._formatDate(sub.nextBillingDate))}` : ""}
+                  ${sub.cancelAtPeriodEnd ? ` • ${this._t("account.cancelsAtPeriodEnd", "Cancels at period end")}` : ""}
                 </p>
                 <div class="actions">
                   ${statusName === "Active"
-                    ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "pause")}>Pause</button>`
+                    ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "pause")}>${this._t("account.pause", "Pause")}</button>`
                     : nothing}
                   ${statusName === "Paused"
-                    ? html`<button type="button" class="btn primary" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "resume")}>Resume</button>`
+                    ? html`<button type="button" class="btn primary" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "resume")}>${this._t("account.resume", "Resume")}</button>`
                     : nothing}
                   ${statusName !== "Cancelled" && statusName !== "Ended"
                     ? html`
-                        <button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._openBillingPortal(sub.id)}>Manage Billing</button>
+                        <button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._openBillingPortal(sub.id)}>
+                          ${this._t("account.manageBilling", "Manage Billing")}
+                        </button>
                         ${isConfirmingCancel
                           ? html`
-                              <span class="confirm-prompt" role="alert">Cancel at end of billing period?</span>
+                              <span class="confirm-prompt" role="alert">
+                                ${this._t("account.cancelAtPeriodEndPrompt", "Cancel at end of billing period?")}
+                              </span>
                               <button
                                 type="button"
                                 class="btn danger"
                                 ?disabled=${isBusy}
                                 @click=${() => void this._subscriptionAction(sub.id, "cancel")}
                               >
-                                Confirm cancel
+                                ${this._t("account.confirmCancel", "Confirm cancel")}
                               </button>
                               <button
                                 type="button"
@@ -945,7 +1181,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                                 ?disabled=${isBusy}
                                 @click=${() => (this._confirmCancelSubscriptionId = null)}
                               >
-                                Keep subscription
+                                ${this._t("account.keepSubscription", "Keep subscription")}
                               </button>
                             `
                           : html`
@@ -955,7 +1191,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                                 ?disabled=${isBusy}
                                 @click=${() => (this._confirmCancelSubscriptionId = sub.id)}
                               >
-                                Cancel
+                                ${this._t("account.cancel", "Cancel")}
                               </button>
                             `}
                       `
@@ -973,7 +1209,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     :host {
       display: block;
       font-family: var(--merchello-font, system-ui, -apple-system, sans-serif);
-      color: var(--merchello-text, #111827);
+      color: var(--merchello-ink, var(--merchello-text, #111827));
     }
     .portal {
       background: var(--merchello-bg, #ffffff);
@@ -987,11 +1223,12 @@ export class MerchelloAccountPortalElement extends LitElement {
       margin-bottom: 20px;
     }
     h2, h3, h4 { margin: 0 0 8px; }
-    .muted { color: #6b7280; font-size: 0.9rem; margin: 4px 0; }
+    .muted { color: var(--merchello-muted, #6b7280); font-size: 0.9rem; margin: 4px 0; }
     .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .tab {
       border: 1px solid var(--merchello-border, #e5e7eb);
       background: transparent;
+      color: inherit;
       padding: 8px 14px;
       border-radius: 8px;
       cursor: pointer;
@@ -999,7 +1236,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
     .tab.active {
       background: var(--merchello-accent, #111827);
-      color: #ffffff;
+      color: var(--merchello-accent-contrast, #ffffff);
       border-color: var(--merchello-accent, #111827);
     }
     .cards { display: grid; gap: 12px; }
@@ -1019,7 +1256,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       padding: 8px 14px;
       border-radius: 8px;
       border: 1px solid var(--merchello-border, #d1d5db);
-      background: #ffffff;
+      background: var(--merchello-bg, #ffffff);
       color: inherit;
       text-decoration: none;
       cursor: pointer;
@@ -1027,10 +1264,10 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
     .btn.primary {
       background: var(--merchello-accent, #111827);
-      color: #ffffff;
+      color: var(--merchello-accent-contrast, #ffffff);
       border-color: var(--merchello-accent, #111827);
     }
-    .btn.danger { color: #b91c1c; border-color: #fecaca; }
+    .btn.danger { color: var(--merchello-danger, #b91c1c); border-color: #fecaca; }
     .btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .confirm-prompt { align-self: center; font-size: 0.9rem; font-weight: 500; color: #991b1b; }
     .badge { background: #ecfdf5; color: #065f46; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
@@ -1048,6 +1285,8 @@ export class MerchelloAccountPortalElement extends LitElement {
     .auth-card { text-align: center; max-width: 420px; margin: 0 auto; }
   `;
 }
+
+defineCustomElement("merchello-account-portal", MerchelloAccountPortalElement);
 
 declare global {
   interface HTMLElementTagNameMap {

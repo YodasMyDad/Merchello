@@ -4,7 +4,7 @@ export interface CustomerAddressDto {
   customerId: string;
   label: string | null;
   addressType: number;
-  addressTypeLabel: string;
+  addressTypeLabel?: string | null;
   isDefault: boolean;
   name: string | null;
   company: string | null;
@@ -13,7 +13,6 @@ export interface CustomerAddressDto {
   townCity: string | null;
   countyState: string | null;
   regionCode?: string | null;
-  countyStateCode?: string | null;
   postalCode: string | null;
   country: string | null;
   countryCode: string | null;

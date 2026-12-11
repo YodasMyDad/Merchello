@@ -9,12 +9,12 @@ namespace Merchello.Core.Mcp.Tools.Read;
 public class ListAvailableProvidersMcpTool(IMcpProviderInspectorService inspectorService) : IMcpTool
 {
     public string Name => "list_available_providers";
-    public string Description => "Lists discovered providers installed in Merchello for a category (payment, shipping, tax, fulfilment, exchange-rate, address-lookup, or all).";
+    public string Description => "Lists discovered providers installed in Merchello for a category (payment, shipping, tax, fulfilment, exchange-rate, address-lookup, search, or all).";
     public string RequiredScope => McpScopes.ProvidersRead;
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Read, MerchelloPermissions.Providers.Manage];
     public bool MatchAnyPermission => true;
     public bool IsStageTool => false;
-    public string InputSchemaJson => """{"type":"object","properties":{"category":{"type":"string","enum":["all","payment","shipping","tax","fulfilment","exchange-rate","address-lookup"],"default":"all"}}}""";
+    public string InputSchemaJson => """{"type":"object","properties":{"category":{"type":"string","enum":["all","payment","shipping","tax","fulfilment","exchange-rate","address-lookup","search"],"default":"all"}}}""";
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["displayName", "description"], StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(

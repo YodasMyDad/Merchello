@@ -4,6 +4,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.ShippingOptionNotifications;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -25,20 +26,50 @@ public class ShippingOptionService(
     ShippingOptionFactory shippingOptionFactory,
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<ShippingOptionService> logger,
-    ICacheService? cacheService = null) : IShippingOptionService
+    ICacheService? cacheService = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IStoreContext? storeContext = null) : IShippingOptionService
 {
+    private async Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken ct)
+    {
+        if (multiStoreService == null ||
+            storeContext == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+    }
+
     #region Shipping Options
 
     public async Task<List<ShippingOptionListItemDto>> GetAllAsync(CancellationToken ct = default)
     {
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+        if (allowedWarehouseIds is { Count: 0 })
+        {
+            return [];
+        }
+
         List<ShippingOptionListItemDto> options;
         using (var scope = scopeProvider.CreateScope())
         {
             options = await scope.ExecuteWithContextAsync(async db =>
-                await db.ShippingOptions
+            {
+                var query = db.ShippingOptions
                     .AsNoTracking()
                     .Include(o => o.Warehouse)
                     .AsSplitQuery()
+                    .AsQueryable();
+
+                if (allowedWarehouseIds != null)
+                {
+                    query = query.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+                }
+
+                return await query
                     .OrderBy(o => o.Warehouse!.Name)
                     .ThenBy(o => o.Name)
                     .Select(o => new ShippingOptionListItemDto
@@ -62,7 +93,8 @@ public class ShippingOptionService(
                         ExclusionCount = o.ExcludedRegions.Count,
                         UpdateDate = o.UpdateDate
                     })
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
+            });
             scope.Complete();
         }
 
@@ -92,20 +124,37 @@ public class ShippingOptionService(
 
     public async Task<List<string>> GetConfiguredServiceTypesAsync(string providerKey, CancellationToken ct = default)
     {
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+        if (allowedWarehouseIds is { Count: 0 })
+        {
+            return [];
+        }
+
         using var scope = scopeProvider.CreateScope();
         var serviceTypes = await scope.ExecuteWithContextAsync(async db =>
-            await db.ShippingOptions
+        {
+            var query = db.ShippingOptions
                 .AsNoTracking()
-                .Where(o => o.ProviderKey == providerKey && !string.IsNullOrEmpty(o.ServiceType))
+                .Where(o => o.ProviderKey == providerKey && !string.IsNullOrEmpty(o.ServiceType));
+
+            if (allowedWarehouseIds != null)
+            {
+                query = query.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+            }
+
+            return await query
                 .Select(o => o.ServiceType!)
                 .Distinct()
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+        });
         scope.Complete();
         return serviceTypes;
     }
 
     public async Task<ShippingOptionDetailDto?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         ShippingOption? option;
         using (var scope = scopeProvider.CreateScope())
         {
@@ -118,7 +167,10 @@ public class ShippingOptionService(
             scope.Complete();
         }
 
-        if (option == null) return null;
+        if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
+        {
+            return null;
+        }
 
         // Resolve provider display name
         var provider = await providerManager.GetProviderAsync(option.ProviderKey, requireEnabled: false, ct);
@@ -240,6 +292,13 @@ public class ShippingOptionService(
     {
         var result = new CrudResult<ShippingOption>();
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+        if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(dto.WarehouseId))
+        {
+            result.AddErrorMessage("Warehouse not found");
+            return result;
+        }
+
         if (!TryNormalizeFixedCostForProvider(dto, result, out var normalizedFixedCost))
             return result;
 
@@ -322,6 +381,8 @@ public class ShippingOptionService(
             providerSettingsJson = JsonSerializer.Serialize(dto.ProviderSettings);
         }
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         // First fetch the option to validate and publish notification
         ShippingOption? existingOption;
         using (var readScope = scopeProvider.CreateScope())
@@ -333,11 +394,21 @@ public class ShippingOptionService(
             readScope.Complete();
         }
 
-        if (existingOption == null)
+        if (existingOption == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(existingOption.WarehouseId)))
         {
             result.Messages.Add(new ResultMessage
             {
                 Message = "Shipping option not found",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return result;
+        }
+
+        if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(dto.WarehouseId))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Warehouse not found",
                 ResultMessageType = ResultMessageType.Error
             });
             return result;
@@ -443,6 +514,7 @@ public class ShippingOptionService(
     public async Task<CrudResult<bool>> DeleteAsync(Guid id, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
 
         // First fetch the option to validate and publish notification
         ShippingOption? optionToDelete;
@@ -460,7 +532,7 @@ public class ShippingOptionService(
             readScope.Complete();
         }
 
-        if (optionToDelete == null)
+        if (optionToDelete == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(optionToDelete.WarehouseId)))
         {
             result.Messages.Add(new ResultMessage
             {
@@ -541,13 +613,15 @@ public class ShippingOptionService(
         if (!ValidateShippingCostDto(dto, result))
             return result;
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
-                if (option == null)
+                if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
                 {
                     result.Messages.Add(new ResultMessage
                     {
@@ -614,12 +688,14 @@ public class ShippingOptionService(
         if (!ValidateShippingCostDto(dto, result))
             return result;
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingCostAsync(db, costId, ct);
+                var found = await FindShippingCostAsync(db, costId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.Messages.Add(new ResultMessage
@@ -692,13 +768,14 @@ public class ShippingOptionService(
     public async Task<CrudResult<bool>> DeleteCostAsync(Guid costId, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
 
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
             deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingCostAsync(db, costId, ct);
+                var found = await FindShippingCostAsync(db, costId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.Messages.Add(new ResultMessage
@@ -747,13 +824,15 @@ public class ShippingOptionService(
         if (!ValidateWeightTierDto(dto, result))
             return result;
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
-                if (option == null)
+                if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
                 {
                     result.Messages.Add(new ResultMessage
                     {
@@ -818,12 +897,14 @@ public class ShippingOptionService(
         if (!ValidateWeightTierDto(dto, result))
             return result;
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingWeightTierAsync(db, tierId, ct);
+                var found = await FindShippingWeightTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.Messages.Add(new ResultMessage
@@ -894,13 +975,14 @@ public class ShippingOptionService(
     public async Task<CrudResult<bool>> DeleteWeightTierAsync(Guid tierId, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
 
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
             deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingWeightTierAsync(db, tierId, ct);
+                var found = await FindShippingWeightTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.Messages.Add(new ResultMessage
@@ -949,13 +1031,15 @@ public class ShippingOptionService(
         if (!ValidatePostcodeRuleDto(dto, result, out var matchType, out var action, out var normalizedSurcharge))
             return result;
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
-                if (option == null)
+                if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
                 {
                     result.Messages.Add(new ResultMessage
                     {
@@ -1034,12 +1118,14 @@ public class ShippingOptionService(
         if (!ValidatePostcodeRuleDto(dto, result, out var matchType, out var action, out var normalizedSurcharge))
             return result;
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingPostcodeRuleAsync(db, ruleId, ct);
+                var found = await FindShippingPostcodeRuleAsync(db, ruleId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.Messages.Add(new ResultMessage
@@ -1124,13 +1210,14 @@ public class ShippingOptionService(
     public async Task<CrudResult<bool>> DeletePostcodeRuleAsync(Guid ruleId, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
 
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
             deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingPostcodeRuleAsync(db, ruleId, ct);
+                var found = await FindShippingPostcodeRuleAsync(db, ruleId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.Messages.Add(new ResultMessage
@@ -1183,13 +1270,15 @@ public class ShippingOptionService(
             return result;
         }
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
-                if (option == null)
+                if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
                 {
                     result.AddErrorMessage("Shipping option not found");
                     return false;
@@ -1244,12 +1333,14 @@ public class ShippingOptionService(
             return result;
         }
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingPriceTierAsync(db, tierId, ct);
+                var found = await FindShippingPriceTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.AddErrorMessage("Price tier not found");
@@ -1300,13 +1391,14 @@ public class ShippingOptionService(
     public async Task<CrudResult<bool>> DeletePriceTierAsync(Guid tierId, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
 
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
             deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingPriceTierAsync(db, tierId, ct);
+                var found = await FindShippingPriceTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.AddErrorMessage("Price tier not found");
@@ -1353,13 +1445,15 @@ public class ShippingOptionService(
             return result;
         }
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
-                if (option == null)
+                if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
                 {
                     result.AddErrorMessage("Shipping option not found");
                     return false;
@@ -1413,12 +1507,14 @@ public class ShippingOptionService(
             return result;
         }
 
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
+
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingQuantityTierAsync(db, tierId, ct);
+                var found = await FindShippingQuantityTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.AddErrorMessage("Quantity tier not found");
@@ -1468,13 +1564,14 @@ public class ShippingOptionService(
     public async Task<CrudResult<bool>> DeleteQuantityTierAsync(Guid tierId, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
 
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
             deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var found = await FindShippingQuantityTierAsync(db, tierId, ct);
+                var found = await FindShippingQuantityTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
                 {
                     result.AddErrorMessage("Quantity tier not found");
@@ -1592,9 +1689,16 @@ public class ShippingOptionService(
     private static async Task<(ShippingOption Option, ShippingPriceTier Tier)?> FindShippingPriceTierAsync(
         MerchelloDbContext db,
         Guid tierId,
+        HashSet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
-        var options = await db.ShippingOptions.ToListAsync(ct);
+        var query = db.ShippingOptions.AsQueryable();
+        if (allowedWarehouseIds != null)
+        {
+            query = query.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+        }
+
+        var options = await query.ToListAsync(ct);
         foreach (var option in options)
         {
             var match = option.PriceTiers.FirstOrDefault(t => t.Id == tierId);
@@ -1610,9 +1714,16 @@ public class ShippingOptionService(
     private static async Task<(ShippingOption Option, ShippingQuantityTier Tier)?> FindShippingQuantityTierAsync(
         MerchelloDbContext db,
         Guid tierId,
+        HashSet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
-        var options = await db.ShippingOptions.ToListAsync(ct);
+        var query = db.ShippingOptions.AsQueryable();
+        if (allowedWarehouseIds != null)
+        {
+            query = query.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+        }
+
+        var options = await query.ToListAsync(ct);
         foreach (var option in options)
         {
             var match = option.QuantityTiers.FirstOrDefault(t => t.Id == tierId);
@@ -1632,9 +1743,16 @@ public class ShippingOptionService(
     private static async Task<(ShippingOption Option, ShippingCost Cost)?> FindShippingCostAsync(
         MerchelloDbContext db,
         Guid costId,
+        HashSet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
-        var options = await db.ShippingOptions.ToListAsync(ct);
+        var query = db.ShippingOptions.AsQueryable();
+        if (allowedWarehouseIds != null)
+        {
+            query = query.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+        }
+
+        var options = await query.ToListAsync(ct);
         foreach (var option in options)
         {
             var match = option.ShippingCosts.FirstOrDefault(c => c.Id == costId);
@@ -1650,9 +1768,16 @@ public class ShippingOptionService(
     private static async Task<(ShippingOption Option, ShippingWeightTier Tier)?> FindShippingWeightTierAsync(
         MerchelloDbContext db,
         Guid tierId,
+        HashSet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
-        var options = await db.ShippingOptions.ToListAsync(ct);
+        var query = db.ShippingOptions.AsQueryable();
+        if (allowedWarehouseIds != null)
+        {
+            query = query.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+        }
+
+        var options = await query.ToListAsync(ct);
         foreach (var option in options)
         {
             var match = option.WeightTiers.FirstOrDefault(t => t.Id == tierId);
@@ -1668,9 +1793,16 @@ public class ShippingOptionService(
     private static async Task<(ShippingOption Option, ShippingPostcodeRule Rule)?> FindShippingPostcodeRuleAsync(
         MerchelloDbContext db,
         Guid ruleId,
+        HashSet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
-        var options = await db.ShippingOptions.ToListAsync(ct);
+        var query = db.ShippingOptions.AsQueryable();
+        if (allowedWarehouseIds != null)
+        {
+            query = query.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+        }
+
+        var options = await query.ToListAsync(ct);
         foreach (var option in options)
         {
             var match = option.PostcodeRules.FirstOrDefault(r => r.Id == ruleId);

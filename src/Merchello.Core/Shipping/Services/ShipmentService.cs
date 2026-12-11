@@ -11,7 +11,10 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -38,7 +41,8 @@ public class ShipmentService(
     IProductService productService,
     IMerchelloNotificationPublisher notificationPublisher,
     ShipmentFactory shipmentFactory,
-    ILogger<ShipmentService> logger) : IShipmentService
+    ILogger<ShipmentService> logger,
+    IStoreContext? storeContext = null) : IShipmentService
 {
     /// <inheritdoc />
     public async Task<List<Shipment>> CreateShipmentsFromOrderAsync(
@@ -54,6 +58,7 @@ public class ShipmentService(
         {
             // Load the order with its line items and shipments
             var order = await db.Orders
+                .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Include(o => o.LineItems)
                 .Include(o => o.Shipments)
                 .AsSplitQuery()
@@ -266,6 +271,7 @@ public class ShipmentService(
             created = await scope.ExecuteWithContextAsync<bool>(async db =>
         {
             var order = await db.Orders
+                .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Include(o => o.LineItems)
                 .Include(o => o.Shipments)
                 .Include(o => o.Invoice)
@@ -377,6 +383,12 @@ public class ShipmentService(
                 }
             }
 
+            if (allocations.Count > 0 &&
+                !await ValidateTrackedStockForAllocationsAsync(db, allocations, result, cancellationToken))
+            {
+                return false;
+            }
+
             // Create shipment
             var shipment = shipmentFactory.Create(
                 order,
@@ -458,11 +470,17 @@ public class ShipmentService(
 
             if (!allocationResult.ResultObject)
             {
+                var allocationError = allocationResult.Messages.FirstOrDefault()?.Message ?? "Stock allocation failed.";
                 logger.LogWarning(
                     "Failed to allocate stock for line item {LineItemId} in order {OrderId}: {Error}",
                     lineItemId,
                     parameters.OrderId,
-                    allocationResult.Messages.FirstOrDefault()?.Message);
+                    allocationError);
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = $"Shipment created, but stock allocation failed for line item {lineItemId}: {allocationError}",
+                    ResultMessageType = ResultMessageType.Warning
+                });
             }
         }
 
@@ -518,6 +536,7 @@ public class ShipmentService(
         {
             // Load shipment with order and all sibling shipments for delivery status check
             shipment = await db.Shipments
+                .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
                 .Include(s => s.Order)
                     .ThenInclude(o => o!.Shipments)
                 .Include(s => s.Order)
@@ -690,6 +709,7 @@ public class ShipmentService(
         {
             // Load shipment with order and all sibling shipments for status calculations
             var shipment = await db.Shipments
+                .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
                 .Include(s => s.Order)
                     .ThenInclude(o => o!.Shipments)
                 .Include(s => s.Order)
@@ -973,6 +993,7 @@ public class ShipmentService(
             success = await scope.ExecuteWithContextAsync(async db =>
         {
             var shipment = await db.Shipments
+                .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
                 .Include(s => s.Order)
                     .ThenInclude(o => o.Shipments)
                 .Include(s => s.Order)
@@ -1111,6 +1132,7 @@ public class ShipmentService(
             (invoice, warehouseContexts, shippingOptionNames) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var foundInvoice = await db.Invoices
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .AsNoTracking()
                     .Include(i => i.Orders)!
                         .ThenInclude(o => o.LineItems)
@@ -1369,6 +1391,71 @@ public class ShipmentService(
 
         return Uri.TryCreate(trackingUrl.Trim(), UriKind.Absolute, out var uri) &&
                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    }
+
+    private static async Task<bool> ValidateTrackedStockForAllocationsAsync(
+        MerchelloDbContext db,
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations,
+        CrudResult<Shipment> result,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<(Guid ProductId, Guid WarehouseId), int> requiredByKey = [];
+        foreach (var (productId, warehouseId, quantity, _) in allocations)
+        {
+            if (warehouseId == Guid.Empty || quantity <= 0)
+            {
+                continue;
+            }
+
+            var exploded = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, productId, cancellationToken);
+            if (exploded.Count > 0)
+            {
+                foreach (var comp in exploded)
+                {
+                    var key = (comp.ComponentProductId, warehouseId);
+                    requiredByKey[key] = requiredByKey.GetValueOrDefault(key) + (comp.Quantity * quantity);
+                }
+            }
+            else
+            {
+                var key = (productId, warehouseId);
+                requiredByKey[key] = requiredByKey.GetValueOrDefault(key) + quantity;
+            }
+        }
+
+        if (requiredByKey.Count == 0)
+        {
+            return true;
+        }
+
+        var productIds = requiredByKey.Keys.Select(k => k.ProductId).Distinct().ToList();
+        var warehouseIds = requiredByKey.Keys.Select(k => k.WarehouseId).Distinct().ToList();
+
+        var stockRows = await db.ProductWarehouses
+            .AsNoTracking()
+            .Where(pw => productIds.Contains(pw.ProductId) && warehouseIds.Contains(pw.WarehouseId))
+            .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.TrackStock, pw.Stock })
+            .ToListAsync(cancellationToken);
+
+        foreach (var row in stockRows)
+        {
+            if (!row.TrackStock)
+            {
+                continue;
+            }
+
+            if (requiredByKey.TryGetValue((row.ProductId, row.WarehouseId), out var requiredQty) && row.Stock < requiredQty)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = $"Insufficient stock to allocate product {row.ProductId} from warehouse {row.WarehouseId}. Stock: {row.Stock}, Requested: {requiredQty}.",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string? NormalizeOptionalField(string? value) =>

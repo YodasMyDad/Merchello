@@ -26,7 +26,7 @@ public class PaymentProviderManager(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ILogger<PaymentProviderManager> logger,
     IProviderSettingsProtector? providerSettingsProtector = null,
-    IStoreContext? storeContext = null) : IPaymentProviderManager, IDisposable
+    IStoreContext? storeContext = null) : IPaymentProviderManager, IDisposable, IAsyncDisposable
 {
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>> _storeCaches = new();
@@ -373,7 +373,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache so provider gets reconfigured
-        RefreshCache();
+        await RefreshCacheAsync(CancellationToken.None);
 
         return result;
     }
@@ -413,7 +413,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache
-        RefreshCache();
+        await RefreshCacheAsync(CancellationToken.None);
 
         return result;
     }
@@ -499,7 +499,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache
-        RefreshCache();
+        await RefreshCacheAsync(CancellationToken.None);
 
         return result;
     }
@@ -569,7 +569,7 @@ public class PaymentProviderManager(
             }
 
             // Refresh cache
-            RefreshCache();
+            await RefreshCacheAsync(CancellationToken.None);
         }
         catch (DbUpdateException ex)
         {
@@ -601,9 +601,54 @@ public class PaymentProviderManager(
             return;
         }
 
-        _cacheLock.Wait();
         try
         {
+            _cacheLock.Wait();
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            DisposeProviders();
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task RefreshCacheAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await _cacheLock.WaitAsync(cancellationToken);
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
             DisposeProviders();
         }
         finally
@@ -1260,7 +1305,7 @@ public class PaymentProviderManager(
             scope.Complete();
         }
 
-        RefreshCache();
+        await RefreshCacheAsync(CancellationToken.None);
         return result;
     }
 
@@ -1447,7 +1492,7 @@ public class PaymentProviderManager(
             scope.Complete();
         }
 
-        RefreshCache();
+        await RefreshCacheAsync(CancellationToken.None);
         return result;
     }
 
@@ -1582,7 +1627,7 @@ public class PaymentProviderManager(
                 scope.Complete();
             }
 
-            RefreshCache();
+            await RefreshCacheAsync(CancellationToken.None);
         }
         catch (DbUpdateException ex)
         {
@@ -1764,7 +1809,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache to pick up the new provider
-        RefreshCache();
+        await RefreshCacheAsync(CancellationToken.None);
     }
 
     /// <summary>
@@ -1801,6 +1846,30 @@ public class PaymentProviderManager(
                 logger.LogWarning(ex, "Error disposing payment provider scope");
             }
         }
+    }
+
+    /// <summary>
+    /// Asynchronously disposes resources used by the manager without blocking a thread-pool thread.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+
+        await _cacheLock.WaitAsync();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            DisposeProviders();
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
+
+        _cacheLock.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

@@ -7,7 +7,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@fulfilment-providers/components/fulfilment-providers-list.element.js"),
     weight: 75,
     meta: {
-      label: "Fulfilment",
+      label: "#merchello_fulfilment",
       pathname: "fulfilment",
       icon: "icon-box",
     },

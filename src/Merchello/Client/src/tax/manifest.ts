@@ -11,7 +11,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@tax/components/tax-providers-list.element.js"),
     weight: 85,
     meta: {
-      label: "Tax",
+      label: "#merchello_tax",
       pathname: "tax",
       icon: "icon-calculator",
     },

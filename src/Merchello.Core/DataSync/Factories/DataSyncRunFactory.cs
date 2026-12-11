@@ -14,6 +14,7 @@ public class DataSyncRunFactory
         return new DataSyncRun
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = session.StoreId,
             SessionId = session.Id,
             Direction = DataSyncDirection.Import,
             EntityType = session.EntityType,
@@ -36,11 +37,13 @@ public class DataSyncRunFactory
         string sourceAdapterAlias,
         string? optionsJson,
         string? requestedByUserId,
-        string? requestedByUserName)
+        string? requestedByUserName,
+        Guid? storeId = null)
     {
         return new DataSyncRun
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = storeId,
             Direction = DataSyncDirection.Export,
             EntityType = entityType,
             SourceAdapterAlias = sourceAdapterAlias,

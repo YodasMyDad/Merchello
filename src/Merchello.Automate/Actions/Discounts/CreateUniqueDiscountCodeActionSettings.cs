@@ -61,4 +61,13 @@ public sealed class CreateUniqueDiscountCodeActionSettings
         SupportsBindings = true,
         SortOrder = 8)]
     public string? CustomerId { get; set; }
+
+    [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        SupportsBindings = true,
+        Group = "Advanced",
+        SortOrder = 9)]
+    public string? StoreId { get; set; }
 }

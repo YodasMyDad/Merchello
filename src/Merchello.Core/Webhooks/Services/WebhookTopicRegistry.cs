@@ -359,7 +359,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Gift Card Created",
             Description = "Triggered when a new gift card is issued",
             Category = "Gift Cards",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","initialBalance":50.00,"currentBalance":50.00,"currencyCode":"USD","status":"Active"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","initialBalance":50.00,"currentBalance":50.00,"currencyCode":"USD","status":"Active","dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.GiftCardActivated] = new WebhookTopic
         {
@@ -375,7 +375,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Gift Card Redeemed",
             Description = "Triggered when funds are redeemed from a gift card",
             Category = "Gift Cards",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":-20.00,"balanceAfter":30.00,"currencyCode":"USD","invoiceId":"0194f2b0-0000-7000-8000-000000000002"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":-20.00,"balanceAfter":30.00,"currencyCode":"USD","invoiceId":"0194f2b0-0000-7000-8000-000000000002","dateCreated":"2026-01-15T12:05:00Z"}"""
         },
         [Constants.WebhookTopics.GiftCardReloaded] = new WebhookTopic
         {
@@ -383,7 +383,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Gift Card Reloaded",
             Description = "Triggered when funds are added to an existing gift card",
             Category = "Gift Cards",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":25.00,"balanceAfter":55.00,"currencyCode":"USD"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000070","maskedCode":"****-EFGH","amount":25.00,"balanceAfter":55.00,"currencyCode":"USD","dateCreated":"2026-01-15T12:10:00Z"}"""
         },
         [Constants.WebhookTopics.GiftCardExpired] = new WebhookTopic
         {
@@ -401,7 +401,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Draft Order Created",
             Description = "Triggered when a merchant creates a draft order or B2B quote",
             Category = "Orders",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","status":"Draft","total":142.00,"currencyCode":"USD"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000080","draftNumber":"DRF-0001","status":"Draft","total":142.00,"currencyCode":"USD","dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.DraftOrderLinkSent] = new WebhookTopic
         {
@@ -435,7 +435,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Subscription Created",
             Description = "Triggered when a recurring subscription is created",
             Category = "Subscriptions",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Active","amount":29.99,"currencyCode":"USD"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Active","amount":29.99,"currencyCode":"USD","customerId":"0194f2b0-0000-7000-8000-000000000020","dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.SubscriptionRenewed] = new WebhookTopic
         {
@@ -443,7 +443,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Subscription Renewed",
             Description = "Triggered when a recurring subscription billing cycle renews and generates an invoice",
             Category = "Subscriptions",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","amount":29.99,"currencyCode":"USD"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","invoiceId":"0194f2b0-0000-7000-8000-000000000002","amount":29.99,"currencyCode":"USD","currentPeriodEnd":"2026-02-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.SubscriptionPaymentFailed] = new WebhookTopic
         {
@@ -451,7 +451,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Subscription Payment Failed",
             Description = "Triggered when a subscription renewal charge fails",
             Category = "Subscriptions",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"PastDue","reason":"Card declined"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"PastDue","reason":"Card declined"}"""
         },
         [Constants.WebhookTopics.SubscriptionCancelled] = new WebhookTopic
         {
@@ -459,7 +459,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Subscription Cancelled",
             Description = "Triggered when a subscription is cancelled",
             Category = "Subscriptions",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Cancelled","reason":"Customer requested"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Cancelled","reason":"Customer requested","cancelAtPeriodEnd":true}"""
         },
         [Constants.WebhookTopics.SubscriptionPaused] = new WebhookTopic
         {
@@ -467,7 +467,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Subscription Paused",
             Description = "Triggered when a subscription is paused",
             Category = "Subscriptions",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Paused"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Paused"}"""
         },
         [Constants.WebhookTopics.SubscriptionResumed] = new WebhookTopic
         {
@@ -475,7 +475,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Subscription Resumed",
             Description = "Triggered when a paused subscription resumes active billing",
             Category = "Subscriptions",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Active"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Active"}"""
         },
         [Constants.WebhookTopics.SubscriptionEnded] = new WebhookTopic
         {
@@ -483,7 +483,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Subscription Ended",
             Description = "Triggered when a subscription reaches the end of its lifecycle",
             Category = "Subscriptions",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","subscriptionNumber":"SUB-0001","status":"Ended"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Ended"}"""
         }
     };
 

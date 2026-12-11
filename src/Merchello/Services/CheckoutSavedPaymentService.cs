@@ -6,6 +6,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Interfaces;
+using Merchello.Core.Payments;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -874,26 +875,8 @@ public class CheckoutSavedPaymentService(
     }
 
     private static string? FormatExpiry(int? month, int? year)
-    {
-        if (!month.HasValue || !year.HasValue)
-        {
-            return null;
-        }
-        return $"{month.Value:D2}/{year.Value % 100:D2}";
-    }
+        => SavedPaymentMethodExpiryHelper.FormatExpiry(month, year);
 
     private static bool IsExpired(int? month, int? year)
-    {
-        if (!month.HasValue || !year.HasValue)
-        {
-            return false;
-        }
-        if (month.Value < 1 || month.Value > 12 || year.Value < 1 || year.Value > 9999)
-        {
-            return true;
-        }
-        var now = DateTime.UtcNow;
-        var expiryDate = new DateTime(year.Value, month.Value, 1).AddMonths(1);
-        return now >= expiryDate;
-    }
+        => SavedPaymentMethodExpiryHelper.IsExpired(month, year);
 }

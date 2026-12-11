@@ -12,12 +12,14 @@ public class DataSyncSessionFactory
         string artifactFilePath,
         long fileSizeBytes,
         string? requestedByUserId,
-        string? requestedByUserName)
+        string? requestedByUserName,
+        Guid? storeId = null)
     {
         var now = DateTime.UtcNow;
         return new DataSyncSession
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = storeId,
             EntityType = entityType,
             SourceAdapterAlias = sourceAdapterAlias,
             Status = DataSyncSessionStatus.Uploaded,

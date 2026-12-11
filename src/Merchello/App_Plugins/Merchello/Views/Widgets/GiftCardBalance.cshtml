@@ -1,0 +1,11 @@
+@model MerchelloGiftCardBalanceViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/gift-card-balance.js"></script>
+}
+<merchello-gift-card-balance class="@Model.CssClass"
+                             api-base="@Model.ApiBase"
+                             heading="@Model.Heading"
+                             show-pin="@(Model.ShowPin ? "true" : "false")"
+                             require-pin="@(Model.RequirePin ? "true" : "false")"
+                             store-key="@Model.StoreKey"></merchello-gift-card-balance>

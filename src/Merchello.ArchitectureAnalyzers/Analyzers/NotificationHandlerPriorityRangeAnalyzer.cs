@@ -41,25 +41,39 @@ public sealed class NotificationHandlerPriorityRangeAnalyzer : DiagnosticAnalyze
             return;
         }
 
-        // Check if implements INotificationAsyncHandler<T>
-        var isHandler = classSymbol.AllInterfaces
-            .Any(i => i.Name == "INotificationAsyncHandler" && i.IsGenericType);
+        // Check if implements INotificationAsyncHandler<T> or INotificationHandler<T> for a Merchello notification
+        var handlerInterfaces = classSymbol.AllInterfaces
+            .Where(i => (i.Name == "INotificationAsyncHandler" || i.Name == "INotificationHandler") && i.IsGenericType)
+            .ToList();
 
-        if (!isHandler)
+        if (handlerInterfaces.Count == 0)
         {
             return;
         }
 
-        // Find NotificationHandlerPriority attribute
+        var handlesMerchelloNotification = handlerInterfaces.Any(i =>
+            i.TypeArguments.Length == 1 &&
+            IsMerchelloNotificationType(i.TypeArguments[0]));
+
+        // Find NotificationHandlerPriority attribute (default priority is 1000 when omitted)
         var priorityAttr = classSymbol.GetAttributes()
             .FirstOrDefault(a => a.AttributeClass?.Name is "NotificationHandlerPriorityAttribute" or "NotificationHandlerPriority");
 
+        int priority;
         if (priorityAttr is null || priorityAttr.ConstructorArguments.Length == 0)
         {
-            return;
-        }
+            if (!handlesMerchelloNotification)
+            {
+                return;
+            }
 
-        if (priorityAttr.ConstructorArguments[0].Value is not int priority)
+            priority = 1000;
+        }
+        else if (priorityAttr.ConstructorArguments[0].Value is int explicitPriority)
+        {
+            priority = explicitPriority;
+        }
+        else
         {
             return;
         }
@@ -84,6 +98,12 @@ public sealed class NotificationHandlerPriorityRangeAnalyzer : DiagnosticAnalyze
         }
     }
 
+    private static bool IsMerchelloNotificationType(ITypeSymbol notificationType)
+    {
+        var ns = notificationType.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        return ns.StartsWith("Merchello.", StringComparison.Ordinal);
+    }
+
     private static (string? category, string? range) InferExpectedRange(string className)
     {
         if (className.IndexOf("Email", StringComparison.Ordinal) >= 0)
@@ -96,27 +116,52 @@ public sealed class NotificationHandlerPriorityRangeAnalyzer : DiagnosticAnalyze
             return ("email dispatch", "2100");
         }
 
-        if (className.Contains("Webhook", StringComparison.Ordinal) && !className.Contains("Ucp", StringComparison.Ordinal))
+        if (className.IndexOf("Search", StringComparison.Ordinal) >= 0)
+        {
+            return ("search indexing", "2150");
+        }
+
+        if (className.IndexOf("Automate", StringComparison.Ordinal) >= 0)
+        {
+            return ("automate bridge", "2250-2300");
+        }
+
+        if (className.IndexOf("AutoAddUpsell", StringComparison.Ordinal) >= 0)
+        {
+            return ("auto-add upsell", "2250-2300");
+        }
+
+        if (className.IndexOf("Upsell", StringComparison.Ordinal) >= 0
+            && className.IndexOf("Conversion", StringComparison.Ordinal) >= 0)
+        {
+            return ("conversion tracking", "2200");
+        }
+
+        if (className.IndexOf("Webhook", StringComparison.Ordinal) >= 0
+            && className.IndexOf("Ucp", StringComparison.Ordinal) < 0)
         {
             return ("webhook dispatch", "2200");
         }
 
-        if (className.Contains("Timeline", StringComparison.Ordinal) || className.Contains("Audit", StringComparison.Ordinal))
+        if (className.IndexOf("Timeline", StringComparison.Ordinal) >= 0
+            || className.IndexOf("Audit", StringComparison.Ordinal) >= 0)
         {
             return ("audit/timeline", "2000");
         }
 
-        if (className.Contains("Ucp", StringComparison.Ordinal) || className.Contains("Protocol", StringComparison.Ordinal))
+        if (className.IndexOf("Ucp", StringComparison.Ordinal) >= 0
+            || className.IndexOf("Protocol", StringComparison.Ordinal) >= 0)
         {
             return ("protocol-specific", "3000");
         }
 
-        if (className.Contains("Fulfilment", StringComparison.Ordinal))
+        if (className.IndexOf("Fulfilment", StringComparison.Ordinal) >= 0
+            && className.IndexOf("GiftCard", StringComparison.Ordinal) < 0)
         {
             return ("fulfilment post-processing", "1800-1900");
         }
 
-        if (className.Contains("Digital", StringComparison.Ordinal))
+        if (className.IndexOf("Digital", StringComparison.Ordinal) >= 0)
         {
             return ("digital product processing", "1500");
         }
@@ -130,7 +175,11 @@ public sealed class NotificationHandlerPriorityRangeAnalyzer : DiagnosticAnalyze
         {
             "email enrichment" => priority == 2050,
             "email dispatch" => priority == 2100,
+            "search indexing" => priority == 2150,
             "webhook dispatch" => priority == 2200,
+            "conversion tracking" => priority == 2200,
+            "automate bridge" => priority is >= 2250 and <= 2300,
+            "auto-add upsell" => priority is >= 2250 and <= 2300,
             "audit/timeline" => priority == 2000,
             "protocol-specific" => priority == 3000,
             "fulfilment post-processing" => priority is >= 1800 and <= 1900,

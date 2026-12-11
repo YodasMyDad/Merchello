@@ -17,7 +17,7 @@ Sources: [`ProductRootDigitalExtensions.cs`](https://github.com/YodasMyDad/Merch
 
 `StoreConfigurationHealthCheck` and startup diagnostics warn whenever digital products exist with a missing/short `DownloadTokenSecret`:
 
-1. **Store Website URL (`Merchello > Settings > Store`):** Base URL for `DownloadLink.DownloadUrl` (safe behind reverse proxies; read via `IMerchelloStoreSettingsService`).
+1. **Store Website URL (`Merchello > Store Settings > Store`):** Base URL for `DownloadLink.DownloadUrl` (safe behind reverse proxies; read via `IMerchelloStoreSettingsService`).
 2. **Signing secret & defaults (`appsettings.json` / env vars / Key Vault):**
    - `Merchello:DownloadTokenSecret`: required HMAC-SHA256 key (minimum **32 characters**).
    - `Merchello:DefaultDownloadLinkExpiryDays` (`30`) and `Merchello:DefaultMaxDownloadsPerLink` (`0` = unlimited): fallbacks applied by `DownloadLinkFactory`.

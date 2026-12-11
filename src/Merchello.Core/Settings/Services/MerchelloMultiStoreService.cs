@@ -778,13 +778,13 @@ public class MerchelloMultiStoreService(
             scope.Complete();
         }
 
-        RefreshProviderManagerCache(providerType);
+        await RefreshProviderManagerCacheAsync(providerType, CancellationToken.None);
         await InvalidateStoreCachesAsync(storeId, ct);
         result.ResultObject = true;
         return result;
     }
 
-    private void RefreshProviderManagerCache(string providerType)
+    private async Task RefreshProviderManagerCacheAsync(string providerType, CancellationToken ct)
     {
         if (serviceProvider == null)
         {
@@ -796,7 +796,11 @@ public class MerchelloMultiStoreService(
             switch (providerType.Trim().ToLowerInvariant())
             {
                 case ProviderConfigurationTypes.Payment:
-                    serviceProvider.GetService<IPaymentProviderManager>()?.RefreshCache();
+                    var paymentProviderManager = serviceProvider.GetService<IPaymentProviderManager>();
+                    if (paymentProviderManager != null)
+                    {
+                        await paymentProviderManager.RefreshCacheAsync(ct);
+                    }
                     break;
                 case ProviderConfigurationTypes.Shipping:
                     serviceProvider.GetService<IShippingProviderManager>()?.ClearCache();

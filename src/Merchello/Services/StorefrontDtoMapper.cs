@@ -28,7 +28,7 @@ public class StorefrontDtoMapper(
     {
         var code = !string.IsNullOrWhiteSpace(storeCurrencyCode)
             ? storeCurrencyCode
-            : storeSettingsService?.GetRuntimeSettings().Merchello.StoreCurrencyCode
+            : storeSettingsService?.TryGetCachedRuntimeSettings()?.Merchello.StoreCurrencyCode
               ?? settings?.Value.StoreCurrencyCode
               ?? "USD";
         return currencyService.GetDecimalPlaces(code);

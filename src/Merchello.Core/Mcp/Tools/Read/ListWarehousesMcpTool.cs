@@ -2,11 +2,15 @@ using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Tools.Read;
 
-public class ListWarehousesMcpTool(IWarehouseService warehouseService) : IMcpTool
+public class ListWarehousesMcpTool(
+    IWarehouseService warehouseService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpTool
 {
     public string Name => "list_warehouses";
     public string Description => "Lists warehouses with addresses, service regions, supplier link, and shipping option counts.";
@@ -22,6 +26,18 @@ public class ListWarehousesMcpTool(IWarehouseService warehouseService) : IMcpToo
         CancellationToken ct = default)
     {
         var warehouses = await warehouseService.GetWarehouseListAsync(ct);
+        if (storeContext != null &&
+            multiStoreService != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
+        {
+            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+            if (allowedWarehouseIds != null)
+            {
+                warehouses = warehouses.Where(w => allowedWarehouseIds.Contains(w.Id)).ToList();
+            }
+        }
+
         var details = new List<object>(warehouses.Count);
         foreach (var w in warehouses)
         {

@@ -11,6 +11,7 @@ public class DataSyncRunDbMapping : IEntityTypeConfiguration<DataSyncRun>
         builder.ToTable("merchelloDataSyncRuns");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
         builder.Property(x => x.Direction).IsRequired();
         builder.Property(x => x.EntityType).IsRequired();
         builder.Property(x => x.SourceAdapterAlias).IsRequired().HasMaxLength(100);
@@ -38,6 +39,7 @@ public class DataSyncRunDbMapping : IEntityTypeConfiguration<DataSyncRun>
             .HasForeignKey(x => x.RunId)
             .OnDelete(DeleteBehavior.Cascade);
 
+        builder.HasIndex(x => x.StoreId);
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.EntityType);
         builder.HasIndex(x => x.Direction);

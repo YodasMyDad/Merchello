@@ -16,6 +16,7 @@ using Merchello.Core.Protocols.Notifications;
 using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -45,7 +46,9 @@ public class UcpOrderWebhookHandler(
     IOptions<ProtocolSettings> protocolSettings,
     ILogger<UcpOrderWebhookHandler> logger,
     IOptions<MerchelloSettings>? merchelloSettings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) :
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) :
     INotificationAsyncHandler<OrderStatusChangedNotification>,
     INotificationAsyncHandler<ShipmentCreatedNotification>,
     INotificationAsyncHandler<ShipmentSavedNotification>,
@@ -250,6 +253,9 @@ public class UcpOrderWebhookHandler(
 
     private async Task<bool> SendOrderWebhookAsync(Invoice invoice, string eventType, CancellationToken ct)
     {
+        var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeTarget);
+
         var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
         var effectiveUcp = BuildEffectiveUcpSettings(runtimeSettings);
 

@@ -49,9 +49,6 @@
     <Content Remove="Client\**" />
     <None Remove="Client\package.json" />
     <None Remove="Client\tsconfig.json" />
-
-    <!-- However make the Umbraco-package.json included for dotnet pack or nuget package and visible to the solution -->
-    <None Include="Client\public\umbraco-package.json" Pack="false" />
   </ItemGroup>
   
   <ItemGroup>

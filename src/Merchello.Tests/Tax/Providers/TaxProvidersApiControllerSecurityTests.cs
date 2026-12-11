@@ -124,16 +124,77 @@ public class TaxProvidersApiControllerSecurityTests
         result.ShouldBeOfType<BadRequestObjectResult>();
     }
 
-    private static Mock<ITaxProvider> CreateProviderMock()
+    [Fact]
+    public async Task SaveProviderSettings_StripePublishableKey_ReturnsBadRequest()
+    {
+        var providerMock = CreateProviderMock("stripe-tax", "apiKey");
+        var managerMock = new Mock<ITaxProviderManager>();
+        managerMock
+            .Setup(x => x.GetProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new RegisteredTaxProvider(
+                    providerMock.Object,
+                    new TaxProviderSetting { ProviderKey = "stripe-tax", IsEnabled = true },
+                    null)
+            ]);
+
+        var controller = new TaxProvidersApiController(managerMock.Object);
+
+        var result = await controller.SaveProviderSettings(
+            "stripe-tax",
+            new SaveTaxProviderSettingsDto
+            {
+                Configuration = new Dictionary<string, string>
+                {
+                    ["apiKey"] = "pk_test_wrong_key"
+                }
+            });
+
+        result.ShouldBeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async Task SaveProviderSettings_TaxJarInvalidFromCountry_ReturnsBadRequest()
+    {
+        var providerMock = CreateProviderMock("taxjar", "apiToken");
+        var managerMock = new Mock<ITaxProviderManager>();
+        managerMock
+            .Setup(x => x.GetProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new RegisteredTaxProvider(
+                    providerMock.Object,
+                    new TaxProviderSetting { ProviderKey = "taxjar", IsEnabled = true },
+                    null)
+            ]);
+
+        var controller = new TaxProvidersApiController(managerMock.Object);
+
+        var result = await controller.SaveProviderSettings(
+            "taxjar",
+            new SaveTaxProviderSettingsDto
+            {
+                Configuration = new Dictionary<string, string>
+                {
+                    ["apiToken"] = "tj_token",
+                    ["fromCountry"] = "USA"
+                }
+            });
+
+        result.ShouldBeOfType<BadRequestObjectResult>();
+    }
+
+    private static Mock<ITaxProvider> CreateProviderMock(string alias = "avalara", string secretKey = "licenseKey")
     {
         var providerMock = new Mock<ITaxProvider>();
         providerMock
             .SetupGet(x => x.Metadata)
             .Returns(new TaxProviderMetadata(
-                Alias: "avalara",
-                DisplayName: "Avalara",
+                Alias: alias,
+                DisplayName: alias,
                 Icon: "icon-cloud",
-                Description: "Avalara provider",
+                Description: "Tax provider",
                 SupportsRealTimeCalculation: true,
                 RequiresApiCredentials: true));
         providerMock
@@ -142,8 +203,8 @@ public class TaxProvidersApiControllerSecurityTests
             [
                 new ProviderConfigurationField
                 {
-                    Key = "licenseKey",
-                    Label = "License Key",
+                    Key = secretKey,
+                    Label = "Secret",
                     FieldType = ConfigurationFieldType.Password,
                     IsSensitive = true
                 },

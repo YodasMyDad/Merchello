@@ -57,7 +57,7 @@ public class AcmeTaxProvider(ICurrencyService currencyService) : TaxProviderBase
         var shippingTax = request.ShippingAmount > 0 ? await CalculateShippingTaxAsync(apiKey, request, ct) : 0m;
         return TaxCalculationResult.Successful(
             totalTax: lineResults.Sum(r => r.TaxAmount) + shippingTax, lineResults: lineResults,
-            shippingTax: shippingTax, transactionId: request.IsEstimate ? null : "txn_abc123", isEstimated: request.IsEstimate);
+            shippingTax: shippingTax, transactionId: request.IsEstimate ? null : "txn_abc123", isEstimated: false);
     }
 
     public override async Task<TaxProviderValidationResult> ValidateConfigurationAsync(CancellationToken ct = default)
@@ -84,8 +84,9 @@ public class AcmeTaxProvider(ICurrencyService currencyService) : TaxProviderBase
 ## Contracts, Helpers & Shipping Tax Modes
 
 - **`TaxProviderMetadata`:** `(string Alias, string DisplayName, string? Icon, string? Description, bool SupportsRealTimeCalculation, bool RequiresApiCredentials, string? SetupInstructions = null, string? IconSvg = null)`.
-- **`TaxProviderBase` helpers** (backed by `Configuration` from `ConfigureAsync()`): `GetConfigValue(key)`, `GetRequiredConfigValue(key)`, `GetConfigBool(key, false)`, `GetConfigInt(key, 0)`, `GetTaxCodeForTaxGroup(Guid? taxGroupId)` (reads `"taxGroupMappings"` JSON from `ConfigurationFieldType.TaxGroupMapping`), `GetShippingTaxCode()` (reads `"shippingTaxCode"`).
-- **`TaxCalculationRequest`:** `ShippingAddress` *(required; falls back to `BillingAddress` for digital-only orders)*, `BillingAddress`, `CurrencyCode` *(required)*, `LineItems` (`LineItemId`, `Sku`, `Name`, unit `Amount`, `Quantity`, `TaxGroupId`, `TaxCode`, `IsTaxable`, `ExtendedData`), `ShippingAmount`, `CustomerId`, `CustomerEmail`, `TaxExemptionNumber`, `IsTaxExempt`, `IsEstimate` (default `true`), `TransactionDate`, `ReferenceNumber`, `ExtendedData`.
+- **`TaxProviderBase` helpers** (backed by volatile `Configuration` and pre-parsed `taxGroupMappings` from `ConfigureAsync()`): `GetConfigValue(key)`, `GetRequiredConfigValue(key)`, `GetConfigBool(key, false)`, `GetConfigInt(key, 0)`, `GetTaxCodeForTaxGroup(Guid? taxGroupId)` (lock-free lookup of `"taxGroupMappings"` JSON from `ConfigurationFieldType.TaxGroupMapping`), `GetShippingTaxCode()` (reads `"shippingTaxCode"`).
+- **`TaxCalculationRequest`:** `ShippingAddress` *(required; falls back to `BillingAddress` for digital-only orders)*, `BillingAddress`, `OriginAddress` *(optional warehouse/store ship-from address)*, `CurrencyCode` *(required)*, `LineItems` (`LineItemId`, `Sku`, `Name`, unit `Amount`, `Quantity`, `TaxGroupId`, `TaxCode`, `IsTaxable`, `ExtendedData`), `ShippingAmount`, `CustomerId`, `CustomerEmail`, `TaxExemptionNumber`, `IsTaxExempt`, `IsEstimate` (default `true`), `TransactionDate`, `ReferenceNumber`, `PricesIncludeTax`, `ShippingPricesIncludeTax`, `HomeTaxRate`, `HomeTaxRatesByGroup`, `ExtendedData`.
+- **Optional transaction lifecycle (`ITaxTransactionLifecycleProvider`):** Implement [`ITaxTransactionLifecycleProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxTransactionLifecycleProvider.cs) (`CommitTransactionAsync`, `VoidTransactionAsync`, `RefundTransactionAsync`) to automatically commit/record paid invoices, void cancelled invoices, and report full/partial refunds via `TaxTransactionLifecycleHandler`. Return `TaxTransactionLifecycleResult.NotApplicable()` when lifecycle sync is disabled in provider settings.
 - **Preserve `TaxGroupId`:** Flows unchanged from `ProductRoot` → `LineItem` → `TaxableLineItem.TaxGroupId`; never mutate or re-derive.
 
 ### Shipping Tax Configuration (`GetShippingTaxConfigurationAsync`)
@@ -106,7 +107,8 @@ Activate in **Merchello > Providers > Tax** (**Configure** → map Tax Groups + 
 - **`TaxRate` is 0–100, not 0–1:** Pass `20m` for 20% (`LineTaxResult.TaxRate` and `FixedRate(8m)`), never `0.20m`.
 - **Unit price vs line total:** `TaxableLineItem.Amount` is the unit price — multiply `item.Amount * item.Quantity`.
 - **Include `shippingTax` in `TotalTax`:** `TotalTax` must equal `lineResults.Sum(r => r.TaxAmount) + shippingTax`.
-- **Return tax-exclusive tax amounts:** Merchello computes tax-inclusive display prices on the fly; return exclusive tax amounts in `TaxAmount`, `ShippingTax`, `TotalTax`.
+- **Respect `PricesIncludeTax` / `ShippingPricesIncludeTax`:** Handle tax-inclusive inputs natively (or back out embedded home VAT via `HomeTaxRatesByGroup`/`HomeTaxRate`) so gross-catalog stores are never double-taxed.
+- **Set `isEstimated: false` on live calculation success:** Reserve `IsEstimated = true` for degraded/fallback estimates so the checkout UI does not label verified live tax quotes as `"Estimated tax"`.
 - **Never commit filings when `IsEstimate == true`.**
 
 ## Reference Implementations & Contracts

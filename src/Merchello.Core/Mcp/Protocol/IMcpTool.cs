@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core.Mcp.Security;
 
 namespace Merchello.Core.Mcp.Protocol;
 
@@ -9,7 +10,13 @@ public interface IMcpTool
 {
     string Name { get; }
 
+    string Title => McpToolCatalogMetadata.DeriveTitle(Name);
+
     string Description { get; }
+
+    string Collection => McpToolCatalogMetadata.DeriveCollection(Name, RequiredScope);
+
+    string Slice => McpToolCatalogMetadata.DeriveSlice(Name, IsStageTool);
 
     string RequiredScope { get; }
 
@@ -18,6 +25,12 @@ public interface IMcpTool
     bool MatchAnyPermission => false;
 
     bool IsStageTool { get; }
+
+    bool ReadOnlyHint => !IsStageTool && !McpScopes.IsWriteScope(RequiredScope);
+
+    bool IdempotentHint => !IsStageTool;
+
+    bool OpenWorldHint => false;
 
     string InputSchemaJson { get; }
 

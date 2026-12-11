@@ -321,15 +321,306 @@ public class Wave4ArchitectureAnalyzersTests
         merch027.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("BadScopeReturnedInMemoryPagingAsync") && m.Contains("Invoices"));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
+    [Fact]
+    public async Task Merch017_FlagsNarrowCatchFilteredCatchRethrowUnguardedInvocationsAndWrongOverload()
+    {
+        const string code = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            namespace Umbraco.Cms.Core.Notifications
+            {
+                public interface INotification { }
+                public interface ICancelableNotification : INotification { bool Cancel { get; set; } }
+            }
+
+            namespace Umbraco.Cms.Core.Events
+            {
+                using Umbraco.Cms.Core.Notifications;
+                public interface INotificationHandler<in T> where T : INotification { void Handle(T notification); }
+                public interface INotificationAsyncHandler<in T> where T : INotification { Task HandleAsync(T notification, CancellationToken ct); }
+            }
+
+            namespace Merchello.Core.Sample
+            {
+                using Umbraco.Cms.Core.Events;
+                using Umbraco.Cms.Core.Notifications;
+
+                public class OrderCreatedNotification : INotification { }
+
+                public static class Sink
+                {
+                    public static void Write(object value) { }
+                    public static void Log() { }
+                    public static int Compute() => 1;
+                    public static Task RunAsync() => Task.CompletedTask;
+                }
+
+                public class NarrowCatchHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        try { await Sink.RunAsync(); }
+                        catch (InvalidOperationException) { Sink.Log(); }
+                    }
+                }
+
+                public class FilteredCatchHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        try { await Sink.RunAsync(); }
+                        catch (Exception ex) when (ex.Message.Contains("retry")) { Sink.Log(); }
+                    }
+                }
+
+                public class RethrowCatchHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        try { await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); throw; }
+                    }
+                }
+
+                public class UnguardedLocalInvocationHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        var x = Sink.Compute();
+                        try { Sink.Write(x); await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+                }
+
+                public class UnguardedReturnInvocationHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        return Sink.RunAsync();
+                    }
+                }
+
+                public class UnsafeSyncHandler : INotificationHandler<OrderCreatedNotification>
+                {
+                    public void Handle(OrderCreatedNotification notification)
+                    {
+                        Sink.Write(notification);
+                    }
+                }
+
+                public class UnsafeOverloadSelectionHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                        => HelperAsync(42);
+
+                    private async Task HelperAsync(string safe)
+                    {
+                        try { Sink.Write(safe); await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+
+                    private Task HelperAsync(int unsafeOverload)
+                    {
+                        Sink.Write(unsafeOverload);
+                        return Task.CompletedTask;
+                    }
+                }
+            }
+            """;
+
+        var diagnostics = await RunAnalyzerAsync(new NotificationHandlerFaultToleranceAnalyzer(), code, "UnsafeHandlers.cs");
+        var merch017 = diagnostics.Where(d => d.Id == "MERCH017").ToList();
+
+        merch017.Count.ShouldBe(7);
+        merch017.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("NarrowCatchHandler") && m.Contains("'HandleAsync'"));
+        merch017.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("FilteredCatchHandler"));
+        merch017.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("RethrowCatchHandler"));
+        merch017.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("UnguardedLocalInvocationHandler"));
+        merch017.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("UnguardedReturnInvocationHandler"));
+        merch017.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("UnsafeSyncHandler") && m.Contains("'Handle'"));
+        merch017.Select(d => d.GetMessage()).ShouldContain(m => m.Contains("UnsafeOverloadSelectionHandler"));
+    }
+
+    [Fact]
+    public async Task Merch017_AllowsCatchAllCancellationFilterSafeGuardsGenericPartialAndBaseClassHelpers()
+    {
+        const string file1 = """
+            #nullable enable
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            namespace Umbraco.Cms.Core.Notifications
+            {
+                public interface INotification { }
+                public interface ICancelableNotification : INotification { bool Cancel { get; set; } }
+            }
+
+            namespace Umbraco.Cms.Core.Events
+            {
+                using Umbraco.Cms.Core.Notifications;
+                public interface INotificationHandler<in T> where T : INotification { void Handle(T notification); }
+                public interface INotificationAsyncHandler<in T> where T : INotification { Task HandleAsync(T notification, CancellationToken ct); }
+            }
+
+            namespace Merchello.Core.Sample
+            {
+                using Umbraco.Cms.Core.Events;
+                using Umbraco.Cms.Core.Notifications;
+
+                public class OrderCreatedNotification : INotification
+                {
+                    public string? Code { get; init; }
+                }
+
+                public static class Sink
+                {
+                    public static void Write(object value) { }
+                    public static void Log() { }
+                    public static Task RunAsync() => Task.CompletedTask;
+                }
+
+                public class UnconditionalCatchAllHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        try { await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+                }
+
+                public class BareCatchHandler : INotificationHandler<OrderCreatedNotification>
+                {
+                    public void Handle(OrderCreatedNotification notification)
+                    {
+                        try { Sink.Write(notification); }
+                        catch { Sink.Log(); }
+                    }
+                }
+
+                public class CancellationFilterHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        try { await Sink.RunAsync(); }
+                        catch (Exception ex) when (ex is not OperationCanceledException) { Sink.Log(); }
+                    }
+                }
+
+                public class SafeGuardsHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        var normalized = notification.Code?.Trim().ToLowerInvariant();
+                        if (string.IsNullOrWhiteSpace(normalized))
+                        {
+                            return;
+                        }
+
+                        try { await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+                }
+
+                public class GenericHelperHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                        => DispatchAsync<string>(notification.Code ?? string.Empty, ct);
+
+                    private async Task DispatchAsync<T>(T payload, CancellationToken ct)
+                    {
+                        try { Sink.Write(payload!); await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+                }
+
+                public class SafeOverloadSelectionHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                        => HelperAsync("safe");
+
+                    private async Task HelperAsync(string safe)
+                    {
+                        try { Sink.Write(safe); await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+
+                    private Task HelperAsync(int unsafeOverload)
+                    {
+                        Sink.Write(unsafeOverload);
+                        return Task.CompletedTask;
+                    }
+                }
+
+                public partial class PartialClassHandler : INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                        => HandleSafelyInOtherPartAsync(notification, ct);
+                }
+
+                public class DerivedBaseHelperHandler : BaseNotificationHandler, INotificationAsyncHandler<OrderCreatedNotification>
+                {
+                    public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
+                        => ExecuteSafelyAsync(notification, ct);
+                }
+            }
+            """;
+
+        const string file2 = """
+            #nullable enable
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.Sample
+            {
+                public partial class PartialClassHandler
+                {
+                    private async Task HandleSafelyInOtherPartAsync(OrderCreatedNotification notification, CancellationToken ct)
+                    {
+                        try { Sink.Write(notification); await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+                }
+
+                public abstract class BaseNotificationHandler
+                {
+                    protected async Task ExecuteSafelyAsync(object payload, CancellationToken ct)
+                    {
+                        try { Sink.Write(payload); await Sink.RunAsync(); }
+                        catch (Exception) { Sink.Log(); }
+                    }
+                }
+            }
+            """;
+
+        var diagnostics = await RunAnalyzerAsync(
+            new NotificationHandlerFaultToleranceAnalyzer(),
+            (file1, "SafeHandlers.cs"),
+            (file2, "SafeHandlers.Helpers.cs"));
+
+        var merch017 = diagnostics.Where(d => d.Id == "MERCH017").ToList();
+        merch017.ShouldBeEmpty();
+    }
+
+    private static Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
         DiagnosticAnalyzer analyzer,
         string sourceCode,
         string filePath)
+        => RunAnalyzerAsync(analyzer, (sourceCode, filePath));
+
+    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
+        DiagnosticAnalyzer analyzer,
+        params (string SourceCode, string FilePath)[] files)
     {
-        var syntaxTree = CSharpSyntaxTree.ParseText(sourceCode, path: filePath);
+        var syntaxTrees = files
+            .Select(f => CSharpSyntaxTree.ParseText(f.SourceCode, path: f.FilePath))
+            .ToArray();
         var compilation = CSharpCompilation.Create(
             assemblyName: "Merchello.AnalyzerSubject",
-            syntaxTrees: [syntaxTree],
+            syntaxTrees: syntaxTrees,
             references: BaseReferences,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 

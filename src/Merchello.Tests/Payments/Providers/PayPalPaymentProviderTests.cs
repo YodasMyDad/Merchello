@@ -801,6 +801,160 @@ public class PayPalPaymentProviderTests
         remote.Status.ShouldBe(Merchello.Core.Subscriptions.Models.SubscriptionStatus.Paused);
     }
 
+    [Fact]
+    public async Task ProcessWebhookAsync_CaptureCompletedExtractsUpAuthId_AndCaptureReversedPreservesCaptureId()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, "{}"));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var captureCompletedPayload = $$"""
+            {
+              "id": "WH-CAP-1",
+              "event_type": "PAYMENT.CAPTURE.COMPLETED",
+              "resource": {
+                "id": "CAP-9001",
+                "custom_id": "{{invoiceId}}",
+                "amount": { "currency_code": "USD", "value": "50.00" },
+                "links": [
+                  { "href": "https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-9001", "rel": "self" },
+                  { "href": "https://api-m.sandbox.paypal.com/v2/payments/authorizations/AUTH-8001", "rel": "up" }
+                ]
+              }
+            }
+            """;
+
+        var capResult = await provider.ProcessWebhookAsync(captureCompletedPayload, new Dictionary<string, string>());
+        capResult.Success.ShouldBeTrue();
+        capResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        capResult.TransactionId.ShouldBe("CAP-9001");
+        capResult.OriginalTransactionId.ShouldBe("AUTH-8001");
+
+        var captureReversedPayload = $$"""
+            {
+              "id": "WH-REV-1",
+              "event_type": "PAYMENT.CAPTURE.REVERSED",
+              "resource": {
+                "id": "CAP-9001",
+                "custom_id": "{{invoiceId}}",
+                "amount": { "currency_code": "USD", "value": "50.00" },
+                "links": [
+                  { "href": "https://api-m.sandbox.paypal.com/v2/checkout/orders/ORD-7001", "rel": "up" }
+                ]
+              }
+            }
+            """;
+
+        var revResult = await provider.ProcessWebhookAsync(captureReversedPayload, new Dictionary<string, string>());
+        revResult.Success.ShouldBeTrue();
+        revResult.EventType.ShouldBe(WebhookEventType.RefundCompleted);
+        revResult.OriginalTransactionId.ShouldBe("CAP-9001");
+        revResult.TransactionId.ShouldBe("WH-REV-1");
+
+        // Dispose should be safe and idempotent (LOW-24)
+        provider.Dispose();
+        provider.Dispose();
+    }
+
+    [Fact]
+    public async Task PatchExpressOrderAsync_RetriesReplaceBeforeAmountOnly_OmitsMultiWarehouseOptions_AndIncludesDiscountBreakdown()
+    {
+        var patchBodies = new List<string>();
+        var firstPatchFailsWith422 = true;
+
+        using var handler = new StubHttpMessageHandler((req, body) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal))
+            {
+                return JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_patch","token_type":"Bearer","expires_in":3600}""");
+            }
+
+            if (req.Method == HttpMethod.Patch)
+            {
+                patchBodies.Add(body ?? string.Empty);
+                if (firstPatchFailsWith422 && patchBodies.Count == 1)
+                {
+                    return JsonResponse(HttpStatusCode.UnprocessableEntity, """{"name":"UNPROCESSABLE_ENTITY","message":"Cannot add existing shipping options"}""");
+                }
+
+                return JsonResponse(HttpStatusCode.NoContent, "");
+            }
+
+            return JsonResponse(HttpStatusCode.NotFound, "{}");
+        });
+
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        // 1. Single-warehouse with discount/gift-card breakdown: first Add fails -> retries with Replace on shipping/options (NOT amount-only!)
+        var group1 = Guid.NewGuid();
+        var (ok1, err1) = await provider.PatchExpressOrderAsync(
+            orderId: "ORD-PATCH-1",
+            total: 25.00m,
+            currency: "USD",
+            shippingAmount: 10.00m,
+            taxAmount: 5.00m,
+            shippingOptions:
+            [
+                new ExpressQuoteShippingOptionDto
+                {
+                    GroupId = group1,
+                    SelectionKey = "so:std",
+                    Name = "Standard",
+                    Amount = 10.00m,
+                    IsSelected = true
+                }
+            ],
+            discountAmount: 40.00m);
+
+        ok1.ShouldBeTrue();
+        err1.ShouldBeNull();
+        patchBodies.Count.ShouldBe(2);
+
+        using (var firstDoc = JsonDocument.Parse(patchBodies[0]))
+        {
+            var ops = firstDoc.RootElement.EnumerateArray().ToList();
+            ops.Any(p => string.Equals(p.GetProperty("op").GetString(), "add", StringComparison.OrdinalIgnoreCase) &&
+                         p.GetProperty("path").GetString() == "/purchase_units/@reference_id=='default'/shipping/options")
+                .ShouldBeTrue();
+        }
+
+        using (var secondDoc = JsonDocument.Parse(patchBodies[1]))
+        {
+            var ops = secondDoc.RootElement.EnumerateArray().ToList();
+            ops.Any(p => string.Equals(p.GetProperty("op").GetString(), "replace", StringComparison.OrdinalIgnoreCase) &&
+                         p.GetProperty("path").GetString() == "/purchase_units/@reference_id=='default'/shipping/options")
+                .ShouldBeTrue();
+
+            var amountOp = ops.Single(p => p.GetProperty("path").GetString() == "/purchase_units/@reference_id=='default'/amount");
+            var breakdown = amountOp.GetProperty("value").GetProperty("breakdown");
+            // Verify breakdown math: item_total(50) + shipping(10) + tax_total(5) - discount(40) == total(25)
+            breakdown.GetProperty("item_total").GetProperty("value").GetString().ShouldBe("50.00");
+            breakdown.GetProperty("shipping").GetProperty("value").GetString().ShouldBe("10.00");
+            breakdown.GetProperty("tax_total").GetProperty("value").GetString().ShouldBe("5.00");
+            breakdown.GetProperty("discount").GetProperty("value").GetString().ShouldBe("40.00");
+        }
+
+        // 2. Multi-warehouse quotes must omit /shipping/options completely
+        patchBodies.Clear();
+        firstPatchFailsWith422 = false;
+        var group2 = Guid.NewGuid();
+        var (ok2, _) = await provider.PatchExpressOrderAsync(
+            orderId: "ORD-PATCH-2",
+            total: 65.00m,
+            currency: "USD",
+            shippingAmount: 15.00m,
+            taxAmount: 5.00m,
+            shippingOptions:
+            [
+                new ExpressQuoteShippingOptionDto { GroupId = group1, SelectionKey = "so:w1", Name = "WH1", Amount = 7.00m, IsSelected = true },
+                new ExpressQuoteShippingOptionDto { GroupId = group2, SelectionKey = "so:w2", Name = "WH2", Amount = 8.00m, IsSelected = true }
+            ]);
+
+        ok2.ShouldBeTrue();
+        patchBodies.Count.ShouldBe(1);
+        patchBodies[0].ShouldNotContain("/shipping/options");
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json) =>
         new(statusCode)
         {

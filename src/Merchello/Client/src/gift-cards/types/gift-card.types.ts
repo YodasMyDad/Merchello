@@ -1,3 +1,5 @@
+import { localizeTerm } from "@localization/utils/localize.js";
+
 export type GiftCardStatus =
   | 0
   | 10
@@ -56,6 +58,45 @@ export function normalizeGiftCardStatus(status: GiftCardStatus | number | string
       return "Cancelled";
     default:
       return "Inactive";
+  }
+}
+
+export function localizeGiftCardTransactionType(
+  host: object | undefined,
+  transactionType: number | string | null | undefined,
+  fallbackLabel?: string,
+): string {
+  const normalized = String(transactionType ?? "").trim().toLowerCase();
+  const normalizedLabel = (fallbackLabel ?? "").trim().toLowerCase();
+  const key = normalized || normalizedLabel;
+
+  switch (key) {
+    case "1":
+    case "activation":
+      return localizeTerm(host, "merchelloGiftCards_txActivation", "Activation");
+    case "2":
+    case "redemption":
+      return localizeTerm(host, "merchelloGiftCards_txRedemption", "Redemption");
+    case "3":
+    case "reload":
+      return localizeTerm(host, "merchelloGiftCards_txReload", "Reload");
+    case "4":
+    case "refund":
+      return localizeTerm(host, "merchelloGiftCards_txRefund", "Refund");
+    case "5":
+    case "adjustment":
+      return localizeTerm(host, "merchelloGiftCards_txAdjustment", "Adjustment");
+    case "6":
+    case "expiration":
+      return localizeTerm(host, "merchelloGiftCards_txExpiration", "Expiration");
+    case "7":
+    case "transfer":
+      return localizeTerm(host, "merchelloGiftCards_txTransfer", "Transfer");
+    case "8":
+    case "cancellation":
+      return localizeTerm(host, "merchelloGiftCards_txCancellation", "Cancellation");
+    default:
+      return fallbackLabel || String(transactionType ?? "");
   }
 }
 

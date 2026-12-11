@@ -1,0 +1,47 @@
+@model MerchelloStorefrontHeadViewModel
+@{
+    var currencyPayload = JsonSerializer.Serialize(new
+    {
+        code = Model.Currency.CurrencyCode,
+        symbol = Model.Currency.CurrencySymbol,
+        decimals = Model.Currency.DecimalPlaces,
+        rate = Model.Currency.ExchangeRate,
+        storeCode = Model.Currency.StoreCurrencyCode
+    }).Replace("</", "<\\/", StringComparison.Ordinal);
+
+    var storeData = new Dictionary<string, object?>
+    {
+        ["storeId"] = Model.StoreId,
+        ["storeKey"] = Model.StoreKey,
+        ["pathPrefix"] = Model.PathPrefix,
+        ["homeUrl"] = Model.HomeUrl,
+        ["checkoutUrl"] = Model.CheckoutUrl,
+        ["culture"] = Model.Culture,
+        ["direction"] = Model.Direction
+    };
+    if (!string.IsNullOrWhiteSpace(Model.BasketUrl))
+    {
+        storeData["basketUrl"] = Model.BasketUrl;
+    }
+
+    var storePayload = JsonSerializer.Serialize(storeData).Replace("</", "<\\/", StringComparison.Ordinal);
+}
+@if (!string.IsNullOrWhiteSpace(Model.StoreKey))
+{
+    <meta name="merchello-store" content="@Model.StoreKey" />
+}
+<script>
+window.merchelloCurrency = @Html.Raw(currencyPayload);
+window.merchelloStore = @Html.Raw(storePayload);
+</script>
+@if (Model.IncludeStyles && !string.IsNullOrWhiteSpace(Model.StylesheetUrl))
+{
+    <link rel="stylesheet" href="@Model.StylesheetUrl" />
+}
+@if (Model.IncludeScripts)
+{
+    foreach (var scriptUrl in Model.ScriptUrls)
+    {
+        <script type="module" src="@scriptUrl"></script>
+    }
+}

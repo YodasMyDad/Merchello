@@ -1,10 +1,10 @@
 ---
-description: Connect ChatGPT, Claude.ai, Claude Desktop, Cursor, and Claude Code to Merchello's built-in OAuth 2.1 Streamable HTTP MCP server with 10-layer write guardrails and zero-secret provider handoffs.
+description: Connect ChatGPT, Claude.ai, Claude Desktop, Cursor, VS Code Copilot, and Claude Code to Merchello's built-in OAuth 2.1 Streamable HTTP MCP server with 91 tools, mode/collection/slice filtering, 10-layer write guardrails, and zero-secret provider handoffs.
 ---
 
 # Built-In MCP Server
 
-Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, negotiating MCP `2025-06-18` and `2025-03-26`) at `/merchello/mcp` with **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**. Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, or Claude Code directly to your store while keeping every write guarded by Umbraco Backoffice approval and ensuring **no provider secret ever touches an LLM**.
+Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable HTTP`, JSON-RPC 2.0, negotiating MCP `2025-11-25`, `2025-06-18`, and `2025-03-26` with `structuredContent` outputs and rich tool annotations) at `/merchello/mcp` with **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys**. Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, VS Code Copilot, or Claude Code directly to your store while keeping every write guarded by Umbraco Backoffice approval and ensuring **no provider secret ever touches an LLM**.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -16,7 +16,7 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 
 ![Merchello Store Settings AI & MCP Tab](../assets/screenshots/backoffice-mcp-settings.png){ loading=lazy }
 
-<figcaption><strong>Store Settings → AI &amp; MCP:</strong> Live self-test handshake (63 tools, 7 resources, 8 prompts), Quick Connect setup tabs, connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
+<figcaption><strong>Store Settings → AI &amp; MCP:</strong> Live self-test handshake (91 tools, 9 resources, 5 resource templates, 11 prompts), Quick Connect snippets (including VS Code &amp; Umbraco MCP pairing), connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">
@@ -39,26 +39,65 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → AI & MCP → Scoped API Keys**):
    - **Claude Desktop (`claude_desktop_config.json`):** `{"mcpServers":{"merchello":{"command":"npx","args":["-y","mcp-remote","https://your-store.com/merchello/mcp"]}}}`
    - **Cursor (`.cursor/mcp.json`):** `{"mcpServers":{"merchello":{"url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
+   - **VS Code / GitHub Copilot (`.vscode/mcp.json`):** `{"servers":{"merchello":{"type":"http","url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **Claude Code CLI:** `claude mcp add --transport http merchello https://your-store.com/merchello/mcp --header "Authorization: Bearer mch_live_YOUR_SCOPED_KEY"`
 4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → AI & MCP → Public Base URL**.
+5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
 
 !!! info "Off by default with a host kill-switch"
     Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
 
+## Tool Filtering: Modes, Collections, Slices & Read-Only Mode
+
+To keep LLM context windows lean and avoid token bloat (inspired by Umbraco's `@umbraco-cms/mcp-dev` filtering model), every request to `/merchello/mcp` accepts optional **query parameters** or **`X-Merchello-Mcp-*` HTTP headers**. Filters are enforced identically on both `tools/list` and `tools/call` (calling a filtered-out tool returns `-32003 Forbidden`).
+
+| Query Param | HTTP Header | Example | Effect |
+| --- | --- | --- | --- |
+| `modes` | `X-Merchello-Mcp-Modes` | `?modes=catalog,localization` | Enable named workflow presets (`onboarding`, `catalog`, `operations`, `marketing`, `localization`, `devops`, `readonly`) |
+| `collections` | `X-Merchello-Mcp-Collections` | `?collections=orders,subscriptions,gift-cards` | Whitelist specific domain collections |
+| `excludeCollections` | `X-Merchello-Mcp-Exclude-Collections` | `?excludeCollections=datasync` | Exclude specific domain collections |
+| `slices` | `X-Merchello-Mcp-Slices` | `?slices=read,list,search` | Filter by interaction slice (`read`, `list`, `search`, `diagnostics`, `stage`) |
+| `excludeSlices` | `X-Merchello-Mcp-Exclude-Slices` | `?excludeSlices=stage` | Exclude specific interaction slices |
+| `readonly` | `X-Merchello-Mcp-Readonly` | `?readonly=true` | Strip all write-staging and outbound-mutating probe tools (`stage_*`, `test_payment_provider`, `simulate_payment_webhook`) for this connection, even when using a write-enabled credential |
+
+**Available Workflow Modes:**
+
+- `onboarding` — `setup`, `providers`, `stores`, `proposals`
+- `catalog` — `catalog`, `datasync`, `localization`, `markets`, `proposals`
+- `operations` — `orders`, `draft-orders`, `subscriptions`, `gift-cards`, `customers`, `proposals`
+- `marketing` — `discounts`, `markets`, `customers`, `analytics`, `proposals`
+- `localization` — `localization`, `catalog`, `markets`, `proposals`
+- `devops` — `setup`, `providers`, `stores`, `config-sync`, `proposals`
+- `readonly` — read, list, search, and safe diagnostic tools across all authorized collections (zero `stage_*` or outbound-mutating payment probe tools)
+
+Call `list_tool_collections` at any time (available in every mode and filter preset) to inspect active filters, modes, collections, slices, and authorized tool counts. Non-`initialize` requests supplying an unsupported `MCP-Protocol-Version` header receive `400 Bad Request`.
+
+## How Merchello MCP Compares to Umbraco MCP (`@umbraco-cms/mcp-dev`)
+
+| Dimension | Umbraco Developer MCP (`@umbraco-cms/mcp-dev`) | Merchello Built-In MCP (`/merchello/mcp`) |
+| --- | --- | --- |
+| **Domain Focus** | CMS schema & content: Document Types, Data Types, Templates, Media, Content Nodes, Dictionaries, Members | Ecommerce: Stores, Catalog, Bundles, Localization, Markets & Price Lists, DataSync Imports, Tax, Shipping, 17+ Payment/Search/3PL Providers, Orders, Draft Orders, Subscriptions, Gift Cards, Discounts, Upsells, Analytics, Config Sync |
+| **Runtime & Hosting** | Standalone Node.js 22+ `npx` stdio bridge (or Cloudflare Worker via `@umbraco-cms/mcp-hosted` + `Umbraco.Mcp.HostedAuth`) | Built directly into your ASP.NET Core / Umbraco app — zero Node.js sidecar or extra hosting required |
+| **Authentication** | Umbraco Backoffice API User OAuth2 Client Credentials | Native OAuth 2.1 + PKCE (`S256`) + RFC 7591 DCR (works directly in Claude.ai & ChatGPT) + Scoped API Keys (`mch_live_`), live-intersected with Umbraco User Group RBAC & multi-store access |
+| **Protocol & Output** | MCP tools with `readOnlyHint`, `structuredContent`, and Modes/Collections/Slices filtering | MCP `2025-11-25` / `2025-06-18` / `2025-03-26`, `structuredContent`, full tool `annotations`, Modes/Collections/Slices/Readonly filtering, **9** static resources, **5** RFC 6570 resource templates, and **11** guided workflow prompts |
+| **Write Safety Model** | Direct Management API execution governed by API User permissions (plus optional `readonly` / `dry-run` modes) | **10-layer Guarded Staging Engine:** zero destructive/money-moving/PII-export/secret tools; every mutation stages a diff-previewed Backoffice proposal or uncommitted DataSync session with typed confirmation, `SnapshotHash` concurrency, and zero-secret provider handoff |
+
+Use both servers side-by-side (see [Developer Setup with AI](./developer-setup-with-ai.md)) for full CMS + Commerce automation.
+
 ## Security Architecture (10 Write Guardrails)
 
-Every MCP call is authorized through the **live intersection** of the credential's granted `McpScopes` **and** the authorizing Umbraco user's current active status, `Merchello.Section` access, and granular `Merchello.*` user-group permissions (`IMerchelloPermissionEvaluator`). Revoking a permission or disconnecting an app takes effect immediately.
+Every MCP call is authorized through the **live intersection** of the credential's granted `McpScopes` **and** the authorizing Umbraco user's current active status, `Merchello.Section` access, store access, and granular `Merchello.*` user-group permissions (`IMerchelloPermissionEvaluator`). Revoking a permission or disconnecting an app takes effect immediately.
 
 1. **Zero direct destructive mutations:** Exposes only read + `stage_*` tools (plus uncommitted DataSync patching/auto-fix). Zero delete, refund, GDPR erase, RBAC edit, or `commit_datasync_session` tools.
 2. **Backoffice-only execution:** `POST /umbraco/api/v1/mcp/proposals/{id}/execute` requires an authenticated Umbraco Backoffice session (MCP OAuth tokens and API keys return `401`).
 3. **Structured before/after diff preview:** Every staged proposal records exact field-level diffs, warnings, and affected counts.
-4. **Typed human confirmation:** High-impact proposals require typing a non-autofocused phrase (`APPLY SETUP`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `RELEASE FULFILMENT`).
+4. **Typed human confirmation:** High-impact proposals require typing a non-autofocused phrase (`APPLY SETUP`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `CREATE DRAFT ORDER`, `ISSUE GIFT CARD`, `RELEASE FULFILMENT`).
 5. **Optimistic concurrency (`SnapshotHash`):** Entity state is hashed at staging and recomputed on execute; drift returns `409 proposal_stale`.
 6. **Atomic single-use execution (CAS):** `Pending → Executing` uses an atomic SQL `ExecuteUpdateAsync` compare-and-swap to prevent double-apply/replay.
 7. **Short proposal TTL:** Auto-expires after `Merchello:Mcp:ProposalTtlMinutes` (default `15` min).
-8. **Velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`), explicit variant GUID lists (max 100 per bulk update, no wildcards), and 500-row / 5 MB DataSync staging limits.
-9. **Zero-secret provider handoff:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs.
-10. **Prompt-injection isolation & full auditability:** User-controlled strings returned from tools/resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. All auth, tool, and proposal events are logged to `merchelloAuditTrailEntries`.
+8. **Per-store velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`), explicit variant GUID lists (max 100 per bulk update or price list proposal, no wildcards), and 500-row / 5 MB DataSync staging limits.
+9. **Zero-secret provider handoff & masked credentials:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs. Gift card codes are always masked (PINs omitted, and `search_gift_cards` never matches against codes or recipient emails to prevent substring code-extraction oracles) and draft order payment link tokens are never returned.
+10. **Prompt-injection isolation & full auditability:** User-controlled strings returned from tools, `structuredContent`, and resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. All auth, tool, and proposal events are logged to `merchelloAuditTrailEntries`.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -90,37 +129,42 @@ Every MCP call is authorized through the **live intersection** of the credential
 
 | Scope | Type | Required Permission | Capabilities |
 | --- | --- | --- | --- |
-| `mcp:read` | Read | `Merchello.Section` | Handshake, capabilities, tool/resource discovery |
-| `setup:read` / `setup:stage` | Read / Stage | `Settings.Read` / `Settings.Write` | Setup status, settings, tax, shipping, warehouses, suppliers, emails, webhooks, health checks; stage initial/patch setup |
-| `providers:read` / `providers:stage` | Read / Stage | `Settings.Read` or `Providers.Manage` / `Providers.Manage` | Inspect providers (masked secrets), checkout preview; stage zero-secret handoffs & safe test-mode payment/webhook diagnostics |
-| `catalog:read` / `catalog:stage` | Read / Stage | `Catalog.Read` / `Catalog.Write` | Products, stock alerts, types, collections, filters, feeds, DataSync runs; stage imports, patch/auto-fix uncommitted sessions, stage catalog/taxonomy edits |
+| `mcp:read` | Read | `Merchello.Section` | Handshake, capability/mode discovery (`list_tool_collections`), authorized proposal status tracking (`list_proposals`, `get_proposal`) |
+| `setup:read` / `setup:stage` | Read / Stage | `Settings.Read` / `Settings.Write` | Setup status, settings, multi-store discovery, markets, tax, shipping, warehouses, suppliers, custom order statuses, document templates, emails, webhooks, health checks, Config Sync export/diff; stage initial/patch setup & markets |
+| `providers:read` / `providers:stage` | Read / Stage | `Settings.Read` or `Providers.Manage` / `Providers.Manage` | Inspect payment, shipping, tax, fulfilment, exchange-rate, address-lookup, and search providers (masked secrets), checkout preview; stage zero-secret handoffs & safe test-mode payment/webhook diagnostics |
+| `catalog:read` / `catalog:stage` | Read / Stage | `Catalog.Read` / `Catalog.Write` | Products, bundles, stock alerts, types, collections, filters, feeds, languages & translations, price lists, DataSync runs; stage imports, patch/auto-fix uncommitted sessions, stage catalog/taxonomy/translation/bundle/price-list edits |
 | `discounts:read` / `discounts:stage` | Read / Stage | `Discounts.Read` / `Discounts.Write` | List or stage discounts and upsell rules |
-| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` / `Orders.Write` *(+ `Orders.Fulfil` for release)* | PII-minimized orders & abandoned checkouts; stage manual orders, notes, paid Supplier Direct releases |
+| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` / `Orders.Write` *(+ `Orders.Fulfil` for release)* | PII-minimized orders, abandoned checkouts, draft orders, subscriptions, and masked gift cards; stage manual orders, draft orders/quotes, gift card issuance, notes, paid Supplier Direct releases |
 | `customers:read` | Read | `Customers.Read` | PII-minimized customers and segments (no bulk exports) |
-| `analytics:read` | Read | `Reports.Read` | Dashboard KPIs and sales analytics |
+| `analytics:read` | Read | `Reports.Read` | Dashboard KPIs, sales analytics, and subscription MRR metrics |
 
-## Catalog: 63 Tools, 7 Resources & 8 Guided Prompts
+## Catalog: 91 Tools, 9 Resources, 5 Resource Templates & 11 Guided Prompts
 
-- **Read & Diagnostic Tools (43):**
-  - *Setup, Settings & Health:* `get_setup_status`, `get_store_settings`, `list_health_checks`, `run_health_check`, `get_health_check_details`, `get_countries_and_currencies`
-  - *Providers & Safe Diagnostics:* `list_available_providers`, `list_configured_providers`, `get_provider_configuration_fields`, `get_checkout_payment_preview`, `test_payment_provider`, `simulate_payment_webhook`
-  - *Catalog, Inventory & Feeds:* `search_products`, `get_product`, `get_stock_alerts`, `list_product_types`, `list_collections`, `list_filter_groups`, `list_product_feeds`
-  - *DataSync Inspection:* `get_datasync_overview`, `list_datasync_adapters`, `get_datasync_session`, `get_datasync_session_grid`, `list_datasync_runs`, `get_datasync_run_issues`
-  - *Tax, Warehouses, Suppliers & Shipping:* `list_tax_groups`, `list_shipping_tax_overrides`, `list_warehouses`, `list_suppliers`, `list_shipping_options`
-  - *Analytics, Orders, Customers & Marketing:* `get_sales_analytics`, `get_dashboard_stats`, `search_orders`, `get_order`, `get_abandoned_checkouts`, `search_customers`, `get_customer`, `list_customer_segments`, `list_discounts`, `list_upsells`, `list_email_configurations`, `list_email_topics_and_templates`, `list_webhooks`
-- **Guarded Write-Staging & DataSync Tools (20):**
-  - *Setup, Settings & Handoff:* `stage_store_setup`, `stage_update_store_settings`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup`, `stage_provider_handoff`, `stage_email_configuration`, `stage_discount`, `stage_upsell_rule`
-  - *DataSync Staging (Uncommitted):* `stage_product_import`, `patch_datasync_session`, `apply_datasync_autofix`
-  - *Catalog & Taxonomy:* `stage_create_product`, `stage_update_product`, `stage_bulk_catalog_update`, `stage_manage_collection`, `stage_manage_product_type`, `stage_manage_filter_group`
-  - *Operational Orders:* `stage_create_manual_order`, `stage_add_order_note`, `stage_release_supplier_fulfilment`
-- **Resources (`merchello://store/*`, 7):** `overview`, `setup-checklist`, `health-checks`, `providers`, `shipping-and-tax`, `catalog-summary`, `recent-proposals`
-- **Guided Prompts (8):** `setup_new_store` (onboarding interview), `import_catalog` (CSV/Shopify DataSync staging), `setup_payment_provider` (zero-secret handoff + safe test), `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`
+- **Read & Diagnostic Tools (65):**
+  - *Setup, Settings, Multi-Store, Config Sync & Health (12):* `get_setup_status`, `get_store_settings`, `list_stores`, `list_tool_collections`, `list_health_checks`, `run_health_check`, `get_health_check_details`, `get_countries_and_currencies`, `export_store_config`, `preview_store_config_diff`, `list_custom_order_statuses`, `list_document_templates`
+  - *Proposal Tracking (2):* `list_proposals`, `get_proposal`
+  - *Providers & Safe Diagnostics (6):* `list_available_providers`, `list_configured_providers`, `get_provider_configuration_fields`, `get_checkout_payment_preview`, `test_payment_provider`, `simulate_payment_webhook` *(includes `search` providers alongside payment, shipping, tax, fulfilment, exchange-rate, and address-lookup)*
+  - *Catalog, Bundles, Inventory, Feeds & Localization (11):* `search_products`, `get_product`, `get_product_bundle`, `get_stock_alerts`, `list_product_types`, `list_collections`, `list_filter_groups`, `list_product_feeds`, `list_languages`, `get_product_translations`, `get_collection_translation`
+  - *Markets & Fixed Price Lists (3):* `list_markets`, `list_price_lists`, `get_price_list`
+  - *DataSync Inspection (6):* `get_datasync_overview`, `list_datasync_adapters`, `get_datasync_session`, `get_datasync_session_grid`, `list_datasync_runs`, `get_datasync_run_issues`
+  - *Tax, Warehouses, Suppliers & Shipping (5):* `list_tax_groups`, `list_shipping_tax_overrides`, `list_warehouses`, `list_suppliers`, `list_shipping_options`
+  - *Orders, Draft Orders, Subscriptions & Gift Cards (9):* `search_orders`, `get_order`, `get_abandoned_checkouts`, `search_draft_orders`, `get_draft_order`, `search_subscriptions`, `get_subscription`, `search_gift_cards`, `get_gift_card`
+  - *Analytics, Customers, Marketing & Comms (11):* `get_sales_analytics`, `get_dashboard_stats`, `get_subscription_metrics`, `search_customers`, `get_customer`, `list_customer_segments`, `list_discounts`, `list_upsells`, `list_email_configurations`, `list_email_topics_and_templates`, `list_webhooks`
+- **Guarded Write-Staging & DataSync Tools (26):**
+  - *Setup, Settings, Markets & Handoff (9):* `stage_store_setup`, `stage_update_store_settings`, `stage_tax_setup`, `stage_warehouse_and_shipping_setup`, `stage_manage_market`, `stage_provider_handoff`, `stage_email_configuration`, `stage_discount`, `stage_upsell_rule`
+  - *DataSync Staging (Uncommitted, 3):* `stage_product_import`, `patch_datasync_session`, `apply_datasync_autofix`
+  - *Catalog, Bundles, Translations, Price Lists & Taxonomy (9):* `stage_create_product`, `stage_update_product`, `stage_bulk_catalog_update`, `stage_product_bundle`, `stage_product_translation`, `stage_manage_price_list`, `stage_manage_collection`, `stage_manage_product_type`, `stage_manage_filter_group`
+  - *Operational Orders, Draft Orders & Gift Cards (5):* `stage_create_manual_order`, `stage_create_draft_order`, `stage_issue_gift_card`, `stage_add_order_note`, `stage_release_supplier_fulfilment`
+- **Static Resources (`merchello://store/*`, 9):** `overview`, `setup-checklist`, `health-checks`, `providers`, `shipping-and-tax`, `catalog-summary`, `recent-proposals`, `stores`, `markets-and-pricing`
+- **Dynamic Resource Templates (`resources/templates/list`, 5):** `merchello://products/{productRootId}`, `merchello://orders/{invoiceId}`, `merchello://customers/{customerId}`, `merchello://proposals/{proposalId}`, `merchello://datasync/sessions/{sessionId}`
+- **Guided Prompts (11):** `setup_new_store`, `import_catalog`, `setup_payment_provider`, `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`, `translate_catalog`, `setup_markets_and_pricing`, `audit_subscriptions_and_gift_cards`
 
 ## Troubleshooting
 
 - **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
 - **Toggles locked in Backoffice:** Check `Merchello:Mcp:AllowEnable` in `appsettings.json` (merchant-facing toggles like `Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes` live in Backoffice).
 - **`409 proposal_stale` on Apply:** Underlying entity changed since staging; stage a fresh proposal.
+- **Too many tools in your IDE context window:** Append `?modes=catalog` (or `?collections=orders,customers`, `?slices=read,list,search`, `?readonly=true`) to your `/merchello/mcp` URL.
 - **Coexistence with UCP:** MCP uses path-scoped `.well-known` routes (`/.well-known/oauth-protected-resource/merchello/mcp`, `/.well-known/oauth-authorization-server/merchello/oauth`), avoiding collision with UCP (`/.well-known/ucp`, `/.well-known/oauth-authorization-server`).
 
 ## Related Guides

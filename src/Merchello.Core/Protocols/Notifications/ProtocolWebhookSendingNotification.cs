@@ -21,6 +21,11 @@ public class ProtocolWebhookSendingNotification : MerchelloCancelableNotificatio
     }
 
     /// <summary>
+    /// The original serialized webhook payload.
+    /// </summary>
+    public string Payload => Entity;
+
+    /// <summary>
     /// The target URL for the webhook.
     /// </summary>
     public string TargetUrl { get; }

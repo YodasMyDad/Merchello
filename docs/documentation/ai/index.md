@@ -21,7 +21,7 @@ Merchello provides a complete, security-first AI stack across three complementar
 
     ---
 
-    Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, or Claude Code directly to your running store at `/merchello/mcp` with 63 tools, 7 resources, 8 guided prompts, diff-previewed Backoffice proposals, and zero-secret provider handoffs.
+    Connect Claude.ai, ChatGPT, Claude Desktop, Cursor, VS Code Copilot, or Claude Code directly to your running store at `/merchello/mcp` with 91 tools, 9 resources, 5 resource templates, 11 guided prompts, mode/collection/slice filtering, diff-previewed Backoffice proposals, and zero-secret provider handoffs.
 
     [:octicons-arrow-right-24: MCP Server & Guardrails](mcp-server.md) &nbsp;&middot;&nbsp; [Developer Setup with AI](developer-setup-with-ai.md)
 
@@ -40,7 +40,7 @@ Merchello provides a complete, security-first AI stack across three complementar
 | Capability | Primary Audience | Runs Inside | Security & Write Model | Package Required |
 | --- | --- | --- | --- | --- |
 | **Umbraco.AI Package** | Backoffice editors, merchandisers, store managers | Umbraco Backoffice (`Umbraco.AI.Prompt`, `Umbraco.AI.Agent.Copilot`) | Live Backoffice user session + `Merchello.Section` + granular `Merchello.*` verbs + per-store RBAC; 22 read tools + 3 guarded proposal-staging tools | `Umbraco.AI` + `Umbraco.Community.Merchello.AI` |
-| **Built-In MCP Server** | External AI clients (Claude, ChatGPT, Cursor, Claude Code) | Streamable HTTP JSON-RPC 2.0 at `/merchello/mcp` | Off by default (`MerchelloStore.Mcp.Enabled = false`, plus optional `Merchello:Mcp:AllowEnable = false` host kill-switch); OAuth 2.1 + PKCE (`S256`) or Scoped API Keys; 43 read + 20 `stage_*` tools; Backoffice human approval with typed confirmation; hard secret rejection | Built into `Umbraco.Community.Merchello` |
+| **Built-In MCP Server** | External AI clients (Claude, ChatGPT, Cursor, VS Code Copilot, Claude Code) | Streamable HTTP JSON-RPC 2.0 (`2025-11-25`) at `/merchello/mcp` | Off by default (`MerchelloStore.Mcp.Enabled = false`, plus optional `Merchello:Mcp:AllowEnable = false` host kill-switch); OAuth 2.1 + PKCE (`S256`) or Scoped API Keys; 65 read + 26 `stage_*` tools with mode/collection/slice/readonly filtering; Backoffice human approval with typed confirmation; hard secret rejection | Built into `Umbraco.Community.Merchello` |
 | **Universal Commerce Protocol (UCP)** | Autonomous shopping agents & third-party marketplaces | REST protocol endpoints + `/.well-known/ucp` | Request signing, allowed-agent policy, idempotency store, and `Invoice.Source = "ucp"` attribution | Built into `Umbraco.Community.Merchello` |
 
 ## Shared Security & Zero-Secret Philosophy

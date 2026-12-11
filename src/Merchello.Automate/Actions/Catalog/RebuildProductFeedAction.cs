@@ -39,42 +39,45 @@ public sealed class RebuildProductFeedAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var feedService = scope.ServiceProvider.GetRequiredService<IProductFeedService>();
-
-        var result = await feedService.RebuildAsync(feedId, cancellationToken);
-        if (result is null)
+        return await RunInProductFeedStoreScopeAsync(scope.ServiceProvider, context, feedId, async () =>
         {
-            context.LogWarning($"Product feed {feedId} was not found.");
-            return SuccessWithOutcome(
-                MerchelloAutomateConstants.Outcomes.Failed,
-                new RebuildProductFeedActionOutput
-                {
-                    FeedId = feedId,
-                    Success = false,
-                    Error = $"Product feed '{feedId}' was not found."
-                });
-        }
+            var feedService = scope.ServiceProvider.GetRequiredService<IProductFeedService>();
 
-        var output = new RebuildProductFeedActionOutput
-        {
-            FeedId = feedId,
-            Success = result.Success,
-            ProductItemCount = result.ProductItemCount,
-            PromotionCount = result.PromotionCount,
-            WarningCount = result.WarningCount,
-            Warnings = result.Warnings ?? [],
-            GeneratedAtUtc = result.GeneratedAtUtc,
-            Error = result.Error
-        };
+            var result = await feedService.RebuildAsync(feedId, cancellationToken);
+            if (result is null)
+            {
+                context.LogWarning($"Product feed {feedId} was not found.");
+                return SuccessWithOutcome(
+                    MerchelloAutomateConstants.Outcomes.Failed,
+                    new RebuildProductFeedActionOutput
+                    {
+                        FeedId = feedId,
+                        Success = false,
+                        Error = $"Product feed '{feedId}' was not found."
+                    });
+            }
 
-        if (result.Success)
-        {
-            context.LogInfo(
-                $"Rebuilt product feed {feedId}: {result.ProductItemCount} items, {result.PromotionCount} promotions, {result.WarningCount} warnings.");
-            return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Rebuilt, output);
-        }
+            var output = new RebuildProductFeedActionOutput
+            {
+                FeedId = feedId,
+                Success = result.Success,
+                ProductItemCount = result.ProductItemCount,
+                PromotionCount = result.PromotionCount,
+                WarningCount = result.WarningCount,
+                Warnings = result.Warnings ?? [],
+                GeneratedAtUtc = result.GeneratedAtUtc,
+                Error = result.Error
+            };
 
-        context.LogWarning($"Product feed {feedId} rebuild reported failure: {result.Error}");
-        return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Failed, output);
+            if (result.Success)
+            {
+                context.LogInfo(
+                    $"Rebuilt product feed {feedId}: {result.ProductItemCount} items, {result.PromotionCount} promotions, {result.WarningCount} warnings.");
+                return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Rebuilt, output);
+            }
+
+            context.LogWarning($"Product feed {feedId} rebuild reported failure: {result.Error}");
+            return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Failed, output);
+        }, cancellationToken);
     }
 }

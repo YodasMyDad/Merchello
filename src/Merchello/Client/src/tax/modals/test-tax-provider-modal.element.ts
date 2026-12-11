@@ -8,6 +8,7 @@ import type {
 import type { TestTaxProviderResultDto } from "@tax/types/tax.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-test-tax-provider-modal")
 export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
@@ -33,7 +34,11 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
   private async _handleTest(): Promise<void> {
     const provider = this.data?.provider;
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       return;
     }
 
@@ -79,10 +84,20 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
           : nothing}
         <div class="provider-features">
           ${provider.supportsRealTimeCalculation
-            ? html`<span class="feature-badge">Real-time Calculation</span>`
-            : html`<span class="feature-badge">Manual Rates</span>`}
+            ? html`<span class="feature-badge">
+                ${localizeTerm(this, "merchelloTax_realTimeCalculation", "Real-time Calculation")}
+              </span>`
+            : html`<span class="feature-badge">
+                ${localizeTerm(this, "merchelloTax_manualRates", "Manual Rates")}
+              </span>`}
           ${provider.requiresApiCredentials
-            ? html`<span class="feature-badge">API Credentials Required</span>`
+            ? html`<span class="feature-badge">
+                ${localizeTerm(
+                  this,
+                  "merchelloTax_apiCredentialsRequired",
+                  "API Credentials Required",
+                )}
+              </span>`
             : nothing}
         </div>
       </div>
@@ -96,7 +111,7 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
 
     return html`
       <div class="results-section">
-        <h3>Test Results</h3>
+        <h3>${localizeTerm(this, "merchelloProviders_testResults", "Test Results")}</h3>
 
         ${!isSuccessful && errorMessage
           ? html`
@@ -114,7 +129,13 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
               <div class="result-card success">
                 <div class="result-header">
                   <uui-icon name="icon-check"></uui-icon>
-                  <span>Provider configuration validated successfully</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloTax_validationSuccess",
+                      "Provider configuration validated successfully",
+                    )}
+                  </span>
                 </div>
               </div>
             `
@@ -139,18 +160,27 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const providerName = this.data?.provider?.displayName ?? "Provider";
+    const providerName =
+      this.data?.provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
 
     return html`
-      <umb-body-layout headline="Test ${providerName}">
+      <umb-body-layout
+        headline=${localizeTerm(this, "merchelloProviders_testNamed", "Test %0%", providerName)}
+      >
         <div id="main">
           ${this._errorMessage
             ? html`
                 <div class="error-banner">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>${this._errorMessage}</span>
-                  <uui-button look="secondary" compact label="Dismiss" @click=${() => (this._errorMessage = null)}>
-                    Dismiss
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
+                    @click=${() => (this._errorMessage = null)}
+                  >
+                    ${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
                   </uui-button>
                 </div>
               `
@@ -160,8 +190,11 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
 
           <div class="instructions">
             <p>
-              Click "Test Provider" to validate this tax provider's configuration.
-              This will verify that the provider can calculate tax rates correctly.
+              ${localizeTerm(
+                this,
+                "merchelloTax_testInstructions",
+                'Click "Test Provider" to validate this tax provider\'s configuration. This will verify that the provider can calculate tax rates correctly.',
+              )}
             </p>
           </div>
 
@@ -169,18 +202,24 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button label="Close" look="secondary" @click=${this._handleClose}>
-            Close
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            look="secondary"
+            @click=${this._handleClose}
+          >
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
           <uui-button
-            label="Test Provider"
+            label=${localizeTerm(this, "merchelloProviders_testProvider", "Test Provider")}
             look="primary"
             color="positive"
             ?disabled=${this._isTesting}
             @click=${this._handleTest}
           >
             ${this._isTesting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${this._isTesting ? "Testing..." : "Test Provider"}
+            ${this._isTesting
+              ? localizeTerm(this, "merchelloCommon_testing", "Testing...")
+              : localizeTerm(this, "merchelloProviders_testProvider", "Test Provider")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -298,7 +337,7 @@ export class MerchelloTestTaxProviderModalElement extends UmbModalBaseElement<
       background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
       color: var(--uui-color-text);
       border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
-      border-left: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-3);
     }

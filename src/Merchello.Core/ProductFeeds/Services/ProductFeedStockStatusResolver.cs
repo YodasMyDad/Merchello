@@ -23,7 +23,8 @@ public class ProductFeedStockStatusResolver : IProductFeedValueResolver, IProduc
             context.Product,
             context.ProductRoot,
             context.Feed.CountryCode,
-            scopeToCountry);
+            scopeToCountry,
+            context.RunContext);
 
         return Task.FromResult<string?>(availability);
     }

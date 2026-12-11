@@ -7,6 +7,7 @@ public class ImportInvoiceCreationParameters
 {
     public required string InvoiceNumber { get; set; }
     public required Guid CustomerId { get; set; }
+    public Guid? StoreId { get; set; }
     public required Address BillingAddress { get; set; }
     public required Address ShippingAddress { get; set; }
     public required string CurrencyCode { get; set; }

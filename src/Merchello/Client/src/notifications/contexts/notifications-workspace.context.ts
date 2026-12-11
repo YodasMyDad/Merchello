@@ -11,6 +11,7 @@ import { MERCHELLO_NOTIFICATIONS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { NotificationDiscoveryResultDto } from "@notifications/types/notifications.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_NOTIFICATIONS_WORKSPACE_ALIAS = "Merchello.Notifications.Workspace";
 
@@ -89,7 +90,11 @@ export class MerchelloNotificationsWorkspaceContext
 
     const { data, error } = await MerchelloApi.getNotifications();
     if (error || !data) {
-      this.#loadError.setValue(error?.message ?? "Failed to load notifications.");
+      this.#loadError.setValue(
+        error?.message ??
+          (lookupLocalizedTerm("merchelloNotifications_failedToLoad") ??
+            "Failed to load notifications."),
+      );
       this.#loading.setValue(false);
       return;
     }

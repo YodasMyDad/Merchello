@@ -56,10 +56,12 @@ public sealed class SearchGiftCardsTool(
             statusFilter = parsed;
         }
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
         var giftCardService = scope.ServiceProvider.GetRequiredService<IGiftCardService>();
         var result = await giftCardService.QueryGiftCardsAsync(new GiftCardQueryParameters
         {
             Search = args.Search,
+            ExcludeSensitiveCodeSearch = true,
             Status = statusFilter,
             CustomerId = args.CustomerId,
             Page = Math.Max(1, args.Page),
@@ -80,8 +82,10 @@ public sealed class SearchGiftCardsTool(
                 initialBalance = c.InitialBalance,
                 currentBalance = c.CurrentBalance,
                 currencyCode = c.CurrencyCode,
-                recipientEmail = c.RecipientEmail,
-                recipientName = c.RecipientName,
+                recipientEmail = canReadCustomerPii
+                    ? MerchelloAIOutputSanitizer.RedactText(c.RecipientEmail)
+                    : MerchelloAIOutputSanitizer.MaskEmail(c.RecipientEmail),
+                recipientName = MerchelloAIOutputSanitizer.WrapText(c.RecipientName),
                 expirationDateUtc = c.ExpirationDate,
                 dateCreatedUtc = c.DateCreated
             }).ToList()

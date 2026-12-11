@@ -50,4 +50,10 @@ public class RecordWebhookRefundParameters
     /// (e.g., Mollie payment.amountRefunded) rather than an individual refund delta.
     /// </summary>
     public bool IsCumulativeAmount { get; init; }
+
+    /// <summary>
+    /// True when the provider explicitly signals a full refund without reporting a numeric amount.
+    /// When false (the default), webhooks omitting a positive amount are ignored instead of fabricating a 100% refund.
+    /// </summary>
+    public bool IsFullRefund { get; init; }
 }

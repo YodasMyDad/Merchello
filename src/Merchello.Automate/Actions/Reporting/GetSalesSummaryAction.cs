@@ -36,40 +36,43 @@ public sealed class GetSalesSummaryAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var reportingService = scope.ServiceProvider.GetRequiredService<IReportingService>();
-        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-
-        var summary = await reportingService.GetAnalyticsSummaryAsync(startUtc, endUtc, cancellationToken);
-        var orderStats = await reportingService.GetOrderStatsAsync(cancellationToken);
-
-        var storeCurrency = orderStats.CurrencyCode;
-        if (string.IsNullOrWhiteSpace(storeCurrency) && storeSettingsService is not null)
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            storeCurrency = runtime.Merchello.StoreCurrencyCode;
-        }
+            var reportingService = scope.ServiceProvider.GetRequiredService<IReportingService>();
+            var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
 
-        context.LogInfo(
-            $"Retrieved sales summary ({period}: {startUtc:yyyy-MM-dd} to {endUtc:yyyy-MM-dd}): grossSales={summary.GrossSales} {storeCurrency}, orders={summary.TotalOrders}.");
+            var summary = await reportingService.GetAnalyticsSummaryAsync(startUtc, endUtc, cancellationToken);
+            var orderStats = await reportingService.GetOrderStatsAsync(cancellationToken);
 
-        return Success(new GetSalesSummaryActionOutput
-        {
-            Period = period,
-            StartDateUtc = startUtc,
-            EndDateUtc = endUtc,
-            StoreCurrencyCode = storeCurrency ?? string.Empty,
-            GrossSales = summary.GrossSales,
-            GrossSalesChangePercent = summary.GrossSalesChange,
-            ReturningCustomerRate = summary.ReturningCustomerRate,
-            OrdersFulfilled = summary.OrdersFulfilled,
-            TotalOrders = summary.TotalOrders,
-            OrdersToday = orderStats.OrdersToday,
-            ItemsOrderedToday = orderStats.ItemsOrderedToday,
-            OrdersFulfilledToday = orderStats.OrdersFulfilledToday,
-            OutstandingInvoiceCount = orderStats.OutstandingInvoiceCount,
-            OverdueInvoiceCount = orderStats.OverdueInvoiceCount,
-            TotalOutstandingValue = orderStats.TotalOutstandingValue
-        });
+            var storeCurrency = orderStats.CurrencyCode;
+            if (string.IsNullOrWhiteSpace(storeCurrency) && storeSettingsService is not null)
+            {
+                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+                storeCurrency = runtime.Merchello.StoreCurrencyCode;
+            }
+
+            context.LogInfo(
+                $"Retrieved sales summary ({period}: {startUtc:yyyy-MM-dd} to {endUtc:yyyy-MM-dd}): grossSales={summary.GrossSales} {storeCurrency}, orders={summary.TotalOrders}.");
+
+            return Success(new GetSalesSummaryActionOutput
+            {
+                Period = period,
+                StartDateUtc = startUtc,
+                EndDateUtc = endUtc,
+                StoreCurrencyCode = storeCurrency ?? string.Empty,
+                GrossSales = summary.GrossSales,
+                GrossSalesChangePercent = summary.GrossSalesChange,
+                ReturningCustomerRate = summary.ReturningCustomerRate,
+                OrdersFulfilled = summary.OrdersFulfilled,
+                TotalOrders = summary.TotalOrders,
+                OrdersToday = orderStats.OrdersToday,
+                ItemsOrderedToday = orderStats.ItemsOrderedToday,
+                OrdersFulfilledToday = orderStats.OrdersFulfilledToday,
+                OutstandingInvoiceCount = orderStats.OutstandingInvoiceCount,
+                OverdueInvoiceCount = orderStats.OverdueInvoiceCount,
+                TotalOutstandingValue = orderStats.TotalOutstandingValue
+            });
+        }, cancellationToken, context);
     }
 
     private static bool TryResolveWindow(

@@ -67,6 +67,22 @@
     --bs-link-color: var(--site-ink);
     --bs-link-hover-color: var(--site-accent);
     --bs-focus-ring-color: rgba(17, 19, 21, 0.25);
+
+    /* Merchello Storefront Widgets Theme Alignment */
+    --merchello-font: var(--site-font);
+    --merchello-bg: var(--site-surface);
+    --merchello-surface-subtle: var(--site-surface-subtle);
+    --merchello-ink: var(--site-ink);
+    --merchello-muted: var(--site-ink-muted);
+    --merchello-border: var(--site-border);
+    --merchello-border-subtle: var(--site-surface-subtle);
+    --merchello-accent: var(--site-primary);
+    --merchello-accent-contrast: #ffffff;
+    --merchello-sale: var(--site-accent);
+    --merchello-success: var(--site-success);
+    --merchello-danger: var(--site-danger);
+    --merchello-radius: var(--site-radius-sm);
+    --merchello-radius-pill: var(--site-radius-pill);
 }
 
 html {
@@ -214,11 +230,22 @@ select.form-select::picker-icon {
 }
 
 .site-header {
+    background-color: transparent;
+    border-bottom: 1px solid var(--site-border);
+    z-index: 1020;
+}
+
+/* Keep backdrop-filter on a pseudo-element so .site-header does not become a
+   containing block for position: fixed descendants such as drawer overlays. */
+.site-header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
     background-color: rgba(255, 255, 255, 0.94);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--site-border);
-    z-index: 1020;
+    z-index: -1;
+    pointer-events: none;
 }
 
 .site-header-bar {
@@ -327,11 +354,73 @@ select.form-select::picker-icon {
     }
 }
 
+@media (min-width: 1200px) and (max-width: 1399.98px) {
+    .site-header-bar {
+        gap: 0.75rem;
+    }
+
+    .site-brand {
+        font-size: 0.98rem;
+    }
+
+    .site-brand-text {
+        max-width: 170px;
+    }
+
+    .site-nav {
+        gap: 0.08rem;
+    }
+
+    .site-nav-link {
+        padding: 0.4rem 0.52rem;
+        font-size: 0.84rem;
+    }
+
+    .site-header-search {
+        width: 165px;
+    }
+}
+
 .site-header-utility {
     display: flex;
     align-items: center;
     gap: 0.5rem;
     flex-shrink: 0;
+}
+
+.site-header-search {
+    width: 210px;
+    --merchello-search-dropdown-left: auto;
+    --merchello-search-dropdown-right: 0;
+}
+
+.site-header-search::part(form) {
+    background-color: var(--site-surface-subtle);
+    border-color: var(--site-border);
+    min-height: 40px;
+}
+
+.site-header-search::part(input) {
+    font-size: 0.85rem;
+}
+
+merchello-mini-cart::part(trigger) {
+    min-height: 42px;
+    padding: 0.45rem 0.95rem;
+    border-color: var(--site-border);
+    background-color: var(--site-surface);
+    color: var(--site-ink);
+    font-size: 0.86rem;
+    font-weight: 600;
+}
+
+merchello-mini-cart::part(trigger):hover {
+    background-color: var(--site-surface-subtle);
+    border-color: var(--site-border-strong);
+}
+
+merchello-country-switcher::part(trigger) {
+    min-height: 32px;
 }
 
 .site-icon-btn {
@@ -1178,6 +1267,16 @@ select.form-select::picker-icon {
 .product-card-tax-note {
     font-size: 0.75rem;
     color: var(--site-ink-muted);
+}
+
+.product-card-actions {
+    position: relative;
+    z-index: 2;
+    margin-top: 0.75rem;
+}
+
+.product-card-actions merchello-add-to-cart {
+    width: 100%;
 }
 
 @media (max-width: 575.98px) {

@@ -1,6 +1,7 @@
 import { LitElement, html, css } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 // Import imaging package to register umb-imaging-thumbnail
 import "@umbraco-cms/backoffice/imaging";
@@ -124,7 +125,7 @@ export class MerchelloProductImageElement extends UmbElementMixin(LitElement) {
           .unique=${""}
           .width=${dimension}
           .height=${dimension}
-          .alt=${this.alt || "No image available"}
+          .alt=${this.alt || localizeTerm(this, "merchelloShared_noImageAvailable", "No image available")}
           icon="icon-picture"
           loading="lazy">
         </umb-imaging-thumbnail>

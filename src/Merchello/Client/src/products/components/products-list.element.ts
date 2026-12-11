@@ -26,6 +26,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import "@extensions/components/merchello-extension-slots.element.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type {
   ProductClickEventDetail,
   ProductSelectionChangeEventDetail,
@@ -316,9 +317,21 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Products",
-        content: `Delete ${count} product${count === 1 ? "" : "s"}? This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloProducts_deleteProductsHeadline", "Delete Products"),
+        content:
+          count === 1
+            ? localizeTerm(
+                this,
+                "merchelloProducts_deleteProductConfirmSingle",
+                "Delete 1 product? This action cannot be undone.",
+              )
+            : localizeTerm(
+                this,
+                "merchelloProducts_deleteProductsConfirmPlural",
+                "Delete %0% products? This action cannot be undone.",
+                count,
+              ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -354,8 +367,12 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     if (errorCount === count) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: "Failed to delete products",
-          message: "No selected products could be deleted.",
+          headline: localizeTerm(this, "merchelloProducts_failedToDeleteProducts", "Failed to delete products"),
+          message: localizeTerm(
+            this,
+            "merchelloProducts_noSelectedProductsDeleted",
+            "No selected products could be deleted.",
+          ),
         },
       });
       return;
@@ -364,15 +381,29 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     if (errorCount > 0) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Partial success",
-          message: `Deleted ${successCount} of ${count} selected products.`,
+          headline: localizeTerm(this, "merchelloProducts_partialSuccess", "Partial success"),
+          message: localizeTerm(
+            this,
+            "merchelloProducts_deletedPartialCount",
+            "Deleted %0% of %1% selected products.",
+            successCount,
+            count,
+          ),
         },
       });
     } else {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Products deleted",
-          message: `${count} product${count === 1 ? "" : "s"} deleted successfully.`,
+          headline: localizeTerm(this, "merchelloProducts_productsDeleted", "Products deleted"),
+          message:
+            count === 1
+              ? localizeTerm(this, "merchelloProducts_deletedSingleSuccess", "1 product deleted successfully.")
+              : localizeTerm(
+                  this,
+                  "merchelloProducts_deletedPluralSuccess",
+                  "%0% products deleted successfully.",
+                  count,
+                ),
         },
       });
     }
@@ -396,32 +427,64 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
   private _getProductTypeOptions(): SelectOption[] {
     return [
-      { name: "All Types", value: "", selected: this._productTypeId === "" },
+      { name: localizeTerm(this, "merchelloProducts_allTypes", "All Types"), value: "", selected: this._productTypeId === "" },
       ...this._productTypes.map((t) => ({ name: t.name, value: t.id, selected: this._productTypeId === t.id })),
     ];
   }
 
   private _getCollectionOptions(): SelectOption[] {
     return [
-      { name: "All Collections", value: "", selected: this._collectionId === "" },
+      {
+        name: localizeTerm(this, "merchelloProducts_allCollections", "All Collections"),
+        value: "",
+        selected: this._collectionId === "",
+      },
       ...this._collections.map((c) => ({ name: c.name, value: c.id, selected: this._collectionId === c.id })),
     ];
   }
 
   private _getAvailabilityOptions(): SelectOption[] {
     return [
-      { name: "All Availability", value: "all", selected: this._availability === "all" },
-      { name: "Available", value: "available", selected: this._availability === "available" },
-      { name: "Unavailable", value: "unavailable", selected: this._availability === "unavailable" },
+      {
+        name: localizeTerm(this, "merchelloProducts_allAvailability", "All Availability"),
+        value: "all",
+        selected: this._availability === "all",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_available", "Available"),
+        value: "available",
+        selected: this._availability === "available",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_unavailable", "Unavailable"),
+        value: "unavailable",
+        selected: this._availability === "unavailable",
+      },
     ];
   }
 
   private _getStockStatusOptions(): SelectOption[] {
     return [
-      { name: "All Stock", value: "all", selected: this._stockStatus === "all" },
-      { name: "In Stock", value: "in-stock", selected: this._stockStatus === "in-stock" },
-      { name: "Low Stock", value: "low-stock", selected: this._stockStatus === "low-stock" },
-      { name: "Out of Stock", value: "out-of-stock", selected: this._stockStatus === "out-of-stock" },
+      {
+        name: localizeTerm(this, "merchelloProducts_allStock", "All Stock"),
+        value: "all",
+        selected: this._stockStatus === "all",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_inStock", "In Stock"),
+        value: "in-stock",
+        selected: this._stockStatus === "in-stock",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_lowStock", "Low Stock"),
+        value: "low-stock",
+        selected: this._stockStatus === "low-stock",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_outOfStock", "Out of Stock"),
+        value: "out-of-stock",
+        selected: this._stockStatus === "out-of-stock",
+      },
     ];
   }
 
@@ -434,8 +497,11 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
-        <uui-button look="secondary" label="Retry loading products" @click=${() => this._loadProducts()}>
-          Retry
+        <uui-button
+          look="secondary"
+          label=${localizeTerm(this, "merchelloProducts_retryLoadingProducts", "Retry loading products")}
+          @click=${() => this._loadProducts()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -447,14 +513,24 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-box"
-        headline=${hasFilters ? "No matching products" : "No products found"}
+        headline=${hasFilters
+          ? localizeTerm(this, "merchelloProducts_noMatchingProducts", "No matching products")
+          : localizeTerm(this, "merchelloCommon_noProductsFound", "No products found")}
         message=${hasFilters
-          ? "Try adjusting your filters to see more results."
-          : "Products will appear here once you add them to your catalog."}>
+          ? localizeTerm(this, "merchelloProducts_noMatchingProductsMessage", "Try adjusting your filters to see more results.")
+          : localizeTerm(
+              this,
+              "merchelloProducts_emptyCatalogueMessage",
+              "Products will appear here once you add them to your catalogue.",
+            )}>
         ${hasFilters
           ? html`
-              <uui-button slot="actions" look="secondary" label="Reset filters" @click=${this._handleResetFilters}>
-                Reset filters
+              <uui-button
+                slot="actions"
+                look="secondary"
+                label=${localizeTerm(this, "merchelloProducts_resetFilters", "Reset filters")}
+                @click=${this._handleResetFilters}>
+                ${localizeTerm(this, "merchelloProducts_resetFilters", "Reset filters")}
               </uui-button>
             `
           : ""}
@@ -503,25 +579,49 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
           <div class="filters">
             <div class="filters-top">
               <div class="search-box">
-                <uui-input type="search" placeholder="Search by name or SKU..." .value=${this._pendingSearchTerm}
-                  @input=${this._handleSearchInput} label="Search products">
+                <uui-input
+                  type="search"
+                  placeholder=${localizeTerm(this, "merchelloProducts_searchByNameOrSku", "Search by name or SKU...")}
+                  .value=${this._pendingSearchTerm}
+                  @input=${this._handleSearchInput}
+                  label=${localizeTerm(this, "merchelloProducts_searchProducts", "Search products")}>
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
                   ${this._pendingSearchTerm
-                    ? html`<uui-button slot="append" compact look="secondary" label="Clear search" @click=${this._handleSearchClear}>
+                    ? html`<uui-button
+                        slot="append"
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloProducts_clearSearch", "Clear search")}
+                        @click=${this._handleSearchClear}>
                         <uui-icon name="icon-wrong"></uui-icon>
                       </uui-button>`
                     : ""}
                 </uui-input>
               </div>
               <div class="filter-dropdowns">
-                <uui-select label="Product Type" .options=${this._getProductTypeOptions()} @change=${this._handleProductTypeChange}></uui-select>
-                <uui-select label="Collection" .options=${this._getCollectionOptions()} @change=${this._handleCollectionChange}></uui-select>
-                <uui-select label="Availability" .options=${this._getAvailabilityOptions()} @change=${this._handleAvailabilityChange}></uui-select>
-                <uui-select label="Stock Status" .options=${this._getStockStatusOptions()} @change=${this._handleStockStatusChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_productType", "Product Type")}
+                  .options=${this._getProductTypeOptions()}
+                  @change=${this._handleProductTypeChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_collection", "Collection")}
+                  .options=${this._getCollectionOptions()}
+                  @change=${this._handleCollectionChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_availability", "Availability")}
+                  .options=${this._getAvailabilityOptions()}
+                  @change=${this._handleAvailabilityChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_stockStatus", "Stock Status")}
+                  .options=${this._getStockStatusOptions()}
+                  @change=${this._handleStockStatusChange}></uui-select>
                 ${this._hasActiveFilters()
                   ? html`
-                      <uui-button look="secondary" label="Reset filters" @click=${this._handleResetFilters}>
-                        Reset
+                      <uui-button
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloProducts_resetFilters", "Reset filters")}
+                        @click=${this._handleResetFilters}>
+                        ${localizeTerm(this, "merchelloCommon_reset", "Reset")}
                       </uui-button>
                     `
                   : ""}
@@ -541,17 +641,23 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                       <uui-button
                         look="primary"
                         color="danger"
-                        label="Delete products"
+                        label=${localizeTerm(this, "merchelloProducts_deleteProducts", "Delete products")}
                         ?disabled=${this._isDeleting}
                         @click=${this._handleDeleteSelected}>
                         ${this._isDeleting
-                          ? "Deleting..."
-                          : `Delete (${this._selectedProducts.size})`}
+                          ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                          : localizeTerm(this, "merchelloProducts_deleteCount", "Delete (%0%)", this._selectedProducts.size)}
                       </uui-button>
                     `
                   : nothing}
                 ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
-                  ? html`<uui-button look="primary" color="positive" label="Add Product" @click=${this._handleAddProduct}>Add Product</uui-button>`
+                  ? html`<uui-button
+                      look="primary"
+                      color="positive"
+                      label=${localizeTerm(this, "merchelloProducts_addProduct", "Add Product")}
+                      @click=${this._handleAddProduct}>
+                      ${localizeTerm(this, "merchelloProducts_addProduct", "Add Product")}
+                    </uui-button>`
                   : nothing}
               </div>
             </div>
@@ -567,7 +673,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     css`
     :host { display: block; height: 100%; background: var(--uui-color-background); }
     .search-box { flex: 1 1 200px; min-width: 190px; max-width: 280px; }
-    .search-box uui-icon[slot="prepend"] { margin-left: 2px; color: var(--uui-color-text-alt); }
+    .search-box uui-icon[slot="prepend"] { margin-inline-start: 2px; color: var(--uui-color-text-alt); }
     .filter-dropdowns { display: flex; gap: var(--uui-size-space-2); flex-wrap: wrap; }
     .filter-dropdowns uui-select { min-width: 120px; }
     .filter-dropdowns uui-button { align-self: stretch; }

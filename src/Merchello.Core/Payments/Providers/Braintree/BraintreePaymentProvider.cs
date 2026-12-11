@@ -926,6 +926,7 @@ public class BraintreePaymentProvider(
                 ["displayName"] = !string.IsNullOrWhiteSpace(configuredDisplayName) ? configuredDisplayName : "Store",
                 ["isTestMode"] = IsTestMode,
                 ["environment"] = IsTestMode ? "TEST" : "PRODUCTION",
+                ["intent"] = _isManualCapture ? "authorize" : "capture",
                 ["amount"] = roundedAmount,
                 ["currency"] = normalizedCurrency,
                 ["decimalPlaces"] = currencyService?.GetDecimalPlaces(normalizedCurrency) ?? 2,
@@ -1798,8 +1799,23 @@ public class BraintreePaymentProvider(
             xmlOrderId.HasValue &&
             _gateway != null)
         {
+            if (xmlAmount is not > 0m)
+            {
+                return WebhookProcessingResult.Failure(
+                    "Local payment webhook did not report a positive transaction amount.");
+            }
+
+            var resolvedMerchantAccountId = ResolveMerchantAccountId(xmlCurrency, out var accountError);
+            if (accountError != null)
+            {
+                return WebhookProcessingResult.Failure(accountError);
+            }
+
             var saleRequest = new TransactionRequest
             {
+                Amount = currencyService != null && !string.IsNullOrWhiteSpace(xmlCurrency)
+                    ? currencyService.Round(xmlAmount.Value, xmlCurrency)
+                    : xmlAmount.Value,
                 PaymentMethodNonce = localPayment.PaymentMethodNonce,
                 OrderId = xmlOrderId.Value.ToString(),
                 ApiRequestKey = string.IsNullOrWhiteSpace(localPayment.PaymentId) ? null : localPayment.PaymentId.Trim(),
@@ -1809,15 +1825,7 @@ public class BraintreePaymentProvider(
                 }
             };
 
-            if (xmlAmount is > 0m)
-            {
-                saleRequest.Amount = currencyService != null && !string.IsNullOrWhiteSpace(xmlCurrency)
-                    ? currencyService.Round(xmlAmount.Value, xmlCurrency)
-                    : xmlAmount.Value;
-            }
-
-            var resolvedMerchantAccountId = ResolveMerchantAccountId(xmlCurrency, out var accountError);
-            if (accountError == null && !string.IsNullOrWhiteSpace(resolvedMerchantAccountId))
+            if (!string.IsNullOrWhiteSpace(resolvedMerchantAccountId))
             {
                 saleRequest.MerchantAccountId = resolvedMerchantAccountId;
             }
@@ -2485,6 +2493,11 @@ public class BraintreePaymentProvider(
         VaultConfirmRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (request.CustomerId == Guid.Empty)
+        {
+            return VaultConfirmResult.Failed("CustomerId is required.");
+        }
+
         if (_gateway is null)
         {
             return VaultConfirmResult.Failed("Braintree is not configured.");
@@ -2500,9 +2513,16 @@ public class BraintreePaymentProvider(
             return VaultConfirmResult.Failed("Payment method nonce is required for Braintree vault confirmation.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.ProviderCustomerId))
+        // Derive the Braintree customer ID deterministically from the authenticated Merchello CustomerId
+        // and reject any client-supplied mismatch to prevent cross-customer vault IDOR.
+        var verifiedCustomerId = GetBraintreeCustomerId(request.CustomerId);
+        if (!string.IsNullOrWhiteSpace(request.ProviderCustomerId) &&
+            !string.Equals(request.ProviderCustomerId.Trim(), verifiedCustomerId, StringComparison.Ordinal))
         {
-            return VaultConfirmResult.Failed("ProviderCustomerId is required for Braintree vault confirmation.");
+            logger.LogWarning(
+                "Rejected Braintree vault confirmation with mismatched ProviderCustomerId for customer {CustomerId}.",
+                request.CustomerId);
+            return VaultConfirmResult.Failed("ProviderCustomerId does not match the authenticated customer.");
         }
 
         try
@@ -2521,7 +2541,7 @@ public class BraintreePaymentProvider(
 
             var paymentMethodRequest = new PaymentMethodRequest
             {
-                CustomerId = request.ProviderCustomerId,
+                CustomerId = verifiedCustomerId,
                 PaymentMethodNonce = request.PaymentMethodToken,
                 Options = options
             };
@@ -2542,7 +2562,7 @@ public class BraintreePaymentProvider(
                 {
                     Success = true,
                     ProviderMethodId = card.Token,
-                    ProviderCustomerId = request.ProviderCustomerId,
+                    ProviderCustomerId = verifiedCustomerId,
                     MethodType = SavedPaymentMethodType.Card,
                     CardBrand = card.CardType.ToString(),
                     Last4 = card.LastFour,
@@ -2563,7 +2583,7 @@ public class BraintreePaymentProvider(
                 {
                     Success = true,
                     ProviderMethodId = paypal.Token,
-                    ProviderCustomerId = request.ProviderCustomerId,
+                    ProviderCustomerId = verifiedCustomerId,
                     MethodType = SavedPaymentMethodType.PayPal,
                     DisplayLabel = $"PayPal - {paypal.Email}",
                     ExtendedData = new Dictionary<string, object>
@@ -2580,7 +2600,7 @@ public class BraintreePaymentProvider(
                 {
                     Success = true,
                     ProviderMethodId = venmo.Token,
-                    ProviderCustomerId = request.ProviderCustomerId,
+                    ProviderCustomerId = verifiedCustomerId,
                     MethodType = SavedPaymentMethodType.Other,
                     DisplayLabel = !string.IsNullOrWhiteSpace(venmo.Username)
                         ? $"Venmo - @{venmo.Username.TrimStart('@')}"
@@ -2599,7 +2619,7 @@ public class BraintreePaymentProvider(
             {
                 Success = true,
                 ProviderMethodId = paymentMethod.Token,
-                ProviderCustomerId = request.ProviderCustomerId,
+                ProviderCustomerId = verifiedCustomerId,
                 MethodType = SavedPaymentMethodType.Other,
                 DisplayLabel = "Saved payment method"
             };
@@ -2757,6 +2777,12 @@ public class BraintreePaymentProvider(
     }
 
     /// <summary>
+    /// Derives the deterministic Braintree customer identifier for a Merchello customer (max 36 chars).
+    /// </summary>
+    internal static string GetBraintreeCustomerId(Guid merchelloCustomerId) =>
+        $"merch_{merchelloCustomerId:N}"[..32];
+
+    /// <summary>
     /// Gets or creates a Braintree Customer for the given Merchello customer.
     /// </summary>
     private async Task<string> GetOrCreateBraintreeCustomerAsync(
@@ -2772,7 +2798,7 @@ public class BraintreePaymentProvider(
         }
 
         // Use Merchello customer ID as the Braintree customer ID for easy correlation
-        var braintreeCustomerId = $"merch_{merchelloCustomerId:N}"[..32]; // Max 36 chars in Braintree
+        var braintreeCustomerId = GetBraintreeCustomerId(merchelloCustomerId);
 
         try
         {

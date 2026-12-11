@@ -39,6 +39,7 @@ import {
   MERCHELLO_STORE_CHANGED_EVENT,
 } from "@stores/services/active-store.store.js";
 import "@extensions/components/merchello-extension-slots.element.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
 
@@ -129,7 +130,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     this._isPrintingBatch = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Print failed", message: error?.message ?? "Unable to generate print document." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_printFailed", "Print failed"),
+          message:
+            error?.message ??
+            localizeTerm(this, "merchelloOrders_unableToGeneratePrint", "Unable to generate print document."),
+        },
       });
       return;
     }
@@ -147,7 +153,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     this._isExportingBatch = false;
     if (error || !data) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Export failed", message: error?.message ?? "Unable to export selected orders." },
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_exportFailed", "Export failed"),
+          message:
+            error?.message ??
+            localizeTerm(this, "merchelloOrders_unableToExportSelected", "Unable to export selected orders."),
+        },
       });
       return;
     }
@@ -387,9 +398,25 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: `Delete ${count} order${count !== 1 ? "s" : ""}`,
-        content: `Delete ${count} selected order${count !== 1 ? "s" : ""}? Reserved stock will be released and the order${count !== 1 ? "s" : ""} will be removed from active views. This action cannot be undone.`,
-        confirmLabel: "Delete",
+        headline:
+          count === 1
+            ? localizeTerm(this, "merchelloOrders_deleteOrdersHeadlineSingular", "Delete %0% order", count)
+            : localizeTerm(this, "merchelloOrders_deleteOrdersHeadlinePlural", "Delete %0% orders", count),
+        content:
+          count === 1
+            ? localizeTerm(
+                this,
+                "merchelloOrders_deleteOrdersConfirmSingular",
+                "Delete %0% selected order? Reserved stock will be released and the order will be removed from active views. This action cannot be undone.",
+                count,
+              )
+            : localizeTerm(
+                this,
+                "merchelloOrders_deleteOrdersConfirmPlural",
+                "Delete %0% selected orders? Reserved stock will be released and the orders will be removed from active views. This action cannot be undone.",
+                count,
+              ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -412,7 +439,11 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete orders" },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message:
+            error.message || localizeTerm(this, "merchelloOrders_couldNotDeleteOrders", "Could not delete orders"),
+        },
       });
       return;
     }
@@ -421,22 +452,45 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     if (deletedCount === 0) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "No orders deleted",
-          message: "Selected orders were already deleted or could not be removed.",
+          headline: localizeTerm(this, "merchelloOrders_noOrdersDeleted", "No orders deleted"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_noOrdersDeletedMessage",
+            "Selected orders were already deleted or could not be removed.",
+          ),
         },
       });
     } else if (deletedCount < count) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: "Partially deleted",
-          message: `Deleted ${deletedCount} of ${count} selected orders.`,
+          headline: localizeTerm(this, "merchelloOrders_partiallyDeleted", "Partially deleted"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_partiallyDeletedMessage",
+            "Deleted %0% of %1% selected orders.",
+            deletedCount,
+            count,
+          ),
         },
       });
     } else {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Orders deleted",
-          message: `${deletedCount} order${deletedCount !== 1 ? "s" : ""} deleted successfully.`,
+          headline: localizeTerm(this, "merchelloOrders_ordersDeleted", "Orders deleted"),
+          message:
+            deletedCount === 1
+              ? localizeTerm(
+                  this,
+                  "merchelloOrders_ordersDeletedSingular",
+                  "%0% order deleted successfully.",
+                  deletedCount,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOrders_ordersDeletedPlural",
+                  "%0% orders deleted successfully.",
+                  deletedCount,
+                ),
         },
       });
     }
@@ -458,14 +512,26 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected) return;
 
     if (result?.exported) {
-      const countText =
+      const message =
         typeof result.count === "number"
-          ? `${result.count} order${result.count !== 1 ? "s" : ""}`
-          : "Orders";
+          ? result.count === 1
+            ? localizeTerm(
+                this,
+                "merchelloOrders_ordersExportedSingular",
+                "%0% order exported to CSV.",
+                result.count,
+              )
+            : localizeTerm(
+                this,
+                "merchelloOrders_ordersExportedPlural",
+                "%0% orders exported to CSV.",
+                result.count,
+              )
+          : localizeTerm(this, "merchelloOrders_ordersExportedGeneric", "Orders exported to CSV.");
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Export complete",
-          message: `${countText} exported to CSV.`,
+          headline: localizeTerm(this, "merchelloOrders_exportComplete", "Export complete"),
+          message,
         },
       });
     }
@@ -529,10 +595,10 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         <span>${this._errorMessage}</span>
         <uui-button
           look="secondary"
-          label="Retry loading orders"
+          label=${localizeTerm(this, "merchelloOrders_retryLoadingOrders", "Retry loading orders")}
           @click=${() => this._loadOrders()}
         >
-          Retry
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
         </uui-button>
       </div>
     `;
@@ -540,18 +606,23 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
   private _renderEmptyState(): unknown {
     if (this._hasActiveFilters()) {
+      const clearFiltersLabel = localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters");
       return html`
         <merchello-empty-state
           icon="icon-search"
-          headline="No orders match your filters"
-          message="Try a different search term or clear filters.">
+          headline=${localizeTerm(this, "merchelloOrders_emptyFilteredHeadline", "No orders match your filters")}
+          message=${localizeTerm(
+            this,
+            "merchelloOrders_emptyFilteredMessage",
+            "Try a different search term or clear filters.",
+          )}>
           <uui-button
             slot="actions"
             look="secondary"
-            label="Clear filters"
+            label=${clearFiltersLabel}
             @click=${this._handleClearAllFilters}
           >
-            Clear filters
+            ${clearFiltersLabel}
           </uui-button>
         </merchello-empty-state>
       `;
@@ -560,8 +631,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     return html`
       <merchello-empty-state
         icon="icon-receipt-dollar"
-        headline="No orders found"
-        message="Orders will appear here once customers place them.">
+        headline=${localizeTerm(this, "merchelloOrders_emptyHeadline", "No orders found")}
+        message=${localizeTerm(
+          this,
+          "merchelloOrders_emptyMessage",
+          "Orders will appear here once customers place them.",
+        )}>
       </merchello-empty-state>
     `;
   }
@@ -608,6 +683,14 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   }
 
   override render() {
+    const allLabel = localizeTerm(this, "merchelloCommon_all", "All");
+    const readyToShipLabel = localizeTerm(this, "merchelloOrders_tabReadyToShip", "Ready to ship");
+    const unfulfilledLabel = localizeTerm(this, "merchelloStatus_unfulfilled", "Unfulfilled");
+    const unpaidLabel = localizeTerm(this, "merchelloStatus_unpaid", "Unpaid");
+    const cancelledLabel = localizeTerm(this, "merchelloStatus_cancelled", "Cancelled");
+    const exportLabel = localizeTerm(this, "merchelloCommon_export", "Export");
+    const createOrderLabel = localizeTerm(this, "merchelloOrders_createOrder", "Create order");
+
     return html`
       <umb-body-layout header-fit-height main-no-padding>
       <div class="orders-container layout-container">
@@ -620,7 +703,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
               </div>
               <div class="stat-details">
                 <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : formatNumber(this._stats?.ordersToday ?? 0)}</div>
-                <div class="stat-label">Orders Today</div>
+                <div class="stat-label">${localizeTerm(this, "merchelloOrders_ordersToday", "Orders Today")}</div>
               </div>
             </div>
           </uui-box>
@@ -631,7 +714,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
               </div>
               <div class="stat-details">
                 <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : formatNumber(this._stats?.itemsOrderedToday ?? 0)}</div>
-                <div class="stat-label">Items Ordered Today</div>
+                <div class="stat-label">${localizeTerm(this, "merchelloOrders_itemsOrderedToday", "Items Ordered Today")}</div>
               </div>
             </div>
           </uui-box>
@@ -642,7 +725,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
               </div>
               <div class="stat-details">
                 <div class="stat-number">${this._isLoadingStats && !this._stats ? "—" : formatNumber(this._stats?.ordersFulfilledToday ?? 0)}</div>
-                <div class="stat-label">Orders Fulfilled Today</div>
+                <div class="stat-label">${localizeTerm(this, "merchelloOrders_ordersFulfilledToday", "Orders Fulfilled Today")}</div>
               </div>
             </div>
           </uui-box>
@@ -650,7 +733,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
             <a
               class="stat-link"
               href=${getOutstandingListHref({ accountCustomersOnly: false })}
-              aria-label="View outstanding invoices"
+              aria-label=${localizeTerm(this, "merchelloOrders_viewOutstandingInvoicesLabel", "View outstanding invoices")}
             >
               <div class="stat-content stat-content--clickable">
                 <div class="stat-icon stat-icon--outstanding">
@@ -662,8 +745,26 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                       ? "—"
                       : formatCurrency(this._stats?.totalOutstandingValue ?? 0, this._stats?.currencyCode || undefined)}
                   </div>
-                  <div class="stat-label">Outstanding${this._stats?.outstandingInvoiceCount ? ` (${formatNumber(this._stats.outstandingInvoiceCount)})` : ""}</div>
-                  ${this._stats?.overdueInvoiceCount ? html`<div class="stat-overdue">${formatNumber(this._stats.overdueInvoiceCount)} overdue</div>` : nothing}
+                  <div class="stat-label">
+                    ${this._stats?.outstandingInvoiceCount
+                      ? localizeTerm(
+                          this,
+                          "merchelloOrders_outstandingCount",
+                          "Outstanding (%0%)",
+                          formatNumber(this._stats.outstandingInvoiceCount),
+                        )
+                      : localizeTerm(this, "merchello_outstanding", "Outstanding")}
+                  </div>
+                  ${this._stats?.overdueInvoiceCount
+                    ? html`<div class="stat-overdue">
+                        ${localizeTerm(
+                          this,
+                          "merchelloOrders_overdueCount",
+                          "%0% overdue",
+                          formatNumber(this._stats.overdueInvoiceCount),
+                        )}
+                      </div>`
+                    : nothing}
                 </div>
               </div>
             </a>
@@ -676,10 +777,14 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
             <div class="search-box">
               <uui-input
                 type="search"
-                placeholder="Search orders by invoice #, name, postcode, or email..."
+                placeholder=${localizeTerm(
+                  this,
+                  "merchelloOrders_searchPlaceholder",
+                  "Search orders by invoice #, name, postcode, or email...",
+                )}
                 .value=${this._pendingSearchTerm}
                 @input=${this._handleSearchInput}
-                label="Search orders"
+                label=${localizeTerm(this, "merchelloOrders_searchLabel", "Search orders")}
               >
                 <uui-icon name="icon-search" slot="prepend"></uui-icon>
                 ${this._pendingSearchTerm
@@ -688,7 +793,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                         slot="append"
                         compact
                         look="secondary"
-                        label="Clear search"
+                        label=${localizeTerm(this, "merchelloOrders_clearSearch", "Clear search")}
                         @click=${this._handleSearchClear}
                       >
                         <uui-icon name="icon-wrong"></uui-icon>
@@ -702,7 +807,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 ? html`
                     <div class="batch-doc-group">
                       <uui-select
-                        label="Print template"
+                        label=${localizeTerm(this, "merchelloOrders_printTemplateLabel", "Print template")}
                         .options=${this._printTemplates.map((t) => ({
                           name: t.name,
                           value: t.alias,
@@ -712,11 +817,13 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                       ></uui-select>
                       <uui-button
                         look="secondary"
-                        label="Print selected"
+                        label=${localizeTerm(this, "merchelloOrders_printSelectedLabel", "Print selected")}
                         ?disabled=${this._isPrintingBatch}
                         @click=${this._handleBatchPrintSelected}
                       >
-                        ${this._isPrintingBatch ? "Printing..." : `Print (${this._selectedOrders.size})`}
+                        ${this._isPrintingBatch
+                          ? localizeTerm(this, "merchelloOrders_printing", "Printing...")
+                          : localizeTerm(this, "merchelloOrders_printCount", "Print (%0%)", this._selectedOrders.size)}
                       </uui-button>
                     </div>
                   `
@@ -726,7 +833,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 ? html`
                     <div class="batch-doc-group">
                       <uui-select
-                        label="Export template"
+                        label=${localizeTerm(this, "merchelloOrders_exportTemplateLabel", "Export template")}
                         .options=${this._exportTemplates.map((t) => ({
                           name: t.name,
                           value: t.alias,
@@ -736,11 +843,13 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                       ></uui-select>
                       <uui-button
                         look="secondary"
-                        label="Export selected"
+                        label=${localizeTerm(this, "merchelloOrders_exportSelectedLabel", "Export selected")}
                         ?disabled=${this._isExportingBatch}
                         @click=${this._handleBatchExportSelected}
                       >
-                        ${this._isExportingBatch ? "Exporting..." : `Export (${this._selectedOrders.size})`}
+                        ${this._isExportingBatch
+                          ? localizeTerm(this, "merchelloOrders_exporting", "Exporting...")
+                          : localizeTerm(this, "merchelloOrders_exportCount", "Export (%0%)", this._selectedOrders.size)}
                       </uui-button>
                     </div>
                   `
@@ -759,58 +868,60 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                     <uui-button
                       look="primary"
                       color="danger"
-                      label="Delete"
+                      label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                       ?disabled=${this._isDeleting}
                       @click=${this._handleDeleteSelected}
                     >
-                      ${this._isDeleting ? "Deleting..." : `Delete (${this._selectedOrders.size})`}
+                      ${this._isDeleting
+                        ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                        : localizeTerm(this, "merchelloOrders_deleteCount", "Delete (%0%)", this._selectedOrders.size)}
                     </uui-button>
                   `
                 : nothing}
               ${this.#permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport])
-                ? html`<uui-button look="secondary" label="Export" @click=${this._handleExport}>Export</uui-button>`
+                ? html`<uui-button look="secondary" label=${exportLabel} @click=${this._handleExport}>${exportLabel}</uui-button>`
                 : nothing}
               ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
-                ? html`<uui-button look="primary" color="positive" label="Create order" @click=${this._handleCreateOrder}>Create order</uui-button>`
+                ? html`<uui-button look="primary" color="positive" label=${createOrderLabel} @click=${this._handleCreateOrder}>${createOrderLabel}</uui-button>`
                 : nothing}
             </div>
           </div>
 
           <uui-tab-group class="tabs">
             <uui-tab
-              label="All"
+              label=${allLabel}
               ?active=${this._activeTab === "all"}
               @click=${() => this._handleTabClick("all")}
             >
-              All
+              ${allLabel}
             </uui-tab>
             <uui-tab
-              label="Ready to ship"
+              label=${readyToShipLabel}
               ?active=${this._activeTab === "readyToShip"}
               @click=${() => this._handleTabClick("readyToShip")}
             >
-              Ready to ship
+              ${readyToShipLabel}
             </uui-tab>
             <uui-tab
-              label="Unfulfilled"
+              label=${unfulfilledLabel}
               ?active=${this._activeTab === "unfulfilled"}
               @click=${() => this._handleTabClick("unfulfilled")}
             >
-              Unfulfilled
+              ${unfulfilledLabel}
             </uui-tab>
             <uui-tab
-              label="Unpaid"
+              label=${unpaidLabel}
               ?active=${this._activeTab === "unpaid"}
               @click=${() => this._handleTabClick("unpaid")}
             >
-              Unpaid
+              ${unpaidLabel}
             </uui-tab>
             <uui-tab
-              label="Cancelled"
+              label=${cancelledLabel}
               ?active=${this._activeTab === "cancelled"}
               @click=${() => this._handleTabClick("cancelled")}
             >
-              Cancelled
+              ${cancelledLabel}
             </uui-tab>
           </uui-tab-group>
         </div>
@@ -869,8 +980,8 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     .stat-icon--orders {
-      background: var(--uui-color-current-standalone);
-      color: var(--uui-color-current-contrast);
+      background: var(--uui-color-interactive);
+      color: var(--uui-color-selected-contrast, #fff);
     }
 
     .stat-icon--items {
@@ -898,7 +1009,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
       box-sizing: border-box;
       padding: var(--uui-size-space-4);
       border-radius: inherit;
-      text-align: left;
+      text-align: start;
       text-decoration: none;
       cursor: pointer;
       transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -950,7 +1061,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     .search-box uui-icon[slot="prepend"] {
-      margin-left: 2px;
+      margin-inline-start: 2px;
       color: var(--uui-color-text-alt);
     }
 

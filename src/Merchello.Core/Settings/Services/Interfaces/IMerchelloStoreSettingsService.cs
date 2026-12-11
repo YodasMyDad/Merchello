@@ -15,6 +15,12 @@ public interface IMerchelloStoreSettingsService
 
     Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// Non-blocking snapshot lookup of cached runtime settings for the active store.
+    /// Returns null on a cold cache instead of blocking on EF Core I/O.
+    /// </summary>
+    MerchelloStoreRuntimeSettings? TryGetCachedRuntimeSettings() => null;
+
     Task<CrudResult<StoreConfigurationDto>> SaveStoreConfigurationAsync(
         StoreConfigurationDto configuration,
         CancellationToken ct = default);

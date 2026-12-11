@@ -29,8 +29,13 @@ public class TaxProvidersApiController(
     public async Task<List<TaxProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
-        return dtos.ToList();
+        var dtos = new List<TaxProviderDto>(providers.Count);
+        foreach (var provider in providers)
+        {
+            dtos.Add(await MapToProviderDtoAsync(provider, cancellationToken));
+        }
+
+        return dtos;
     }
 
     /// <summary>
@@ -139,6 +144,25 @@ public class TaxProvidersApiController(
             (!int.TryParse(accountIdRaw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAccountId) || parsedAccountId <= 0))
         {
             return BadRequest("Avalara Account ID must be a positive numeric value.");
+        }
+
+        if (string.Equals(provider.Metadata.Alias, "stripe-tax", StringComparison.OrdinalIgnoreCase) &&
+            mergedConfiguration.TryGetValue("apiKey", out var stripeApiKey) &&
+            !string.IsNullOrWhiteSpace(stripeApiKey) &&
+            stripeApiKey.Trim().StartsWith("pk_", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest("Stripe Tax requires a Secret API Key (sk_test_... / sk_live_...) or Restricted Key (rk_...), not a publishable key.");
+        }
+
+        if (string.Equals(provider.Metadata.Alias, "taxjar", StringComparison.OrdinalIgnoreCase) &&
+            mergedConfiguration.TryGetValue("fromCountry", out var fromCountryRaw) &&
+            !string.IsNullOrWhiteSpace(fromCountryRaw))
+        {
+            var trimmedCountry = fromCountryRaw.Trim();
+            if (trimmedCountry.Length != 2 || !trimmedCountry.All(char.IsLetter))
+            {
+                return BadRequest("TaxJar Origin Country (fromCountry) must be a two-letter ISO country code (e.g., US).");
+            }
         }
 
         var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);

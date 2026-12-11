@@ -36,81 +36,84 @@ public sealed class GetCustomerAction(
     {
         var settings = context.GetSettings<GetCustomerActionSettings>();
         using var scope = ServiceScopeFactory.CreateScope();
-        var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
-        var segmentService = scope.ServiceProvider.GetService<ICustomerSegmentService>();
-        var invoiceService = scope.ServiceProvider.GetService<IInvoiceService>();
-
-        Customer? customer;
-        if (string.Equals(settings.LookupBy, "Email", StringComparison.OrdinalIgnoreCase))
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
-            if (string.IsNullOrWhiteSpace(settings.Email))
+            var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
+            var segmentService = scope.ServiceProvider.GetService<ICustomerSegmentService>();
+            var invoiceService = scope.ServiceProvider.GetService<IInvoiceService>();
+
+            Customer? customer;
+            if (string.Equals(settings.LookupBy, "Email", StringComparison.OrdinalIgnoreCase))
             {
-                return FailValidation("Email is required when LookupBy is Email.");
+                if (string.IsNullOrWhiteSpace(settings.Email))
+                {
+                    return FailValidation("Email is required when LookupBy is Email.");
+                }
+
+                customer = await customerService.GetByEmailAsync(settings.Email.Trim(), cancellationToken);
+            }
+            else if (string.Equals(settings.LookupBy, "MemberKey", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParseRequiredGuid(settings.MemberKey, nameof(settings.MemberKey), out var memberKey, out var err))
+                {
+                    return err!;
+                }
+
+                customer = await customerService.GetByMemberKeyAsync(memberKey, cancellationToken);
+            }
+            else
+            {
+                if (!TryParseRequiredGuid(settings.CustomerId, nameof(settings.CustomerId), out var customerId, out var err))
+                {
+                    return err!;
+                }
+
+                customer = await customerService.GetByIdAsync(customerId, cancellationToken);
             }
 
-            customer = await customerService.GetByEmailAsync(settings.Email.Trim(), cancellationToken);
-        }
-        else if (string.Equals(settings.LookupBy, "MemberKey", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!TryParseRequiredGuid(settings.MemberKey, nameof(settings.MemberKey), out var memberKey, out var err))
+            if (customer is null || customer.IsAnonymized)
             {
-                return err!;
+                context.LogInfo("Customer was not found (or has been GDPR anonymized).");
+                return SuccessWithOutcome(
+                    MerchelloAutomateConstants.Outcomes.NotFound,
+                    new GetCustomerActionOutput { Found = false });
             }
 
-            customer = await customerService.GetByMemberKeyAsync(memberKey, cancellationToken);
-        }
-        else
-        {
-            if (!TryParseRequiredGuid(settings.CustomerId, nameof(settings.CustomerId), out var customerId, out var err))
+            var tags = await customerService.GetCustomerTagsAsync(customer.Id, cancellationToken);
+            var orderCount = invoiceService is not null && !string.IsNullOrWhiteSpace(customer.Email)
+                ? await invoiceService.GetInvoiceCountByBillingEmailAsync(customer.Email, cancellationToken)
+                : 0;
+
+            var totalSpend = 0m;
+            if (segmentService is not null)
             {
-                return err!;
+                var spends = await segmentService.GetCustomerSpendsAsync([customer.Id], cancellationToken);
+                spends.TryGetValue(customer.Id, out totalSpend);
             }
 
-            customer = await customerService.GetByIdAsync(customerId, cancellationToken);
-        }
+            var output = new GetCustomerActionOutput
+            {
+                Found = true,
+                CustomerId = customer.Id,
+                Email = customer.Email,
+                FirstName = customer.FirstName,
+                LastName = customer.LastName,
+                Phone = customer.Phone,
+                MemberKey = customer.MemberKey,
+                IsFlagged = customer.IsFlagged,
+                AcceptsMarketing = customer.AcceptsMarketing,
+                TaxExempt = customer.TaxExempt,
+                HasAccountTerms = customer.HasAccountTerms,
+                PaymentTermsDays = customer.PaymentTermsDays,
+                CreditLimit = customer.CreditLimit,
+                Tags = tags,
+                TotalOrderCount = orderCount,
+                TotalSpendInStoreCurrency = totalSpend,
+                DateCreatedUtc = customer.DateCreated
+            };
 
-        if (customer is null || customer.IsAnonymized)
-        {
-            context.LogInfo("Customer was not found (or has been GDPR anonymized).");
-            return SuccessWithOutcome(
-                MerchelloAutomateConstants.Outcomes.NotFound,
-                new GetCustomerActionOutput { Found = false });
-        }
-
-        var tags = await customerService.GetCustomerTagsAsync(customer.Id, cancellationToken);
-        var orderCount = invoiceService is not null && !string.IsNullOrWhiteSpace(customer.Email)
-            ? await invoiceService.GetInvoiceCountByBillingEmailAsync(customer.Email, cancellationToken)
-            : 0;
-
-        var totalSpend = 0m;
-        if (segmentService is not null)
-        {
-            var spends = await segmentService.GetCustomerSpendsAsync([customer.Id], cancellationToken);
-            spends.TryGetValue(customer.Id, out totalSpend);
-        }
-
-        var output = new GetCustomerActionOutput
-        {
-            Found = true,
-            CustomerId = customer.Id,
-            Email = customer.Email,
-            FirstName = customer.FirstName,
-            LastName = customer.LastName,
-            Phone = customer.Phone,
-            MemberKey = customer.MemberKey,
-            IsFlagged = customer.IsFlagged,
-            AcceptsMarketing = customer.AcceptsMarketing,
-            TaxExempt = customer.TaxExempt,
-            HasAccountTerms = customer.HasAccountTerms,
-            PaymentTermsDays = customer.PaymentTermsDays,
-            CreditLimit = customer.CreditLimit,
-            Tags = tags,
-            TotalOrderCount = orderCount,
-            TotalSpendInStoreCurrency = totalSpend,
-            DateCreatedUtc = customer.DateCreated
-        };
-
-        context.LogInfo($"Loaded customer {customer.Id} (orders: {orderCount}, spend: {totalSpend}).");
-        return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Found, output);
+            context.LogInfo($"Loaded customer {customer.Id} (orders: {orderCount}, spend: {totalSpend}).");
+            return SuccessWithOutcome(MerchelloAutomateConstants.Outcomes.Found, output);
+        }, cancellationToken, context);
     }
 }

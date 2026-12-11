@@ -46,14 +46,34 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | `StoreMode` | `Simple` | `Simple` (single-location) vs `Advanced` (multi-warehouse/3PL). |
 | `StoreCurrencyCode` | `"USD"` | ISO 4217 base currency for stored prices and baskets. Locked once the first invoice exists. |
 | `DefaultShippingCountry` | `null` (`"US"` fallback) | Default destination country before customer selection. |
-| `InvoiceNumberPrefix` | `"INV-"` | Prefix for generated invoice numbers. |
+| `InvoiceNumberPrefix` / `InvoiceNumberTemplate` | `"INV-"` / `null` | Prefix or customizable format template (e.g. `INV-{YYYY}-{MM}-{SEQ:0000}`) for generated invoice numbers. |
 | `Name`, `Email`, `Phone`, `Logo`, `Address` | Empty / `null` | Store identity for checkout, emails, PDFs, and statements. |
 | `WebsiteUrl` | `null` | Canonical storefront URL for emails, download links, and UCP manifests (falls back to active HTTP host when blank). |
+| `MeasurementSystem` | `Metric` (`0`) | Store weight/dimension display units: `Metric` (`0`, kg/cm) or `Imperial` (`10`, lb/in). |
+| `OrderRoundingMode` | `Default` (`0`) | Controls currency rounding granularity during calculation: `Default` (`0`), `Unit` (`10`), `Line` (`20`), or `Total` (`30`). |
+| `TaxCalculationSource` | `Destination` (`0`) | Resolves tax jurisdiction from `Destination` (`0`, shipping/billing address) or `Origin` (`10`, store/warehouse origin). |
 | `DisplayPricesIncTax` | `false` | Displays storefront prices including applicable tax. Setup Wizard configures regional defaults (e.g. `true` for UK/EU/AU/NZ, `false` for US/CA). |
-| `PricesIncludeTax` / `ShippingPricesIncludeTax` | `false` | Catalog/shipping pricing mode: stored DB prices are **net** by default, or **tax-inclusive (gross)** when `PricesIncludeTax = true` (VAT backed out at calculation; `EnableCrossBorderDynamicVat` adjusts gross across destination rates; `Customer.TaxExempt = true` strips embedded home VAT). |
+| `PricesIncludeTax` / `ShippingPricesIncludeTax` | `false` | Catalog/shipping pricing mode: stored DB prices are **net** by default, or **tax-inclusive (gross)** when `PricesIncludeTax = true` (VAT backed out at calculation with a live Gross/Net calculator preview). |
+| `EnableCrossBorderDynamicVat` / `HomeTaxCountryCode` | `false` / `null` | For gross catalogs selling across VAT borders: strips embedded home-country VAT (using `HomeTaxCountryCode` or `DefaultShippingCountry`) and re-applies the destination country's VAT rate (EU OSS/IOSS). |
+| `FreezeBasketPrices` / `PriceFreezeDurationMinutes` | `false` / `1440` | Locks item unit prices (`FrozenUnitPrice` / `PriceFrozenAtUtc`) in a shopper's basket for the configured duration (`1440` min = 24 hours; `<= 0` freezes indefinitely while frozen) via `IPriceFreezerService` so catalog edits or flash-sale changes don't surprise shoppers mid-checkout. |
 | `ShowStockLevels` | `false` | Shows exact stock counts (`true`) or availability status only (`false`). |
 | `LowStockThreshold` | `5` | Flags tracked stock `<= threshold` (and `> 0`) as Low Stock when no per-warehouse `ReorderPoint` is set. |
 | **Invoice Reminders** | `7d` before due, `7d` interval, `3` max, `24h` check | Automated payment reminder schedule for unpaid invoices with due dates. |
+
+!!! note "Headless Catalog API Key Enforcement (`HeadlessCatalogRequireApiKey`)"
+    `MerchelloStore.HeadlessCatalogRequireApiKey` (`false` by default) is persisted per store and synced via `StoreConfigSyncService` (`uSync` / `Deploy` / JSON Config Sync) to require a `catalog:read` key in `X-Merchello-Api-Key` on `/api/merchello/storefront/catalog/*`.
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root (UK Flagship)</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Live Gross Pricing and B2B Tax-Exempt Preview in Store Settings](../assets/screenshots/backoffice-gross-pricing.png){ loading=lazy }
+
+<figcaption><strong>Built-In Live Tax Preview:</strong> Verify exact net back-out, VAT breakdown, and B2B tax-exempt VAT stripping directly on the Store tab before saving.</figcaption>
+</figure>
 
 ### 2–10. Additional Store Settings Tabs
 

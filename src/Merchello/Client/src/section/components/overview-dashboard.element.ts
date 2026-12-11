@@ -44,6 +44,7 @@ import type {
 } from "@orders/types/order.types.js";
 import type { StoreSetupStatusDto } from "@setup/types/setup.types.js";
 import type { UpgradeStatusDto } from "@upgrade/types/upgrade.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import "@orders/components/order-table.element.js";
 import "@setup/components/store-setup-wizard.element.js";
 import "@upgrade/components/upgrade-assistant.element.js";
@@ -153,7 +154,9 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     this._syncPermissions();
 
     if (statusResult.error) {
-      this._loadError = statusResult.error.message || "Failed to load store overview.";
+      this._loadError =
+        statusResult.error.message ||
+        localizeTerm(this, "merchelloDashboard_failedToLoadOverview", "Failed to load store overview.");
     } else if (statusResult.data) {
       this._setupStatus = statusResult.data;
       this.#isApplyingOwnSettings = true;
@@ -289,7 +292,11 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       this._loadError =
         statsResult.error?.message ||
         ordersResult.error?.message ||
-        "Some dashboard metrics could not be loaded.";
+        localizeTerm(
+          this,
+          "merchelloDashboard_someMetricsFailed",
+          "Some dashboard metrics could not be loaded.",
+        );
     }
 
     if (statsResult.data) {
@@ -369,48 +376,81 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       return nothing;
     }
 
+    const blockerLabel =
+      upgrade.blockerCount === 1
+        ? localizeTerm(this, "merchelloDashboard_blockerCountSingular", "%0% blocker", upgrade.blockerCount)
+        : localizeTerm(this, "merchelloDashboard_blockerCountPlural", "%0% blockers", upgrade.blockerCount);
+    const warningLabel =
+      upgrade.warningCount === 1
+        ? localizeTerm(this, "merchelloDashboard_warningCountSingular", "%0% warning", upgrade.warningCount)
+        : localizeTerm(this, "merchelloDashboard_warningCountPlural", "%0% warnings", upgrade.warningCount);
+    const openUpgradeLabel = localizeTerm(
+      this,
+      "merchelloDashboard_openUpgradeAssistant",
+      "Open Upgrade Assistant",
+    );
+    const readinessCopy =
+      upgrade.autoFixableCount > 0
+        ? localizeTerm(
+            this,
+            "merchelloDashboard_readinessChecksPassedAutoFix",
+            "%0% of %1% v2 readiness checks passed (%2% can be fixed in 1 click inside the assistant).",
+            upgrade.passedCount,
+            upgrade.totalChecks,
+            upgrade.autoFixableCount,
+          )
+        : localizeTerm(
+            this,
+            "merchelloDashboard_readinessChecksPassed",
+            "%0% of %1% v2 readiness checks passed.",
+            upgrade.passedCount,
+            upgrade.totalChecks,
+          );
+    const expirationPausedCopy = upgrade.legacyUnpaidInvoiceExpirationPaused
+      ? `${localizeTerm(
+          this,
+          "merchelloDashboard_legacyExpirationPaused",
+          "Automatic unpaid checkout invoice expiration is paused until you review pre-upgrade invoices.",
+        )} `
+      : "";
+
     return html`
       <uui-box class="upgrade-banner-box">
         <div slot="headline" class="checklist-header-left">
           <umb-icon name="icon-wrench"></umb-icon>
-          <span>Merchello v1 → v2 Upgrade Assistant</span>
+          <span>${localizeTerm(this, "merchelloDashboard_upgradeAssistantTitle", "Merchello v1 → v2 Upgrade Assistant")}</span>
           ${upgrade.blockerCount > 0
-            ? html`<span class="upgrade-pill blocker">${upgrade.blockerCount} blocker${upgrade.blockerCount === 1 ? "" : "s"}</span>`
+            ? html`<span class="upgrade-pill blocker">${blockerLabel}</span>`
             : nothing}
           ${upgrade.warningCount > 0
-            ? html`<span class="upgrade-pill warning">${upgrade.warningCount} warning${upgrade.warningCount === 1 ? "" : "s"}</span>`
+            ? html`<span class="upgrade-pill warning">${warningLabel}</span>`
             : nothing}
         </div>
         <div slot="header-actions" class="checklist-header-actions">
           <uui-button
             look="primary"
             compact
-            label="Open Upgrade Assistant"
+            label=${openUpgradeLabel}
             @click=${() => {
               this._showUpgradeOverride = true;
             }}>
-            Open Upgrade Assistant
+            ${openUpgradeLabel}
           </uui-button>
           ${this._canWriteSettings && !upgrade.upgradeDismissed
             ? html`
                 <uui-button
                   look="default"
                   compact
-                  label="Dismiss upgrade reminder"
+                  label=${localizeTerm(this, "merchelloDashboard_dismissUpgradeReminder", "Dismiss upgrade reminder")}
                   ?disabled=${this._isUpdatingUpgradeBanner}
                   @click=${this._dismissUpgradeBanner}>
-                  Dismiss
+                  ${localizeTerm(this, "merchelloDashboard_dismiss", "Dismiss")}
                 </uui-button>
               `
             : nothing}
         </div>
         <p class="upgrade-banner-copy">
-          ${upgrade.legacyUnpaidInvoiceExpirationPaused
-            ? "Automatic unpaid checkout invoice expiration is paused until you review pre-upgrade invoices. "
-            : ""}
-          ${upgrade.passedCount} of ${upgrade.totalChecks} v2 readiness checks passed${upgrade.autoFixableCount > 0
-            ? ` (${upgrade.autoFixableCount} can be fixed in 1 click inside the assistant).`
-            : "."}
+          ${expirationPausedCopy}${readinessCopy}
         </p>
       </uui-box>
     `;
@@ -425,16 +465,26 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       <uui-box class="mcp-proposals-banner" data-testid="overview-pending-proposals-banner">
         <div slot="headline" class="checklist-header-left">
           <umb-icon name="icon-wand"></umb-icon>
-          <span>Pending AI Proposals</span>
+          <span>${localizeTerm(this, "merchelloDashboard_pendingAiProposals", "Pending AI Proposals")}</span>
           <span class="mcp-warning-pill">
-            ${formatNumber(this._pendingProposalsTotal, 0)} awaiting approval
+            ${localizeTerm(
+              this,
+              "merchelloDashboard_awaitingApproval",
+              "%0% awaiting approval",
+              formatNumber(this._pendingProposalsTotal, 0),
+            )}
           </span>
         </div>
         <div slot="header-actions" class="checklist-header-actions">
           ${this._canReadSettings
             ? html`
-                <uui-button look="secondary" compact label="Open AI and MCP settings" href=${getStoreSettingsMcpHref()}>
-                  AI &amp; MCP Settings
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${localizeTerm(this, "merchelloDashboard_openAiMcpSettings", "Open AI and MCP settings")}
+                  href=${getStoreSettingsMcpHref()}
+                >
+                  ${localizeTerm(this, "merchelloDashboard_aiMcpSettings", "AI & MCP Settings")}
                 </uui-button>
               `
             : nothing}
@@ -452,10 +502,12 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                   color="positive"
                   compact
                   label=${proposal.mode === "ProviderSecretHandoff"
-                    ? `Enter keys and save ${proposal.title}`
-                    : `Review and apply ${proposal.title}`}
+                    ? localizeTerm(this, "merchelloDashboard_enterKeysAndSaveNamed", "Enter keys and save %0%", proposal.title)
+                    : localizeTerm(this, "merchelloDashboard_reviewAndApplyNamed", "Review and apply %0%", proposal.title)}
                   @click=${() => void this._openPendingProposal(proposal)}>
-                  ${proposal.mode === "ProviderSecretHandoff" ? "Enter Keys & Save" : "Review & Apply"}
+                  ${proposal.mode === "ProviderSecretHandoff"
+                    ? localizeTerm(this, "merchelloDashboard_enterKeysAndSave", "Enter Keys & Save")
+                    : localizeTerm(this, "merchelloDashboard_reviewAndApply", "Review & Apply")}
                 </uui-button>
               </div>
             `,
@@ -479,9 +531,15 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       <uui-box>
         <div slot="headline" class="checklist-header-left">
           <umb-icon name="icon-flag"></umb-icon>
-          <span>Getting Started</span>
+          <span>${localizeTerm(this, "merchelloDashboard_gettingStarted", "Getting Started")}</span>
           <uui-tag color=${allDone ? "positive" : "default"} look="secondary">
-            ${completedCount} of ${totalCount} complete
+            ${localizeTerm(
+              this,
+              "merchelloDashboard_checklistProgress",
+              "%0% of %1% complete",
+              completedCount,
+              totalCount,
+            )}
           </uui-tag>
         </div>
         ${this._canWriteSettings
@@ -490,24 +548,24 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                 <uui-button
                   look="secondary"
                   compact
-                  label="Set up with Claude or ChatGPT"
+                  label=${localizeTerm(this, "merchelloDashboard_setupWithAiLabel", "Set up with Claude or ChatGPT")}
                   href=${getStoreSettingsMcpHref()}>
-                  Set up with Claude / ChatGPT
+                  ${localizeTerm(this, "merchelloDashboard_setupWithAiButton", "Set up with Claude / ChatGPT")}
                 </uui-button>
                 <uui-button
                   look="secondary"
                   compact
-                  label="Re-run Setup Wizard"
+                  label=${localizeTerm(this, "merchelloDashboard_rerunSetupWizard", "Re-run Setup Wizard")}
                   @click=${() => (this._showWizardOverride = true)}>
-                  Setup Wizard
+                  ${localizeTerm(this, "merchelloDashboard_setupWizard", "Setup Wizard")}
                 </uui-button>
                 <uui-button
                   look="default"
                   compact
-                  label="Dismiss getting started checklist"
+                  label=${localizeTerm(this, "merchelloDashboard_dismissChecklist", "Dismiss getting started checklist")}
                   ?disabled=${this._isUpdatingChecklist}
                   @click=${this._dismissChecklist}>
-                  Dismiss
+                  ${localizeTerm(this, "merchelloDashboard_dismiss", "Dismiss")}
                 </uui-button>
               </div>
             `
@@ -597,8 +655,45 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
     const currencyCode = this._stats?.storeCurrencyCode || status?.storeCurrencyCode;
     const currencySymbol = this._stats?.storeCurrencySymbol || status?.currencySymbol;
     const overviewHeading = isAllStores
-      ? "All Stores Overview"
-      : (status?.storeName || activeStore?.displayName || "Store Overview");
+      ? localizeTerm(this, "merchelloDashboard_allStoresOverview", "All Stores Overview")
+      : (status?.storeName ||
+          activeStore?.displayName ||
+          localizeTerm(this, "merchelloDashboard_storeOverview", "Store Overview"));
+    const manageStoresLabel = localizeTerm(this, "merchelloDashboard_manageStores", "Manage Stores");
+    const storeSettingsLabel = localizeTerm(this, "merchello_storeSettings", "Store Settings");
+    const manageProductsLabel = localizeTerm(this, "merchelloDashboard_manageProducts", "Manage Products");
+    const retryLabel = localizeTerm(this, "merchelloCommon_retry", "Retry");
+    const thisMonthLabel = localizeTerm(this, "merchelloDashboard_thisMonth", "This Month");
+    const viewAllOrdersLabel = localizeTerm(this, "merchelloDashboard_viewAllOrders", "View all orders");
+
+    const productChange = this._stats?.productCountChange ?? 0;
+    const productChangeText =
+      productChange !== 0
+        ? localizeTerm(
+            this,
+            "merchelloDashboard_changeThisMonth",
+            "%0% this month",
+            `${productChange > 0 ? "+" : ""}${productChange}`,
+          )
+        : localizeTerm(this, "merchelloDashboard_noChange", "No change");
+
+    const customerChange = this._stats?.customerCountChange ?? 0;
+    const customerChangeText =
+      customerChange > 0
+        ? localizeTerm(
+            this,
+            "merchelloDashboard_newCustomersThisMonth",
+            "%0% new this month",
+            `+${customerChange}`,
+          )
+        : customerChange < 0
+          ? localizeTerm(
+              this,
+              "merchelloDashboard_changeThisMonth",
+              "%0% this month",
+              String(customerChange),
+            )
+          : localizeTerm(this, "merchelloDashboard_noNewCustomers", "No new customers");
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
@@ -609,7 +704,12 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
               ${isAllStores
                 ? html`
                     <uui-tag color="default" look="secondary">
-                      ${this.#storeController.stores.length} stores · Aggregate
+                      ${localizeTerm(
+                        this,
+                        "merchelloDashboard_storesAggregate",
+                        "%0% stores · Aggregate",
+                        this.#storeController.stores.length,
+                      )}
                     </uui-tag>
                   `
                 : html`
@@ -621,15 +721,17 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                         `
                       : nothing}
                     <uui-tag color=${isSimple ? "positive" : "default"} look="secondary">
-                      ${isSimple ? "Simple Mode" : "Enterprise Mode"}
+                      ${isSimple
+                        ? localizeTerm(this, "merchelloDashboard_simpleMode", "Simple Mode")
+                        : localizeTerm(this, "merchelloDashboard_enterpriseMode", "Enterprise Mode")}
                     </uui-tag>
                   `}
             </div>
             <div class="overview-actions">
               ${isMultiStore && this._canReadSettings
                 ? html`
-                    <uui-button look="secondary" label="Manage Stores" href=${getStoresListHref()}>
-                      Manage Stores
+                    <uui-button look="secondary" label=${manageStoresLabel} href=${getStoresListHref()}>
+                      ${manageStoresLabel}
                     </uui-button>
                   `
                 : nothing}
@@ -637,11 +739,11 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                 ? html`
                     <uui-button
                       look="secondary"
-                      label="Run Setup Wizard"
+                      label=${localizeTerm(this, "merchelloDashboard_runSetupWizard", "Run Setup Wizard")}
                       @click=${() => {
                         this._showWizardOverride = true;
                       }}>
-                      Setup Wizard
+                      ${localizeTerm(this, "merchelloDashboard_setupWizard", "Setup Wizard")}
                     </uui-button>
                   `
                 : nothing}
@@ -652,25 +754,29 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                 ? html`
                     <uui-button
                       look="secondary"
-                      label="Open v1 to v2 Upgrade Assistant"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloDashboard_openV1V2UpgradeAssistant",
+                        "Open v1 to v2 Upgrade Assistant",
+                      )}
                       @click=${() => {
                         this._showUpgradeOverride = true;
                       }}>
-                      Upgrade Assistant
+                      ${localizeTerm(this, "merchelloDashboard_upgradeAssistant", "Upgrade Assistant")}
                     </uui-button>
                   `
                 : nothing}
               ${this._canReadSettings
                 ? html`
-                    <uui-button look="secondary" label="Store Settings" href=${getStoreSettingsHref()}>
-                      Store Settings
+                    <uui-button look="secondary" label=${storeSettingsLabel} href=${getStoreSettingsHref()}>
+                      ${storeSettingsLabel}
                     </uui-button>
                   `
                 : nothing}
               ${this._canReadCatalog
                 ? html`
-                    <uui-button look="primary" label="Manage Products" href=${getProductsListHref()}>
-                      Manage Products
+                    <uui-button look="primary" label=${manageProductsLabel} href=${getProductsListHref()}>
+                      ${manageProductsLabel}
                     </uui-button>
                   `
                 : nothing}
@@ -682,8 +788,8 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                 <div class="error-banner" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>${this._loadError}</span>
-                  <uui-button look="secondary" compact label="Retry" @click=${() => void this._loadAll()}>
-                    Retry
+                  <uui-button look="secondary" compact label=${retryLabel} @click=${() => void this._loadAll()}>
+                    ${retryLabel}
                   </uui-button>
                 </div>
               `
@@ -695,19 +801,22 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
 
           ${this._canReadOrders && this._orderStats
             ? html`
-                <div class="ops-triage-grid" aria-label="Daily operations triage">
+                <div
+                  class="ops-triage-grid"
+                  aria-label=${localizeTerm(this, "merchelloDashboard_dailyOpsTriage", "Daily operations triage")}
+                >
                   <a class="ops-triage-card" href=${getOrdersListHref()}>
                     <span class="ops-triage-icon ops-triage-icon--orders"><uui-icon name="icon-receipt-dollar"></uui-icon></span>
                     <div class="ops-triage-body">
                       <span class="ops-triage-value">${formatNumber(this._orderStats.ordersToday)}</span>
-                      <span class="ops-triage-label">Orders Today</span>
+                      <span class="ops-triage-label">${localizeTerm(this, "merchelloDashboard_ordersToday", "Orders Today")}</span>
                     </div>
                   </a>
                   <a class="ops-triage-card" href=${getOrdersListHref()}>
                     <span class="ops-triage-icon ops-triage-icon--fulfilled"><uui-icon name="icon-truck"></uui-icon></span>
                     <div class="ops-triage-body">
                       <span class="ops-triage-value">${formatNumber(this._orderStats.ordersFulfilledToday)}</span>
-                      <span class="ops-triage-label">Fulfilled Today</span>
+                      <span class="ops-triage-label">${localizeTerm(this, "merchelloDashboard_fulfilledToday", "Fulfilled Today")}</span>
                     </div>
                   </a>
                   <a class="ops-triage-card" href=${getOutstandingListHref({ accountCustomersOnly: false })}>
@@ -721,8 +830,15 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                         )}
                       </span>
                       <span class="ops-triage-label">
-                        Outstanding${this._orderStats.outstandingInvoiceCount ? ` (${formatNumber(this._orderStats.outstandingInvoiceCount)})` : ""}
-                        ${this._orderStats.overdueInvoiceCount ? html` · <strong class="ops-overdue">${formatNumber(this._orderStats.overdueInvoiceCount)} overdue</strong>` : nothing}
+                        ${localizeTerm(this, "merchello_outstanding", "Outstanding")}${this._orderStats.outstandingInvoiceCount ? ` (${formatNumber(this._orderStats.outstandingInvoiceCount)})` : ""}
+                        ${this._orderStats.overdueInvoiceCount
+                          ? html` · <strong class="ops-overdue">${localizeTerm(
+                              this,
+                              "merchelloDashboard_overdueCount",
+                              "%0% overdue",
+                              formatNumber(this._orderStats.overdueInvoiceCount),
+                            )}</strong>`
+                          : nothing}
                       </span>
                     </div>
                   </a>
@@ -732,7 +848,7 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
                           <span class="ops-triage-icon ops-triage-icon--catalog"><uui-icon name="icon-box"></uui-icon></span>
                           <div class="ops-triage-body">
                             <span class="ops-triage-value">${formatNumber(this._stats?.productCount ?? 0)}</span>
-                            <span class="ops-triage-label">Catalog Products</span>
+                            <span class="ops-triage-label">${localizeTerm(this, "merchelloDashboard_catalogProducts", "Catalogue Products")}</span>
                           </div>
                         </a>
                       `
@@ -746,41 +862,47 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
           ${this._canReadStats
             ? html`
                 <div class="stats-grid">
-                  <uui-box headline="Orders">
+                  <uui-box headline=${localizeTerm(this, "merchello_orders", "Orders")}>
                     <div class="stat-value">${formatNumber(this._stats?.ordersThisMonth ?? 0)}</div>
-                    <div class="stat-label">This Month</div>
+                    <div class="stat-label">${thisMonthLabel}</div>
                     <div class="stat-change ${this._getChangeClass(this._stats?.ordersChangePercent ?? 0)}">
-                      ${formatPercent(this._stats?.ordersChangePercent ?? 0)} from last month
+                      ${localizeTerm(
+                        this,
+                        "merchelloDashboard_fromLastMonth",
+                        "%0% from last month",
+                        formatPercent(this._stats?.ordersChangePercent ?? 0),
+                      )}
                     </div>
                   </uui-box>
 
-                  <uui-box headline="Revenue">
+                  <uui-box headline=${localizeTerm(this, "merchelloDashboard_revenue", "Revenue")}>
                     <div class="stat-value">
                       ${formatCurrency(this._stats?.revenueThisMonth ?? 0, currencyCode, currencySymbol)}
                     </div>
-                    <div class="stat-label">This Month</div>
+                    <div class="stat-label">${thisMonthLabel}</div>
                     <div class="stat-change ${this._getChangeClass(this._stats?.revenueChangePercent ?? 0)}">
-                      ${formatPercent(this._stats?.revenueChangePercent ?? 0)} from last month
+                      ${localizeTerm(
+                        this,
+                        "merchelloDashboard_fromLastMonth",
+                        "%0% from last month",
+                        formatPercent(this._stats?.revenueChangePercent ?? 0),
+                      )}
                     </div>
                   </uui-box>
 
-                  <uui-box headline="Products">
+                  <uui-box headline=${localizeTerm(this, "merchello_products", "Products")}>
                     <div class="stat-value">${formatNumber(this._stats?.productCount ?? 0)}</div>
-                    <div class="stat-label">Products in Catalog</div>
-                    <div class="stat-change ${this._getChangeClass(this._stats?.productCountChange ?? 0)}">
-                      ${(this._stats?.productCountChange ?? 0) !== 0
-                        ? `${this._stats!.productCountChange > 0 ? "+" : ""}${this._stats!.productCountChange} this month`
-                        : "No change"}
+                    <div class="stat-label">${localizeTerm(this, "merchelloDashboard_productsInCatalog", "Products in Catalogue")}</div>
+                    <div class="stat-change ${this._getChangeClass(productChange)}">
+                      ${productChangeText}
                     </div>
                   </uui-box>
 
-                  <uui-box headline="Customers">
+                  <uui-box headline=${localizeTerm(this, "merchello_customers", "Customers")}>
                     <div class="stat-value">${formatNumber(this._stats?.customerCount ?? 0)}</div>
-                    <div class="stat-label">Unique Customers</div>
-                    <div class="stat-change ${this._getChangeClass(this._stats?.customerCountChange ?? 0)}">
-                      ${(this._stats?.customerCountChange ?? 0) !== 0
-                        ? `${this._stats!.customerCountChange > 0 ? "+" : ""}${this._stats!.customerCountChange} ${this._stats!.customerCountChange > 0 ? "new " : ""}this month`
-                        : "No new customers"}
+                    <div class="stat-label">${localizeTerm(this, "merchelloDashboard_uniqueCustomers", "Unique Customers")}</div>
+                    <div class="stat-change ${this._getChangeClass(customerChange)}">
+                      ${customerChangeText}
                     </div>
                   </uui-box>
                 </div>
@@ -789,12 +911,16 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
 
           ${this._canReadOrders
             ? html`
-                <uui-box headline="Recent Orders">
-                  <uui-button slot="header-actions" look="secondary" compact label="View all orders" href=${getOrdersListHref()}>
-                    View all orders
+                <uui-box headline=${localizeTerm(this, "merchelloDashboard_recentOrders", "Recent Orders")}>
+                  <uui-button slot="header-actions" look="secondary" compact label=${viewAllOrdersLabel} href=${getOrdersListHref()}>
+                    ${viewAllOrdersLabel}
                   </uui-button>
                   ${this._recentOrders.length === 0
-                    ? html`<p class="no-data">No orders yet. Once customers check out, recent orders will appear here.</p>`
+                    ? html`<p class="no-data">${localizeTerm(
+                        this,
+                        "merchelloDashboard_noOrdersYet",
+                        "No orders yet. Once customers check out, recent orders will appear here.",
+                      )}</p>`
                     : html`
                         <merchello-order-table
                           .orders=${this._recentOrders}

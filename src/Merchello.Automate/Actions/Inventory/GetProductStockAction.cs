@@ -46,84 +46,98 @@ public sealed class GetProductStockAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
-        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-
-        var defaultThreshold = 5;
-        if (storeSettingsService is not null)
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
-            var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            defaultThreshold = runtimeSettings.Merchello.LowStockThreshold;
-        }
-
-        var levels = await warehouseService.GetProductStockLevels(productId, cancellationToken);
-        if (warehouseId.HasValue)
-        {
-            levels = levels.Where(l => l.WarehouseId == warehouseId.Value).ToList();
-        }
-
-        var items = levels.Select(l =>
-        {
-            var effectiveThreshold = l.ReorderPoint ?? defaultThreshold;
-            var available = l.TrackStock ? Math.Max(0, l.Stock - l.ReservedStock) : int.MaxValue;
-            return new AutomateWarehouseStockItem
+            if (await ValidateStoreWarehouseAndProductAccessAsync(
+                scope.ServiceProvider,
+                warehouseId,
+                productRootId: null,
+                productId,
+                cancellationToken) is { } accessDenied)
             {
-                WarehouseId = l.WarehouseId,
-                WarehouseName = l.WarehouseName,
-                Stock = l.Stock,
-                ReservedStock = l.ReservedStock,
-                AvailableStock = available,
-                TrackStock = l.TrackStock,
-                ReorderPoint = effectiveThreshold,
-                IsLowStock = l.TrackStock && available <= effectiveThreshold
+                return accessDenied;
+            }
+
+            var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
+            var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+
+            var defaultThreshold = 5;
+            if (storeSettingsService is not null)
+            {
+                var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+                defaultThreshold = runtimeSettings.Merchello.LowStockThreshold;
+            }
+
+            var levels = await warehouseService.GetProductStockLevels(productId, cancellationToken);
+            levels = await FilterWarehouseStockLevelsAsync(scope.ServiceProvider, levels, cancellationToken);
+            if (warehouseId.HasValue)
+            {
+                levels = levels.Where(l => l.WarehouseId == warehouseId.Value).ToList();
+            }
+
+            var items = levels.Select(l =>
+            {
+                var effectiveThreshold = l.ReorderPoint ?? defaultThreshold;
+                var available = l.TrackStock ? Math.Max(0, l.Stock - l.ReservedStock) : int.MaxValue;
+                return new AutomateWarehouseStockItem
+                {
+                    WarehouseId = l.WarehouseId,
+                    WarehouseName = l.WarehouseName,
+                    Stock = l.Stock,
+                    ReservedStock = l.ReservedStock,
+                    AvailableStock = available,
+                    TrackStock = l.TrackStock,
+                    ReorderPoint = effectiveThreshold,
+                    IsLowStock = l.TrackStock && available <= effectiveThreshold
+                };
+            }).ToList();
+
+            var trackedItems = items.Where(i => i.TrackStock).ToList();
+            var anyUntracked = items.Any(i => !i.TrackStock);
+            var totalStock = trackedItems.Sum(i => i.Stock);
+            var totalReserved = trackedItems.Sum(i => i.ReservedStock);
+            var totalAvailable = trackedItems.Sum(i => i.AvailableStock);
+            var effectiveThresholdSum = trackedItems.Count > 0
+                ? trackedItems.Max(i => i.ReorderPoint ?? defaultThreshold)
+                : defaultThreshold;
+
+            string outcome;
+            if (items.Count == 0)
+            {
+                outcome = MerchelloAutomateConstants.Outcomes.OutOfStock;
+            }
+            else if (anyUntracked)
+            {
+                outcome = MerchelloAutomateConstants.Outcomes.InStock;
+            }
+            else if (totalAvailable <= 0)
+            {
+                outcome = MerchelloAutomateConstants.Outcomes.OutOfStock;
+            }
+            else if (trackedItems.All(i => i.IsLowStock) || totalAvailable <= effectiveThresholdSum)
+            {
+                outcome = MerchelloAutomateConstants.Outcomes.LowStock;
+            }
+            else
+            {
+                outcome = MerchelloAutomateConstants.Outcomes.InStock;
+            }
+
+            var output = new GetProductStockActionOutput
+            {
+                ProductId = productId,
+                WarehouseId = warehouseId,
+                TrackStock = !anyUntracked && trackedItems.Count > 0,
+                TotalStock = totalStock,
+                TotalReserved = totalReserved,
+                TotalAvailable = anyUntracked ? int.MaxValue : totalAvailable,
+                EffectiveLowStockThreshold = effectiveThresholdSum,
+                StockState = outcome,
+                Warehouses = items
             };
-        }).ToList();
 
-        var trackedItems = items.Where(i => i.TrackStock).ToList();
-        var anyUntracked = items.Any(i => !i.TrackStock);
-        var totalStock = trackedItems.Sum(i => i.Stock);
-        var totalReserved = trackedItems.Sum(i => i.ReservedStock);
-        var totalAvailable = trackedItems.Sum(i => i.AvailableStock);
-        var effectiveThresholdSum = trackedItems.Count > 0
-            ? trackedItems.Max(i => i.ReorderPoint ?? defaultThreshold)
-            : defaultThreshold;
-
-        string outcome;
-        if (items.Count == 0)
-        {
-            outcome = MerchelloAutomateConstants.Outcomes.OutOfStock;
-        }
-        else if (anyUntracked)
-        {
-            outcome = MerchelloAutomateConstants.Outcomes.InStock;
-        }
-        else if (totalAvailable <= 0)
-        {
-            outcome = MerchelloAutomateConstants.Outcomes.OutOfStock;
-        }
-        else if (trackedItems.All(i => i.IsLowStock) || totalAvailable <= effectiveThresholdSum)
-        {
-            outcome = MerchelloAutomateConstants.Outcomes.LowStock;
-        }
-        else
-        {
-            outcome = MerchelloAutomateConstants.Outcomes.InStock;
-        }
-
-        var output = new GetProductStockActionOutput
-        {
-            ProductId = productId,
-            WarehouseId = warehouseId,
-            TrackStock = !anyUntracked && trackedItems.Count > 0,
-            TotalStock = totalStock,
-            TotalReserved = totalReserved,
-            TotalAvailable = anyUntracked ? int.MaxValue : totalAvailable,
-            EffectiveLowStockThreshold = effectiveThresholdSum,
-            StockState = outcome,
-            Warehouses = items
-        };
-
-        context.LogInfo($"Checked stock for product {productId}: state={outcome}, available={totalAvailable}.");
-        return SuccessWithOutcome(outcome, output);
+            context.LogInfo($"Checked stock for product {productId}: state={outcome}, available={totalAvailable}.");
+            return SuccessWithOutcome(outcome, output);
+        }, cancellationToken, context);
     }
 }

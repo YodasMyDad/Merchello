@@ -25,8 +25,8 @@ public class OpayoPaymentProvider(
 {
     private const string ProviderAlias = Constants.PaymentProviders.Aliases.Opayo;
     private const string HttpClientName = "Opayo";
-    private const string LiveHost = "live.opayo.eu.elavon.com";
-    private const string TestHost = "sandbox.opayo.eu.elavon.com";
+    private const string LiveHost = "https://live.opayo.eu.elavon.com/";
+    private const string TestHost = "https://sandbox.opayo.eu.elavon.com/";
     private const string LiveBaseUrl = "https://live.opayo.eu.elavon.com/api/v1/";
     private const string TestBaseUrl = "https://sandbox.opayo.eu.elavon.com/api/v1/";
     private const string OpayoDropInSdkUrl = "https://assets.opayo.cloud/assets/js/opayo-1.2.40.js";
@@ -311,9 +311,7 @@ public class OpayoPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedRef = root.TryGetProperty("vendorTxCode", out var vtxEl) ? vtxEl.GetString()?.Trim() : null;
-                if (string.IsNullOrWhiteSpace(returnedRef) ||
-                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (!MatchesInvoiceVendorTxCode(returnedRef, request.InvoiceId))
                 {
                     return PaymentResult.Failed("Opayo transaction vendorTxCode is missing or does not match the requested invoice.");
                 }
@@ -724,8 +722,9 @@ public class OpayoPaymentProvider(
             description = description[..100];
         }
 
+        // Generate unique per-attempt vendorTxCode (max 40 chars: 32 hex + '-' + 7 hex) so payment retries on the same invoice succeed.
         var vendorTxCode = request.InvoiceId != Guid.Empty
-            ? request.InvoiceId.ToString("N")
+            ? $"{request.InvoiceId:N}-{Guid.NewGuid().ToString("N")[..7]}"
             : $"OPY-{Guid.NewGuid():N}"[..32];
 
         var payload = new Dictionary<string, object?>
@@ -819,12 +818,33 @@ public class OpayoPaymentProvider(
             }
 
             using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+
+            if (request.InvoiceId != Guid.Empty)
+            {
+                var returnedRef = root.TryGetProperty("vendorTxCode", out var vtxEl) ? vtxEl.GetString()?.Trim() : null;
+                if (!MatchesInvoiceVendorTxCode(returnedRef, request.InvoiceId))
+                {
+                    return PaymentResult.Failed("Opayo 3DS transaction vendorTxCode is missing or does not match the requested invoice.");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode))
+            {
+                var returnedCurrency = root.TryGetProperty("currency", out var curEl) ? curEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedCurrency) ||
+                    !string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed($"Opayo 3DS transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
+                }
+            }
+
             return MapTransactionResponse(
-                doc.RootElement,
+                root,
                 fallbackTransactionId: threeDsTransactionId,
                 expectedCurrency: request.CurrencyCode,
                 fallbackAmount: request.Amount,
-                requireGatewayAmount: false);
+                requireGatewayAmount: true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1211,6 +1231,20 @@ public class OpayoPaymentProvider(
         }
     }
 
+    private static bool MatchesInvoiceVendorTxCode(string? returnedVendorTxCode, Guid invoiceId)
+    {
+        if (string.IsNullOrWhiteSpace(returnedVendorTxCode))
+        {
+            return false;
+        }
+
+        var trimmed = returnedVendorTxCode.Trim();
+        var compactId = invoiceId.ToString("N");
+        return string.Equals(trimmed, compactId, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(trimmed, invoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith($"{compactId}-", StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<HttpResponseMessage> SendAsync(
         OpayoConfig config,
         HttpMethod method,
@@ -1219,7 +1253,7 @@ public class OpayoPaymentProvider(
         CancellationToken ct)
     {
         var client = httpClientFactory?.CreateClient(HttpClientName) ?? FallbackHttpClient.Value;
-        var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(config.BaseUrl), relativePath));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", config.BasicAuth);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

@@ -92,6 +92,16 @@ public interface ICheckoutService
     Basket CreateBasket(string? currency = null, string? currencySymbol = null, Guid? customerId = null);
 
     /// <summary>
+    /// Asynchronously creates a new basket, resolving store currency settings without sync-over-async blocking.
+    /// </summary>
+    Task<Basket> CreateBasketAsync(
+        string? currency = null,
+        string? currencySymbol = null,
+        Guid? customerId = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(CreateBasket(currency, currencySymbol, customerId));
+
+    /// <summary>
     /// Converts all line item amounts in the basket to a new currency using exchange rates.
     /// Fires <see cref="Notifications.BasketCurrencyChangingNotification"/> before conversion (cancellable)
     /// and <see cref="Notifications.BasketCurrencyChangedNotification"/> after conversion.
@@ -259,6 +269,17 @@ public interface ICheckoutService
         Basket basket,
         string? countryCode,
         string? currencyCode,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Resolves Market / Price List pricing (including PresentmentUnitPriceOverride and PricesIncludeTax)
+    /// for a newly created line item against the basket's currency, country, and audience.
+    /// </summary>
+    Task ResolveLineItemPriceAsync(
+        Basket basket,
+        LineItem lineItem,
+        Products.Models.Product? product,
+        string? countryCode,
         CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     /// <summary>

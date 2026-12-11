@@ -9,6 +9,7 @@ import { formatStoreModeLabel, type StoreSummaryDto } from "@stores/types/store.
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { getStoresListHref, getStoreSettingsHref } from "@shared/utils/navigation.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Pinned sidebar Store Switcher rendered at the top of the Merchello section sidebar
@@ -98,10 +99,17 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       if (needsConfirm && this.#modalManager) {
         const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
           data: {
-            headline: "Discard Unsaved Changes?",
-            content:
+            headline: localizeTerm(
+              this,
+              "merchelloStores_discardUnsavedHeadline",
+              "Discard Unsaved Changes?",
+            ),
+            content: localizeTerm(
+              this,
+              "merchelloStores_discardUnsavedContent",
               "You have unsaved changes in the current workspace. Switching stores will discard them. Continue?",
-            confirmLabel: "Switch Store",
+            ),
+            confirmLabel: localizeTerm(this, "merchelloStores_switchStoreConfirm", "Switch Store"),
             color: "danger",
           },
         });
@@ -150,22 +158,28 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       return nothing;
     }
 
+    const allStoresLabel = localizeTerm(this, "merchelloStores_allStores", "All Stores");
     const displayName = this._isAllStoresSelected
-      ? "All Stores"
+      ? allStoresLabel
       : (activeStore?.displayName ?? stores[0].displayName);
     const currencyBadge = this._isAllStoresSelected
-      ? `${stores.length} stores`
+      ? localizeTerm(this, "merchelloStores_storesCount", "%0% stores", stores.length)
       : (activeStore?.storeCurrencyCode ?? stores[0].storeCurrencyCode);
     const modeLabel = this._isAllStoresSelected
-      ? "Aggregate"
+      ? localizeTerm(this, "merchelloStores_aggregate", "Aggregate")
       : formatStoreModeLabel(activeStore?.storeMode ?? stores[0].storeMode);
-    const scopeOverline = this._isAllStoresSelected ? "Workspace Scope" : "Active Store";
+    const scopeOverline = this._isAllStoresSelected
+      ? localizeTerm(this, "merchelloStores_workspaceScope", "Workspace Scope")
+      : localizeTerm(this, "merchelloStores_activeStore", "Active Store");
 
     if (!canSwitchStores) {
       return html`
         <div class="switcher-wrapper">
           <div class="scope-label">${scopeOverline}</div>
-          <div class="store-badge-readonly" title="Assigned store">
+          <div
+            class="store-badge-readonly"
+            title=${localizeTerm(this, "merchelloStores_assignedStoreTitle", "Assigned store")}
+          >
             <div class="store-avatar">
               <uui-icon name="icon-globe-alt"></uui-icon>
             </div>
@@ -180,6 +194,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
 
     const showSearch = stores.length >= 5;
     const canManageStores = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsRead);
+    const defaultLabel = localizeTerm(this, "merchelloCommon_default", "Default");
 
     return html`
       <div class="switcher-wrapper">
@@ -206,13 +221,17 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
 
         ${this._open
           ? html`
-              <div class="switcher-menu" role="listbox" aria-label="Select store">
+              <div
+                class="switcher-menu"
+                role="listbox"
+                aria-label=${localizeTerm(this, "merchelloStores_selectStoreAria", "Select store")}
+              >
                 ${showSearch
                   ? html`
                       <div class="search-wrap">
                         <uui-input
-                          label="Filter stores"
-                          placeholder="Search stores..."
+                          label=${localizeTerm(this, "merchelloStores_filterStoresLabel", "Filter stores")}
+                          placeholder=${localizeTerm(this, "merchelloStores_searchStoresPlaceholder", "Search stores...")}
                           .value=${this._search}
                           @input=${(e: Event) => {
                             this._search = (e.target as HTMLInputElement).value;
@@ -232,8 +251,15 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
                         @click=${() => void this._selectStore(ALL_STORES_TOKEN)}
                       >
                         <div class="option-text">
-                          <span class="option-name">All Stores</span>
-                          <span class="option-detail">Aggregate view (${stores.length} stores)</span>
+                          <span class="option-name">${allStoresLabel}</span>
+                          <span class="option-detail">
+                            ${localizeTerm(
+                              this,
+                              "merchelloStores_aggregateViewCount",
+                              "Aggregate view (%0% stores)",
+                              stores.length,
+                            )}
+                          </span>
                         </div>
                         ${this._isAllStoresSelected
                           ? html`<uui-icon name="icon-check" class="check-icon"></uui-icon>`
@@ -260,8 +286,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
                         <div class="option-text">
                           <span class="option-name">${store.displayName}</span>
                           <span class="option-detail">
-                            ${store.storeCurrencyCode} · ${formatStoreModeLabel(store.storeMode)}
-                            ${store.isDefault ? " · Default" : ""}
+                            ${store.storeCurrencyCode} · ${formatStoreModeLabel(store.storeMode)}${store.isDefault ? ` · ${defaultLabel}` : ""}
                           </span>
                         </div>
                         ${isSelected
@@ -271,7 +296,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
                     `;
                   })}
                   ${this._filteredStores.length === 0
-                    ? html`<div class="empty-search">No matching stores</div>`
+                    ? html`<div class="empty-search">${localizeTerm(this, "merchelloStores_noMatchingStores", "No matching stores")}</div>`
                     : nothing}
                 </div>
 
@@ -287,7 +312,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
                                 @click=${() => this._closeMenu()}
                               >
                                 <uui-icon name="icon-settings"></uui-icon>
-                                <span>Store Settings</span>
+                                <span>${localizeTerm(this, "merchello_storeSettings", "Store Settings")}</span>
                               </a>
                             `
                           : nothing}
@@ -297,7 +322,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
                           @click=${() => this._closeMenu()}
                         >
                           <uui-icon name="icon-globe-alt"></uui-icon>
-                          <span>Manage All Stores</span>
+                          <span>${localizeTerm(this, "merchelloStores_manageAllStores", "Manage All Stores")}</span>
                         </a>
                       </div>
                     `
@@ -329,7 +354,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       text-transform: uppercase;
       color: var(--uui-color-text-alt, #6b7280);
       margin-bottom: 5px;
-      padding-left: 2px;
+      padding-inline-start: 2px;
     }
 
     .switcher-trigger,
@@ -344,7 +369,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       border: 1px solid var(--uui-color-border, #d8d7d9);
       background: var(--uui-color-surface, #fff);
       color: var(--uui-color-text, #1b264f);
-      text-align: left;
+      text-align: start;
       font: inherit;
     }
 
@@ -455,7 +480,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
       background: transparent;
       color: var(--uui-color-text, #1b264f);
       cursor: pointer;
-      text-align: left;
+      text-align: start;
       font: inherit;
     }
 

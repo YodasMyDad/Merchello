@@ -69,7 +69,7 @@ public sealed class NoNestedInventoryMutationInScopeAnalyzer : DiagnosticAnalyze
             }
 
             var enclosingMethod = enclosingInvocation.TargetMethod.ReducedFrom ?? enclosingInvocation.TargetMethod;
-            if (enclosingMethod.Name != "ExecuteWithContextAsync")
+            if (enclosingMethod.Name is not ("ExecuteWithContextAsync" or "ExecuteWithContext"))
             {
                 continue;
             }

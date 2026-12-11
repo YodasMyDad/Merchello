@@ -18,6 +18,7 @@ import type {
 } from "@umbraco-cms/backoffice/property-editor";
 import { MERCHELLO_FILTER_PICKER_MODAL } from "@filters/modals/filter-picker-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 import type { ProductFilterGroupDto } from "@filters/types/filters.types.js";
 
 interface SelectedFilter {
@@ -184,7 +185,7 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
         // Filter was deleted - keep the ID but mark as not found
         selection.push({
           id,
-          name: "Filter not found",
+          name: localizeTerm(this, "merchelloSettings_pickerFilterNotFound", "Filter not found"),
           groupName: "",
           hexColour: null,
           notFound: true,
@@ -318,10 +319,12 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
       return html`
         <uui-button
           look="placeholder"
-          label="Select filter"
+          label=${localizeTerm(this, "merchelloSettings_pickerSelectFilterAria", "Select filter")}
           @click=${this.#openPicker}
           ?disabled=${this.readonly || this._isLoading}>
-          ${this._isLoading ? "Loading..." : "Select a filter..."}
+          ${this._isLoading
+            ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+            : localizeTerm(this, "merchelloSettings_pickerSelectFilterPlaceholder", "Select a filter...")}
         </uui-button>
       `;
     }
@@ -331,8 +334,8 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
         <div class="single-select-display not-found">
           <div class="filter-info">
             <uui-icon name="icon-alert"></uui-icon>
-            <span class="filter-name">${selected.name}</span>
-            <span class="filter-id">ID: ${selected.id}</span>
+            <span class="filter-name">${localizeTerm(this, "merchelloSettings_pickerFilterNotFound", "Filter not found")}</span>
+            <span class="filter-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", selected.id)}</span>
           </div>
           ${!this.readonly
             ? html`
@@ -340,14 +343,14 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
                   <uui-button
                     compact
                     look="secondary"
-                    label="Change"
+                    label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                     @click=${this.#openPicker}>
                     <uui-icon name="icon-edit"></uui-icon>
                   </uui-button>
                   <uui-button
                     compact
                     look="secondary"
-                    label="Clear"
+                    label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                     @click=${this.#onClear}>
                     <uui-icon name="icon-trash"></uui-icon>
                   </uui-button>
@@ -371,14 +374,14 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
                 <uui-button
                   compact
                   look="secondary"
-                  label="Change"
+                  label=${localizeTerm(this, "merchelloSettings_pickerChange", "Change")}
                   @click=${this.#openPicker}>
                   <uui-icon name="icon-edit"></uui-icon>
                 </uui-button>
                 <uui-button
                   compact
                   look="secondary"
-                  label="Clear"
+                  label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                   @click=${this.#onClear}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -392,6 +395,7 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
   #renderMultiSelect(): unknown {
     const canAddMore =
       !this.readonly && this._selection.length < this._maxItems;
+    const addFilterLabel = localizeTerm(this, "merchelloSettings_pickerAddFilter", "Add filter");
 
     return html`
       <div class="filter-list">
@@ -405,10 +409,12 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
         ? html`
             <uui-button
               look="placeholder"
-              label="Add filter"
+              label=${addFilterLabel}
               @click=${this.#openPicker}
               ?disabled=${this._isLoading}>
-              ${this._isLoading ? "Loading..." : "Add filter"}
+              ${this._isLoading
+                ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+                : addFilterLabel}
             </uui-button>
           `
         : nothing}
@@ -421,14 +427,14 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
         <div class="filter-item not-found" data-id=${item.id}>
           <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
           <uui-icon name="icon-alert"></uui-icon>
-          <span class="filter-name">${item.name}</span>
-          <span class="filter-id">ID: ${item.id}</span>
+          <span class="filter-name">${localizeTerm(this, "merchelloSettings_pickerFilterNotFound", "Filter not found")}</span>
+          <span class="filter-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", item.id)}</span>
           ${!this.readonly
             ? html`
                 <uui-button
                   compact
                   look="secondary"
-                  label="Remove"
+                  label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   @click=${() => this.#onRemove(item.id)}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -449,7 +455,7 @@ export class MerchelloPropertyEditorUiFilterValuePickerElement
               <uui-button
                 compact
                 look="secondary"
-                label="Remove"
+                label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                 @click=${() => this.#onRemove(item.id)}>
                 <uui-icon name="icon-trash"></uui-icon>
               </uui-button>

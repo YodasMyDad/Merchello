@@ -11,6 +11,7 @@ import type {
   SupplierDirectProfileDto,
   TestSupplierFtpConnectionResultDto,
 } from "@suppliers/types/suppliers.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type SupplierDirectDeliveryMethod = "Email" | "Ftp" | "Sftp";
 type SupplierDirectSubmissionTrigger = "OnPaid" | "ExplicitRelease";
@@ -33,30 +34,6 @@ const DEFAULT_CSV_COLUMNS: ReadonlyArray<CsvColumnRow> = [
   { field: "PostalCode", header: "Postal Code" },
   { field: "CountryCode", header: "Country" },
   { field: "Phone", header: "Phone" },
-];
-
-const BUILT_IN_CSV_FIELDS: ReadonlyArray<{ key: string; label: string }> = [
-  { key: "OrderNumber", label: "Order number" },
-  { key: "CustomerEmail", label: "Customer email" },
-  { key: "CustomerPhone", label: "Customer phone" },
-  { key: "RequestedDeliveryDate", label: "Requested delivery date" },
-  { key: "InternalNotes", label: "Internal notes" },
-  { key: "ShippingServiceCode", label: "Shipping service code" },
-  { key: "Sku", label: "Line item SKU" },
-  { key: "ProductName", label: "Line item product name" },
-  { key: "Quantity", label: "Line item quantity" },
-  { key: "UnitPrice", label: "Line item unit price" },
-  { key: "Weight", label: "Line item weight" },
-  { key: "Barcode", label: "Line item barcode" },
-  { key: "RecipientName", label: "Shipping name" },
-  { key: "Company", label: "Shipping company" },
-  { key: "AddressOne", label: "Shipping address line 1" },
-  { key: "AddressTwo", label: "Shipping address line 2" },
-  { key: "TownCity", label: "Shipping city" },
-  { key: "CountyState", label: "Shipping state/province" },
-  { key: "PostalCode", label: "Shipping postal code" },
-  { key: "CountryCode", label: "Shipping country code" },
-  { key: "Phone", label: "Shipping phone" },
 ];
 
 @customElement("merchello-supplier-modal")
@@ -242,22 +219,56 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
   }
 
+  private _getBuiltInCsvFields(): Array<{ key: string; label: string }> {
+    return [
+      { key: "OrderNumber", label: localizeTerm(this, "merchelloSuppliers_csvFieldOrderNumber", "Order number") },
+      { key: "CustomerEmail", label: localizeTerm(this, "merchelloSuppliers_csvFieldCustomerEmail", "Customer email") },
+      { key: "CustomerPhone", label: localizeTerm(this, "merchelloSuppliers_csvFieldCustomerPhone", "Customer phone") },
+      { key: "RequestedDeliveryDate", label: localizeTerm(this, "merchelloSuppliers_csvFieldRequestedDeliveryDate", "Requested delivery date") },
+      { key: "InternalNotes", label: localizeTerm(this, "merchelloSuppliers_csvFieldInternalNotes", "Internal notes") },
+      { key: "ShippingServiceCode", label: localizeTerm(this, "merchelloSuppliers_csvFieldShippingServiceCode", "Shipping service code") },
+      { key: "Sku", label: localizeTerm(this, "merchelloSuppliers_csvFieldSku", "Line item SKU") },
+      { key: "ProductName", label: localizeTerm(this, "merchelloSuppliers_csvFieldProductName", "Line item product name") },
+      { key: "Quantity", label: localizeTerm(this, "merchelloSuppliers_csvFieldQuantity", "Line item quantity") },
+      { key: "UnitPrice", label: localizeTerm(this, "merchelloSuppliers_csvFieldUnitPrice", "Line item unit price") },
+      { key: "Weight", label: localizeTerm(this, "merchelloSuppliers_csvFieldWeight", "Line item weight") },
+      { key: "Barcode", label: localizeTerm(this, "merchelloSuppliers_csvFieldBarcode", "Line item barcode") },
+      { key: "RecipientName", label: localizeTerm(this, "merchelloSuppliers_csvFieldRecipientName", "Shipping name") },
+      { key: "Company", label: localizeTerm(this, "merchelloSuppliers_csvFieldCompany", "Shipping company") },
+      { key: "AddressOne", label: localizeTerm(this, "merchelloSuppliers_csvFieldAddressOne", "Shipping address line 1") },
+      { key: "AddressTwo", label: localizeTerm(this, "merchelloSuppliers_csvFieldAddressTwo", "Shipping address line 2") },
+      { key: "TownCity", label: localizeTerm(this, "merchelloSuppliers_csvFieldTownCity", "Shipping town / city") },
+      { key: "CountyState", label: localizeTerm(this, "merchelloSuppliers_csvFieldCountyState", "Shipping county / state") },
+      { key: "PostalCode", label: localizeTerm(this, "merchelloSuppliers_csvFieldPostalCode", "Shipping postcode") },
+      { key: "CountryCode", label: localizeTerm(this, "merchelloSuppliers_csvFieldCountryCode", "Shipping country code") },
+      { key: "Phone", label: localizeTerm(this, "merchelloSuppliers_csvFieldPhone", "Shipping phone") },
+    ];
+  }
+
   private _validate(): boolean {
     const errors: Record<string, string> = {};
 
     if (!this._name.trim()) {
-      errors.name = "Supplier name is required";
+      errors.name = localizeTerm(this, "merchelloSuppliers_nameRequired", "Supplier name is required");
     }
 
     if (!this._validateEmail(this._contactEmail.trim())) {
-      errors.contactEmail = "Contact email format is invalid";
+      errors.contactEmail = localizeTerm(
+        this,
+        "merchelloSuppliers_contactEmailInvalid",
+        "Contact email format is invalid",
+      );
     }
 
     const isSupplierDirectSelected = this._isSupplierDirectSelected();
     const parsedCcAddresses = this._parseEmailList(this._emailCcAddresses);
 
     if (parsedCcAddresses.some((address) => !this._validateEmail(address))) {
-      errors.emailCcAddresses = "One or more CC email addresses are invalid";
+      errors.emailCcAddresses = localizeTerm(
+        this,
+        "merchelloSuppliers_ccEmailsInvalid",
+        "One or more CC email addresses are invalid",
+      );
     }
 
     if (
@@ -265,7 +276,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
       this._deliveryMethod === "Email" &&
       !this._validateEmail(this._emailRecipient.trim())
     ) {
-      errors.emailRecipient = "Supplier recipient email format is invalid";
+      errors.emailRecipient = localizeTerm(
+        this,
+        "merchelloSuppliers_recipientEmailInvalid",
+        "Supplier recipient email format is invalid",
+      );
     }
 
     if (
@@ -274,7 +289,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
       !this._emailRecipient.trim() &&
       !this._contactEmail.trim()
     ) {
-      errors.emailRecipient = "Provide supplier recipient email or supplier contact email";
+      errors.emailRecipient = localizeTerm(
+        this,
+        "merchelloSuppliers_recipientOrContactEmailRequired",
+        "Provide supplier recipient email or supplier contact email",
+      );
     }
 
     if (
@@ -283,19 +302,35 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
       this._ftpPort.trim() &&
       Number.isNaN(Number(this._ftpPort.trim()))
     ) {
-      errors.ftpPort = "FTP/SFTP port must be a valid number";
+      errors.ftpPort = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpPortInvalid",
+        "FTP/SFTP port must be a valid number",
+      );
     }
 
     if (isSupplierDirectSelected && this._deliveryMethod !== "Email" && !this._ftpHost.trim()) {
-      errors.ftpHost = "FTP/SFTP host is required";
+      errors.ftpHost = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpHostRequired",
+        "FTP/SFTP host is required",
+      );
     }
 
     if (isSupplierDirectSelected && this._deliveryMethod !== "Email" && !this._ftpUsername.trim()) {
-      errors.ftpUsername = "FTP/SFTP username is required";
+      errors.ftpUsername = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpUsernameRequired",
+        "FTP/SFTP username is required",
+      );
     }
 
     if (isSupplierDirectSelected && this._deliveryMethod !== "Email" && !this._isEditMode && !this._ftpPassword.trim()) {
-      errors.ftpPassword = "FTP/SFTP password is required when creating a supplier";
+      errors.ftpPassword = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpPasswordRequiredOnCreate",
+        "FTP/SFTP password is required when creating a supplier",
+      );
     }
 
     if (isSupplierDirectSelected && this._deliveryMethod !== "Email" && this._useCustomCsvSettings) {
@@ -303,29 +338,45 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
         (column) => !column.field.trim() || !column.header.trim()
       );
       if (hasIncompleteColumn) {
-        errors.csvColumns = "Each CSV column row must include both a field key and a header.";
+        errors.csvColumns = localizeTerm(
+          this,
+          "merchelloSuppliers_csvColumnIncomplete",
+          "Each CSV column row must include both a field key and a header.",
+        );
       }
 
       const hasIncompleteStaticColumn = this._csvStaticColumns.some(
         (column) => !column.header.trim()
       );
       if (hasIncompleteStaticColumn) {
-        errors.csvStaticColumns = "Each static column requires a header.";
+        errors.csvStaticColumns = localizeTerm(
+          this,
+          "merchelloSuppliers_csvStaticColumnIncomplete",
+          "Each static column requires a header.",
+        );
       }
 
       const normalizedColumns = this._normalizeCsvColumns(this._csvColumns);
       const normalizedStaticColumns = this._normalizeCsvStaticColumns(this._csvStaticColumns);
 
       if (normalizedColumns.length === 0 && normalizedStaticColumns.length === 0) {
-        errors.csvColumns =
-          "Add at least one CSV column or static column, or disable custom CSV format.";
+        errors.csvColumns = localizeTerm(
+          this,
+          "merchelloSuppliers_csvColumnsEmpty",
+          "Add at least one CSV column or static column, or disable custom CSV format.",
+        );
       }
 
       const fieldSet = new Set<string>();
       for (const column of normalizedColumns) {
         const normalizedField = column.field.toLowerCase();
         if (fieldSet.has(normalizedField)) {
-          errors.csvColumns = `CSV field '${column.field}' is duplicated.`;
+          errors.csvColumns = localizeTerm(
+            this,
+            "merchelloSuppliers_csvFieldDuplicated",
+            "CSV field '%0%' is duplicated.",
+            column.field,
+          );
           break;
         }
 
@@ -336,7 +387,12 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
       for (const column of normalizedStaticColumns) {
         const normalizedHeader = column.header.toLowerCase();
         if (staticHeaderSet.has(normalizedHeader)) {
-          errors.csvStaticColumns = `Static column header '${column.header}' is duplicated.`;
+          errors.csvStaticColumns = localizeTerm(
+            this,
+            "merchelloSuppliers_csvStaticHeaderDuplicated",
+            "Static column header '%0%' is duplicated.",
+            column.header,
+          );
           break;
         }
 
@@ -426,28 +482,47 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     this._clearFtpConnectionTestState();
 
     if (!host) {
-      this._ftpConnectionTestError = "FTP/SFTP host is required to test the connection.";
+      this._ftpConnectionTestError = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpHostRequiredForTest",
+        "FTP/SFTP host is required to test the connection.",
+      );
       return;
     }
 
     if (!username) {
-      this._ftpConnectionTestError = "FTP/SFTP username is required to test the connection.";
+      this._ftpConnectionTestError = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpUsernameRequiredForTest",
+        "FTP/SFTP username is required to test the connection.",
+      );
       return;
     }
 
     if (this._ftpPort.trim() && Number.isNaN(parsedPort)) {
-      this._ftpConnectionTestError = "FTP/SFTP port must be a valid number.";
+      this._ftpConnectionTestError = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpPortInvalidForTest",
+        "FTP/SFTP port must be a valid number.",
+      );
       return;
     }
 
     if (parsedPort !== undefined && parsedPort <= 0) {
-      this._ftpConnectionTestError = "FTP/SFTP port must be greater than 0.";
+      this._ftpConnectionTestError = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpPortPositive",
+        "FTP/SFTP port must be greater than 0.",
+      );
       return;
     }
 
     if (!password && !this._isEditMode) {
-      this._ftpConnectionTestError =
-        "FTP/SFTP password is required to test the connection when creating a supplier.";
+      this._ftpConnectionTestError = localizeTerm(
+        this,
+        "merchelloSuppliers_ftpPasswordRequiredForTest",
+        "FTP/SFTP password is required to test the connection when creating a supplier.",
+      );
       return;
     }
 
@@ -476,7 +551,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
     this._ftpConnectionTestResult = data ?? {
       success: false,
-      errorMessage: "No response returned from connection test.",
+      errorMessage: localizeTerm(
+        this,
+        "merchelloSuppliers_noTestResponse",
+        "No response returned from connection test.",
+      ),
     };
   }
 
@@ -507,7 +586,9 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     if (this._isEditMode) {
       const supplierId = this.data?.supplier?.id;
       if (!supplierId) {
-        this._errors = { general: "Supplier ID is missing" };
+        this._errors = {
+          general: localizeTerm(this, "merchelloSuppliers_supplierIdMissing", "Supplier ID is missing"),
+        };
         this._isSaving = false;
         return;
       }
@@ -552,7 +633,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
   private _getDeliveryMethodOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "Email", value: "Email", selected: this._deliveryMethod === "Email" },
+      { name: localizeTerm(this, "merchelloCommon_email", "Email"), value: "Email", selected: this._deliveryMethod === "Email" },
       { name: "FTP", value: "Ftp", selected: this._deliveryMethod === "Ftp" },
       { name: "SFTP", value: "Sftp", selected: this._deliveryMethod === "Sftp" },
     ];
@@ -560,9 +641,13 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
   private _getSubmissionTriggerOptions(): Array<{ name: string; value: string; selected: boolean }> {
     return [
-      { name: "On Paid", value: "OnPaid", selected: this._submissionTrigger === "OnPaid" },
       {
-        name: "Explicit Release",
+        name: localizeTerm(this, "merchelloSuppliers_triggerOnPaid", "On Paid"),
+        value: "OnPaid",
+        selected: this._submissionTrigger === "OnPaid",
+      },
+      {
+        name: localizeTerm(this, "merchelloSuppliers_triggerExplicitRelease", "Explicit Release"),
         value: "ExplicitRelease",
         selected: this._submissionTrigger === "ExplicitRelease",
       },
@@ -669,24 +754,24 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   private _renderCsvSettingsSection(): unknown {
     return html`
       <div class="subsection">
-        <h5>CSV Format (FTP/SFTP)</h5>
+        <h5>${localizeTerm(this, "merchelloSuppliers_csvFormatHeading", "CSV Format (FTP/SFTP)")}</h5>
         <uui-checkbox
-          label="Use custom CSV format for this supplier"
+          label=${localizeTerm(this, "merchelloSuppliers_useCustomCsvFormat", "Use custom CSV format for this supplier")}
           ?checked=${this._useCustomCsvSettings}
           @change=${(e: Event) =>
             this._setCsvCustomEnabled((e.target as HTMLInputElement).checked)}
         >
-          Use custom CSV format for this supplier
+          ${localizeTerm(this, "merchelloSuppliers_useCustomCsvFormat", "Use custom CSV format for this supplier")}
         </uui-checkbox>
         <span class="hint">
-          If disabled, Supplier Direct uses its built-in default CSV columns.
+          ${localizeTerm(this, "merchelloSuppliers_useCustomCsvFormatHint", "If disabled, Supplier Direct uses its built-in default CSV columns.")}
         </span>
 
         ${this._useCustomCsvSettings
           ? html`
               <div class="csv-grid csv-grid-header">
-                <span>Field key</span>
-                <span>Column header</span>
+                <span>${localizeTerm(this, "merchelloSuppliers_fieldKey", "Field key")}</span>
+                <span>${localizeTerm(this, "merchelloSuppliers_columnHeader", "Column header")}</span>
                 <span></span>
               </div>
 
@@ -697,47 +782,50 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                       .value=${column.field}
                       @input=${(e: Event) =>
                         this._updateCsvColumnField(index, (e.target as HTMLInputElement).value)}
-                      placeholder="e.g., OrderNumber"
-                      label="Field key"
+                      placeholder=${localizeTerm(this, "merchelloSuppliers_fieldKeyPlaceholder", "e.g., OrderNumber")}
+                      label=${localizeTerm(this, "merchelloSuppliers_fieldKey", "Field key")}
                     ></uui-input>
                     <uui-input
                       .value=${column.header}
                       @input=${(e: Event) =>
                         this._updateCsvColumnHeader(index, (e.target as HTMLInputElement).value)}
-                      placeholder="e.g., Order Number"
-                      label="Column header"
+                      placeholder=${localizeTerm(this, "merchelloSuppliers_columnHeaderPlaceholder", "e.g., Order Number")}
+                      label=${localizeTerm(this, "merchelloSuppliers_columnHeader", "Column header")}
                     ></uui-input>
                     <uui-button
                       look="secondary"
                       compact
-                      label="Remove column"
+                      label=${localizeTerm(this, "merchelloSuppliers_removeColumn", "Remove column")}
                       @click=${() => this._removeCsvColumn(index)}
                     >
-                      Remove
+                      ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                     </uui-button>
                   </div>
                 `
               )}
 
               <div class="row-actions">
-                <uui-button look="secondary" label="Add column" @click=${this._addCsvColumn}>
-                  Add Column
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloSuppliers_addColumn", "Add Column")}
+                  @click=${this._addCsvColumn}>
+                  ${localizeTerm(this, "merchelloSuppliers_addColumn", "Add Column")}
                 </uui-button>
                 <uui-button
                   look="secondary"
-                  label="Reset to defaults"
+                  label=${localizeTerm(this, "merchelloSuppliers_resetToDefaults", "Reset to defaults")}
                   @click=${this._resetCsvColumnsToDefault}
                 >
-                  Reset Columns
+                  ${localizeTerm(this, "merchelloSuppliers_resetColumns", "Reset Columns")}
                 </uui-button>
               </div>
               ${this._errors.csvColumns
                 ? html`<span class="error">${this._errors.csvColumns}</span>`
                 : nothing}
 
-              <h6>Static Columns</h6>
+              <h6>${localizeTerm(this, "merchelloSuppliers_staticColumnsHeading", "Static Columns")}</h6>
               <span class="hint">
-                Static columns add fixed values to every row in this supplier CSV.
+                ${localizeTerm(this, "merchelloSuppliers_staticColumnsHint", "Static columns add fixed values to every row in this supplier CSV.")}
               </span>
               ${this._csvStaticColumns.map(
                 (column, index) => html`
@@ -749,8 +837,8 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                           index,
                           (e.target as HTMLInputElement).value
                         )}
-                      placeholder="e.g., Source"
-                      label="Static header"
+                      placeholder=${localizeTerm(this, "merchelloSuppliers_staticHeaderPlaceholder", "e.g., Source")}
+                      label=${localizeTerm(this, "merchelloSuppliers_staticHeaderLabel", "Static header")}
                     ></uui-input>
                     <uui-input
                       .value=${column.value}
@@ -759,16 +847,16 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                           index,
                           (e.target as HTMLInputElement).value
                         )}
-                      placeholder="e.g., Merchello"
-                      label="Static value"
+                      placeholder=${localizeTerm(this, "merchelloSuppliers_staticValuePlaceholder", "e.g., Merchello")}
+                      label=${localizeTerm(this, "merchelloSuppliers_staticValueLabel", "Static value")}
                     ></uui-input>
                     <uui-button
                       look="secondary"
                       compact
-                      label="Remove static column"
+                      label=${localizeTerm(this, "merchelloSuppliers_removeStaticColumn", "Remove static column")}
                       @click=${() => this._removeCsvStaticColumn(index)}
                     >
-                      Remove
+                      ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                     </uui-button>
                   </div>
                 `
@@ -777,10 +865,10 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
               <div class="row-actions">
                 <uui-button
                   look="secondary"
-                  label="Add static column"
+                  label=${localizeTerm(this, "merchelloSuppliers_addStaticColumn", "Add Static Column")}
                   @click=${this._addCsvStaticColumn}
                 >
-                  Add Static Column
+                  ${localizeTerm(this, "merchelloSuppliers_addStaticColumn", "Add Static Column")}
                 </uui-button>
               </div>
               ${this._errors.csvStaticColumns
@@ -794,9 +882,9 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
             `}
 
         <div class="field-reference">
-          <h6>Built-in CSV Field Keys</h6>
+          <h6>${localizeTerm(this, "merchelloSuppliers_builtInCsvFieldKeysHeading", "Built-in CSV Field Keys")}</h6>
           <div class="field-key-list">
-            ${BUILT_IN_CSV_FIELDS.map(
+            ${this._getBuiltInCsvFields().map(
               (field) => html`
                 <span class="field-key-item">
                   <code>${field.key}</code>
@@ -806,7 +894,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
             )}
           </div>
           <span class="hint">
-            Custom field keys are also supported and are resolved from line item/order extended data.
+            ${localizeTerm(this, "merchelloSuppliers_customFieldKeysHint", "Custom field keys are also supported and are resolved from line item/order extended data.")}
           </span>
         </div>
       </div>
@@ -816,10 +904,10 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   private _renderEmailSettingsSection(): unknown {
     return html`
       <div class="subsection">
-        <h5>Email Settings</h5>
+        <h5>${localizeTerm(this, "merchelloSuppliers_emailSettingsHeading", "Email Settings")}</h5>
         ${this._renderFormLayoutItem({
           id: "supplier-email",
-          label: "Supplier recipient email",
+          label: localizeTerm(this, "merchelloSuppliers_supplierRecipientEmail", "Supplier recipient email"),
           input: html`
             <uui-input
               id="supplier-email"
@@ -827,26 +915,26 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
               .value=${this._emailRecipient}
               @input=${(e: Event) => (this._emailRecipient = (e.target as HTMLInputElement).value)}
               placeholder="orders@supplier.com"
-              label="Supplier recipient email">
+              label=${localizeTerm(this, "merchelloSuppliers_supplierRecipientEmail", "Supplier recipient email")}>
             </uui-input>
           `,
-          hint: "If empty, supplier contact email is used.",
+          hint: localizeTerm(this, "merchelloSuppliers_supplierRecipientEmailHint", "If empty, supplier contact email is used."),
           error: this._errors.emailRecipient,
         })}
 
         ${this._renderFormLayoutItem({
           id: "supplier-email-cc",
-          label: "CC addresses",
+          label: localizeTerm(this, "merchelloSuppliers_ccAddresses", "CC addresses"),
           input: html`
             <uui-textarea
               id="supplier-email-cc"
               .value=${this._emailCcAddresses}
               @input=${(e: Event) => (this._emailCcAddresses = (e.target as HTMLTextAreaElement).value)}
               placeholder="warehouse@supplier.com, ops@supplier.com"
-              label="CC addresses">
+              label=${localizeTerm(this, "merchelloSuppliers_ccAddresses", "CC addresses")}>
             </uui-textarea>
           `,
-          hint: "Use comma, semicolon, or newline separators.",
+          hint: localizeTerm(this, "merchelloSuppliers_ccAddressesHint", "Use comma, semicolon, or newline separators."),
           error: this._errors.emailCcAddresses,
         })}
       </div>
@@ -856,10 +944,10 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   private _renderFtpSettingsSection(): unknown {
     return html`
       <div class="subsection">
-        <h5>FTP/SFTP Settings</h5>
+        <h5>${localizeTerm(this, "merchelloSuppliers_ftpSettingsHeading", "FTP/SFTP Settings")}</h5>
         ${this._renderFormLayoutItem({
           id: "ftp-host",
-          label: "FTP/SFTP host",
+          label: localizeTerm(this, "merchelloSuppliers_ftpHost", "FTP/SFTP host"),
           input: html`
             <uui-input
               id="ftp-host"
@@ -869,7 +957,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                 this._clearFtpConnectionTestState();
               }}
               placeholder="ftp.supplier.com"
-              label="FTP host">
+              label=${localizeTerm(this, "merchelloSuppliers_ftpHost", "FTP/SFTP host")}>
             </uui-input>
           `,
           error: this._errors.ftpHost,
@@ -877,7 +965,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
         ${this._renderFormLayoutItem({
           id: "ftp-port",
-          label: "Port",
+          label: localizeTerm(this, "merchelloSuppliers_ftpPort", "Port"),
           input: html`
             <uui-input
               id="ftp-port"
@@ -889,7 +977,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                 this._clearFtpConnectionTestState();
               }}
               placeholder=${this._deliveryMethod === "Sftp" ? "22" : "21"}
-              label="Port">
+              label=${localizeTerm(this, "merchelloSuppliers_ftpPort", "Port")}>
             </uui-input>
           `,
           error: this._errors.ftpPort,
@@ -897,7 +985,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
         ${this._renderFormLayoutItem({
           id: "ftp-username",
-          label: "Username",
+          label: localizeTerm(this, "merchelloSuppliers_ftpUsername", "Username"),
           input: html`
             <uui-input
               id="ftp-username"
@@ -906,7 +994,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                 this._ftpUsername = (e.target as HTMLInputElement).value;
                 this._clearFtpConnectionTestState();
               }}
-              label="Username">
+              label=${localizeTerm(this, "merchelloSuppliers_ftpUsername", "Username")}>
             </uui-input>
           `,
           error: this._errors.ftpUsername,
@@ -914,7 +1002,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
         ${this._renderFormLayoutItem({
           id: "ftp-password",
-          label: "Password",
+          label: localizeTerm(this, "merchelloSuppliers_ftpPassword", "Password"),
           input: html`
             <uui-input
               id="ftp-password"
@@ -924,17 +1012,17 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                 this._ftpPassword = (e.target as HTMLInputElement).value;
                 this._clearFtpConnectionTestState();
               }}
-              placeholder="Leave blank to keep existing password"
-              label="Password">
+              placeholder=${localizeTerm(this, "merchelloSuppliers_ftpPasswordPlaceholder", "Leave blank to keep existing password")}
+              label=${localizeTerm(this, "merchelloSuppliers_ftpPassword", "Password")}>
             </uui-input>
           `,
-          hint: "Leave blank when editing to keep the existing password.",
+          hint: localizeTerm(this, "merchelloSuppliers_ftpPasswordHint", "Leave blank when editing to keep the existing password."),
           error: this._errors.ftpPassword,
         })}
 
         ${this._renderFormLayoutItem({
           id: "ftp-remote-path",
-          label: "Remote path",
+          label: localizeTerm(this, "merchelloSuppliers_ftpRemotePath", "Remote path"),
           input: html`
             <uui-input
               id="ftp-remote-path"
@@ -944,7 +1032,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                 this._clearFtpConnectionTestState();
               }}
               placeholder="/orders"
-              label="Remote path">
+              label=${localizeTerm(this, "merchelloSuppliers_ftpRemotePath", "Remote path")}>
             </uui-input>
           `,
         })}
@@ -953,7 +1041,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
           ? html`
               ${this._renderFormLayoutItem({
                 id: "sftp-host-fingerprint",
-                label: "Host fingerprint",
+                label: localizeTerm(this, "merchelloSuppliers_sftpHostFingerprint", "Host fingerprint"),
                 input: html`
                   <uui-input
                     id="sftp-host-fingerprint"
@@ -962,11 +1050,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                       this._ftpHostFingerprint = (e.target as HTMLInputElement).value;
                       this._clearFtpConnectionTestState();
                     }}
-                    placeholder="Optional"
-                    label="SFTP host fingerprint">
+                    placeholder=${localizeTerm(this, "merchelloCommon_optional", "Optional")}
+                    label=${localizeTerm(this, "merchelloSuppliers_sftpHostFingerprintLabel", "SFTP host fingerprint")}>
                   </uui-input>
                 `,
-                hint: "Recommended when strict host verification is enabled.",
+                hint: localizeTerm(this, "merchelloSuppliers_sftpHostFingerprintHint", "Recommended when strict host verification is enabled."),
               })}
             `
           : nothing}
@@ -975,16 +1063,16 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
           <uui-button
             look="secondary"
             label=${this._isTestingFtpConnection
-              ? "Testing FTP/SFTP Connection..."
-              : "Test FTP/SFTP Connection"}
+              ? localizeTerm(this, "merchelloSuppliers_testingFtpConnection", "Testing FTP/SFTP Connection...")
+              : localizeTerm(this, "merchelloSuppliers_testFtpConnection", "Test FTP/SFTP Connection")}
             ?disabled=${this._isTestingFtpConnection || this._isSaving || this._isLoading}
             @click=${this._handleTestFtpConnection}
           >
             ${this._isTestingFtpConnection
               ? html`<uui-loader-circle></uui-loader-circle>`
-              : "Test FTP/SFTP Connection"}
+              : localizeTerm(this, "merchelloSuppliers_testFtpConnection", "Test FTP/SFTP Connection")}
           </uui-button>
-          <span class="hint">Tests the current FTP/SFTP settings without saving supplier changes.</span>
+          <span class="hint">${localizeTerm(this, "merchelloSuppliers_testFtpConnectionHint", "Tests the current FTP/SFTP settings without saving supplier changes.")}</span>
 
           ${this._ftpConnectionTestError
             ? html`<span class="error" role="alert">${this._ftpConnectionTestError}</span>`
@@ -994,8 +1082,9 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="connection-test-result ${this._ftpConnectionTestResult.success ? "success" : "error"}">
                   ${this._ftpConnectionTestResult.success
-                    ? "Connection test successful."
-                    : this._ftpConnectionTestResult.errorMessage ?? "Connection test failed."}
+                    ? localizeTerm(this, "merchelloSuppliers_connectionTestSuccess", "Connection test successful.")
+                    : this._ftpConnectionTestResult.errorMessage ??
+                      localizeTerm(this, "merchelloSuppliers_connectionTestFailed", "Connection test failed.")}
                 </div>
               `
             : nothing}
@@ -1009,15 +1098,15 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   private _renderSupplierDirectFields(): unknown {
     return html`
       <div class="section">
-        <h4>Supplier Direct Profile</h4>
+        <h4>${localizeTerm(this, "merchelloSuppliers_supplierDirectProfile", "Supplier Direct Profile")}</h4>
 
         ${this._renderFormLayoutItem({
           id: "submission-trigger",
-          label: "Submission trigger",
+          label: localizeTerm(this, "merchelloSuppliers_submissionTrigger", "Submission trigger"),
           input: html`
             <uui-select
               id="submission-trigger"
-              label="Submission trigger"
+              label=${localizeTerm(this, "merchelloSuppliers_submissionTrigger", "Submission trigger")}
               .options=${this._getSubmissionTriggerOptions()}
               @change=${(e: Event) => {
                 this._submissionTrigger = ((e.target as HTMLSelectElement)
@@ -1025,17 +1114,20 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
               }}>
             </uui-select>
           `,
-          hint:
+          hint: localizeTerm(
+            this,
+            "merchelloSuppliers_submissionTriggerHint",
             "On Paid submits automatically when payment is captured. Explicit Release requires a staff release action per order.",
+          ),
         })}
 
         ${this._renderFormLayoutItem({
           id: "delivery-method",
-          label: "Delivery method",
+          label: localizeTerm(this, "merchelloSuppliers_deliveryMethod", "Delivery method"),
           input: html`
             <uui-select
               id="delivery-method"
-              label="Delivery method"
+              label=${localizeTerm(this, "merchelloSuppliers_deliveryMethod", "Delivery method")}
               .options=${this._getDeliveryMethodOptions()}
               @change=${(e: Event) => {
                 this._deliveryMethod = (e.target as HTMLSelectElement)
@@ -1044,7 +1136,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
               }}>
             </uui-select>
           `,
-          hint: "Choose how this supplier receives fulfilment orders.",
+          hint: localizeTerm(
+            this,
+            "merchelloSuppliers_deliveryMethodHint",
+            "Choose how this supplier receives fulfilment orders.",
+          ),
         })}
 
         ${this._deliveryMethod === "Email"
@@ -1066,9 +1162,15 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const headline = this._isEditMode ? "Edit Supplier" : "Add Supplier";
-    const saveLabel = this._isEditMode ? "Save Changes" : "Create Supplier";
-    const savingLabel = this._isEditMode ? "Saving..." : "Creating...";
+    const headline = this._isEditMode
+      ? localizeTerm(this, "merchelloSuppliers_editSupplier", "Edit Supplier")
+      : localizeTerm(this, "merchelloSuppliers_addSupplier", "Add Supplier");
+    const saveLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+      : localizeTerm(this, "merchelloSuppliers_createSupplier", "Create Supplier");
+    const savingLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : localizeTerm(this, "merchelloCommon_creating", "Creating...");
 
     return html`
       <umb-body-layout>
@@ -1092,16 +1194,16 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                 ? html`
                     <div class="loading">
                       <uui-loader></uui-loader>
-                      <span>Loading supplier settings...</span>
+                      <span>${localizeTerm(this, "merchelloSuppliers_loadingSupplierSettings", "Loading supplier settings...")}</span>
                     </div>
                   `
                 : html`
                     <div class="section">
-                      <h4>Supplier Details</h4>
+                      <h4>${localizeTerm(this, "merchelloSuppliers_supplierDetails", "Supplier Details")}</h4>
 
                       ${this._renderFormLayoutItem({
                         id: "supplier-name",
-                        label: "Supplier name",
+                        label: localizeTerm(this, "merchelloSuppliers_supplierName", "Supplier name"),
                         required: true,
                         input: html`
                           <uui-input
@@ -1110,46 +1212,46 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                             required
                             .value=${this._name}
                             @input=${(e: Event) => (this._name = (e.target as HTMLInputElement).value)}
-                            placeholder="e.g., Acme Distribution Co."
-                            label="Supplier name">
+                            placeholder=${localizeTerm(this, "merchelloSuppliers_supplierNamePlaceholder", "e.g., Acme Distribution Co.")}
+                            label=${localizeTerm(this, "merchelloSuppliers_supplierName", "Supplier name")}>
                           </uui-input>
                         `,
-                        hint: "The company or source that supplies inventory.",
+                        hint: localizeTerm(this, "merchelloSuppliers_supplierNameHint", "The company or source that supplies inventory."),
                         error: this._errors.name,
                       })}
 
                       ${this._renderFormLayoutItem({
                         id: "supplier-code",
-                        label: "Reference code",
+                        label: localizeTerm(this, "merchelloSuppliers_referenceCode", "Reference code"),
                         input: html`
                           <uui-input
                             id="supplier-code"
                             maxlength="100"
                             .value=${this._code}
                             @input=${(e: Event) => (this._code = (e.target as HTMLInputElement).value)}
-                            placeholder="e.g., SUP-001"
-                            label="Supplier code">
+                            placeholder=${localizeTerm(this, "merchelloSuppliers_supplierCodePlaceholder", "e.g., SUP-001")}
+                            label=${localizeTerm(this, "merchelloSuppliers_supplierCodeLabel", "Supplier code")}>
                           </uui-input>
                         `,
                       })}
 
                       ${this._renderFormLayoutItem({
                         id: "contact-name",
-                        label: "Contact name",
+                        label: localizeTerm(this, "merchelloSuppliers_contactName", "Contact name"),
                         input: html`
                           <uui-input
                             id="contact-name"
                             maxlength="250"
                             .value=${this._contactName}
                             @input=${(e: Event) => (this._contactName = (e.target as HTMLInputElement).value)}
-                            label="Contact name">
+                            label=${localizeTerm(this, "merchelloSuppliers_contactName", "Contact name")}>
                           </uui-input>
                         `,
                       })}
 
                       ${this._renderFormLayoutItem({
                         id: "contact-email",
-                        label: "Contact email",
+                        label: localizeTerm(this, "merchelloSuppliers_contactEmail", "Contact email"),
                         input: html`
                           <uui-input
                             id="contact-email"
@@ -1157,7 +1259,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                             maxlength="250"
                             .value=${this._contactEmail}
                             @input=${(e: Event) => (this._contactEmail = (e.target as HTMLInputElement).value)}
-                            label="Contact email">
+                            label=${localizeTerm(this, "merchelloSuppliers_contactEmail", "Contact email")}>
                           </uui-input>
                         `,
                         error: this._errors.contactEmail,
@@ -1165,31 +1267,31 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
                       ${this._renderFormLayoutItem({
                         id: "contact-phone",
-                        label: "Contact phone",
+                        label: localizeTerm(this, "merchelloSuppliers_contactPhone", "Contact phone"),
                         input: html`
                           <uui-input
                             id="contact-phone"
                             maxlength="50"
                             .value=${this._contactPhone}
                             @input=${(e: Event) => (this._contactPhone = (e.target as HTMLInputElement).value)}
-                            label="Contact phone">
+                            label=${localizeTerm(this, "merchelloSuppliers_contactPhone", "Contact phone")}>
                           </uui-input>
                         `,
                       })}
                     </div>
 
                     <div class="section">
-                      <h4>Fulfilment</h4>
+                      <h4>${localizeTerm(this, "merchello_fulfilment", "Fulfilment")}</h4>
                       ${this._renderFormLayoutItem({
                         id: "fulfilment-provider",
-                        label: "Default fulfilment provider",
+                        label: localizeTerm(this, "merchelloSuppliers_defaultFulfilmentProvider", "Default fulfilment provider"),
                         input: html`
                           <uui-select
                             id="fulfilment-provider"
-                            label="Fulfilment provider"
+                            label=${localizeTerm(this, "merchelloFulfilment_fulfilmentProvider", "Fulfilment provider")}
                             .options=${[
                               {
-                                name: "None (manual fulfilment)",
+                                name: localizeTerm(this, "merchelloSuppliers_noneManualFulfilment", "None (manual fulfilment)"),
                                 value: "",
                                 selected: !this._fulfilmentProviderConfigurationId,
                               },
@@ -1207,7 +1309,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                             }}>
                           </uui-select>
                         `,
-                        hint: "Used when warehouses under this supplier do not specify an override.",
+                        hint: localizeTerm(
+                          this,
+                          "merchelloSuppliers_defaultFulfilmentProviderHint",
+                          "Used when warehouses under this supplier do not specify an override.",
+                        ),
                       })}
                     </div>
 
@@ -1216,8 +1322,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                       : html`
                           <div class="section">
                             <span class="hint">
-                              Select Supplier Direct as the default fulfilment provider to configure
-                              per-supplier Email, FTP, or SFTP delivery.
+                              ${localizeTerm(
+                                this,
+                                "merchelloSuppliers_selectSupplierDirectHint",
+                                "Select Supplier Direct as the default fulfilment provider to configure per-supplier Email, FTP, or SFTP delivery.",
+                              )}
                             </span>
                           </div>
                         `}
@@ -1226,8 +1335,12 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
           </form>
         </uui-form>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button
+          slot="actions"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          look="secondary"
+          @click=${this._handleCancel}>
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
         </uui-button>
         <uui-button
           slot="actions"

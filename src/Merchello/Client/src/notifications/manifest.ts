@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@notifications/components/notifications-list.element.js"),
     weight: 100,
     meta: {
-      label: "Notifications",
+      label: "#merchello_notifications",
       pathname: "list",
       icon: "icon-bell",
     },

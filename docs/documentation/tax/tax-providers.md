@@ -8,12 +8,12 @@ Merchello ships **four built-in `ITaxProvider` implementations** (`manual`, `ava
 
 ## Comparing Built-in Providers
 
-| Provider | Best For | Jurisdictions | Origin Address Required | Transaction Recording | Sandbox Mode |
+| Provider | Best For | Jurisdictions | Origin Address | Transaction Lifecycle | Sandbox Mode |
 | --- | --- | --- | --- | --- | --- |
-| **[Manual](#manual-tax-provider-manual)** (`manual`) | Single-rate stores, known UK/EU VAT tables | Country & state/region overrides | No | Local Merchello invoices only | N/A *(also fallback for external providers)* |
-| **[Avalara AvaTax](#avalara-avatax-avalara)** (`avalara`) | Enterprise US/CA/EU nexus & compliance filing | Rooftop US/CA, EU VAT, global | Avalara company / warehouse origin | `SalesOrder` estimates → idempotent `SalesInvoice` on order creation | `environment: sandbox` |
-| **[Stripe Tax](#stripe-tax-stripe-tax)** (`stripe-tax`) | Stores on Stripe wanting turnkey live tax | Registered Stripe Tax jurisdictions | Configured in Stripe Tax Dashboard | Real-time calculation API (exclusive) | Test key (`sk_test_*`) |
-| **[TaxJar](#taxjar-taxjar)** (`taxjar`) | US/North American sales tax, zero extra NuGet packages | US, CA, EU, AU (API v2) | Yes (`fromCountry`/`State`/`Zip`/`City`/`Street`) | Real-time calculation API (`POST /v2/taxes`) | `environment: sandbox` (`api.sandbox.taxjar.com`) |
+| **[Manual](#manual-tax-provider-manual)** (`manual`) | Single-rate stores, known UK/EU VAT tables | Country & state/region overrides | Not required | Local Merchello invoices only | N/A *(also fallback for external providers)* |
+| **[Avalara AvaTax](#avalara-avatax-avalara)** (`avalara`) | Enterprise US/CA/EU nexus & Managed Returns filing | Rooftop US/CA, EU VAT, global | Forwards warehouse `OriginAddress` (`shipFrom`); falls back to Avalara company location | `SalesOrder` estimates → idempotent `SalesInvoice` (`CreateOrAdjust`); opt-in commit, void & refund | `environment: sandbox` |
+| **[Stripe Tax](#stripe-tax-stripe-tax)** (`stripe-tax`) | Stores on Stripe wanting turnkey live tax | Registered Stripe Tax jurisdictions | Forwards warehouse `OriginAddress` (`ship_from_details`); falls back to Stripe Head Office | Real-time calculation API (exclusive & inclusive); opt-in `create_from_calculation` & `create_reversal` | Test key (`sk_test_*` / `rk_test_*`) |
+| **[TaxJar](#taxjar-taxjar)** (`taxjar`) | US/North American sales tax, zero extra NuGet packages | US, CA, EU, AU (API v2 `2022-01-24`) | Forwards warehouse `OriginAddress`, falling back to configured `fromCountry`/`State`/`Zip`/`City`/`Street` | Real-time `POST /v2/taxes`; opt-in order & refund reporting (`/v2/transactions/*`) | `environment: sandbox` (`api.sandbox.taxjar.com`) |
 
 ## Setup, Activation & Architecture
 
@@ -22,7 +22,7 @@ Manage providers under **Merchello > Providers > Tax** or via `/umbraco/api/v1/t
 1. **Configure Manual fallback rates first:** Create Tax Groups and baseline percentages under **Manual Tax Rates > Configure** so checkout degrades gracefully (`IsTaxEstimated = true`, `ProviderUnavailable`) instead of `0%` during external outages.
 2. **Enter sandbox/test credentials:** Click **Configure** on the target provider. Settings persist encrypted at rest via `IProviderSettingsProtector`; fields marked `IsSensitive = true` mask as `********` and preserve stored secrets when submitted empty/masked.
 3. **Map every Tax Group (`taxGroupMappings`):** Map each Merchello Tax Group to the provider's official tax code.
-4. **Test before switching traffic:** Click **Test** (`ValidateConfigurationAsync()`) to verify credentials, registrations, and origin settings without affecting checkout.
+4. **Test before switching traffic:** Click **Test** (`ValidateConfigurationAsync()`) to verify credentials, active company/registrations/nexus regions, and origin settings without affecting checkout.
 5. **Activate:** Click **Set Active** (deactivates the previously active provider; `TaxProviderManager.GetActiveProviderAsync()` auto-activates `manual` or the first discovered provider if none is active).
 
 !!! warning "Unmapped Tax Groups default to general tangible goods"
@@ -32,7 +32,7 @@ Manage providers under **Merchello > Providers > Tax** or via `/umbraco/api/v1/t
 
 ## Manual Tax Provider (`manual`)
 
-Uses backoffice Tax Groups, Tax Group Rates, and Shipping Tax Overrides with zero external credentials. Resolves line rates via `ITaxService.GetApplicableRateAsync(taxGroupId, countryCode, stateCode)` and rounds `(unitPrice * quantity) * (rate / 100)`; shipping tax follows the 5-tier priority in [Shipping Tax](shipping-tax.md).
+Uses backoffice Tax Groups, Tax Group Rates, and Shipping Tax Overrides with zero external credentials. Resolves line rates via `ITaxService.GetApplicableRateAsync(taxGroupId, countryCode, stateCode)` (memoized per `TaxGroupId` per request) and supports both tax-exclusive and tax-inclusive (`PricesIncludeTax` / `ShippingPricesIncludeTax`) calculations; shipping tax follows the 5-tier priority in [Shipping Tax](shipping-tax.md).
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -41,64 +41,69 @@ Uses backoffice Tax Groups, Tax Group Rates, and Shipping Tax Overrides with zer
 
 ## Avalara AvaTax (`avalara`)
 
-Real-time tax via the Avalara AvaTax REST API (US state/county/city sales tax, Canadian GST/HST/PST, EU VAT).
+Real-time tax via the Avalara AvaTax REST v2 API (`Avalara.AvaTax` 26.11.1 SDK with pooled `IHttpClientFactory`). Supports US rooftop state/county/city sales tax, Canadian GST/HST/PST, and EU/global VAT.
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `accountId` | Text (required) | - | Numeric Avalara Account ID |
+| `accountId` | Text (required) | - | Positive numeric Avalara Account ID |
 | `licenseKey` | Password (required, sensitive) | - | Avalara License Key |
-| `companyCode` | Text (required) | `DEFAULT` | Avalara company code |
+| `companyCode` | Text (required) | `DEFAULT` | Avalara company code (verified active during **Test**) |
 | `environment` | Select (required) | `sandbox` | `sandbox` or `production` |
-| `enableLogging` | Checkbox | `false` | Logs API traffic to `%TEMP%/avalara-merchello.log` (debugging only) |
+| `enableLogging` | Checkbox | `false` | Emits Debug-level diagnostic logs via `ILogger` (debugging only) |
 | `taxGroupMappings` | TaxGroupMapping | - | JSON map of Merchello `TaxGroupId` → Avalara tax code |
 | `shippingTaxCode` | Text | `FR020100` | Avalara freight/shipping tax code |
+| `commitTransactions` | Checkbox | `false` | Opt-in lifecycle sync: commits `SalesInvoice` on payment, voids on cancellation, and records `ReturnInvoice` on refunds |
 
-- **Tax codes:** `taxGroupMappings[taxGroupId]` → `item.TaxCode` → `P0000000`; non-taxable items send `NT`; shipping sends `shippingTaxCode`.
-- **Transactions & shipping:** Returns `ShippingTaxConfigurationResult.ProviderCalculated()`. Estimates (`IsEstimate = true`) submit `DocumentType.SalesOrder`; authoritative calls (`IsEstimate = false`) submit `DocumentType.SalesInvoice` via `CreateOrAdjustTransactionAsync` keyed by `ReferenceNumber` for idempotent retries and edits.
+- **Validation & origin:** `ValidateConfigurationAsync()` checks both `PingAsync()` and `QueryCompaniesAsync()` to verify the configured `companyCode` exists and is active. When a warehouse `OriginAddress` is supplied, it is forwarded as `addresses.shipFrom`.
+- **Tax codes & B2B VAT:** `taxGroupMappings[taxGroupId]` → `item.TaxCode` → `P0000000`; non-taxable items send `NT`; shipping sends `shippingTaxCode`. International/EU VAT IDs in `TaxExemptionNumber` map to `businessIdentificationNo` (enabling EU reverse charge), while US/CA exemption certificates map to `exemptionNo` (when `IsTaxExempt = true`, `exemptionNo` is also populated so Avalara's ledger stays `$0` alongside Merchello's tax-exempt invoice).
+- **Transactions & lifecycle:** Estimates (`IsEstimate = true`) submit `DocumentType.SalesOrder`; authoritative calls (`IsEstimate = false`) submit `DocumentType.SalesInvoice` via `CreateOrAdjustTransactionAsync` (`AdjustmentReason.Other`) keyed by a deterministic ≤50-char document code so invoice retries and edits adjust cleanly. When `commitTransactions` is enabled, `TaxTransactionLifecycleHandler` commits paid invoices (skipping exempt/zero-line orders with no `TransactionId`), voids unrefunded cancellations (or issues only a remainder refund if partially refunded to prevent double-crediting), and records full/percentage refunds.
 
 ## Stripe Tax (`stripe-tax`)
 
-Real-time tax via `Stripe.Tax.CalculationService` and `Stripe.Tax.SettingsService` (bundled `Stripe.net` SDK).
+Real-time tax via `Stripe.Tax.CalculationService`, `SettingsService`, `RegistrationService`, and `TransactionService` (`Stripe.net` 53.2.1 SDK with pooled `IHttpClientFactory`).
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `apiKey` | Password (required, sensitive) | - | Stripe secret API key (`sk_test_*` or `sk_live_*`) |
+| `apiKey` | Password (required, sensitive) | - | Stripe secret (`sk_test_*` / `sk_live_*`) or restricted (`rk_*`) API key (publishable `pk_*` keys are rejected) |
 | `taxGroupMappings` | TaxGroupMapping | - | JSON map of Merchello `TaxGroupId` → Stripe tax code (`txcd_*`) |
 | `defaultTaxCode` | Text | `txcd_99999999` | Fallback Stripe product tax code (General - Tangible Goods) |
 | `shippingTaxCode` | Text | `txcd_92010001` | Stripe shipping tax code |
+| `recordTransactions` | Checkbox | `false` | Opt-in lifecycle sync: calls `create_from_calculation` when paid and `create_reversal` on cancellations/refunds (leave off if Stripe Checkout/Billing automatic tax is already recording transactions) |
 | `enableLogging` | Checkbox | `false` | Debug-level diagnostic logging |
 
-- **Validation & behavior:** `ValidateConfigurationAsync()` checks `GET /v1/tax/settings` for `active` status. Always calculates `exclusive` tax on net product and shipping prices to prevent double taxation.
-- **Tax codes & shipping:** `taxGroupMappings[taxGroupId]` → `item.TaxCode` → `defaultTaxCode`; non-taxable items send `txcd_00000000`; returns `ShippingTaxConfigurationResult.ProviderCalculated()` and forwards `ShippingCost`.
+- **Validation & registrations:** `ValidateConfigurationAsync()` checks `GET /v1/tax/settings` for `active` status and best-effort inspects `GET /v1/tax/registrations?status=active` (surfacing a warning if zero jurisdictions are registered).
+- **Pricing, origin, B2B VAT & pagination:** Sends `inclusive` or `exclusive` `tax_behavior` matching `PricesIncludeTax` / `ShippingPricesIncludeTax` (when `EnableCrossBorderDynamicVat` or `IsTaxExempt` is active, Merchello strips embedded home VAT before calling Stripe Tax). Forwards `OriginAddress` via `ship_from_details` (including US postal code validation), strictly validates recognized international VAT/GST IDs (`eu_vat` with Greek `GR` → `EL` normalization, `gb_vat`, `ch_vat`, `no_vat`, `au_abn`, `nz_gst`, `ca_bn`, `sg_gst`, `jp_cn`, `za_vat` — omitting US state resale permits so Stripe never returns `tax_id_invalid`), guards Stripe's ±31-day `tax_date` window when editing historical invoices, paginates `CalculationLineItemService.ListAsync` beyond 10 lines, handles Stripe zero-/three-decimal currency rules (`UGX`, `ISK`, `KWD`, etc.), and caps partial reversals to the Stripe-covered order total with deterministic `IdempotencyKey`s.
 
 ## TaxJar (`taxjar`)
 
-Real-time tax via TaxJar REST API v2 (`POST /v2/taxes` and `GET /v2/categories`) with zero extra NuGet packages.
+Real-time tax via TaxJar SmartCalcs REST API v2 (`x-api-version: 2022-01-24`) with zero extra NuGet packages and pooled `IHttpClientFactory`.
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `apiToken` | Password (required, sensitive) | - | TaxJar API token (`Bearer` auth) |
 | `environment` | Select (required) | `sandbox` | `sandbox` (`api.sandbox.taxjar.com`) or `production` (`api.taxjar.com`) |
-| `fromCountry` | Text (required) | `US` | Ship-from origin ISO country code |
-| `fromState` / `fromZip` / `fromCity` / `fromStreet` | Text | - | Ship-from origin address fields |
+| `fromCountry` | Text (required) | Store default (`US`) | Default 2-letter ISO ship-from country code |
+| `fromState` / `fromZip` / `fromCity` / `fromStreet` | Text | - | Default ship-from origin address fields (overridden by warehouse `OriginAddress` when present) |
 | `taxGroupMappings` | TaxGroupMapping | - | JSON map of `TaxGroupId` → TaxJar `product_tax_code` (e.g., `20010`) |
 | `defaultTaxCode` | Text | - | Optional fallback `product_tax_code` (blank = general taxable) |
+| `recordTransactions` | Checkbox | `false` | Opt-in lifecycle sync: reports paid orders (`POST`/`PUT /v2/transactions/orders`), deletes cancelled orders, and submits negative refunds (`POST /v2/transactions/refunds`) |
 | `enableLogging` | Checkbox | `false` | Debug-level diagnostic logging |
 
-- **Validation & behavior:** `ValidateConfigurationAsync()` calls `GET /v2/categories` (`x-api-version: 2022-01-24`). Non-taxable items are excluded from taxable totals (`0` tax); returns `ShippingTaxConfigurationResult.ProviderCalculated()` and maps `breakdown.shipping.tax_collectable` (with `freight_taxable` residual fallback).
+- **Validation, USD conversion & behavior:** `ValidateConfigurationAsync()` calls `GET /v2/categories` and best-effort inspects `GET /v2/nexus/regions` (surfacing a warning if zero nexus regions are configured). Because TaxJar API v2 is USD-denominated, non-USD calculations, order commits, and refunds automatically convert via `IExchangeRateCache` (`currencyCode → USD`) and fail closed if no USD exchange rate is available. Forwards warehouse `OriginAddress` and `customer_id`, supports optional `taxjar:exemption_type` overrides, backs out embedded home VAT when `PricesIncludeTax`/`ShippingPricesIncludeTax = true` (including net-weighted shipping fallback and line-level discounts), parses US, Canadian (`gst`/`pst`/`qst`), and EU/AU (`country_tax_rate`/`country_tax_collectable`) breakdowns, formats `429` rate-limit responses with `Retry-After` guidance, and reconciles `TotalTax` to `tax.amount_to_collect`.
 
-## `ITaxProvider` & `TaxProviderBase` Helpers
+## `ITaxProvider`, `ITaxTransactionLifecycleProvider` & `TaxProviderBase` Helpers
 
-Extend `TaxProviderBase` to add a custom engine (`ExtensionManager` auto-discovers it):
+Extend `TaxProviderBase` to add a custom engine (`ExtensionManager` auto-discovers it), and optionally implement `ITaxTransactionLifecycleProvider` to participate in post-payment commit, cancellation void, and refund reporting:
 
 | Method / Helper | Purpose |
 | --- | --- |
-| `CalculateOrderTaxAsync()` | Required. Calculates line item and shipping tax for `TaxCalculationRequest`. |
+| `CalculateOrderTaxAsync()` | Required. Calculates line item and shipping tax for `TaxCalculationRequest` (including optional `OriginAddress`). |
 | `GetShippingTaxConfigurationAsync()` | Optional (defaults to `ProviderCalculated`). Returns shipping tax mode per location. |
 | `ValidateConfigurationAsync()` | Optional (defaults to valid). Tests credentials via `POST /tax-providers/{alias}/test`. |
+| `CommitTransactionAsync()` / `VoidTransactionAsync()` / `RefundTransactionAsync()` | Optional (`ITaxTransactionLifecycleProvider`). Invoked by `TaxTransactionLifecycleHandler` on paid, cancelled, and refunded invoices. |
 | `GetConfigurationFieldsAsync()` / `ConfigureAsync()` | Declares backoffice fields and receives saved `TaxProviderConfiguration`. |
 | `GetConfigValue` / `GetRequiredConfigValue` / `GetConfigBool` / `GetConfigInt` | Typed config accessors on `TaxProviderBase`. |
-| `GetTaxCodeForTaxGroup(taxGroupId)` / `GetShippingTaxCode()` | Reads `taxGroupMappings` JSON and `shippingTaxCode`. |
+| `GetTaxCodeForTaxGroup(taxGroupId)` / `GetShippingTaxCode()` | Lock-free lookup of pre-parsed `taxGroupMappings` and `shippingTaxCode`. |
 
 ## Next Steps
 

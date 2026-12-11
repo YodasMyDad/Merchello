@@ -75,11 +75,11 @@ public sealed class SearchCustomersTool(
             items = result.Items.Select(c => new
             {
                 customerId = c.Id,
-                email = c.Email,
-                firstName = c.FirstName,
-                lastName = c.LastName,
+                email = MerchelloAIOutputSanitizer.RedactText(c.Email),
+                firstName = MerchelloAIOutputSanitizer.WrapText(c.FirstName),
+                lastName = MerchelloAIOutputSanitizer.WrapText(c.LastName),
                 orderCount = c.OrderCount,
-                tags = c.Tags,
+                tags = MerchelloAIOutputSanitizer.WrapList(c.Tags),
                 isFlagged = c.IsFlagged,
                 acceptsMarketing = c.AcceptsMarketing,
                 hasAccountTerms = c.HasAccountTerms,

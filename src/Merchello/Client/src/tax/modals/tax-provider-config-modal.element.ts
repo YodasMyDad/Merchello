@@ -15,6 +15,7 @@ import { MERCHELLO_TAX_GROUP_MODAL } from "@tax/modals/tax-group-modal.token.js"
 import { MERCHELLO_SHIPPING_TAX_OVERRIDE_MODAL } from "@tax/modals/shipping-tax-override-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 type TabType = "product" | "shipping";
 
@@ -84,7 +85,11 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     const provider = this.data?.provider;
 
     if (!provider) {
-      this._errorMessage = "No provider specified";
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProviders_noProviderSpecified",
+        "No provider specified",
+      );
       this._isLoading = false;
       return;
     }
@@ -150,7 +155,10 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error loading tax groups", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloTax_errorLoadingTaxGroups", "Error loading tax groups"),
+          message: error.message,
+        },
       });
       this._isLoadingTaxGroups = false;
       return;
@@ -169,7 +177,14 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error loading shipping overrides", message: error.message },
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloTax_errorLoadingShippingOverrides",
+            "Error loading shipping overrides",
+          ),
+          message: error.message,
+        },
       });
       this._isLoadingOverrides = false;
       return;
@@ -190,8 +205,13 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     if (result?.isCreated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Tax group created",
-          message: `"${result.taxGroup?.name}" has been created successfully`,
+          headline: localizeTerm(this, "merchelloTax_taxGroupCreated", "Tax group created"),
+          message: localizeTerm(
+            this,
+            "merchelloTax_taxGroupCreatedMessage",
+            '"%0%" has been created successfully',
+            result.taxGroup?.name ?? "",
+          ),
         },
       });
       this._loadTaxGroups();
@@ -208,8 +228,13 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     if (result?.isUpdated) {
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Tax group updated",
-          message: `"${result.taxGroup?.name}" has been updated successfully`,
+          headline: localizeTerm(this, "merchelloTax_taxGroupUpdated", "Tax group updated"),
+          message: localizeTerm(
+            this,
+            "merchelloTax_taxGroupUpdatedMessage",
+            '"%0%" has been updated successfully',
+            result.taxGroup?.name ?? "",
+          ),
         },
       });
       this._loadTaxGroups();
@@ -222,9 +247,14 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Tax Group",
-        content: `Delete tax group "${taxGroup.name}". Products using this tax group must be reassigned.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloTax_deleteTaxGroupHeadline", "Delete Tax Group"),
+        content: localizeTerm(
+          this,
+          "merchelloTax_deleteTaxGroupConfirm",
+          'Delete tax group "%0%". Products using this tax group must be reassigned.',
+          taxGroup.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -246,13 +276,25 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Failed to delete", message: error.message || "Could not delete tax group" },
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_failedToDelete", "Failed to delete"),
+          message:
+            error.message ||
+            localizeTerm(this, "merchelloTax_couldNotDeleteTaxGroup", "Could not delete tax group"),
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Tax group deleted", message: "The tax group has been deleted successfully" },
+      data: {
+        headline: localizeTerm(this, "merchelloTax_taxGroupDeleted", "Tax group deleted"),
+        message: localizeTerm(
+          this,
+          "merchelloTax_taxGroupDeletedMessage",
+          "The tax group has been deleted successfully",
+        ),
+      },
     });
     this._loadTaxGroups();
   }
@@ -292,9 +334,18 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Shipping Tax Override",
-        content: `Delete the shipping tax override for ${regionLabel}.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(
+          this,
+          "merchelloTax_deleteShippingOverrideHeadline",
+          "Delete Shipping Tax Override",
+        ),
+        content: localizeTerm(
+          this,
+          "merchelloTax_deleteShippingOverrideConfirm",
+          "Delete the shipping tax override for %0%.",
+          regionLabel,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -348,7 +399,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
           <label>${field.label}</label>
           <div class="loading-inline">
             <uui-loader-circle></uui-loader-circle>
-            <span>Loading tax groups...</span>
+            <span>${localizeTerm(this, "merchelloTax_loadingTaxGroups", "Loading tax groups...")}</span>
           </div>
         </div>
       `;
@@ -359,7 +410,13 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         <div class="form-field">
           <label>${field.label}</label>
           <div class="empty-state-inline">
-            <p>No tax groups configured. Create tax groups in the Manual tax provider settings first.</p>
+            <p>
+              ${localizeTerm(
+                this,
+                "merchelloTax_noTaxGroupsMappingEmpty",
+                "No tax groups configured. Create tax groups in the Manual tax provider settings first.",
+              )}
+            </p>
           </div>
         </div>
       `;
@@ -372,8 +429,8 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         <div class="table-container">
           <uui-table class="mapping-table">
             <uui-table-head>
-              <uui-table-head-cell>Tax Group</uui-table-head-cell>
-              <uui-table-head-cell>Tax Code</uui-table-head-cell>
+              <uui-table-head-cell>${localizeTerm(this, "merchelloTax_taxGroup", "Tax Group")}</uui-table-head-cell>
+              <uui-table-head-cell>${localizeTerm(this, "merchelloTax_taxCode", "Tax Code")}</uui-table-head-cell>
             </uui-table-head>
             ${this._taxGroups.map(
               (group) => html`
@@ -384,7 +441,12 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                   </uui-table-cell>
                   <uui-table-cell>
                     <uui-input
-                      label="Tax code for ${group.name}"
+                      label=${localizeTerm(
+                        this,
+                        "merchelloTax_taxCodeForGroup",
+                        "Tax code for %0%",
+                        group.name,
+                      )}
                       .value=${this._mappings[group.id] ?? ""}
                       @input=${(e: Event) =>
                         this._handleMappingChange(group.id, (e.target as HTMLInputElement).value)}
@@ -412,7 +474,12 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
-        this._errorMessage = `${field.label} is required`;
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloProviders_fieldIsRequired",
+          "%0% is required",
+          field.label,
+        );
         this._isSaving = false;
         return;
       }
@@ -445,7 +512,12 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         }
         this._deletedOverrideIds = remainingIds;
         if (failedDeletes.length > 0) {
-          this._errorMessage = `Some shipping tax overrides could not be deleted: ${failedDeletes.join("; ")}`;
+          this._errorMessage = localizeTerm(
+            this,
+            "merchelloTax_someOverridesDeleteFailed",
+            "Some shipping tax overrides could not be deleted: %0%",
+            failedDeletes.join("; "),
+          );
           this._isSaving = false;
           await this._loadShippingOverrides();
           return;
@@ -457,7 +529,14 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
       this.modalContext?.submit();
     } catch (err) {
       if (!this.#isConnected) return;
-      this._errorMessage = err instanceof Error ? err.message : "Failed to save configuration";
+      this._errorMessage =
+        err instanceof Error
+          ? err.message
+          : localizeTerm(
+              this,
+              "merchelloProviders_failedToSaveConfiguration",
+              "Failed to save configuration",
+            );
       this._isSaving = false;
     }
   }
@@ -535,7 +614,13 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder="${hasSavedSecret ? "Leave blank to keep existing secret" : (field.placeholder ?? "")}"
+                placeholder=${hasSavedSecret
+                  ? localizeTerm(
+                      this,
+                      "merchelloProviders_leaveBlankKeepSecret",
+                      "Leave blank to keep existing secret",
+                    )
+                  : (field.placeholder ?? "")}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -543,7 +628,9 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
               <uui-button
                 compact
                 look="secondary"
-                label="${isVisible ? "Hide" : "Show"}"
+                label=${isVisible
+                  ? localizeTerm(this, "merchelloProviders_hide", "Hide")
+                  : localizeTerm(this, "merchelloProviders_show", "Show")}
                 ?disabled=${!value}
                 @click=${() => this._toggleSecretVisibility(field.key)}
               >
@@ -551,9 +638,21 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
               </uui-button>
             </div>
             ${hasSavedSecret && !value
-              ? html`<small class="sensitive-note">Saved securely — leave blank to keep existing value, or enter a new value to replace.</small>`
+              ? html`<small class="sensitive-note">
+                  ${localizeTerm(
+                    this,
+                    "merchelloProviders_savedSecurelyNote",
+                    "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+                  )}
+                </small>`
               : field.isSensitive && value
-                ? html`<small class="sensitive-note">New value will be encrypted when saved.</small>`
+                ? html`<small class="sensitive-note">
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_newValueEncryptedNote",
+                      "New value will be encrypted when saved.",
+                    )}
+                  </small>`
                 : nothing}
           </div>
         `;
@@ -631,20 +730,22 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     return html`
       <uui-tab-group class="tabs">
         <uui-tab
-          label="Product Taxes"
+          label=${localizeTerm(this, "merchelloTax_productTaxes", "Product Taxes")}
           ?active=${this._activeTab === "product"}
           @click=${() => this._handleTabClick("product")}
         >
-          Product Taxes
+          ${localizeTerm(this, "merchelloTax_productTaxes", "Product Taxes")}
         </uui-tab>
         <uui-tab
-          label="Shipping Taxes"
+          label=${localizeTerm(this, "merchelloTax_shippingTaxes", "Shipping Taxes")}
           ?active=${this._activeTab === "shipping"}
           @click=${() => this._handleTabClick("shipping")}
         >
-          Shipping Taxes
+          ${localizeTerm(this, "merchelloTax_shippingTaxes", "Shipping Taxes")}
           ${this._deletedOverrideIds.length > 0
-            ? html`<uui-badge slot="extra" class="unsaved-warning-badge" color="warning" attention>Unsaved</uui-badge>`
+            ? html`<uui-badge slot="extra" class="unsaved-warning-badge" color="warning" attention>
+                ${localizeTerm(this, "merchelloTax_unsaved", "Unsaved")}
+              </uui-badge>`
             : nothing}
         </uui-tab>
       </uui-tab-group>
@@ -658,23 +759,26 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         <div class="info-box">
           <uui-icon name="icon-info"></uui-icon>
           <span>
-            Product taxes apply to the items customers purchase. Create tax groups to categorize
-            products by rate (e.g., Standard VAT, Reduced Rate, Zero Rated).
+            ${localizeTerm(
+              this,
+              "merchelloTax_productTaxesInfo",
+              "Product taxes apply to the items customers purchase. Create tax groups to categorise products by rate (e.g., Standard VAT, Reduced Rate, Zero Rated).",
+            )}
           </span>
         </div>
 
         <div class="section">
           <div class="section-header">
-            <h3>Tax Groups</h3>
+            <h3>${localizeTerm(this, "merchelloTax_taxGroups", "Tax Groups")}</h3>
             <uui-button
               look="primary"
               color="positive"
               compact
-              label="Add Tax Group"
+              label=${localizeTerm(this, "merchelloTax_addTaxGroup", "Add Tax Group")}
               @click=${this._handleAddTaxGroup}
             >
               <uui-icon name="icon-add"></uui-icon>
-              Add
+              ${localizeTerm(this, "merchelloCommon_add", "Add")}
             </uui-button>
           </div>
 
@@ -682,16 +786,28 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="loading-inline">
                   <uui-loader-circle></uui-loader-circle>
-                  <span>Loading tax groups...</span>
+                  <span>
+                    ${localizeTerm(this, "merchelloTax_loadingTaxGroups", "Loading tax groups...")}
+                  </span>
                 </div>
               `
             : this._taxGroups.length === 0
               ? html`
                   <div class="empty-state">
                     <uui-icon name="icon-calculator"></uui-icon>
-                    <p>No tax groups configured yet.</p>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloTax_noTaxGroupsYet",
+                        "No tax groups configured yet.",
+                      )}
+                    </p>
                     <p class="empty-hint">
-                      Create tax groups like "Standard VAT" or "Reduced Rate" to assign to products.
+                      ${localizeTerm(
+                        this,
+                        "merchelloTax_noTaxGroupsHint",
+                        'Create tax groups like "Standard VAT" or "Reduced Rate" to assign to products.',
+                      )}
                     </p>
                   </div>
                 `
@@ -699,14 +815,26 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                   <div class="table-container">
                     <uui-table class="data-table">
                       <uui-table-head>
-                        <uui-table-head-cell>Name</uui-table-head-cell>
-                        <uui-table-head-cell>Default Rate</uui-table-head-cell>
-                        <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+                        <uui-table-head-cell>
+                          ${localizeTerm(this, "merchelloCommon_name", "Name")}
+                        </uui-table-head-cell>
+                        <uui-table-head-cell>
+                          ${localizeTerm(this, "merchelloTax_defaultRate", "Default Rate")}
+                        </uui-table-head-cell>
+                        <uui-table-head-cell class="actions-header">
+                          ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+                        </uui-table-head-cell>
                       </uui-table-head>
                       ${this._taxGroups.map((tg) => this._renderTaxGroupRow(tg))}
                     </uui-table>
                   </div>
-                  <p class="table-hint">Click a row to edit the tax group and manage regional rate overrides.</p>
+                  <p class="table-hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloTax_taxGroupsTableHint",
+                      "Click a row to edit the tax group and manage regional rate overrides.",
+                    )}
+                  </p>
                 `}
         </div>
       </div>
@@ -729,7 +857,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
             <uui-button
               look="secondary"
               compact
-              label="Edit"
+              label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
               @click=${(e: Event) => {
                 e.stopPropagation();
                 this._handleEditTaxGroup(taxGroup);
@@ -741,7 +869,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
               look="secondary"
               color="danger"
               compact
-              label="Delete ${taxGroup.name}"
+              label=${localizeTerm(this, "merchelloTax_deleteNamed", "Delete %0%", taxGroup.name)}
               ?disabled=${isDeleting}
               @click=${(e: Event) => this._handleDeleteTaxGroup(e, taxGroup)}
             >
@@ -759,7 +887,15 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     const shippingTaxGroupId = this._values["shippingTaxGroupId"] ?? "";
 
     const taxGroupOptions = [
-      { name: "Use proportional rate (weighted average)", value: "", selected: !shippingTaxGroupId },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloTax_useProportionalRate",
+          "Use proportional rate (weighted average)",
+        ),
+        value: "",
+        selected: !shippingTaxGroupId,
+      },
       ...this._taxGroups.map((tg) => ({
         name: `${tg.name} (${tg.taxPercentage}%)`,
         value: tg.id,
@@ -772,40 +908,64 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         <div class="info-box">
           <uui-icon name="icon-info"></uui-icon>
           <span>
-            Configure how shipping costs are taxed. Regional overrides take precedence over
-            global settings below.
+            ${localizeTerm(
+              this,
+              "merchelloTax_shippingTaxesInfo",
+              "Configure how shipping costs are taxed. Regional overrides take precedence over global settings below.",
+            )}
           </span>
         </div>
 
         <!-- Global Settings -->
         <div class="section">
-          <h4 class="section-title">Global Settings</h4>
+          <h4 class="section-title">
+            ${localizeTerm(this, "merchelloTax_globalSettings", "Global Settings")}
+          </h4>
 
           <div class="form-field checkbox-field">
             <uui-checkbox
-              label="Tax shipping"
+              label=${localizeTerm(this, "merchelloTax_taxShipping", "Tax Shipping")}
               ?checked=${isShippingTaxable}
               @change=${(e: Event) =>
                 this._handleCheckboxChange("isShippingTaxable", (e.target as HTMLInputElement).checked)}
             >
-              Tax Shipping
+              ${localizeTerm(this, "merchelloTax_taxShipping", "Tax Shipping")}
             </uui-checkbox>
-            <p class="field-description">Enable tax on shipping costs</p>
+            <p class="field-description">
+              ${localizeTerm(
+                this,
+                "merchelloTax_taxShippingDescription",
+                "Enable tax on shipping costs",
+              )}
+            </p>
           </div>
 
           ${isShippingTaxable
             ? html`
                 <div class="form-field">
-                  <label>Default Shipping Tax Group</label>
+                  <label>
+                    ${localizeTerm(
+                      this,
+                      "merchelloTax_defaultShippingTaxGroup",
+                      "Default Shipping Tax Group",
+                    )}
+                  </label>
                   <p class="field-description">
-                    Select a tax group for shipping, or leave empty to calculate shipping tax as a
-                    weighted average of line item tax rates (EU/UK compliant).
+                    ${localizeTerm(
+                      this,
+                      "merchelloTax_defaultShippingTaxGroupDescription",
+                      "Select a tax group for shipping, or leave empty to calculate shipping tax as a weighted average of line item tax rates (EU/UK compliant).",
+                    )}
                   </p>
                   ${this._isLoadingTaxGroups
                     ? html`<uui-loader-circle></uui-loader-circle>`
                     : html`
                         <uui-select
-                          label="Shipping tax group"
+                          label=${localizeTerm(
+                            this,
+                            "merchelloTax_shippingTaxGroup",
+                            "Shipping Tax Group",
+                          )}
                           .options=${taxGroupOptions}
                           @change=${(e: Event) =>
                             this._handleValueChange("shippingTaxGroupId", (e.target as HTMLSelectElement).value)}
@@ -820,21 +980,26 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
         <div class="section">
           <div class="section-header">
             <div>
-              <h4 class="section-title">Regional Overrides</h4>
+              <h4 class="section-title">
+                ${localizeTerm(this, "merchelloTax_regionalOverrides", "Regional Overrides")}
+              </h4>
               <p class="section-description">
-                Define which regions tax shipping and which don't. Overrides apply regardless of
-                global settings above.
+                ${localizeTerm(
+                  this,
+                  "merchelloTax_regionalOverridesDescription",
+                  "Define which regions tax shipping and which don't. Overrides apply regardless of global settings above.",
+                )}
               </p>
             </div>
             <uui-button
               look="primary"
               compact
-              label="Add Override"
+              label=${localizeTerm(this, "merchelloTax_addOverride", "Add Override")}
               @click=${this._handleAddOverride}
               ?disabled=${this._isLoadingOverrides}
             >
               <uui-icon name="icon-add"></uui-icon>
-              Add
+              ${localizeTerm(this, "merchelloCommon_add", "Add")}
             </uui-button>
           </div>
 
@@ -842,16 +1007,28 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="loading-inline">
                   <uui-loader-circle></uui-loader-circle>
-                  <span>Loading overrides...</span>
+                  <span>
+                    ${localizeTerm(this, "merchelloTax_loadingOverrides", "Loading overrides...")}
+                  </span>
                 </div>
               `
             : this._shippingOverrides.length === 0
               ? html`
                   <div class="empty-state">
                     <uui-icon name="icon-globe"></uui-icon>
-                    <p>No regional overrides configured.</p>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloTax_noRegionalOverrides",
+                        "No regional overrides configured.",
+                      )}
+                    </p>
                     <p class="empty-hint">
-                      Add overrides to customize shipping tax rules per country or state.
+                      ${localizeTerm(
+                        this,
+                        "merchelloTax_noRegionalOverridesHint",
+                        "Add overrides to customise shipping tax rules per country or state.",
+                      )}
                     </p>
                   </div>
                 `
@@ -859,9 +1036,15 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                   <div class="table-container">
                     <uui-table class="data-table">
                       <uui-table-head>
-                        <uui-table-head-cell>Region</uui-table-head-cell>
-                        <uui-table-head-cell>Tax Group</uui-table-head-cell>
-                        <uui-table-head-cell class="actions-header">Actions</uui-table-head-cell>
+                        <uui-table-head-cell>
+                          ${localizeTerm(this, "merchelloTax_region", "Region")}
+                        </uui-table-head-cell>
+                        <uui-table-head-cell>
+                          ${localizeTerm(this, "merchelloTax_taxGroup", "Tax Group")}
+                        </uui-table-head-cell>
+                        <uui-table-head-cell class="actions-header">
+                          ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+                        </uui-table-head-cell>
                       </uui-table-head>
                       ${this._shippingOverrides.map((o) => this._renderOverrideRow(o))}
                     </uui-table>
@@ -879,7 +1062,9 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
           <div class="region-cell">
             <span class="name-cell">${this._formatRegion(override)}</span>
             ${!override.regionCode
-              ? html`<span class="country-badge">Country-wide</span>`
+              ? html`<span class="country-badge">
+                  ${localizeTerm(this, "merchelloTax_countryWide", "Country-wide")}
+                </span>`
               : nothing}
           </div>
         </uui-table-cell>
@@ -887,14 +1072,16 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
           ${override.shippingTaxGroupId && override.shippingTaxGroupName
             ? html`<span class="name-cell">${override.shippingTaxGroupName}
                 <span class="rate-cell">(${override.shippingTaxGroupPercentage}%)</span></span>`
-            : html`<span class="no-tax">No shipping tax</span>`}
+            : html`<span class="no-tax">
+                ${localizeTerm(this, "merchelloTax_noShippingTax", "No shipping tax")}
+              </span>`}
         </uui-table-cell>
         <uui-table-cell>
           <div class="actions-cell">
             <uui-button
               look="secondary"
               compact
-              label="Edit"
+              label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
               @click=${() => this._handleEditOverride(override)}
             >
               <uui-icon name="icon-edit"></uui-icon>
@@ -902,7 +1089,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
             <uui-button
               look="secondary"
               compact
-              label="Delete"
+              label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
               @click=${(e: Event) => this._handleDeleteOverride(e, override)}
             >
               <uui-icon name="icon-delete"></uui-icon>
@@ -916,6 +1103,9 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
   // Render: Non-Manual provider content
   private _renderNonManualContent(): unknown {
     const provider = this.data?.provider;
+    const providerTarget =
+      provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_thisProviderFallback", "this provider");
 
     return html`
       ${provider?.setupInstructions
@@ -930,27 +1120,54 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
       ${this._fields.length > 0
         ? html`
             <p class="section-description">
-              Configure the settings for ${provider?.displayName ?? "this provider"}.
+              ${localizeTerm(
+                this,
+                "merchelloProviders_configureSettingsFor",
+                "Configure the settings for %0%.",
+                providerTarget,
+              )}
             </p>
             ${this._fields.map((field) => this._renderField(field))}
           `
         : html`
-            <p class="no-fields">This provider does not require any configuration.</p>
+            <p class="no-fields">
+              ${localizeTerm(
+                this,
+                "merchelloProviders_noConfigurationRequired",
+                "This provider does not require any configuration.",
+              )}
+            </p>
           `}
     `;
   }
 
   override render() {
     const provider = this.data?.provider;
+    const providerName =
+      provider?.displayName ??
+      localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
 
     return html`
-      <umb-body-layout headline="Configure ${provider?.displayName ?? "Provider"}">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloProviders_configureNamed",
+          "Configure %0%",
+          providerName,
+        )}
+      >
         <div id="main">
           ${this._isLoading
             ? html`
                 <div class="loading">
                   <uui-loader></uui-loader>
-                  <span>Loading configuration...</span>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloProviders_loadingConfiguration",
+                      "Loading configuration...",
+                    )}
+                  </span>
                 </div>
               `
             : html`
@@ -976,22 +1193,22 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
         <div slot="actions">
           <uui-button
-            label="Close"
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
             look="secondary"
             @click=${this._handleCancel}
             ?disabled=${this._isSaving}
           >
-            Close
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
           <uui-button
-            label="Save"
+            label=${localizeTerm(this, "merchelloCommon_save", "Save")}
             look="primary"
             color="positive"
             @click=${this._handleSave}
             ?disabled=${this._isLoading || this._isSaving}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            Save
+            ${localizeTerm(this, "merchelloCommon_save", "Save")}
           </uui-button>
         </div>
       </umb-body-layout>
@@ -1113,7 +1330,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     }
 
     .checkbox-field .field-description {
-      margin-left: var(--uui-size-space-5);
+      margin-inline-start: var(--uui-size-space-5);
     }
 
     .password-field-wrapper {
@@ -1217,7 +1434,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     }
 
     .actions-header {
-      text-align: right;
+      text-align: end;
     }
 
     .actions-cell {

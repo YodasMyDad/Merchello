@@ -39,51 +39,54 @@ public sealed class AddCustomerTagAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, storeIdOrKey: null, async () =>
+        {
+            var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
 
-        var customer = await customerService.GetByIdAsync(customerId, cancellationToken);
-        if (customer is null || customer.IsAnonymized)
-        {
-            return FailValidation($"Customer {customerId} was not found or has been GDPR anonymized.");
-        }
+            var customer = await customerService.GetByIdAsync(customerId, cancellationToken);
+            if (customer is null || customer.IsAnonymized)
+            {
+                return FailValidation($"Customer {customerId} was not found or has been GDPR anonymized.");
+            }
 
-        var existingTags = await customerService.GetCustomerTagsAsync(customerId, cancellationToken);
-        var isRemove = string.Equals(settings.Mode, "Remove", StringComparison.OrdinalIgnoreCase);
+            var existingTags = await customerService.GetCustomerTagsAsync(customerId, cancellationToken);
+            var isRemove = string.Equals(settings.Mode, "Remove", StringComparison.OrdinalIgnoreCase);
 
-        var updatedTags = new List<string>(existingTags);
-        bool changed;
-        if (isRemove)
-        {
-            changed = updatedTags.RemoveAll(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)) > 0;
-        }
-        else if (updatedTags.Any(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)))
-        {
-            changed = false;
-        }
-        else
-        {
-            updatedTags.Add(tag);
-            changed = true;
-        }
+            var updatedTags = new List<string>(existingTags);
+            bool changed;
+            if (isRemove)
+            {
+                changed = updatedTags.RemoveAll(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)) > 0;
+            }
+            else if (updatedTags.Any(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)))
+            {
+                changed = false;
+            }
+            else
+            {
+                updatedTags.Add(tag);
+                changed = true;
+            }
 
-        if (changed)
-        {
-            using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-            await customerService.SetCustomerTagsAsync(customerId, updatedTags, cancellationToken);
-            context.LogInfo($"{(isRemove ? "Removed" : "Added")} tag '{tag}' on customer {customerId}.");
-        }
-        else
-        {
-            context.LogInfo($"Tag '{tag}' already {(isRemove ? "absent from" : "present on")} customer {customerId}; skipped save.");
-        }
+            if (changed)
+            {
+                using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
+                await customerService.SetCustomerTagsAsync(customerId, updatedTags, cancellationToken);
+                context.LogInfo($"{(isRemove ? "Removed" : "Added")} tag '{tag}' on customer {customerId}.");
+            }
+            else
+            {
+                context.LogInfo($"Tag '{tag}' already {(isRemove ? "absent from" : "present on")} customer {customerId}; skipped save.");
+            }
 
-        return Success(new AddCustomerTagActionOutput
-        {
-            CustomerId = customerId,
-            Tag = tag,
-            Mode = isRemove ? "Remove" : "Add",
-            Changed = changed,
-            Tags = updatedTags
-        });
+            return Success(new AddCustomerTagActionOutput
+            {
+                CustomerId = customerId,
+                Tag = tag,
+                Mode = isRemove ? "Remove" : "Add",
+                Changed = changed,
+                Tags = updatedTags
+            });
+        }, cancellationToken, context);
     }
 }

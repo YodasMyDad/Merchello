@@ -8,6 +8,7 @@ import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import type { CreateShippingPostcodeRuleDto, PostcodeMatchType, PostcodeRuleAction } from "@shipping/types/shipping.types.js";
 import type { ShippingPostcodeRuleModalData, ShippingPostcodeRuleModalValue } from "@shipping/modals/shipping-postcode-rule-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
   code: string;
@@ -83,7 +84,11 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
 
   private get _countryOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Select a country...", value: "", selected: !this._countryCode },
+      {
+        name: localizeTerm(this, "merchelloShipping_selectCountry", "Select country..."),
+        value: "",
+        selected: !this._countryCode,
+      },
     ];
 
     this._countries.forEach(c => {
@@ -99,45 +104,85 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
 
   private get _matchTypeOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     return [
-      { name: "Prefix match (e.g., IM, HS, ZE)", value: "Prefix", selected: this._matchType === "Prefix" },
-      { name: "UK outcode range (e.g., IV21-IV28)", value: "OutcodeRange", selected: this._matchType === "OutcodeRange" },
-      { name: "Numeric range (e.g., 20010-21000)", value: "NumericRange", selected: this._matchType === "NumericRange" },
-      { name: "Exact postcode", value: "Exact", selected: this._matchType === "Exact" },
+      {
+        name: localizeTerm(this, "merchelloShipping_matchTypePrefixOption", "Prefix match (e.g., IM, HS, ZE)"),
+        value: "Prefix",
+        selected: this._matchType === "Prefix",
+      },
+      {
+        name: localizeTerm(this, "merchelloShipping_matchTypeOutcodeRangeOption", "UK outcode range (e.g., IV21-IV28)"),
+        value: "OutcodeRange",
+        selected: this._matchType === "OutcodeRange",
+      },
+      {
+        name: localizeTerm(this, "merchelloShipping_matchTypeNumericRangeOption", "Numeric range (e.g., 20010-21000)"),
+        value: "NumericRange",
+        selected: this._matchType === "NumericRange",
+      },
+      {
+        name: localizeTerm(this, "merchelloShipping_matchTypeExactOption", "Exact postcode"),
+        value: "Exact",
+        selected: this._matchType === "Exact",
+      },
     ];
   }
 
   private get _actionOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     return [
-      { name: "Block delivery", value: "Block", selected: this._action === "Block" },
-      { name: "Add surcharge", value: "Surcharge", selected: this._action === "Surcharge" },
+      {
+        name: localizeTerm(this, "merchelloShipping_actionBlockDelivery", "Block delivery"),
+        value: "Block",
+        selected: this._action === "Block",
+      },
+      {
+        name: localizeTerm(this, "merchelloShipping_actionAddSurcharge", "Add surcharge"),
+        value: "Surcharge",
+        selected: this._action === "Surcharge",
+      },
     ];
   }
 
   private get _patternPlaceholder(): string {
     switch (this._matchType) {
       case "Prefix":
-        return "e.g., IM, HS, ZE, BT";
+        return localizeTerm(this, "merchelloShipping_patternPrefixPlaceholder", "e.g., IM, HS, ZE, BT");
       case "OutcodeRange":
-        return "e.g., IV21-IV28, PA20-PA80";
+        return localizeTerm(this, "merchelloShipping_patternOutcodePlaceholder", "e.g., IV21-IV28, PA20-PA80");
       case "NumericRange":
-        return "e.g., 20010-21000";
+        return localizeTerm(this, "merchelloShipping_patternNumericPlaceholder", "e.g., 20010-21000");
       case "Exact":
-        return "e.g., IM1 1AA";
+        return localizeTerm(this, "merchelloShipping_patternExactPlaceholder", "e.g., IM1 1AA");
       default:
-        return "Enter pattern";
+        return localizeTerm(this, "merchelloShipping_enterPattern", "Enter pattern");
     }
   }
 
   private get _patternHelp(): string {
     switch (this._matchType) {
       case "Prefix":
-        return "Matches any postcode starting with this prefix";
+        return localizeTerm(
+          this,
+          "merchelloShipping_patternPrefixHelp",
+          "Matches any postcode starting with this prefix",
+        );
       case "OutcodeRange":
-        return "Matches UK postcodes where the outcode falls within the range (e.g., IV21-IV28 matches IV21, IV22...IV28)";
+        return localizeTerm(
+          this,
+          "merchelloShipping_patternOutcodeHelp",
+          "Matches UK postcodes where the outcode falls within the range (e.g., IV21-IV28 matches IV21, IV22...IV28)",
+        );
       case "NumericRange":
-        return "Matches numeric zip codes within the range (inclusive)";
+        return localizeTerm(
+          this,
+          "merchelloShipping_patternNumericHelp",
+          "Matches numeric postcodes within the range (inclusive)",
+        );
       case "Exact":
-        return "Matches this exact postcode (spaces and case are ignored)";
+        return localizeTerm(
+          this,
+          "merchelloShipping_patternExactHelp",
+          "Matches this exact postcode (spaces and case are ignored)",
+        );
       default:
         return "";
     }
@@ -146,21 +191,30 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
   private async _save(): Promise<void> {
     if (!this._countryCode) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Country is required" },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(this, "merchelloShipping_countryRequired", "Country is required"),
+        },
       });
       return;
     }
 
     if (!this._pattern.trim()) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Pattern is required" },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(this, "merchelloShipping_patternRequired", "Pattern is required"),
+        },
       });
       return;
     }
 
     if (this._action === "Surcharge" && this._surcharge <= 0) {
       this.#notificationContext?.peek("warning", {
-        data: { headline: "Validation", message: "Surcharge must be greater than 0" },
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(this, "merchelloShipping_surchargeGreaterThanZero", "Surcharge must be greater than 0"),
+        },
       });
       return;
     }
@@ -183,7 +237,10 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
 
       if (result.error) {
         this.#notificationContext?.peek("danger", {
-          data: { headline: "Error", message: result.error.message },
+          data: {
+            headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+            message: result.error.message,
+          },
         });
         this._isSaving = false;
         return;
@@ -191,8 +248,10 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
 
       this.#notificationContext?.peek("positive", {
         data: {
-          headline: "Success",
-          message: this.data?.rule ? "Rule updated" : "Rule added",
+          headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+          message: this.data?.rule
+            ? localizeTerm(this, "merchelloShipping_ruleUpdated", "Rule updated")
+            : localizeTerm(this, "merchelloShipping_ruleAdded", "Rule added"),
         },
       });
 
@@ -200,7 +259,13 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
       this.modalContext?.submit();
     } catch (err) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: err instanceof Error ? err.message : "Failed to save" },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message:
+            err instanceof Error
+              ? err.message
+              : localizeTerm(this, "merchelloCommon_failedToSave", "Failed to save changes"),
+        },
       });
     }
 
@@ -213,46 +278,52 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
 
   override render() {
     const isEditing = !!this.data?.rule;
+    const modalHeadline = isEditing
+      ? localizeTerm(this, "merchelloShipping_editPostcodeRule", "Edit Postcode Rule")
+      : localizeTerm(this, "merchelloShipping_addPostcodeRule", "Add Postcode Rule");
+    const submitLabel = isEditing
+      ? localizeTerm(this, "merchelloShipping_saveRule", "Save Rule")
+      : localizeTerm(this, "merchelloShipping_addRule", "Add Rule");
 
     return html`
-      <umb-body-layout headline="${isEditing ? 'Edit' : 'Add'} Postcode Rule">
+      <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
           <div class="info-box">
             <uui-icon name="icon-info"></uui-icon>
-            <span>Create rules to block delivery or add surcharges for specific postcodes. Rules are evaluated by specificity - more specific patterns take precedence.</span>
+            <span>${localizeTerm(this, "merchelloShipping_postcodeRuleInfo", "Create rules to block delivery or add surcharges for specific postcodes. Rules are evaluated by specificity – more specific patterns take precedence.")}</span>
           </div>
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="countryCode" required>Country</uui-label>
+            <uui-label slot="label" for="countryCode" required>${localizeTerm(this, "merchelloCommon_country", "Country")}</uui-label>
             ${this._isLoadingCountries
               ? html`<uui-loader></uui-loader>`
               : html`
                   <uui-select
                     id="countryCode"
-                    label="Country"
+                    label=${localizeTerm(this, "merchelloCommon_country", "Country")}
                     .options=${this._countryOptions}
                     @change=${(e: Event) => (this._countryCode = (e.target as HTMLSelectElement).value)}
                   ></uui-select>
                 `}
-            <div slot="description">The country this rule applies to (postcode formats vary by country)</div>
+            <div slot="description">${localizeTerm(this, "merchelloShipping_postcodeRuleCountryDescription", "The country this rule applies to (postcode formats vary by country)")}</div>
           </uui-form-layout-item>
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="matchType" required>Match Type</uui-label>
+            <uui-label slot="label" for="matchType" required>${localizeTerm(this, "merchelloShipping_matchType", "Match Type")}</uui-label>
             <uui-select
               id="matchType"
-              label="Match type"
+              label=${localizeTerm(this, "merchelloShipping_matchType", "Match Type")}
               .options=${this._matchTypeOptions}
               @change=${(e: Event) => (this._matchType = (e.target as HTMLSelectElement).value as PostcodeMatchType)}
             ></uui-select>
-            <div slot="description">How the pattern should be matched against customer postcodes</div>
+            <div slot="description">${localizeTerm(this, "merchelloShipping_matchTypeDescription", "How the pattern should be matched against customer postcodes")}</div>
           </uui-form-layout-item>
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="pattern" required>Pattern</uui-label>
+            <uui-label slot="label" for="pattern" required>${localizeTerm(this, "merchelloShipping_pattern", "Pattern")}</uui-label>
             <uui-input
               id="pattern"
-              label="Postcode pattern"
+              label=${localizeTerm(this, "merchelloShipping_postcodePattern", "Postcode pattern")}
               .value=${this._pattern}
               @input=${(e: InputEvent) => (this._pattern = (e.target as HTMLInputElement).value)}
               placeholder=${this._patternPlaceholder}
@@ -261,25 +332,25 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
           </uui-form-layout-item>
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="action" required>Action</uui-label>
+            <uui-label slot="label" for="action" required>${localizeTerm(this, "merchelloShipping_action", "Action")}</uui-label>
             <uui-select
               id="action"
-              label="Rule action"
+              label=${localizeTerm(this, "merchelloShipping_ruleAction", "Rule action")}
               .options=${this._actionOptions}
               @change=${(e: Event) => (this._action = (e.target as HTMLSelectElement).value as PostcodeRuleAction)}
             ></uui-select>
-            <div slot="description">What happens when a customer's postcode matches this rule</div>
+            <div slot="description">${localizeTerm(this, "merchelloShipping_ruleActionDescription", "What happens when a customer's postcode matches this rule")}</div>
           </uui-form-layout-item>
 
           ${this._action === "Surcharge"
             ? html`
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="surcharge" required>Surcharge Amount</uui-label>
+                  <uui-label slot="label" for="surcharge" required>${localizeTerm(this, "merchelloShipping_surchargeAmount", "Surcharge Amount")}</uui-label>
                   <div class="cost-input-wrapper">
                     <span class="currency-symbol">${this._currencySymbol}</span>
                     <uui-input
                       id="surcharge"
-                      label="Surcharge amount"
+                      label=${localizeTerm(this, "merchelloShipping_surchargeAmount", "Surcharge Amount")}
                       type="number"
                       step="0.01"
                       min="0.01"
@@ -288,35 +359,39 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
                       placeholder="0.00"
                     ></uui-input>
                   </div>
-                  <div slot="description">Additional amount added to shipping cost for matching postcodes</div>
+                  <div slot="description">${localizeTerm(this, "merchelloShipping_postcodeSurchargeDescription", "Additional amount added to shipping cost for matching postcodes")}</div>
                 </uui-form-layout-item>
               `
             : nothing}
 
           <uui-form-layout-item>
-            <uui-label slot="label" for="description">Description</uui-label>
+            <uui-label slot="label" for="description">${localizeTerm(this, "merchelloCommon_description", "Description")}</uui-label>
             <uui-input
               id="description"
-              label="Rule description"
+              label=${localizeTerm(this, "merchelloShipping_ruleDescription", "Rule description")}
               .value=${this._description}
               @input=${(e: InputEvent) => (this._description = (e.target as HTMLInputElement).value)}
-              placeholder="e.g., Scottish Highlands surcharge"
+              placeholder=${localizeTerm(this, "merchelloShipping_ruleDescriptionPlaceholder", "e.g., Scottish Highlands surcharge")}
             ></uui-input>
-            <div slot="description">Optional note to help identify this rule in the list</div>
+            <div slot="description">${localizeTerm(this, "merchelloShipping_ruleDescriptionHelp", "Optional note to help identify this rule in the list")}</div>
           </uui-form-layout-item>
         </div>
 
         <div slot="actions">
-          <uui-button label="Cancel" @click=${this._close}>Cancel</uui-button>
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            @click=${this._close}>
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          </uui-button>
           <uui-button
             look="primary"
             color="positive"
-            label="${isEditing ? 'Save Rule' : 'Add Rule'}"
+            label=${submitLabel}
             ?disabled=${this._isSaving || !this._countryCode || !this._pattern}
             @click=${this._save}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
-            ${isEditing ? "Save Rule" : "Add Rule"}
+            ${submitLabel}
           </uui-button>
         </div>
       </umb-body-layout>

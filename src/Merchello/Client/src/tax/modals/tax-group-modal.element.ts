@@ -12,6 +12,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import type { TaxGroupRateDto } from "@tax/types/tax.types.js";
 import { formatNumber } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-tax-group-modal")
 export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
@@ -63,7 +64,10 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: "Failed to load tax rates" },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: localizeTerm(this, "merchelloTax_failedToLoadTaxRates", "Failed to load tax rates"),
+        },
       });
       return;
     }
@@ -75,14 +79,26 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
     const errors: Record<string, string> = {};
 
     if (!this._name.trim()) {
-      errors.name = "Tax group name is required";
+      errors.name = localizeTerm(
+        this,
+        "merchelloTax_taxGroupNameRequired",
+        "Tax group name is required",
+      );
     }
 
     const percentage = parseFloat(this._taxPercentage);
     if (isNaN(percentage)) {
-      errors.taxPercentage = "Tax percentage is required";
+      errors.taxPercentage = localizeTerm(
+        this,
+        "merchelloTax_taxPercentageRequired",
+        "Tax percentage is required",
+      );
     } else if (percentage < 0 || percentage > 100) {
-      errors.taxPercentage = "Tax percentage must be between 0 and 100";
+      errors.taxPercentage = localizeTerm(
+        this,
+        "merchelloTax_taxPercentageRange",
+        "Tax percentage must be between 0 and 100",
+      );
     }
 
     this._errors = errors;
@@ -100,7 +116,9 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
       // Update existing tax group
       const taxGroupId = this.data?.taxGroup?.id;
       if (!taxGroupId) {
-        this._errors = { general: "Tax group ID is missing" };
+        this._errors = {
+          general: localizeTerm(this, "merchelloTax_taxGroupIdMissing", "Tax group ID is missing"),
+        };
         this._isSaving = false;
         return;
       }
@@ -179,9 +197,14 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
 
     const confirm = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Delete Tax Rate",
-        content: `Delete the tax rate for ${locationLabel}.`,
-        confirmLabel: "Delete",
+        headline: localizeTerm(this, "merchelloTax_deleteTaxRateHeadline", "Delete Tax Rate"),
+        content: localizeTerm(
+          this,
+          "merchelloTax_deleteTaxRateConfirm",
+          "Delete the tax rate for %0%.",
+          locationLabel,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
       },
     });
@@ -198,13 +221,19 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
 
     if (error) {
       this.#notificationContext?.peek("danger", {
-        data: { headline: "Error", message: error.message },
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: error.message,
+        },
       });
       return;
     }
 
     this.#notificationContext?.peek("positive", {
-      data: { headline: "Success", message: "Tax rate deleted" },
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloTax_taxRateDeleted", "Tax rate deleted"),
+      },
     });
 
     await this._loadRates();
@@ -215,19 +244,22 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
       <div class="rates-section">
         <div class="rates-header">
           <div class="rates-title">
-            <label>Regional Tax Rates</label>
-            <span class="hint"
-              >Define tax rates per country or state. If no rate exists for a customer's location, 0%
-              tax will be applied.</span
-            >
+            <label>${localizeTerm(this, "merchelloTax_regionalTaxRates", "Regional Tax Rates")}</label>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloTax_regionalTaxRatesHint",
+                "Define tax rates per country or state. If no rate exists for a customer's location, 0% tax will be applied.",
+              )}
+            </span>
           </div>
           <uui-button
             look="outline"
-            label="Add Rate"
+            label=${localizeTerm(this, "merchelloTax_addRate", "Add Rate")}
             @click=${this._handleAddRate}
             ?disabled=${this._isLoadingRates}>
             <uui-icon name="icon-add"></uui-icon>
-            Add Rate
+            ${localizeTerm(this, "merchelloTax_addRate", "Add Rate")}
           </uui-button>
         </div>
 
@@ -237,16 +269,28 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="empty-rates">
                   <uui-icon name="icon-globe"></uui-icon>
-                  <p>No regional rates defined</p>
-                  <span>Add regional rates to apply location-specific tax percentages</span>
+                  <p>${localizeTerm(this, "merchelloTax_noRegionalRates", "No regional rates defined")}</p>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloTax_noRegionalRatesHint",
+                      "Add regional rates to apply location-specific tax percentages",
+                    )}
+                  </span>
                 </div>
               `
             : html`
                 <uui-table>
                   <uui-table-head>
-                    <uui-table-head-cell>Country</uui-table-head-cell>
-                    <uui-table-head-cell>State/Province</uui-table-head-cell>
-                    <uui-table-head-cell style="text-align: right">Rate</uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloCommon_country", "Country")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell style="text-align: right">
+                      ${localizeTerm(this, "merchelloTax_rate", "Rate")}
+                    </uui-table-head-cell>
                     <uui-table-head-cell style="width: 100px"></uui-table-head-cell>
                   </uui-table-head>
                   ${this._rates.map(
@@ -256,7 +300,9 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
                           ${rate.countryName ?? rate.countryCode}
                         </uui-table-cell>
                         <uui-table-cell>
-                          ${rate.regionName ?? rate.regionCode ?? "All regions"}
+                          ${rate.regionName ??
+                          rate.regionCode ??
+                          localizeTerm(this, "merchelloTax_allRegions", "All regions")}
                         </uui-table-cell>
                         <uui-table-cell style="text-align: right">
                           ${formatNumber(rate.taxPercentage, 2)}%
@@ -266,7 +312,7 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
                             <uui-button
                               look="default"
                               compact
-                              label="Edit"
+                              label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                               @click=${() => this._handleEditRate(rate)}
                               ?disabled=${this._isDeletingRate === rate.id}>
                               <uui-icon name="icon-edit"></uui-icon>
@@ -274,7 +320,7 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
                             <uui-button
                               look="default"
                               compact
-                              label="Delete"
+                              label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                               @click=${() => this._handleDeleteRate(rate)}
                               ?disabled=${this._isDeletingRate === rate.id}>
                               ${this._isDeletingRate === rate.id
@@ -293,9 +339,15 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
   }
 
   override render() {
-    const headline = this._isEditMode ? "Edit Tax Group" : "Add Tax Group";
-    const saveLabel = this._isEditMode ? "Save Changes" : "Create Tax Group";
-    const savingLabel = this._isEditMode ? "Saving..." : "Creating...";
+    const headline = this._isEditMode
+      ? localizeTerm(this, "merchelloTax_editTaxGroup", "Edit Tax Group")
+      : localizeTerm(this, "merchelloTax_addTaxGroup", "Add Tax Group");
+    const saveLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+      : localizeTerm(this, "merchelloTax_createTaxGroup", "Create Tax Group");
+    const savingLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : localizeTerm(this, "merchelloCommon_creating", "Creating...");
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -305,20 +357,35 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
             : nothing}
 
           <div class="form-row">
-            <label for="tax-group-name">Name <span class="required">*</span></label>
+            <label for="tax-group-name">
+              ${localizeTerm(this, "merchelloCommon_name", "Name")} <span class="required">*</span>
+            </label>
             <uui-input
               id="tax-group-name"
               .value=${this._name}
               @input=${(e: Event) => (this._name = (e.target as HTMLInputElement).value)}
-              placeholder="e.g., Standard VAT"
-              label="Tax group name">
+              placeholder=${localizeTerm(
+                this,
+                "merchelloTax_taxGroupNamePlaceholder",
+                "e.g., Standard VAT",
+              )}
+              label=${localizeTerm(this, "merchelloTax_taxGroupNameAria", "Tax group name")}>
             </uui-input>
-            <span class="hint">A descriptive name for this tax rate</span>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloTax_taxGroupNameHint",
+                "A descriptive name for this tax rate",
+              )}
+            </span>
             ${this._errors.name ? html`<span class="error">${this._errors.name}</span>` : nothing}
           </div>
 
           <div class="form-row">
-            <label for="tax-percentage">Default Tax Rate (%) <span class="required">*</span></label>
+            <label for="tax-percentage">
+              ${localizeTerm(this, "merchelloTax_defaultTaxRateLabel", "Default Tax Rate (%)")}
+              <span class="required">*</span>
+            </label>
             <uui-input
               id="tax-percentage"
               type="number"
@@ -327,10 +394,16 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
               step="0.01"
               .value=${this._taxPercentage}
               @input=${(e: Event) => (this._taxPercentage = (e.target as HTMLInputElement).value)}
-              placeholder="e.g., 20"
-              label="Tax percentage">
+              placeholder=${localizeTerm(this, "merchelloTax_taxPercentagePlaceholder", "e.g., 20")}
+              label=${localizeTerm(this, "merchelloTax_taxPercentageAria", "Tax percentage")}>
             </uui-input>
-            <span class="hint">Fallback rate used when no regional rate matches the customer's location.</span>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloTax_defaultTaxRateHint",
+                "Fallback rate used when no regional rate matches the customer's location.",
+              )}
+            </span>
             ${this._errors.taxPercentage ? html`<span class="error">${this._errors.taxPercentage}</span>` : nothing}
           </div>
 
@@ -338,8 +411,12 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button label="Cancel" look="secondary" @click=${this._handleCancel}>
-            Cancel
+          <uui-button
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            look="secondary"
+            @click=${this._handleCancel}
+          >
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
           </uui-button>
           <uui-button
             label=${saveLabel}

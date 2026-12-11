@@ -12,6 +12,7 @@ import type {
 import { WebhookAuthType, getAuthTypeOptions } from "@webhooks/types/webhooks.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 const WEBHOOK_SUBSCRIPTION_FORM_ID = "MerchelloWebhookSubscriptionForm";
 
@@ -117,25 +118,41 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     const trimmedUrl = this._targetUrl.trim();
 
     if (!trimmedName) {
-      errors.name = "Name is required";
+      errors.name = localizeTerm(this, "merchelloWebhooks_nameRequired", "Name is required");
     } else if (trimmedName.length > 200) {
-      errors.name = "Name must be 200 characters or fewer";
+      errors.name = localizeTerm(
+        this,
+        "merchelloWebhooks_nameMaxLength",
+        "Name must be 200 characters or fewer",
+      );
     }
 
     if (!this._topic) {
-      errors.topic = "Topic is required";
+      errors.topic = localizeTerm(this, "merchelloWebhooks_topicRequired", "Topic is required");
     }
 
     if (!trimmedUrl) {
-      errors.targetUrl = "Target URL is required";
+      errors.targetUrl = localizeTerm(
+        this,
+        "merchelloWebhooks_targetUrlRequired",
+        "Target URL is required",
+      );
     } else {
       try {
         const parsed = new URL(trimmedUrl);
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          errors.targetUrl = "Only HTTP and HTTPS URLs are allowed";
+          errors.targetUrl = localizeTerm(
+            this,
+            "merchelloWebhooks_onlyHttpHttpsAllowed",
+            "Only HTTP and HTTPS URLs are allowed",
+          );
         }
       } catch {
-        errors.targetUrl = "Invalid URL format";
+        errors.targetUrl = localizeTerm(
+          this,
+          "merchelloWebhooks_invalidUrlFormat",
+          "Invalid URL format",
+        );
       }
     }
 
@@ -143,10 +160,18 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
 
     if (this._authType === WebhookAuthType.ApiKey) {
       if (!this._authHeaderName.trim()) {
-        errors.authHeaderName = "Header name is required for API Key auth";
+        errors.authHeaderName = localizeTerm(
+          this,
+          "merchelloWebhooks_headerNameRequired",
+          "Header name is required for API Key auth",
+        );
       }
       if (requiresCredential && !this._authHeaderValue.trim()) {
-        errors.authHeaderValue = "API key value is required";
+        errors.authHeaderValue = localizeTerm(
+          this,
+          "merchelloWebhooks_apiKeyRequired",
+          "API key value is required",
+        );
       }
     }
 
@@ -154,13 +179,25 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       if (requiresCredential && !this._authHeaderValue.trim()) {
         errors.authHeaderValue =
           this._authType === WebhookAuthType.BearerToken
-            ? "Bearer token is required"
-            : "Basic auth credentials are required";
+            ? localizeTerm(
+                this,
+                "merchelloWebhooks_bearerTokenRequired",
+                "Bearer token is required",
+              )
+            : localizeTerm(
+                this,
+                "merchelloWebhooks_basicAuthRequired",
+                "Basic auth credentials are required",
+              );
       }
     }
 
     if (Number.isNaN(this._timeoutSeconds) || this._timeoutSeconds < 1 || this._timeoutSeconds > 300) {
-      errors.timeoutSeconds = "Timeout must be between 1 and 300 seconds";
+      errors.timeoutSeconds = localizeTerm(
+        this,
+        "merchelloWebhooks_timeoutRangeError",
+        "Timeout must be between 1 and 300 seconds",
+      );
     }
 
     const seenHeaders = new Set<string>();
@@ -171,12 +208,21 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
         continue;
       }
       if (!key) {
-        errors.headers = "Header name is required when a header value is entered";
+        errors.headers = localizeTerm(
+          this,
+          "merchelloWebhooks_headerNameRequiredWhenValue",
+          "Header name is required when a header value is entered",
+        );
         break;
       }
       const lowerKey = key.toLowerCase();
       if (seenHeaders.has(lowerKey)) {
-        errors.headers = `Duplicate custom header name: ${key}`;
+        errors.headers = localizeTerm(
+          this,
+          "merchelloWebhooks_duplicateHeaderName",
+          "Duplicate custom header name: %0%",
+          key,
+        );
         break;
       }
       seenHeaders.add(lowerKey);
@@ -219,7 +265,10 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     }
 
     if (!this._targetUrl.trim()) {
-      this._pingResult = { success: false, message: "Enter a URL first" };
+      this._pingResult = {
+        success: false,
+        message: localizeTerm(this, "merchelloWebhooks_enterUrlFirst", "Enter a URL first"),
+      };
       return;
     }
 
@@ -237,9 +286,19 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     }
 
     if (data?.success) {
-      this._pingResult = { success: true, message: `Connected successfully (${data.durationMs}ms)` };
+      this._pingResult = {
+        success: true,
+        message: localizeTerm(
+          this,
+          "merchelloWebhooks_connectedSuccessfully",
+          "Connected successfully (%0%ms)",
+          data.durationMs,
+        ),
+      };
     } else {
-      const fallback = data?.statusCode ? `HTTP ${data.statusCode}` : "Connection failed";
+      const fallback = data?.statusCode
+        ? localizeTerm(this, "merchelloWebhooks_httpStatusCode", "HTTP %0%", data.statusCode)
+        : localizeTerm(this, "merchelloWebhooks_connectionFailed", "Connection failed");
       this._pingResult = { success: false, message: data?.errorMessage ?? fallback };
     }
   }
@@ -250,16 +309,28 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     if (!this.#modalManager) {
       this._errors = {
         ...this._errors,
-        general: "Secret regeneration confirmation is unavailable. Refresh and try again.",
+        general: localizeTerm(
+          this,
+          "merchelloWebhooks_regenerateUnavailableShort",
+          "Secret regeneration confirmation is unavailable. Refresh and try again.",
+        ),
       };
       return;
     }
 
     const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
-        headline: "Regenerate secret",
-        content: "Generate a new HMAC secret and invalidate the current one.",
-        confirmLabel: "Regenerate",
+        headline: localizeTerm(
+          this,
+          "merchelloWebhooks_regenerateSecretHeadline",
+          "Regenerate secret",
+        ),
+        content: localizeTerm(
+          this,
+          "merchelloWebhooks_regenerateSecretContent",
+          "Generate a new HMAC secret and invalidate the current one.",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloWebhooks_regenerateButton", "Regenerate"),
         color: "warning",
       },
     });
@@ -310,7 +381,11 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     } catch {
       this._errors = {
         ...this._errors,
-        general: "Could not copy secret to clipboard.",
+        general: localizeTerm(
+          this,
+          "merchelloWebhooks_couldNotCopySecret",
+          "Could not copy secret to clipboard.",
+        ),
       };
     }
   }
@@ -328,7 +403,13 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     if (this._isEditMode) {
       const subscriptionId = this.data?.subscription?.id;
       if (!subscriptionId) {
-        this._errors = { general: "Subscription ID is missing" };
+        this._errors = {
+          general: localizeTerm(
+            this,
+            "merchelloWebhooks_subscriptionIdMissing",
+            "Subscription ID is missing",
+          ),
+        };
         this._isSaving = false;
         return;
       }
@@ -421,7 +502,11 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
 
   private _getTopicOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [
-      { name: "Select a topic...", value: "", selected: !this._topic },
+      {
+        name: localizeTerm(this, "merchelloWebhooks_selectTopicOption", "Select a topic..."),
+        value: "",
+        selected: !this._topic,
+      },
     ];
 
     for (const category of this._topics) {
@@ -445,8 +530,14 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
   }
 
   private _renderCreatedSecretView(): unknown {
+    const doneLabel = localizeTerm(this, "merchelloCommon_done", "Done");
     return html`
-      <umb-body-layout headline="Webhook Created">
+      <umb-body-layout
+        headline=${localizeTerm(
+          this,
+          "merchelloWebhooks_webhookCreatedHeadline",
+          "Webhook Created",
+        )}>
         <div id="main">
           ${this._errors.general
             ? html`
@@ -457,32 +548,65 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               `
             : nothing}
 
-          <uui-box headline="Copy Your Signing Secret">
+          <uui-box
+            headline=${localizeTerm(
+              this,
+              "merchelloWebhooks_copySigningSecretHeadline",
+              "Copy Your Signing Secret",
+            )}>
             <div class="created-secret-content">
               <div class="success-banner" role="status">
                 <uui-icon name="icon-check"></uui-icon>
-                <span>Webhook subscription "${this._name.trim()}" was created.</span>
+                <span>
+                  ${localizeTerm(
+                    this,
+                    "merchelloWebhooks_webhookCreatedBanner",
+                    'Webhook subscription "%0%" was created.',
+                    this._name.trim(),
+                  )}
+                </span>
               </div>
 
               <p class="secret-notice">
-                Store this signing secret securely in your webhook consumer now. For security, it will
-                <strong>not</strong> be shown again once you close this dialog (you can regenerate a new secret at any time).
+                ${localizeTerm(
+                  this,
+                  "merchelloWebhooks_secretNoticePart1",
+                  "Store this signing secret securely in your webhook consumer now. For security, it will",
+                )}
+                <strong>${localizeTerm(this, "merchelloWebhooks_secretNoticeNot", "not")}</strong>
+                ${localizeTerm(
+                  this,
+                  "merchelloWebhooks_secretNoticePart2",
+                  "be shown again once you close this dialog (you can regenerate a new secret at any time).",
+                )}
               </p>
 
               <uui-form-layout-item>
-                <uui-label slot="label">HMAC Signing Secret</uui-label>
+                <uui-label slot="label">
+                  ${localizeTerm(
+                    this,
+                    "merchelloWebhooks_hmacSigningSecretLabel",
+                    "HMAC Signing Secret",
+                  )}
+                </uui-label>
                 <div class="inline-input-actions">
                   <uui-input
                     type=${this._showSecret ? "text" : "password"}
                     .value=${this._createdSecret ?? ""}
                     readonly
-                    label="Generated HMAC signing secret">
+                    label=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_generatedHmacSecretAria",
+                      "Generated HMAC signing secret",
+                    )}>
                   </uui-input>
                   <uui-button
                     type="button"
                     look="secondary"
                     compact
-                    label=${this._showSecret ? "Hide" : "Show"}
+                    label=${this._showSecret
+                      ? localizeTerm(this, "merchelloWebhooks_hideLabel", "Hide")
+                      : localizeTerm(this, "merchelloWebhooks_showLabel", "Show")}
                     @click=${() => (this._showSecret = !this._showSecret)}>
                     <uui-icon name=${this._showSecret ? "icon-eye" : "icon-eye-slash"}></uui-icon>
                   </uui-button>
@@ -491,14 +615,20 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                     look="primary"
                     color="positive"
                     compact
-                    label="Copy secret"
+                    label=${localizeTerm(this, "merchelloWebhooks_copySecretAria", "Copy secret")}
                     @click=${this._handleCopySecret}>
                     <uui-icon name="icon-documents"></uui-icon>
-                    ${this._secretCopied ? "Copied" : "Copy"}
+                    ${this._secretCopied
+                      ? localizeTerm(this, "merchelloCommon_copied", "Copied")
+                      : localizeTerm(this, "merchelloCommon_copy", "Copy")}
                   </uui-button>
                 </div>
                 ${this._secretCopied
-                  ? html`<span class="success-message" role="status">Signing secret copied to clipboard.</span>`
+                  ? html`<span class="success-message" role="status">${localizeTerm(
+                      this,
+                      "merchelloWebhooks_signingSecretCopiedStatus",
+                      "Signing secret copied to clipboard.",
+                    )}</span>`
                   : nothing}
               </uui-form-layout-item>
             </div>
@@ -508,27 +638,46 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
         <uui-button
           slot="actions"
           type="button"
-          label="Done"
+          label=${doneLabel}
           look="primary"
           color="positive"
           @click=${this._handleDoneAfterCreate}>
-          Done
+          ${doneLabel}
         </uui-button>
       </umb-body-layout>
     `;
   }
 
   private _renderAuthFields(): unknown {
+    const hmacSecretLabel = localizeTerm(this, "merchelloWebhooks_hmacSecretLabel", "HMAC Secret");
+    const leaveBlankPlaceholder = localizeTerm(
+      this,
+      "merchelloWebhooks_leaveBlankKeepExisting",
+      "Leave blank to keep existing",
+    );
+
     if (this._authType === WebhookAuthType.HmacSha256 || this._authType === WebhookAuthType.HmacSha512) {
       if (!this._isEditMode) {
         return html`
           <uui-form-layout-item>
-            <uui-label slot="label">HMAC Secret</uui-label>
+            <uui-label slot="label">${hmacSecretLabel}</uui-label>
             <div class="info-box">
               <uui-icon name="icon-lock"></uui-icon>
-              <span>An HMAC secret will be generated automatically and shown once when you save.</span>
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloWebhooks_hmacGeneratedAutomatically",
+                  "An HMAC secret will be generated automatically and shown once when you save.",
+                )}
+              </span>
             </div>
-            <span class="hint">Use this secret to verify webhook signatures in your receiver.</span>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloWebhooks_hmacVerifyHint",
+                "Use this secret to verify webhook signatures in your receiver.",
+              )}
+            </span>
           </uui-form-layout-item>
         `;
       }
@@ -536,20 +685,26 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       const hasSecret = this._secret.length > 0;
       return html`
         <uui-form-layout-item>
-          <uui-label slot="label">HMAC Secret</uui-label>
+          <uui-label slot="label">${hmacSecretLabel}</uui-label>
           <div class="inline-input-actions">
             <uui-input
               type=${hasSecret && this._showSecret ? "text" : "password"}
               .value=${this._secret}
-              placeholder="Hidden — regenerate to reveal"
+              placeholder=${localizeTerm(
+                this,
+                "merchelloWebhooks_secretHiddenPlaceholder",
+                "Hidden — regenerate to reveal",
+              )}
               readonly
-              label="HMAC secret">
+              label=${hmacSecretLabel}>
             </uui-input>
             <uui-button
               type="button"
               look="secondary"
               compact
-              label=${this._showSecret ? "Hide" : "Show"}
+              label=${this._showSecret
+                ? localizeTerm(this, "merchelloWebhooks_hideLabel", "Hide")
+                : localizeTerm(this, "merchelloWebhooks_showLabel", "Show")}
               ?disabled=${!hasSecret}
               @click=${() => (this._showSecret = !this._showSecret)}>
               <uui-icon name=${this._showSecret ? "icon-eye" : "icon-eye-slash"}></uui-icon>
@@ -558,7 +713,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               type="button"
               look="secondary"
               compact
-              label="Copy"
+              label=${localizeTerm(this, "merchelloCommon_copy", "Copy")}
               ?disabled=${!hasSecret}
               @click=${this._handleCopySecret}>
               <uui-icon name="icon-documents"></uui-icon>
@@ -567,19 +722,31 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               type="button"
               look="secondary"
               compact
-              label="Regenerate"
+              label=${localizeTerm(this, "merchelloWebhooks_regenerateButton", "Regenerate")}
               ?disabled=${this._isRegenerating}
               @click=${this._handleRegenerateSecret}>
               <uui-icon name="icon-refresh"></uui-icon>
             </uui-button>
           </div>
           ${this._secretCopied
-            ? html`<span class="success-message" role="status">Signing secret copied to clipboard.</span>`
+            ? html`<span class="success-message" role="status">${localizeTerm(
+                this,
+                "merchelloWebhooks_signingSecretCopiedStatus",
+                "Signing secret copied to clipboard.",
+              )}</span>`
             : nothing}
           <span class="hint">
             ${hasSecret
-              ? "Copy this secret now. It will not be shown again once you close this dialog."
-              : "Existing secrets are hidden for security. Regenerating immediately invalidates the current secret."}
+              ? localizeTerm(
+                  this,
+                  "merchelloWebhooks_secretCopyNowHint",
+                  "Copy this secret now. It will not be shown again once you close this dialog.",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloWebhooks_secretExistingHiddenHint",
+                  "Existing secrets are hidden for security. Regenerating immediately invalidates the current secret.",
+                )}
           </span>
         </uui-form-layout-item>
       `;
@@ -588,32 +755,44 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     const requiresCredential = this._needsAuthHeaderValue();
 
     if (this._authType === WebhookAuthType.ApiKey) {
+      const headerNameLabel = localizeTerm(
+        this,
+        "merchelloWebhooks_headerNameLabel",
+        "Header Name",
+      );
+      const apiKeyLabel = localizeTerm(this, "merchelloWebhooks_apiKeyLabel", "API Key");
       return html`
         <uui-form-layout-item>
-          <uui-label slot="label" for="auth-header-name" required>Header Name</uui-label>
+          <uui-label slot="label" for="auth-header-name" required>${headerNameLabel}</uui-label>
           <uui-input
             id="auth-header-name"
             name="authHeaderName"
             .value=${this._authHeaderName}
             @input=${(e: Event) => (this._authHeaderName = (e.target as HTMLInputElement).value)}
             maxlength="100"
-            placeholder="e.g., X-API-Key"
+            placeholder=${localizeTerm(
+              this,
+              "merchelloWebhooks_headerNamePlaceholder",
+              "e.g., X-API-Key",
+            )}
             required
-            label="Header name">
+            label=${headerNameLabel}>
           </uui-input>
           ${this._errors.authHeaderName ? html`<span class="error" role="alert">${this._errors.authHeaderName}</span>` : nothing}
         </uui-form-layout-item>
         <uui-form-layout-item>
-          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>API Key</uui-label>
+          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>${apiKeyLabel}</uui-label>
           <uui-input
             id="auth-header-value"
             name="authHeaderValue"
             type="password"
             .value=${this._authHeaderValue}
             @input=${(e: Event) => (this._authHeaderValue = (e.target as HTMLInputElement).value)}
-            placeholder=${requiresCredential ? "Enter API key" : "Leave blank to keep existing"}
+            placeholder=${requiresCredential
+              ? localizeTerm(this, "merchelloWebhooks_enterApiKeyPlaceholder", "Enter API key")
+              : leaveBlankPlaceholder}
             ?required=${requiresCredential}
-            label="API key">
+            label=${apiKeyLabel}>
           </uui-input>
           ${this._errors.authHeaderValue ? html`<span class="error" role="alert">${this._errors.authHeaderValue}</span>` : nothing}
         </uui-form-layout-item>
@@ -621,20 +800,37 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     }
 
     if (this._authType === WebhookAuthType.BearerToken) {
+      const bearerTokenLabel = localizeTerm(
+        this,
+        "merchelloWebhooks_bearerTokenLabel",
+        "Bearer Token",
+      );
       return html`
         <uui-form-layout-item>
-          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>Bearer Token</uui-label>
+          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>${bearerTokenLabel}</uui-label>
           <uui-input
             id="auth-header-value"
             name="authHeaderValue"
             type="password"
             .value=${this._authHeaderValue}
             @input=${(e: Event) => (this._authHeaderValue = (e.target as HTMLInputElement).value)}
-            placeholder=${requiresCredential ? "Enter bearer token" : "Leave blank to keep existing"}
+            placeholder=${requiresCredential
+              ? localizeTerm(
+                  this,
+                  "merchelloWebhooks_enterBearerTokenPlaceholder",
+                  "Enter bearer token",
+                )
+              : leaveBlankPlaceholder}
             ?required=${requiresCredential}
-            label="Bearer token">
+            label=${bearerTokenLabel}>
           </uui-input>
-          <span class="hint">Requests include: Authorization: Bearer &lt;token&gt;.</span>
+          <span class="hint">
+            ${localizeTerm(
+              this,
+              "merchelloWebhooks_bearerTokenHint",
+              "Requests include: Authorization: Bearer <token>.",
+            )}
+          </span>
           ${this._errors.authHeaderValue ? html`<span class="error" role="alert">${this._errors.authHeaderValue}</span>` : nothing}
         </uui-form-layout-item>
       `;
@@ -643,18 +839,32 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     if (this._authType === WebhookAuthType.BasicAuth) {
       return html`
         <uui-form-layout-item>
-          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>Credentials</uui-label>
+          <uui-label slot="label" for="auth-header-value" ?required=${requiresCredential}>
+            ${localizeTerm(this, "merchelloWebhooks_credentialsLabel", "Credentials")}
+          </uui-label>
           <uui-input
             id="auth-header-value"
             name="authHeaderValue"
             type="password"
             .value=${this._authHeaderValue}
             @input=${(e: Event) => (this._authHeaderValue = (e.target as HTMLInputElement).value)}
-            placeholder=${requiresCredential ? "username:password" : "Leave blank to keep existing"}
+            placeholder=${requiresCredential
+              ? localizeTerm(this, "merchelloWebhooks_basicAuthPlaceholder", "username:password")
+              : leaveBlankPlaceholder}
             ?required=${requiresCredential}
-            label="Basic auth credentials">
+            label=${localizeTerm(
+              this,
+              "merchelloWebhooks_basicAuthAria",
+              "Basic auth credentials",
+            )}>
           </uui-input>
-          <span class="hint">Use username:password. Merchello sends the base64 encoded value.</span>
+          <span class="hint">
+            ${localizeTerm(
+              this,
+              "merchelloWebhooks_basicAuthHint",
+              "Use username:password. Merchello sends the base64 encoded value.",
+            )}
+          </span>
           ${this._errors.authHeaderValue ? html`<span class="error" role="alert">${this._errors.authHeaderValue}</span>` : nothing}
         </uui-form-layout-item>
       `;
@@ -664,33 +874,59 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
   }
 
   private _renderCustomHeaders(): unknown {
+    const addHeaderLabel = localizeTerm(this, "merchelloWebhooks_addHeaderButton", "Add Header");
     return html`
       <uui-form-layout-item>
-        <uui-label slot="label">Custom Headers</uui-label>
+        <uui-label slot="label">
+          ${localizeTerm(this, "merchelloWebhooks_customHeadersLabel", "Custom Headers")}
+        </uui-label>
         <div class="headers-editor">
           ${this._headers.map(
             (entry, index) => html`
               <div class="header-row">
                 <uui-input
-                  placeholder="Header name (e.g., X-Source)"
+                  placeholder=${localizeTerm(
+                    this,
+                    "merchelloWebhooks_customHeaderNamePlaceholder",
+                    "Header name (e.g., X-Source)",
+                  )}
                   .value=${entry.key}
                   @input=${(e: Event) =>
                     this._handleHeaderChange(index, "key", (e.target as HTMLInputElement).value)}
-                  label=${`Custom header ${index + 1} name`}>
+                  label=${localizeTerm(
+                    this,
+                    "merchelloWebhooks_customHeaderNameAria",
+                    "Custom header %0% name",
+                    index + 1,
+                  )}>
                 </uui-input>
                 <uui-input
-                  placeholder="Header value"
+                  placeholder=${localizeTerm(
+                    this,
+                    "merchelloWebhooks_customHeaderValuePlaceholder",
+                    "Header value",
+                  )}
                   .value=${entry.value}
                   @input=${(e: Event) =>
                     this._handleHeaderChange(index, "value", (e.target as HTMLInputElement).value)}
-                  label=${`Custom header ${index + 1} value`}>
+                  label=${localizeTerm(
+                    this,
+                    "merchelloWebhooks_customHeaderValueAria",
+                    "Custom header %0% value",
+                    index + 1,
+                  )}>
                 </uui-input>
                 <uui-button
                   type="button"
                   look="secondary"
                   color="danger"
                   compact
-                  label=${`Remove header ${index + 1}`}
+                  label=${localizeTerm(
+                    this,
+                    "merchelloWebhooks_removeHeaderAria",
+                    "Remove header %0%",
+                    index + 1,
+                  )}
                   @click=${() => this._handleRemoveHeader(index)}>
                   <uui-icon name="icon-trash"></uui-icon>
                 </uui-button>
@@ -702,14 +938,20 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
               type="button"
               look="placeholder"
               compact
-              label="Add Header"
+              label=${addHeaderLabel}
               @click=${this._handleAddHeader}>
               <uui-icon name="icon-add"></uui-icon>
-              Add Header
+              ${addHeaderLabel}
             </uui-button>
           </div>
         </div>
-        <span class="hint">Optional HTTP headers included with each delivery (values are encrypted at rest). Reserved X-Merchello-* headers cannot be overridden.</span>
+        <span class="hint">
+          ${localizeTerm(
+            this,
+            "merchelloWebhooks_customHeadersHint",
+            "Optional HTTP headers included with each delivery (values are encrypted at rest). Reserved X-Merchello-* headers cannot be overridden.",
+          )}
+        </span>
         ${this._errors.headers ? html`<span class="error" role="alert">${this._errors.headers}</span>` : nothing}
       </uui-form-layout-item>
     `;
@@ -720,9 +962,17 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
       return this._renderCreatedSecretView();
     }
 
-    const headline = this._isEditMode ? "Edit Webhook" : "Add Webhook";
-    const saveLabel = this._isEditMode ? "Save Changes" : "Create Webhook";
-    const savingLabel = this._isEditMode ? "Saving..." : "Creating...";
+    const headline = this._isEditMode
+      ? localizeTerm(this, "merchelloWebhooks_editWebhookHeadline", "Edit Webhook")
+      : localizeTerm(this, "merchelloWebhooks_addWebhook", "Add Webhook");
+    const saveLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saveChanges", "Save changes")
+      : localizeTerm(this, "merchelloWebhooks_createWebhookButton", "Create Webhook");
+    const savingLabel = this._isEditMode
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : localizeTerm(this, "merchelloCommon_creating", "Creating...");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const targetUrlLabel = localizeTerm(this, "merchelloWebhooks_targetUrlLabel", "Target URL");
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -740,7 +990,9 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
             <uui-form>
               <form id=${WEBHOOK_SUBSCRIPTION_FORM_ID} @submit=${this._handleSave}>
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="webhook-name" required>Name</uui-label>
+                  <uui-label slot="label" for="webhook-name" required>
+                    ${localizeTerm(this, "merchelloCommon_name", "Name")}
+                  </uui-label>
                   <uui-input
                     id="webhook-name"
                     name="webhookName"
@@ -748,28 +1000,50 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                     @input=${(e: Event) => (this._name = (e.target as HTMLInputElement).value)}
                     maxlength="200"
                     required
-                    placeholder="e.g., Order notifications"
-                    label="Webhook name">
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_webhookNamePlaceholder",
+                      "e.g., Order notifications",
+                    )}
+                    label=${localizeTerm(this, "merchelloWebhooks_webhookNameAria", "Webhook name")}>
                   </uui-input>
-                  <span class="hint">A friendly label to identify this webhook in backoffice.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_webhookNameHint",
+                      "A friendly label to identify this webhook in backoffice.",
+                    )}
+                  </span>
                   ${this._errors.name ? html`<span class="error" role="alert">${this._errors.name}</span>` : nothing}
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="webhook-topic" required>Topic</uui-label>
+                  <uui-label slot="label" for="webhook-topic" required>
+                    ${localizeTerm(this, "merchelloWebhooks_colTopic", "Topic")}
+                  </uui-label>
                   <uui-select
                     id="webhook-topic"
                     .options=${this._getTopicOptions()}
                     ?disabled=${this._isEditMode}
                     @change=${(e: Event) => (this._topic = (e.target as HTMLSelectElement).value)}
-                    label="Webhook topic">
+                    label=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_webhookTopicAria",
+                      "Webhook topic",
+                    )}>
                   </uui-select>
-                  <span class="hint">The event that triggers delivery to your endpoint.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_webhookTopicHint",
+                      "The event that triggers delivery to your endpoint.",
+                    )}
+                  </span>
                   ${this._errors.topic ? html`<span class="error" role="alert">${this._errors.topic}</span>` : nothing}
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="webhook-url" required>Target URL</uui-label>
+                  <uui-label slot="label" for="webhook-url" required>${targetUrlLabel}</uui-label>
                   <div class="inline-input-actions">
                     <uui-input
                       id="webhook-url"
@@ -782,16 +1056,18 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                       }}
                       required
                       placeholder="https://example.com/webhook"
-                      label="Target URL">
+                      label=${targetUrlLabel}>
                     </uui-input>
                     <uui-button
                       type="button"
                       look="secondary"
                       compact
-                      label="Test URL"
+                      label=${localizeTerm(this, "merchelloWebhooks_testUrlAria", "Test URL")}
                       ?disabled=${this._isPinging}
                       @click=${this._handlePingUrl}>
-                      ${this._isPinging ? "Testing..." : "Test"}
+                      ${this._isPinging
+                        ? localizeTerm(this, "merchelloCommon_testing", "Testing...")
+                        : localizeTerm(this, "merchelloCommon_test", "Test")}
                     </uui-button>
                   </div>
                   ${this._pingResult
@@ -801,12 +1077,24 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                         </span>
                       `
                     : nothing}
-                  <span class="hint">Use a public HTTPS endpoint that accepts JSON POST requests (redirects are not followed).</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_targetUrlHint",
+                      "Use a public HTTPS endpoint that accepts JSON POST requests (redirects are not followed).",
+                    )}
+                  </span>
                   ${this._errors.targetUrl ? html`<span class="error" role="alert">${this._errors.targetUrl}</span>` : nothing}
                 </uui-form-layout-item>
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="auth-type">Authentication</uui-label>
+                  <uui-label slot="label" for="auth-type">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_authenticationLabel",
+                      "Authentication",
+                    )}
+                  </uui-label>
                   <uui-select
                     id="auth-type"
                     .options=${this._getAuthTypeSelectOptions()}
@@ -814,9 +1102,19 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                       this._authType = Number((e.target as HTMLSelectElement).value);
                       this._authHeaderValue = "";
                     }}
-                    label="Authentication type">
+                    label=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_authTypeAria",
+                      "Authentication type",
+                    )}>
                   </uui-select>
-                  <span class="hint">How Merchello authenticates requests sent to your endpoint.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_authTypeHint",
+                      "How Merchello authenticates requests sent to your endpoint.",
+                    )}
+                  </span>
                 </uui-form-layout-item>
 
                 ${this._renderAuthFields()}
@@ -824,7 +1122,13 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                 ${this._renderCustomHeaders()}
 
                 <uui-form-layout-item>
-                  <uui-label slot="label" for="timeout">Timeout (seconds)</uui-label>
+                  <uui-label slot="label" for="timeout">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_timeoutSecondsLabel",
+                      "Timeout (seconds)",
+                    )}
+                  </uui-label>
                   <uui-input
                     id="timeout"
                     name="timeoutSeconds"
@@ -834,9 +1138,19 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                     min="1"
                     max="300"
                     required
-                    label="Timeout seconds">
+                    label=${localizeTerm(
+                      this,
+                      "merchelloWebhooks_timeoutSecondsAria",
+                      "Timeout seconds",
+                    )}>
                   </uui-input>
-                  <span class="hint">Maximum response wait time (1-300 seconds) before a delivery is treated as failed.</span>
+                  <span class="hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_timeoutSecondsHint",
+                      "Maximum response wait time (1-300 seconds) before a delivery is treated as failed.",
+                    )}
+                  </span>
                   ${this._errors.timeoutSeconds
                     ? html`<span class="error" role="alert">${this._errors.timeoutSeconds}</span>`
                     : nothing}
@@ -845,15 +1159,27 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                 ${this._isEditMode
                   ? html`
                       <uui-form-layout-item>
-                        <uui-label slot="label" for="webhook-active">Status</uui-label>
+                        <uui-label slot="label" for="webhook-active">
+                          ${localizeTerm(this, "merchelloCommon_status", "Status")}
+                        </uui-label>
                         <uui-checkbox
                           id="webhook-active"
                           ?checked=${this._isActive}
                           @change=${(e: Event) => (this._isActive = (e.target as HTMLInputElement).checked)}
-                          label="Active webhook">
-                          Active
+                          label=${localizeTerm(
+                            this,
+                            "merchelloWebhooks_activeWebhookAria",
+                            "Active webhook",
+                          )}>
+                          ${localizeTerm(this, "merchelloCommon_active", "Active")}
                         </uui-checkbox>
-                        <span class="hint">Inactive webhooks do not receive events.</span>
+                        <span class="hint">
+                          ${localizeTerm(
+                            this,
+                            "merchelloWebhooks_inactiveWebhookHint",
+                            "Inactive webhooks do not receive events.",
+                          )}
+                        </span>
                       </uui-form-layout-item>
                     `
                   : nothing}
@@ -862,8 +1188,8 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
           </uui-box>
         </div>
 
-        <uui-button slot="actions" label="Cancel" look="secondary" @click=${this._handleCancel}>
-          Cancel
+        <uui-button slot="actions" label=${cancelLabel} look="secondary" @click=${this._handleCancel}>
+          ${cancelLabel}
         </uui-button>
         <uui-button
           slot="actions"

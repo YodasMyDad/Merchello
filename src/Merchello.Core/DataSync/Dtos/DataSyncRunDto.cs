@@ -5,6 +5,7 @@ namespace Merchello.Core.DataSync.Dtos;
 public class DataSyncRunDto
 {
     public Guid Id { get; set; }
+    public Guid? StoreId { get; set; }
     public Guid? SessionId { get; set; }
     public DataSyncDirection Direction { get; set; }
     public string DirectionLabel { get; set; } = string.Empty;

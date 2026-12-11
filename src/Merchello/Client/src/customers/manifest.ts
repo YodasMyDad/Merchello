@@ -21,7 +21,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@customers/components/customers-list.element.js"),
     weight: 100,
     meta: {
-      label: "Customers",
+      label: "#merchello_customers",
       pathname: "list",
       icon: "icon-users",
     },
@@ -41,7 +41,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@customers/components/segments-list.element.js"),
     weight: 90,
     meta: {
-      label: "Segments",
+      label: "#merchello_segments",
       pathname: "segments",
       icon: "icon-filter",
     },
