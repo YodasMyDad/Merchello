@@ -9,6 +9,10 @@ vi.mock("@umbraco-cms/backoffice/current-user", () => ({
   UMB_CURRENT_USER_CONTEXT: Symbol("UMB_CURRENT_USER_CONTEXT"),
 }));
 
+vi.mock("@umbraco-cms/backoffice/resources", () => ({
+  UMB_AUTH_SIGNALER_CONTEXT: Symbol("UMB_AUTH_SIGNALER_CONTEXT"),
+}));
+
 vi.mock("@umbraco-cms/backoffice/localization-api", () => ({
   umbLocalizationManager: {
     documentLanguage: "en-gb",
@@ -229,5 +233,28 @@ describe("entrypoint UI fixes", () => {
     expect(configArg.token).toBeUndefined();
     expect(configArg.isAuthorized?.()).toBe(true);
     expect(deprecatedTokenSpy).not.toHaveBeenCalled();
+  });
+
+  it("bridges UMB_AUTH_SIGNALER_CONTEXT activity and timeout callbacks to Merchello API client", () => {
+    const setApiConfigMock = vi.mocked(setApiConfig);
+    setApiConfigMock.mockClear();
+
+    const signalActivity = vi.fn();
+    const requestTimeout = vi.fn();
+    const consumeContext = vi.fn((_token: unknown, callback: (ctx: unknown) => void) => {
+      if (consumeContext.mock.calls.length === 2) {
+        callback({ signalActivity, requestTimeout });
+      }
+    });
+
+    const host = { consumeContext } as unknown as Parameters<UmbEntryPointOnInit>[0];
+    onInit(host, createRegistry());
+
+    expect(setApiConfigMock).toHaveBeenCalledTimes(1);
+    const configArg = setApiConfigMock.mock.calls[0][0];
+    configArg.onActivity?.();
+    configArg.onUnauthorized?.();
+    expect(signalActivity).toHaveBeenCalledTimes(1);
+    expect(requestTimeout).toHaveBeenCalledTimes(1);
   });
 });

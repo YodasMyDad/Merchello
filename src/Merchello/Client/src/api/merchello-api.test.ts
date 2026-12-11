@@ -427,6 +427,29 @@ describe("merchello api client", () => {
     expect(headers["Authorization"]).toBeUndefined();
   });
 
+  it("signals activity on successful responses and timeout on 401 responses", async () => {
+    const onActivity = vi.fn();
+    const onUnauthorized = vi.fn();
+    setApiConfig({
+      token: undefined,
+      baseUrl: "",
+      credentials: "include",
+      onActivity,
+      onUnauthorized,
+    });
+
+    fetchMock.mockResolvedValueOnce(createMockResponse({ ok: true, status: 200, jsonData: "pong" }));
+    await MerchelloApi.ping();
+    expect(onActivity).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(createMockResponse({ ok: false, status: 401, statusText: "Unauthorized", textData: "" }));
+    const result = await MerchelloApi.ping();
+    expect(result.error).toBeDefined();
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(onActivity).toHaveBeenCalledTimes(1);
+  });
+
   it("builds list queries by excluding empty values but keeping false and zero", async () => {
     fetchMock.mockResolvedValueOnce(createMockResponse({ jsonData: { items: [] } }));
 

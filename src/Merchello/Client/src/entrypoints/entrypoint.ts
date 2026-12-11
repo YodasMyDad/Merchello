@@ -4,6 +4,7 @@ import type {
 } from "@umbraco-cms/backoffice/extension-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 import { UMB_CURRENT_USER_CONTEXT } from "@umbraco-cms/backoffice/current-user";
+import { UMB_AUTH_SIGNALER_CONTEXT } from "@umbraco-cms/backoffice/resources";
 import { umbLocalizationManager } from "@umbraco-cms/backoffice/localization-api";
 import { setApiConfig } from "@api/merchello-api.js";
 import { preloadSettings } from "@api/store-settings.js";
@@ -365,6 +366,13 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
         preloadAuthenticatedCaches();
       }
     }
+  });
+
+  _host.consumeContext(UMB_AUTH_SIGNALER_CONTEXT, (signaler) => {
+    setApiConfig({
+      onActivity: signaler ? () => signaler.signalActivity() : undefined,
+      onUnauthorized: signaler ? () => signaler.requestTimeout() : undefined,
+    });
   });
 
   _host.consumeContext(UMB_CURRENT_USER_CONTEXT, (currentUserContext) => {

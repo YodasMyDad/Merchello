@@ -9,6 +9,8 @@ let apiConfig = {
   credentials: 'include' as RequestCredentials,
   storeId: undefined as (() => string | undefined) | undefined,
   isAuthorized: undefined as (() => boolean) | undefined,
+  onActivity: undefined as (() => void) | undefined,
+  onUnauthorized: undefined as (() => void) | undefined,
 };
 
 export function setApiConfig(config: {
@@ -17,8 +19,20 @@ export function setApiConfig(config: {
   credentials?: RequestCredentials;
   storeId?: () => string | undefined;
   isAuthorized?: () => boolean;
+  onActivity?: () => void;
+  onUnauthorized?: () => void;
 }): void {
   apiConfig = { ...apiConfig, ...config };
+}
+
+async function apiFetch(input: string, init: RequestInit): Promise<Response> {
+  const response = await fetch(input, init);
+  if (response.status === 401) {
+    apiConfig.onUnauthorized?.();
+  } else if (response.ok) {
+    apiConfig.onActivity?.();
+  }
+  return response;
 }
 
 /**
@@ -166,7 +180,7 @@ async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error }>
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'GET',
       credentials: apiConfig.credentials,
       headers,
@@ -195,7 +209,7 @@ async function apiPost<T>(endpoint: string, body?: unknown): Promise<{ data?: T;
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'POST',
       credentials: apiConfig.credentials,
       headers,
@@ -226,7 +240,7 @@ async function apiPostMultipart<T>(endpoint: string, formData: FormData): Promis
     delete requestHeaders['content-type'];
 
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'POST',
       credentials: apiConfig.credentials,
       headers: requestHeaders,
@@ -253,7 +267,7 @@ async function apiPut<T>(endpoint: string, body?: unknown): Promise<{ data?: T; 
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'PUT',
       credentials: apiConfig.credentials,
       headers,
@@ -280,7 +294,7 @@ async function apiPatch<T>(endpoint: string, body?: unknown): Promise<{ data?: T
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'PATCH',
       credentials: apiConfig.credentials,
       headers,
@@ -307,7 +321,7 @@ async function apiDelete<T = void>(endpoint: string, body?: unknown): Promise<{ 
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'DELETE',
       credentials: apiConfig.credentials,
       headers,
@@ -338,7 +352,7 @@ async function apiPostProposal(
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'POST',
       credentials: apiConfig.credentials,
       headers,
@@ -396,7 +410,7 @@ async function apiDownloadBlob(
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
-    const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
+    const response = await apiFetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method,
       credentials: apiConfig.credentials,
       headers,
@@ -1784,7 +1798,7 @@ export const MerchelloApi = {
       const queryString = params.toString();
       const url = `${baseUrl}${API_BASE}/customers/${customerId}/statement${queryString ? `?${queryString}` : ''}`;
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: 'GET',
         credentials: apiConfig.credentials,
         headers: requestHeaders,
@@ -2278,7 +2292,7 @@ export const MerchelloApi = {
       delete requestHeaders['content-type'];
 
       const baseUrl = apiConfig.baseUrl || '';
-      const response = await fetch(`${baseUrl}${API_BASE}/product-sync/runs/${runId}/download`, {
+      const response = await apiFetch(`${baseUrl}${API_BASE}/product-sync/runs/${runId}/download`, {
         method: 'GET',
         credentials: apiConfig.credentials,
         headers: requestHeaders,
@@ -2400,7 +2414,7 @@ export const MerchelloApi = {
       delete requestHeaders['content-type'];
 
       const baseUrl = apiConfig.baseUrl || '';
-      const response = await fetch(`${baseUrl}${API_BASE}/data-sync/runs/${runId}/artifacts/${artifactKind}`, {
+      const response = await apiFetch(`${baseUrl}${API_BASE}/data-sync/runs/${runId}/artifacts/${artifactKind}`, {
         method: 'GET',
         credentials: apiConfig.credentials,
         headers: requestHeaders,
@@ -2443,7 +2457,7 @@ export const MerchelloApi = {
       delete requestHeaders['content-type'];
 
       const baseUrl = apiConfig.baseUrl || '';
-      const response = await fetch(`${baseUrl}${API_BASE}/data-sync/templates/${entityType}`, {
+      const response = await apiFetch(`${baseUrl}${API_BASE}/data-sync/templates/${entityType}`, {
         method: 'GET',
         credentials: apiConfig.credentials,
         headers: requestHeaders,
@@ -2747,7 +2761,7 @@ export const MerchelloApi = {
       });
       const url = `${baseUrl}${API_BASE}/customers/${id}/dsar-export?${params.toString()}`;
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: 'GET',
         credentials: apiConfig.credentials,
         headers: requestHeaders,
@@ -3499,7 +3513,7 @@ export const MerchelloApi = {
       const baseUrl = apiConfig.baseUrl || '';
       const url = `${baseUrl}${API_BASE}/actions/download`;
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: 'POST',
         credentials: apiConfig.credentials,
         headers,
@@ -3681,7 +3695,7 @@ export const MerchelloApi = {
   downloadDraftOrderQuotePdf: async (id: string): Promise<{ blob?: Blob; error?: Error }> => {
     try {
       const headers = await getHeaders();
-      const response = await fetch(`${apiConfig.baseUrl}${API_BASE}/draft-orders/${encodeURIComponent(id)}/quote-pdf`, {
+      const response = await apiFetch(`${apiConfig.baseUrl}${API_BASE}/draft-orders/${encodeURIComponent(id)}/quote-pdf`, {
         method: 'GET',
         headers,
         credentials: apiConfig.credentials,
