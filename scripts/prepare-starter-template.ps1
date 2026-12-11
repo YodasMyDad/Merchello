@@ -192,6 +192,9 @@ $devAppSettings = @"
   },
   "Umbraco": {
     "CMS": {
+      "Global": {
+        "UseHttps": false
+      },
       "Content": {
         "MacroErrors": "Throw"
       },

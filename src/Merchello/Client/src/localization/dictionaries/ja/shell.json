@@ -116,7 +116,13 @@
     "noNewCustomers": "新規顧客なし",
     "recentOrders": "最近の注文",
     "viewAllOrders": "すべての注文を表示",
-    "noOrdersYet": "まだ注文はありません。顧客がチェックアウトすると、最近の注文がここに表示されます。"
+    "noOrdersYet": "まだ注文はありません。顧客がチェックアウトすると、最近の注文がここに表示されます。",
+    "viewStorefront": "ストアを見る",
+    "starterKitInstalledHeadline": "スターターストアフロントが公開されました",
+    "starterKitInstallWarningHeadline": "スターターストアフロントの注意",
+    "starterKitInstallFailedHeadline": "スターターストアフロントのインポートに失敗しました",
+    "starterKitInstallFailedFallback": "現在スターターストアフロントをインストールできません。設定 > uSync > インポートも実行できます。",
+    "installingStarterKit": "インストール中..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Merchello へようこそ",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "UK/EU/US の複数倉庫サンプルデータ、仕入先、商品、顧客、割引、請求書データをストアに追加します。",
     "configuringWithSampleData": "ストアを設定し、サンプルデータをインストールしています...",
     "configuringStore": "ストアを設定しています...",
-    "keepTabOpen": "セットアップが完了するまでこのタブを開いたままにしてください。"
+    "keepTabOpen": "セットアップが完了するまでこのタブを開いたままにしてください。",
+    "starterKitHeadline": "スターターストアフロント",
+    "starterKitDetectedBadge": "スターターキット検出済み",
+    "installStarterKitLabel": "%0% をインストール",
+    "starterKitSampleDataHint": "カテゴリページや商品ページがすぐに表示されるよう、サンプルストアデータも自動的にインストールされます。",
+    "starterKitAlreadyInstalled": "%0% はすでにインストール・公開されています。",
+    "starterKitManualHeadline": "ストアフロントの手動インポート",
+    "configuringWithStarterKit": "ストアを設定し、スターターストアフロントをインポートしています...",
+    "configuringWithSampleDataAndStarterKit": "ストアを設定し、サンプルデータとスターターストアフロントをインポートしています...",
+    "starterKitNoteHeadline": "スターターストアフロントの注意",
+    "launchSuccessHeadline": "ストアフロントが公開されました",
+    "launchSuccessSubtitle": "すべての設定と公開が完了しました。ストアフロントを開くか、Merchello ダッシュボードへ進んでください。",
+    "launchSummaryStoreReady": "ストア設定・税・配送の設定が完了",
+    "launchSummarySampleDataReady": "サンプルカタログ・バリエーション・スタジオ写真を登録",
+    "launchSummaryStarterReady": "ホーム・カート・カテゴリページを公開",
+    "viewLiveStorefront": "ストアフロントを見る",
+    "goToDashboard": "ダッシュボードへ"
   },
   "merchelloStores": {
     "modeSimple": "シンプル",

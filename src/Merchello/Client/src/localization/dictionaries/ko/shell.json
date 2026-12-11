@@ -116,7 +116,13 @@
     "noNewCustomers": "신규 고객 없음",
     "recentOrders": "최근 주문",
     "viewAllOrders": "모든 주문 보기",
-    "noOrdersYet": "아직 주문이 없습니다. 고객이 결제를 완료하면 최근 주문이 여기에 표시됩니다."
+    "noOrdersYet": "아직 주문이 없습니다. 고객이 결제를 완료하면 최근 주문이 여기에 표시됩니다.",
+    "viewStorefront": "스토어프론트 보기",
+    "starterKitInstalledHeadline": "스타터 스토어프론트가 준비되었습니다",
+    "starterKitInstallWarningHeadline": "스타터 스토어프론트 안내",
+    "starterKitInstallFailedHeadline": "스타터 스토어프론트 가져오기 실패",
+    "starterKitInstallFailedFallback": "지금 스타터 스토어프론트를 설치할 수 없습니다. 설정 > uSync > 가져오기를 직접 실행할 수도 있습니다.",
+    "installingStarterKit": "설치 중..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Merchello에 오신 것을 환영합니다",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "영국/EU/미국 다중 창고 샘플 데이터, 공급업체, 상품, 고객, 할인 및 청구서로 스토어를 채웁니다.",
     "configuringWithSampleData": "스토어를 구성하고 샘플 데이터를 설치하는 중...",
     "configuringStore": "스토어를 구성하는 중...",
-    "keepTabOpen": "설정이 완료될 때까지 이 탭을 열어 두세요."
+    "keepTabOpen": "설정이 완료될 때까지 이 탭을 열어 두세요.",
+    "starterKitHeadline": "스타터 스토어프론트",
+    "starterKitDetectedBadge": "스타터 키트 감지됨",
+    "installStarterKitLabel": "%0% 설치",
+    "starterKitSampleDataHint": "카테고리 및 상품 페이지가 바로 채워지도록 샘플 스토어 데이터도 자동으로 설치됩니다.",
+    "starterKitAlreadyInstalled": "%0%이(가) 이미 설치 및 게시되었습니다.",
+    "starterKitManualHeadline": "스토어프론트 수동 가져오기",
+    "configuringWithStarterKit": "스토어를 구성하고 스타터 스토어프론트를 가져오는 중...",
+    "configuringWithSampleDataAndStarterKit": "스토어 구성, 샘플 데이터 설치 및 스타터 스토어프론트 가져오는 중...",
+    "starterKitNoteHeadline": "스타터 스토어프론트 안내",
+    "launchSuccessHeadline": "스토어프론트가 준비되었습니다",
+    "launchSuccessSubtitle": "모든 설정과 게시가 완료되었습니다. 지금 스토어프론트를 열거나 Merchello 대시보드로 이동하세요.",
+    "launchSummaryStoreReady": "스토어 설정, 세금 및 배송 구성 완료",
+    "launchSummarySampleDataReady": "샘플 카탈로그, 옵션 및 스튜디오 사진 등록 완료",
+    "launchSummaryStarterReady": "홈, 장바구니 및 카테고리 페이지 게시 완료",
+    "viewLiveStorefront": "라이브 스토어프론트 보기",
+    "goToDashboard": "대시보드로 이동"
   },
   "merchelloStores": {
     "modeSimple": "간편(Simple)",

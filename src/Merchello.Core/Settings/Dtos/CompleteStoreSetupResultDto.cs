@@ -16,4 +16,10 @@ public class CompleteStoreSetupResultDto
     public bool SampleDataInstalled { get; set; }
 
     public string? SampleDataWarning { get; set; }
+
+    public bool StarterKitInstalled { get; set; }
+
+    public string? StarterKitWarning { get; set; }
+
+    public string? StorefrontUrl { get; set; }
 }

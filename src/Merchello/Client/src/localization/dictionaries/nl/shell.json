@@ -116,7 +116,13 @@
     "noNewCustomers": "Geen nieuwe klanten",
     "recentOrders": "Recente bestellingen",
     "viewAllOrders": "Alle bestellingen bekijken",
-    "noOrdersYet": "Nog geen bestellingen. Zodra klanten afrekenen, verschijnen recente bestellingen hier."
+    "noOrdersYet": "Nog geen bestellingen. Zodra klanten afrekenen, verschijnen recente bestellingen hier.",
+    "viewStorefront": "Webshop bekijken",
+    "starterKitInstalledHeadline": "Starter-webshop is live",
+    "starterKitInstallWarningHeadline": "Opmerking over starter-webshop",
+    "starterKitInstallFailedHeadline": "Import van starter-webshop mislukt",
+    "starterKitInstallFailedFallback": "De starter-webshop kon nu niet worden geïnstalleerd. Je kunt ook Instellingen > uSync > Importeren uitvoeren.",
+    "installingStarterKit": "Installeren..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Welkom bij Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Vult je winkel met voorbeeldgegevens voor meerdere magazijnen (VK/EU/VS), leveranciers, producten, klanten, kortingen en facturen.",
     "configuringWithSampleData": "Winkel configureren en voorbeeldgegevens installeren...",
     "configuringStore": "Winkel configureren...",
-    "keepTabOpen": "Houd dit tabblad open totdat de configuratie is voltooid."
+    "keepTabOpen": "Houd dit tabblad open totdat de configuratie is voltooid.",
+    "starterKitHeadline": "Starter-webshop",
+    "starterKitDetectedBadge": "Starterkit gedetecteerd",
+    "installStarterKitLabel": "%0% installeren",
+    "starterKitSampleDataHint": "Voorbeeldgegevens worden automatisch geïnstalleerd zodat categorie- en productpagina’s direct gevuld zijn.",
+    "starterKitAlreadyInstalled": "%0% is al geïnstalleerd en gepubliceerd.",
+    "starterKitManualHeadline": "Handmatige webshop-import",
+    "configuringWithStarterKit": "Winkel configureren en starter-webshop importeren...",
+    "configuringWithSampleDataAndStarterKit": "Winkel configureren, voorbeeldgegevens installeren en starter-webshop importeren...",
+    "starterKitNoteHeadline": "Opmerking over starter-webshop",
+    "launchSuccessHeadline": "Je webshop is live",
+    "launchSuccessSubtitle": "Alles is geconfigureerd en gepubliceerd. Open nu je webshop of ga naar het Merchello-dashboard.",
+    "launchSummaryStoreReady": "Winkelinstellingen, btw en verzending geconfigureerd",
+    "launchSummarySampleDataReady": "Voorbeeldcatalogus, varianten en studiofoto’s geladen",
+    "launchSummaryStarterReady": "Startpagina, winkelwagen en categoriepagina’s gepubliceerd",
+    "viewLiveStorefront": "Live webshop bekijken",
+    "goToDashboard": "Naar dashboard"
   },
   "merchelloStores": {
     "modeSimple": "Eenvoudig",

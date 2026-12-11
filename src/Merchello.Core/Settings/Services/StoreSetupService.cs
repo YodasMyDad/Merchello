@@ -39,7 +39,8 @@ public class StoreSetupService(
     DbSeeder dbSeeder,
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<MerchelloSettings> settings,
-    ILogger<StoreSetupService> logger) : IStoreSetupService
+    ILogger<StoreSetupService> logger,
+    IStarterSiteSetupContributor? starterSiteSetupContributor = null) : IStoreSetupService
 {
     public async Task<StoreSetupStatusDto> GetSetupStatusAsync(CancellationToken ct = default)
     {
@@ -79,8 +80,57 @@ public class StoreSetupService(
             !string.IsNullOrWhiteSpace(config.Store.Name) &&
             !string.Equals(config.Store.Name.Trim(), "Acme Store", StringComparison.OrdinalIgnoreCase);
 
-        var checklist = new List<SetupChecklistItemDto>
+        StarterKitSetupStatusDto? starterKit = null;
+        if (starterSiteSetupContributor != null)
         {
+            try
+            {
+                starterKit = await starterSiteSetupContributor.GetStatusAsync(ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Starter site setup contributor failed to report status.");
+            }
+        }
+
+        var checklist = new List<SetupChecklistItemDto>();
+        if (starterKit != null)
+        {
+            var starterName = string.IsNullOrWhiteSpace(starterKit.DisplayName)
+                ? "Starter Storefront"
+                : starterKit.DisplayName;
+
+            checklist.Add(new SetupChecklistItemDto
+            {
+                Key = "starter-kit",
+                Title = starterKit.IsInstalled
+                    ? $"{starterName} installed"
+                    : $"Install {starterName}",
+                Description = starterKit.IsInstalled
+                    ? "Starter pages, document types, templates, and navigation are published and ready to browse."
+                    : starterKit.CanInstallAutomatically
+                        ? (!string.IsNullOrWhiteSpace(starterKit.Description)
+                            ? starterKit.Description
+                            : "Import the starter document types, templates, and pages so your storefront is immediately live.")
+                        : (!string.IsNullOrWhiteSpace(starterKit.ManualInstructions)
+                            ? starterKit.ManualInstructions
+                            : "Open Settings > uSync and run Import to load the starter pages and templates."),
+                IsCompleted = starterKit.IsInstalled,
+                ActionLabel = starterKit.IsInstalled
+                    ? "View Storefront"
+                    : starterKit.CanInstallAutomatically
+                        ? "Install Storefront"
+                        : "Open uSync",
+                ActionTarget = starterKit.IsInstalled
+                    ? "storefront"
+                    : starterKit.CanInstallAutomatically
+                        ? "install-starter-kit"
+                        : "usync"
+            });
+        }
+
+        checklist.AddRange(
+        [
             new()
             {
                 Key = "store-details",
@@ -145,7 +195,7 @@ public class StoreSetupService(
                 ActionLabel = "Customize Branding",
                 ActionTarget = "settings"
             }
-        };
+        ]);
 
         return new StoreSetupStatusDto
         {
@@ -174,7 +224,8 @@ public class StoreSetupService(
             ShippingOptionCount = shippingOptionCount,
             HasLivePaymentProvider = hasLivePaymentProvider,
             AvailablePaymentProviders = externalPaymentNames,
-            Checklist = checklist
+            Checklist = checklist,
+            StarterKit = starterKit
         };
     }
 
@@ -273,9 +324,15 @@ public class StoreSetupService(
             return result;
         }
 
-        // 5. Optional mode-appropriate sample data (only when enabled in config & catalog is empty)
+        // 5. Optional mode-appropriate sample data + 6. Optional starter storefront installation.
+        // Hold the installation state guard across both phases so background jobs stay paused on SQLite.
         var sampleDataInstalled = false;
         string? sampleDataWarning = null;
+        var starterKitInstalled = false;
+        string? starterKitWarning = null;
+        string? storefrontUrl = null;
+
+        var needsSampleSeed = false;
         if (request.InstallSampleData)
         {
             if (!settings.Value.InstallSeedData)
@@ -286,25 +343,94 @@ public class StoreSetupService(
             {
                 sampleDataInstalled = true;
             }
-            else if (!seedDataInstallationState.TryBeginInstallation())
+            else
             {
-                sampleDataWarning = "Sample data installation is already running in the background.";
+                needsSampleSeed = true;
+            }
+        }
+
+        var needsStarterInstall = false;
+        if (request.InstallStarterKit && starterSiteSetupContributor != null)
+        {
+            try
+            {
+                var starterStatus = await starterSiteSetupContributor.GetStatusAsync(ct);
+                if (starterStatus != null)
+                {
+                    storefrontUrl = starterStatus.StorefrontUrl;
+                    if (starterStatus.IsInstalled)
+                    {
+                        starterKitInstalled = true;
+                    }
+                    else if (!starterStatus.CanInstallAutomatically)
+                    {
+                        starterKitWarning = starterStatus.ManualInstructions
+                            ?? "Starter storefront automatic import is not available. Import starter content manually via Settings > uSync.";
+                    }
+                    else
+                    {
+                        needsStarterInstall = true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to inspect starter storefront status during store setup.");
+                starterKitWarning = "Store setup succeeded, but checking starter storefront status failed. You can import starter content from the Getting Started checklist or Settings > uSync.";
+            }
+        }
+
+        if (needsSampleSeed || needsStarterInstall)
+        {
+            if (!seedDataInstallationState.TryBeginInstallation())
+            {
+                if (needsSampleSeed)
+                {
+                    sampleDataWarning = "Sample data installation is already running in the background.";
+                }
+
+                if (needsStarterInstall)
+                {
+                    starterKitWarning = "Another installation task is already running. You can install the starter storefront from the Getting Started checklist once it finishes.";
+                }
             }
             else
             {
                 try
                 {
-                    await dbSeeder.SeedAsync(storeMode, defaultWarehouseId, ct);
-                    sampleDataInstalled = await productService.AnyProductsExistAsync(ct);
-                    if (!sampleDataInstalled)
+                    if (needsSampleSeed)
                     {
-                        sampleDataWarning = "Store setup succeeded, but sample data installation did not populate products. Check logs for details.";
+                        try
+                        {
+                            await dbSeeder.SeedAsync(storeMode, defaultWarehouseId, ct);
+                            sampleDataInstalled = await productService.AnyProductsExistAsync(ct);
+                            if (!sampleDataInstalled)
+                            {
+                                sampleDataWarning = "Store setup succeeded, but sample data installation did not populate products. Check logs for details.";
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogError(ex, "Optional sample data installation failed during store setup.");
+                            sampleDataWarning = "Store setup succeeded, but sample data installation encountered an error. You can retry later or start adding your own products.";
+                        }
                     }
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Optional sample data installation failed during store setup.");
-                    sampleDataWarning = "Store setup succeeded, but sample data installation encountered an error. You can retry later or start adding your own products.";
+
+                    if (needsStarterInstall && starterSiteSetupContributor != null)
+                    {
+                        try
+                        {
+                            var starterResult = await starterSiteSetupContributor.InstallAsync(ct);
+                            starterKitInstalled = starterResult.Success;
+                            storefrontUrl = starterResult.StorefrontUrl ?? storefrontUrl;
+                            starterKitWarning = starterResult.Warning ?? (!starterResult.Success ? starterResult.Message : null);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogError(ex, "Starter storefront installation failed during store setup.");
+                            starterKitWarning = "Store setup succeeded, but starter storefront installation encountered an error. You can retry from the Getting Started checklist or Settings > uSync.";
+                        }
+                    }
                 }
                 finally
                 {
@@ -314,15 +440,24 @@ public class StoreSetupService(
         }
 
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var summaryMessage = (sampleDataInstalled, starterKitInstalled) switch
+        {
+            (true, true) => "Your store is configured, sample data is seeded, and your starter storefront is live.",
+            (false, true) => "Your store is configured and your starter storefront is live.",
+            (true, false) => "Your store is configured and sample data has been installed.",
+            _ => "Your store is configured and ready to use."
+        };
+
         result.ResultObject = new CompleteStoreSetupResultDto
         {
             Success = true,
-            Message = sampleDataInstalled
-                ? "Your store is configured and sample data has been installed."
-                : "Your store is configured and ready to use.",
+            Message = summaryMessage,
             DefaultWarehouseId = runtime.DefaultWarehouseId,
             SampleDataInstalled = sampleDataInstalled,
             SampleDataWarning = sampleDataWarning,
+            StarterKitInstalled = starterKitInstalled,
+            StarterKitWarning = starterKitWarning,
+            StorefrontUrl = storefrontUrl,
             Settings = BuildStoreSettingsDto(runtime)
         };
 
@@ -350,6 +485,48 @@ public class StoreSetupService(
 
     public Task<CrudResult<bool>> SetGettingStartedDismissedAsync(bool dismissed, CancellationToken ct = default) =>
         storeSettingsService.SetGettingStartedDismissedAsync(dismissed, ct);
+
+    public async Task<CrudResult<InstallStarterKitResultDto>> InstallStarterKitAsync(CancellationToken ct = default)
+    {
+        var result = new CrudResult<InstallStarterKitResultDto>();
+
+        if (starterSiteSetupContributor == null)
+        {
+            result.AddErrorMessage("No starter storefront kit is detected in this site.");
+            return result;
+        }
+
+        if (!seedDataInstallationState.TryBeginInstallation())
+        {
+            result.AddErrorMessage("Another installation task is already running. Please wait a moment and try again.");
+            return result;
+        }
+
+        try
+        {
+            var installResult = await starterSiteSetupContributor.InstallAsync(ct);
+            if (!installResult.Success)
+            {
+                result.AddErrorMessage(string.IsNullOrWhiteSpace(installResult.Message)
+                    ? "Starter storefront installation failed."
+                    : installResult.Message);
+                return result;
+            }
+
+            result.ResultObject = installResult;
+            return result;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "On-demand starter storefront installation failed.");
+            result.AddErrorMessage("Starter storefront installation encountered an error. Check the logs or run Settings > uSync > Import.");
+            return result;
+        }
+        finally
+        {
+            seedDataInstallationState.EndInstallation();
+        }
+    }
 
     private static void ValidateSetupRequest(CompleteStoreSetupDto request, CrudResult<CompleteStoreSetupResultDto> result)
     {

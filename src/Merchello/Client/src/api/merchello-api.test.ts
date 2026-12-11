@@ -818,7 +818,8 @@ describe("merchello api client", () => {
       .mockResolvedValueOnce(createMockResponse({ jsonData: { setupCompleted: true, storeMode: "simple" } }))
       .mockResolvedValueOnce(createMockResponse({ jsonData: { dismissed: true } }))
       .mockResolvedValueOnce(createMockResponse({ jsonData: { storeKey: "default" } }))
-      .mockResolvedValueOnce(createMockResponse({ jsonData: [{ code: "GBP", symbol: "£", decimalPlaces: 2, name: "British Pound" }] }));
+      .mockResolvedValueOnce(createMockResponse({ jsonData: [{ code: "GBP", symbol: "£", decimalPlaces: 2, name: "British Pound" }] }))
+      .mockResolvedValueOnce(createMockResponse({ jsonData: { success: true, itemsImported: 78, storefrontUrl: "/" } }));
 
     await MerchelloApi.getSetupStatus();
     await MerchelloApi.completeSetup({
@@ -835,11 +836,13 @@ describe("merchello api client", () => {
       shippingCountryCodes: ["GB"],
       shippingOptions: [],
       installSampleData: false,
+      installStarterKit: true,
     });
     await MerchelloApi.skipSetup();
     await MerchelloApi.setGettingStartedDismissed(true);
     await MerchelloApi.switchStoreMode("advanced");
     await MerchelloApi.getCurrencies();
+    await MerchelloApi.installStarterKit();
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
@@ -870,6 +873,11 @@ describe("merchello api client", () => {
       6,
       "/umbraco/api/v1/currencies",
       expect.objectContaining({ method: "GET" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "/umbraco/api/v1/setup/install-starter-kit",
+      expect.objectContaining({ method: "POST" })
     );
   });
 

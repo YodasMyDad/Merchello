@@ -116,7 +116,13 @@
     "noNewCustomers": "Không có khách hàng mới",
     "recentOrders": "Đơn hàng gần đây",
     "viewAllOrders": "Xem tất cả đơn hàng",
-    "noOrdersYet": "Chưa có đơn hàng nào. Khi khách hàng thanh toán, các đơn hàng gần đây sẽ hiển thị tại đây."
+    "noOrdersYet": "Chưa có đơn hàng nào. Khi khách hàng thanh toán, các đơn hàng gần đây sẽ hiển thị tại đây.",
+    "viewStorefront": "Xem cửa hàng",
+    "starterKitInstalledHeadline": "Giao diện cửa hàng mẫu đã hoạt động",
+    "starterKitInstallWarningHeadline": "Lưu ý giao diện mẫu",
+    "starterKitInstallFailedHeadline": "Nhập giao diện cửa hàng mẫu thất bại",
+    "starterKitInstallFailedFallback": "Không thể cài đặt giao diện mẫu lúc này. Bạn cũng có thể chạy Cài đặt > uSync > Nhập.",
+    "installingStarterKit": "Đang cài đặt..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Chào mừng đến với Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Điền sẵn vào cửa hàng của bạn dữ liệu mẫu đa kho UK/EU/US, nhà cung cấp, sản phẩm, khách hàng, mã giảm giá và hóa đơn.",
     "configuringWithSampleData": "Đang cấu hình cửa hàng và cài đặt dữ liệu mẫu...",
     "configuringStore": "Đang cấu hình cửa hàng của bạn...",
-    "keepTabOpen": "Vui lòng giữ tab này mở cho đến khi quá trình thiết lập hoàn tất."
+    "keepTabOpen": "Vui lòng giữ tab này mở cho đến khi quá trình thiết lập hoàn tất.",
+    "starterKitHeadline": "Giao diện cửa hàng mẫu",
+    "starterKitDetectedBadge": "Đã phát hiện bộ khởi tạo",
+    "installStarterKitLabel": "Cài đặt %0%",
+    "starterKitSampleDataHint": "Dữ liệu cửa hàng mẫu sẽ được cài tự động để các trang danh mục và sản phẩm có nội dung ngay lập tức.",
+    "starterKitAlreadyInstalled": "%0% đã được cài đặt và xuất bản.",
+    "starterKitManualHeadline": "Nhập giao diện thủ công",
+    "configuringWithStarterKit": "Đang cấu hình cửa hàng và nhập giao diện mẫu...",
+    "configuringWithSampleDataAndStarterKit": "Đang cấu hình cửa hàng, cài dữ liệu mẫu và nhập giao diện mẫu...",
+    "starterKitNoteHeadline": "Lưu ý giao diện mẫu",
+    "launchSuccessHeadline": "Cửa hàng của bạn đã sẵn sàng",
+    "launchSuccessSubtitle": "Mọi thứ đã được cấu hình và xuất bản. Mở cửa hàng ngay hoặc đi tới bảng điều khiển Merchello.",
+    "launchSummaryStoreReady": "Đã cấu hình cài đặt cửa hàng, thuế và vận chuyển",
+    "launchSummarySampleDataReady": "Đã thêm danh mục mẫu, biến thể và ảnh sản phẩm studio",
+    "launchSummaryStarterReady": "Đã xuất bản trang chủ, giỏ hàng và các trang danh mục mẫu",
+    "viewLiveStorefront": "Xem cửa hàng trực tiếp",
+    "goToDashboard": "Đi tới Bảng điều khiển"
   },
   "merchelloStores": {
     "modeSimple": "Đơn giản",

@@ -24,6 +24,26 @@ export interface SetupChecklistItemDto {
   actionTarget: string;
 }
 
+export interface StarterKitSetupStatusDto {
+  key: string;
+  displayName: string;
+  description: string;
+  isInstalled: boolean;
+  canInstallAutomatically: boolean;
+  recommendsSampleData: boolean;
+  storefrontUrl: string | null;
+  manualInstructions: string | null;
+}
+
+export interface InstallStarterKitResultDto {
+  success: boolean;
+  message: string;
+  warning: string | null;
+  alreadyInstalled: boolean;
+  itemsImported: number;
+  storefrontUrl: string | null;
+}
+
 export interface StoreSetupStatusDto {
   setupCompleted: boolean;
   setupCompletedUtc: string | null;
@@ -51,6 +71,7 @@ export interface StoreSetupStatusDto {
   hasLivePaymentProvider: boolean;
   availablePaymentProviders: string[];
   checklist: SetupChecklistItemDto[];
+  starterKit?: StarterKitSetupStatusDto | null;
 }
 
 export interface SetupShippingOptionDto {
@@ -87,6 +108,7 @@ export interface CompleteStoreSetupDto {
   shippingCountryCodes: string[];
   shippingOptions: SetupShippingOptionDto[];
   installSampleData: boolean;
+  installStarterKit?: boolean;
 }
 
 export interface CompleteStoreSetupResultDto {
@@ -96,4 +118,7 @@ export interface CompleteStoreSetupResultDto {
   defaultWarehouseId: string | null;
   sampleDataInstalled: boolean;
   sampleDataWarning: string | null;
+  starterKitInstalled?: boolean;
+  starterKitWarning?: string | null;
+  storefrontUrl?: string | null;
 }

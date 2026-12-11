@@ -17,6 +17,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -484,6 +485,188 @@ public class StoreSetupServiceTests
         savedTaxSettings.ShouldNotBeNull();
         savedTaxSettings!["isShippingTaxable"].ShouldBe("false");
         savedTaxSettings["shippingTaxGroupId"].ShouldBe(existingManualSettings["shippingTaxGroupId"]);
+    }
+
+    [Fact]
+    public async Task GetSetupStatusAsync_WithStarterKitContributor_ExposesStatusAndTailorsChecklist()
+    {
+        var contributorMock = new Mock<IStarterSiteSetupContributor>();
+        contributorMock
+            .Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StarterKitSetupStatusDto
+            {
+                Key = "merchello-starter-site",
+                DisplayName = "Merchello Starter Storefront",
+                Description = "Imports starter pages via uSync.",
+                IsInstalled = false,
+                CanInstallAutomatically = true,
+                RecommendsSampleData = true,
+                StorefrontUrl = "/"
+            });
+
+        var service = CreateSetupServiceWithContributor(contributorMock.Object);
+
+        var status = await service.GetSetupStatusAsync(CancellationToken.None);
+
+        status.StarterKit.ShouldNotBeNull();
+        status.StarterKit!.Key.ShouldBe("merchello-starter-site");
+        status.StarterKit.IsInstalled.ShouldBeFalse();
+        status.StarterKit.CanInstallAutomatically.ShouldBeTrue();
+        status.Checklist.First().Key.ShouldBe("starter-kit");
+        status.Checklist.First().IsCompleted.ShouldBeFalse();
+        status.Checklist.First().ActionTarget.ShouldBe("install-starter-kit");
+
+        // Once installed, checklist item flips to completed with storefront action
+        contributorMock
+            .Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StarterKitSetupStatusDto
+            {
+                Key = "merchello-starter-site",
+                DisplayName = "Merchello Starter Storefront",
+                Description = "Imports starter pages via uSync.",
+                IsInstalled = true,
+                CanInstallAutomatically = true,
+                RecommendsSampleData = true,
+                StorefrontUrl = "/"
+            });
+
+        var installedStatus = await service.GetSetupStatusAsync(CancellationToken.None);
+        installedStatus.Checklist.First().Key.ShouldBe("starter-kit");
+        installedStatus.Checklist.First().IsCompleted.ShouldBeTrue();
+        installedStatus.Checklist.First().ActionTarget.ShouldBe("storefront");
+    }
+
+    [Fact]
+    public async Task CompleteSetupAsync_WithInstallStarterKit_InvokesContributorAndReturnsStorefrontUrl()
+    {
+        var contributorMock = new Mock<IStarterSiteSetupContributor>();
+        contributorMock
+            .Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StarterKitSetupStatusDto
+            {
+                Key = "merchello-starter-site",
+                DisplayName = "Merchello Starter Storefront",
+                IsInstalled = false,
+                CanInstallAutomatically = true,
+                StorefrontUrl = "/"
+            });
+        contributorMock
+            .Setup(x => x.InstallAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new InstallStarterKitResultDto
+            {
+                Success = true,
+                ItemsImported = 78,
+                Message = "Merchello Starter Storefront has been imported and published.",
+                StorefrontUrl = "/"
+            });
+
+        var service = CreateSetupServiceWithContributor(contributorMock.Object);
+
+        var result = await service.CompleteSetupAsync(new CompleteStoreSetupDto
+        {
+            StoreMode = "simple",
+            StoreName = "Starter Demo",
+            StoreCurrencyCode = "GBP",
+            DefaultShippingCountry = "GB",
+            DisplayPricesIncTax = true,
+            ConfigureTax = true,
+            TaxGroupName = "UK VAT",
+            TaxRate = 20m,
+            ShippingRegionMode = "domestic",
+            InstallStarterKit = true
+        }, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        result.ResultObject.ShouldNotBeNull();
+        result.ResultObject!.StarterKitInstalled.ShouldBeTrue();
+        result.ResultObject.StarterKitWarning.ShouldBeNull();
+        result.ResultObject.StorefrontUrl.ShouldBe("/");
+
+        contributorMock.Verify(x => x.InstallAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _seedStateMock.Verify(x => x.TryBeginInstallation(), Times.Once);
+        _seedStateMock.Verify(x => x.EndInstallation(), Times.Once);
+    }
+
+    [Fact]
+    public async Task CompleteSetupAsync_WhenStarterKitThrows_SucceedsWithWarning()
+    {
+        var contributorMock = new Mock<IStarterSiteSetupContributor>();
+        contributorMock
+            .Setup(x => x.GetStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StarterKitSetupStatusDto
+            {
+                Key = "merchello-starter-site",
+                DisplayName = "Merchello Starter Storefront",
+                IsInstalled = false,
+                CanInstallAutomatically = true,
+                StorefrontUrl = "/"
+            });
+        contributorMock
+            .Setup(x => x.InstallAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("uSync folder locked"));
+
+        var service = CreateSetupServiceWithContributor(contributorMock.Object);
+
+        var result = await service.CompleteSetupAsync(new CompleteStoreSetupDto
+        {
+            StoreMode = "simple",
+            StoreName = "Resilient Shop",
+            StoreCurrencyCode = "USD",
+            DefaultShippingCountry = "US",
+            ConfigureTax = false,
+            ShippingRegionMode = "domestic",
+            InstallStarterKit = true
+        }, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        result.ResultObject!.StarterKitInstalled.ShouldBeFalse();
+        result.ResultObject.StarterKitWarning.ShouldNotBeNullOrWhiteSpace();
+        _seedStateMock.Verify(x => x.EndInstallation(), Times.Once);
+    }
+
+    [Fact]
+    public async Task InstallStarterKitAsync_WithoutContributor_ReturnsError_AndWithContributor_InstallsCleanly()
+    {
+        var missingResult = await _setupService.InstallStarterKitAsync(CancellationToken.None);
+        missingResult.Success.ShouldBeFalse();
+
+        var contributorMock = new Mock<IStarterSiteSetupContributor>();
+        contributorMock
+            .Setup(x => x.InstallAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new InstallStarterKitResultDto
+            {
+                Success = true,
+                ItemsImported = 42,
+                Message = "Imported.",
+                StorefrontUrl = "/"
+            });
+
+        var service = CreateSetupServiceWithContributor(contributorMock.Object);
+        var installResult = await service.InstallStarterKitAsync(CancellationToken.None);
+
+        installResult.Success.ShouldBeTrue();
+        installResult.ResultObject.ShouldNotBeNull();
+        installResult.ResultObject!.ItemsImported.ShouldBe(42);
+        installResult.ResultObject.StorefrontUrl.ShouldBe("/");
+    }
+
+    private StoreSetupService CreateSetupServiceWithContributor(IStarterSiteSetupContributor contributor)
+    {
+        return new StoreSetupService(
+            _storeSettingsService,
+            _fixture.GetService<ITaxService>(),
+            _taxProviderManagerMock.Object,
+            _productTypeService,
+            _productService,
+            _fixture.GetService<IWarehouseService>(),
+            _supplierService,
+            _paymentProviderManagerMock.Object,
+            _localityCatalogMock.Object,
+            null!,
+            _seedStateMock.Object,
+            Options.Create(new MerchelloSettings { InstallSeedData = false }),
+            new Mock<ILogger<StoreSetupService>>().Object,
+            contributor);
     }
 
     private static IOptionsMonitor<T> CreateOptionsMonitor<T>(T value) where T : class

@@ -116,7 +116,13 @@
     "noNewCustomers": "No new customers",
     "recentOrders": "Recent Orders",
     "viewAllOrders": "View all orders",
-    "noOrdersYet": "No orders yet. Once customers check out, recent orders will appear here."
+    "noOrdersYet": "No orders yet. Once customers check out, recent orders will appear here.",
+    "viewStorefront": "View Storefront",
+    "starterKitInstalledHeadline": "Starter storefront is live",
+    "starterKitInstallWarningHeadline": "Starter storefront note",
+    "starterKitInstallFailedHeadline": "Starter storefront import failed",
+    "starterKitInstallFailedFallback": "Could not install the starter storefront right now. You can also run Settings > uSync > Import.",
+    "installingStarterKit": "Installing..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Welcome to Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Populates your store with multi-warehouse UK/EU/US sample data, suppliers, products, customers, discounts, and invoices.",
     "configuringWithSampleData": "Configuring your store and installing sample data...",
     "configuringStore": "Configuring your store...",
-    "keepTabOpen": "Please keep this tab open until setup finishes."
+    "keepTabOpen": "Please keep this tab open until setup finishes.",
+    "starterKitHeadline": "Starter Storefront",
+    "starterKitDetectedBadge": "Starter Kit Detected",
+    "installStarterKitLabel": "Install %0%",
+    "starterKitSampleDataHint": "Sample store data will be installed automatically so the starter category pages and product views are populated right away.",
+    "starterKitAlreadyInstalled": "%0% is already installed and published.",
+    "starterKitManualHeadline": "Manual storefront import",
+    "configuringWithStarterKit": "Configuring your store and importing the starter storefront...",
+    "configuringWithSampleDataAndStarterKit": "Configuring your store, installing sample data, and importing the starter storefront...",
+    "starterKitNoteHeadline": "Starter storefront note",
+    "launchSuccessHeadline": "Your storefront is live",
+    "launchSuccessSubtitle": "Everything is configured and published. Open your storefront now or head into the Merchello dashboard.",
+    "launchSummaryStoreReady": "Store settings, tax, and shipping configured",
+    "launchSummarySampleDataReady": "Sample catalog, variants, and studio photography seeded",
+    "launchSummaryStarterReady": "Starter homepage, basket, and category pages published",
+    "viewLiveStorefront": "View Live Storefront",
+    "goToDashboard": "Go to Dashboard"
   },
   "merchelloStores": {
     "modeSimple": "Simple",

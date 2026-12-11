@@ -39,6 +39,13 @@ public class StarterProductMediaSyncService(
     private const string ImageMediaTypeAlias = "Image";
     private const string FolderMediaTypeAlias = "Folder";
     private const string ImagePropertyAlias = "umbracoFile";
+    private readonly SemaphoreSlim _syncLock = new(1, 1);
+
+    public override void Dispose()
+    {
+        _syncLock.Dispose();
+        base.Dispose();
+    }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -89,7 +96,20 @@ public class StarterProductMediaSyncService(
         }
     }
 
-    private async Task<bool> TryAttachStarterMediaAsync(CancellationToken stoppingToken)
+    public async Task<bool> TryAttachStarterMediaAsync(CancellationToken stoppingToken = default)
+    {
+        await _syncLock.WaitAsync(stoppingToken);
+        try
+        {
+            return await TryAttachStarterMediaCoreAsync(stoppingToken);
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
+    private async Task<bool> TryAttachStarterMediaCoreAsync(CancellationToken stoppingToken)
     {
         using var scope = serviceScopeFactory.CreateScope();
         var keyValueService = scope.ServiceProvider.GetRequiredService<IKeyValueService>();

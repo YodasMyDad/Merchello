@@ -116,7 +116,13 @@
     "noNewCustomers": "Yeni müşteri yok",
     "recentOrders": "Son Siparişler",
     "viewAllOrders": "Tüm siparişleri görüntüle",
-    "noOrdersYet": "Henüz sipariş yok. Müşteriler alışveriş yaptığında son siparişler burada görünecektir."
+    "noOrdersYet": "Henüz sipariş yok. Müşteriler alışveriş yaptığında son siparişler burada görünecektir.",
+    "viewStorefront": "Mağazayı Görüntüle",
+    "starterKitInstalledHeadline": "Başlangıç mağazası yayında",
+    "starterKitInstallWarningHeadline": "Başlangıç mağazası notu",
+    "starterKitInstallFailedHeadline": "Başlangıç mağazası içe aktarılamadı",
+    "starterKitInstallFailedFallback": "Başlangıç mağazası şu anda yüklenemedi. Ayarlar > uSync > İçe Aktar işlemini de çalıştırabilirsiniz.",
+    "installingStarterKit": "Yükleniyor..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Merchello'ya Hoş Geldiniz",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Mağazanızı çok depolu Birleşik Krallık/AB/ABD örnek verileri, tedarikçiler, ürünler, müşteriler, indirimler ve faturalarla doldurur.",
     "configuringWithSampleData": "Mağazanız yapılandırılıyor ve örnek veriler yükleniyor...",
     "configuringStore": "Mağazanız yapılandırılıyor...",
-    "keepTabOpen": "Kurulum tamamlanana kadar lütfen bu sekmeyi açık tutun."
+    "keepTabOpen": "Kurulum tamamlanana kadar lütfen bu sekmeyi açık tutun.",
+    "starterKitHeadline": "Başlangıç Mağazası",
+    "starterKitDetectedBadge": "Başlangıç Kiti Algılandı",
+    "installStarterKitLabel": "%0% yükle",
+    "starterKitSampleDataHint": "Kategori ve ürün sayfalarının hemen dolması için örnek mağaza verileri otomatik olarak yüklenecektir.",
+    "starterKitAlreadyInstalled": "%0% zaten yüklü ve yayında.",
+    "starterKitManualHeadline": "Manuel mağaza içe aktarımı",
+    "configuringWithStarterKit": "Mağazanız yapılandırılıyor ve başlangıç mağazası içe aktarılıyor...",
+    "configuringWithSampleDataAndStarterKit": "Mağazanız yapılandırılıyor, örnek veriler yükleniyor ve başlangıç mağazası içe aktarılıyor...",
+    "starterKitNoteHeadline": "Başlangıç mağazası notu",
+    "launchSuccessHeadline": "Mağazanız yayında",
+    "launchSuccessSubtitle": "Her şey yapılandırıldı ve yayınlandı. Mağazanızı şimdi açın veya Merchello panosuna geçin.",
+    "launchSummaryStoreReady": "Mağaza ayarları, vergi ve kargo yapılandırıldı",
+    "launchSummarySampleDataReady": "Örnek katalog, varyantlar ve stüdyo fotoğrafları eklendi",
+    "launchSummaryStarterReady": "Ana sayfa, sepet ve kategori sayfaları yayınlandı",
+    "viewLiveStorefront": "Canlı Mağazayı Görüntüle",
+    "goToDashboard": "Panoya Git"
   },
   "merchelloStores": {
     "modeSimple": "Basit",

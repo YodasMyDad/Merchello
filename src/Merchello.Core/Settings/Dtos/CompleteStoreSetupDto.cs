@@ -70,4 +70,10 @@ public class CompleteStoreSetupDto
     /// installs mode-appropriate sample data after setup completes.
     /// </summary>
     public bool InstallSampleData { get; set; }
+
+    /// <summary>
+    /// When true and a starter storefront kit contributor is registered, installs starter storefront content
+    /// (such as document types, templates, and pages) after store setup and optional sample data seeding complete.
+    /// </summary>
+    public bool InstallStarterKit { get; set; }
 }

@@ -116,7 +116,13 @@
     "noNewCustomers": "אין לקוחות חדשים",
     "recentOrders": "הזמנות אחרונות",
     "viewAllOrders": "צפייה בכל ההזמנות",
-    "noOrdersYet": "אין הזמנות עדיין. לאחר שלקוחות ישלימו רכישה, הזמנות אחרונות יופיעו כאן."
+    "noOrdersYet": "אין הזמנות עדיין. לאחר שלקוחות ישלימו רכישה, הזמנות אחרונות יופיעו כאן.",
+    "viewStorefront": "צפה בחנות",
+    "starterKitInstalledHeadline": "חנות ההתחלה באוויר",
+    "starterKitInstallWarningHeadline": "הערה לגבי חנות ההתחלה",
+    "starterKitInstallFailedHeadline": "ייבוא חנות ההתחלה נכשל",
+    "starterKitInstallFailedFallback": "לא ניתן להתקין את חנות ההתחלה כעת. ניתן גם להריץ הגדרות > uSync > ייבוא.",
+    "installingStarterKit": "מתקין..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "ברוכים הבאים אל Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "מאכלס את החנות בנתוני דוגמה למחסנים מרובים (בריטניה/האיחוד האירופי/ארה\"ב), ספקים, מוצרים, לקוחות, הנחות וחשבוניות.",
     "configuringWithSampleData": "מגדיר את החנות שלך ומתקין נתוני דוגמה...",
     "configuringStore": "מגדיר את החנות שלך...",
-    "keepTabOpen": "אנא השאר לשונית זו פתוחה עד לסיום ההגדרה."
+    "keepTabOpen": "אנא השאר לשונית זו פתוחה עד לסיום ההגדרה.",
+    "starterKitHeadline": "חנות התחלה",
+    "starterKitDetectedBadge": "זוהתה ערכת התחלה",
+    "installStarterKitLabel": "התקן את %0%",
+    "starterKitSampleDataHint": "נתוני חנות לדוגמה יותקנו אוטומטית כדי שדפי הקטגוריות והמוצרים יתמלאו מיד.",
+    "starterKitAlreadyInstalled": "%0% כבר מותקן ומפורסם.",
+    "starterKitManualHeadline": "ייבוא ידני של החנות",
+    "configuringWithStarterKit": "מגדיר את החנות ומייבא את חנות ההתחלה...",
+    "configuringWithSampleDataAndStarterKit": "מגדיר את החנות, מתקין נתוני דוגמה ומייבא את חנות ההתחלה...",
+    "starterKitNoteHeadline": "הערה לגבי חנות ההתחלה",
+    "launchSuccessHeadline": "החנות שלך באוויר",
+    "launchSuccessSubtitle": "הכול מוגדר ומפורסם. פתח את החנות עכשיו או עבור ללוח הבקרה של Merchello.",
+    "launchSummaryStoreReady": "הגדרות החנות, המס והמשלוח הוגדרו",
+    "launchSummarySampleDataReady": "קטלוג לדוגמה, וריאציות וצילומי סטודיו נטענו",
+    "launchSummaryStarterReady": "דף הבית, סל הקניות ודפי הקטגוריות פורסמו",
+    "viewLiveStorefront": "צפה בחנות החיה",
+    "goToDashboard": "עבור ללוח הבקרה"
   },
   "merchelloStores": {
     "modeSimple": "פשוט",
