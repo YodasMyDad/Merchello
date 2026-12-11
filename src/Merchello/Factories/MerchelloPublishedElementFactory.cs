@@ -125,7 +125,10 @@ public class MerchelloPublishedElementFactory(
                         Umbraco.Cms.Core.Constants.PropertyEditors.Aliases.CheckBoxList,
                         StringComparison.Ordinal)
                     || propertyType.EditorAlias.Equals(
-                        Umbraco.Cms.Core.Constants.PropertyEditors.Aliases.DropDownListFlexible,
+                        Umbraco.Cms.Core.Constants.PropertyEditors.Aliases.MultipleDropDown,
+                        StringComparison.Ordinal)
+                    || propertyType.EditorAlias.Equals(
+                        Umbraco.Cms.Core.Constants.PropertyEditors.Aliases.SingleDropDown,
                         StringComparison.Ordinal))
                     && IsJsonArrayString(stringEditorValue))
                 {

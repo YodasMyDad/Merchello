@@ -152,6 +152,32 @@ public class DualProviderMigrationParityTests : IClassFixture<ServiceTestFixture
             "Live MerchelloDbContext table set diverged from MerchelloDbContextModelSnapshot (missing migration?).");
     }
 
+    [Fact]
+    public void S14_07_BothProviders_HaveNoPendingModelChanges()
+    {
+        var sqliteOptions = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(
+                "Data Source=:memory:",
+                sqlite => sqlite.MigrationsAssembly(typeof(SqliteMigrationProvider).Assembly.GetName().Name))
+            .Options;
+
+        using (var sqliteContext = new MerchelloDbContext(sqliteOptions))
+        {
+            sqliteContext.Database.HasPendingModelChanges().ShouldBeFalse(
+                "SQLite MerchelloDbContext has pending EF Core model changes relative to its compiled ModelSnapshot.");
+        }
+
+        var sqlServerOptions = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlServer(
+                "Server=(localdb)\\MSSQLLocalDB;Database=MerchelloPendingModelCheck;Trusted_Connection=True;",
+                sql => sql.MigrationsAssembly(typeof(SqlServerMigrationProvider).Assembly.GetName().Name))
+            .Options;
+
+        using var sqlServerContext = new MerchelloDbContext(sqlServerOptions);
+        sqlServerContext.Database.HasPendingModelChanges().ShouldBeFalse(
+            "SQL Server MerchelloDbContext has pending EF Core model changes relative to its compiled ModelSnapshot.");
+    }
+
     private static List<string> GetMigrationIds(Assembly assembly)
     {
         return assembly.GetTypes()
@@ -195,7 +221,7 @@ public class DualProviderMigrationParityTests : IClassFixture<ServiceTestFixture
         // while still asserting exact parity for all explicit multi-store/filtered unique indexes.
         if (index.IsUnique &&
             index.Properties.Count == 1 &&
-            index.Properties[0].IsNullable &&
+            index.Properties[0] is IProperty { IsNullable: true } &&
             string.Equals(filter, $"{index.Properties[0].Name} IS NOT NULL", StringComparison.OrdinalIgnoreCase))
         {
             filter = string.Empty;

@@ -613,8 +613,9 @@ public static class DisplayCurrencyExtensions
             : null;
 
         var discountValue = discountItem.ExtendedData.TryGetValue(
-            Constants.ExtendedDataKeys.DiscountValue, out var dvObj)
-            ? Convert.ToDecimal(dvObj.UnwrapJsonElement(), CultureInfo.InvariantCulture)
+            Constants.ExtendedDataKeys.DiscountValue, out var dvObj) &&
+            DecimalConversionExtensions.TryConvertToDecimal(dvObj, out var parsedDiscountValue)
+            ? parsedDiscountValue
             : Math.Abs(discountItem.Amount);
 
         return discountValueType switch

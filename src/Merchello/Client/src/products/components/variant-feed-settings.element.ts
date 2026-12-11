@@ -163,7 +163,7 @@ export class MerchelloVariantFeedSettingsElement extends UmbElementMixin(LitElem
                           "merchelloProducts_conditionOverrideDescription",
                           "Optional variant condition override. Leave blank to use product default.",
                         )}
-                        property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+                        property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
                         .config=${[{
                           alias: "items",
                           value: [

@@ -18,7 +18,7 @@ export const manifests: ManifestPropertyEditorUi[] = [
             label: "#merchelloPropertyEditors_maxItemsLabel",
             description: "{#merchelloPropertyEditors_maxFilterGroupsDescription}",
             propertyEditorUiAlias: "Umb.PropertyEditorUi.Integer",
-            config: [{ alias: "min", value: 0 }],
+            config: [{ alias: "validationRange", value: { min: 0 } }],
           },
         ],
         defaultData: [{ alias: "maxItems", value: 1 }],

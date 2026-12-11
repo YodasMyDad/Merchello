@@ -1814,7 +1814,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 "merchelloProducts_taxRateAppliedDescription",
                 "Tax rate applied to this product",
               )}
-              property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+              property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
               .config=${this._getTaxGroupPropertyConfig()}
               .validation=${{ mandatory: true }}>
             </umb-property>
@@ -1894,7 +1894,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 "merchelloProducts_productTypeDetailDescription",
                 "Categorise your product for reporting and organisation",
               )}
-              property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+              property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
               .config=${this._getProductTypePropertyConfig()}
               .validation=${{ mandatory: true }}>
             </umb-property>
@@ -1938,7 +1938,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                       "merchelloProducts_deliveryMethodDescription",
                       "Choose how customers receive their digital files after payment.",
                     )}
-                    property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+                    property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
                     .config=${this._getDigitalDeliveryMethodConfig()}>
                   </umb-property>
 
@@ -1950,8 +1950,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                       "merchelloProducts_downloadableFilesDescription",
                       "Select one or more files from the Umbraco Media Library to deliver on purchase.",
                     )}
-                    property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
-                    .config=${[{ alias: "multiple", value: true }]}>
+                    property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker">
                   </umb-property>
 
                   <umb-property
@@ -1963,7 +1962,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                       "Number of days before download links expire. Set to 0 for links that never expire.",
                     )}
                     property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-                    .config=${[{ alias: "min", value: 0 }]}>
+                    .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
                   </umb-property>
 
                   <umb-property
@@ -1975,7 +1974,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                       "Maximum number of times each link can be downloaded. Set to 0 for unlimited.",
                     )}
                     property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-                    .config=${[{ alias: "min", value: 0 }]}>
+                    .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
                   </umb-property>
                 </umb-property-dataset>
               </uui-box>
@@ -2412,8 +2411,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 "merchelloProducts_openGraphImageDescription",
                 "Image displayed when this page is shared on social media",
               )}
-              property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
-              .config=${[{ alias: "multiple", value: false }]}>
+              property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker.Single">
             </umb-property>
           </umb-property-dataset>
           <small class="hint">
@@ -2869,7 +2867,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                     "merchelloProducts_defaultConditionMultiDescription",
                     "Default Google condition for variants. Variants can override this.",
                   )}
-              property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+              property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
               .config=${[{
                 alias: "items",
                 value: [

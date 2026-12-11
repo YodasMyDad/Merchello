@@ -665,7 +665,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                   "merchelloProducts_optionTypeDescription",
                   "Categorise this option (e.g., colour, size, material)",
                 )}
-                property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+                property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
                 .config=${this._getOptionTypePropertyConfig()}>
               </umb-property>
 
@@ -677,7 +677,7 @@ export class MerchelloOptionEditorModalElement extends UmbModalBaseElement<
                   "merchelloProducts_displayAsDescription",
                   "How customers select this option on your storefront",
                 )}
-                property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+                property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
                 .config=${this._getOptionUiPropertyConfig()}>
               </umb-property>
 

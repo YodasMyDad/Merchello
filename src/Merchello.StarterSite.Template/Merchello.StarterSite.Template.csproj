@@ -4,7 +4,7 @@
     <PackageType>Template</PackageType>
     <PackageId>Umbraco.Community.Merchello.StarterSite</PackageId>
     <Title>Merchello Starter Site Template</Title>
-    <Description>A dotnet new template that scaffolds an Umbraco v18 site with Merchello ecommerce pre-configured, including demo content types, views, and storefront components.</Description>
+    <Description>A dotnet new template that scaffolds an Umbraco v19 site with Merchello ecommerce pre-configured, including demo content types, views, and storefront components.</Description>
     <Authors>Lee Messenger</Authors>
     <PackageTags>dotnet-new;template;umbraco;ecommerce;merchello;commerce</PackageTags>
     <PackageProjectUrl>https://github.com/YodasMyDad/Merchello</PackageProjectUrl>
@@ -14,7 +14,7 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>merchello.png</PackageIcon>
 
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <IncludeContentInPack>true</IncludeContentInPack>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <NoDefaultExcludes>true</NoDefaultExcludes>

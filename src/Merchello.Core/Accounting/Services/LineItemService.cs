@@ -803,8 +803,7 @@ public class LineItemService(
 
         if (discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj))
         {
-            try { value = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-            catch { value = 0m; }
+            value = DecimalConversionExtensions.TryConvertToDecimal(valueObj, out var parsed) ? parsed : 0m;
         }
 
         return (typeStr, value);

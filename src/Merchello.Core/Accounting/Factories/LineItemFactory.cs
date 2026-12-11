@@ -604,8 +604,7 @@ public class LineItemFactory(ICurrencyService currencyService)
     {
         if (!extendedData.TryGetValue(key, out var value))
             return 0m;
-        try { return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-        catch { return 0m; }
+        return DecimalConversionExtensions.TryConvertToDecimal(value, out var parsed) ? parsed : 0m;
     }
 }
 

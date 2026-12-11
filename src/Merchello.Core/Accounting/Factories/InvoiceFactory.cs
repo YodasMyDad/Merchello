@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Locality.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -53,7 +54,9 @@ public class InvoiceFactory(ICurrencyService currencyService)
             CustomerId = customerId,
             BasketId = basket.Id, // For finding existing unpaid invoices when user returns to checkout
             BillingAddress = billingAddress,
-            ShippingAddress = shippingAddress,
+            ShippingAddress = ReferenceEquals(billingAddress, shippingAddress)
+                ? shippingAddress.Clone()
+                : shippingAddress,
             PurchaseOrder = string.IsNullOrWhiteSpace(purchaseOrder) ? null : purchaseOrder.Trim(),
             CurrencyCode = presentmentCurrency,
             CurrencySymbol = currencyService.GetCurrency(presentmentCurrency).Symbol,
@@ -121,7 +124,9 @@ public class InvoiceFactory(ICurrencyService currencyService)
             InvoiceNumber = invoiceNumber,
             CustomerId = customerId,
             BillingAddress = billingAddress,
-            ShippingAddress = shippingAddress,
+            ShippingAddress = ReferenceEquals(billingAddress, shippingAddress)
+                ? shippingAddress.Clone()
+                : shippingAddress,
             Channel = "Manual order",
             CurrencyCode = currencyCode,
             CurrencySymbol = currencyService.GetCurrency(currencyCode).Symbol,
@@ -172,7 +177,9 @@ public class InvoiceFactory(ICurrencyService currencyService)
             BasketId = null,
             DueDate = null,
             BillingAddress = parameters.BillingAddress,
-            ShippingAddress = parameters.ShippingAddress,
+            ShippingAddress = ReferenceEquals(parameters.BillingAddress, parameters.ShippingAddress)
+                ? parameters.ShippingAddress.Clone()
+                : parameters.ShippingAddress,
             Channel = parameters.Channel,
             CurrencyCode = parameters.CurrencyCode,
             CurrencySymbol = currencyInfo.Symbol,

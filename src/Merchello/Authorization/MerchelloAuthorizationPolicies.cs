@@ -83,7 +83,7 @@ public static class MerchelloAuthorizationPolicies
         // Base section access policy (unchanged contract)
         options.AddPolicy(SectionAccessMerchello, policy =>
         {
-            policy.AuthenticationSchemes.Add(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+            AddBackOfficeAuthenticationSchemes(policy);
             policy.Requirements.Add(new MerchelloSectionRequirement());
         });
 
@@ -206,8 +206,13 @@ public static class MerchelloAuthorizationPolicies
     {
         options.AddPolicy(policyName, policy =>
         {
-            policy.AuthenticationSchemes.Add(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+            AddBackOfficeAuthenticationSchemes(policy);
             policy.Requirements.Add(new MerchelloPermissionRequirement(permissions, requireAll));
         });
     }
+
+    private static void AddBackOfficeAuthenticationSchemes(AuthorizationPolicyBuilder policy) =>
+        policy.AddAuthenticationSchemes(
+            OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme,
+            Umbraco.Cms.Core.Constants.Security.BackOfficeAuthenticationType);
 }

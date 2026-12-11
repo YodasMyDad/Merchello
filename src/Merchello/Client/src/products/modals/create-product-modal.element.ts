@@ -546,7 +546,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
               "The base price for this product",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
-            .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}
+            .config=${[{ alias: "validationRange", value: { min: 0 } }, { alias: "step", value: 0.01 }]}
             .validation=${{ mandatory: true }}>
           </umb-property>
 
@@ -558,7 +558,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
               "merchelloProducts_productTypeDescription",
               "Categorise this product for reporting and organisation",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             .config=${this._getProductTypePropertyConfig()}
             .validation=${{ mandatory: true }}>
           </umb-property>
@@ -571,7 +571,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
               "merchelloProducts_taxGroupDescription",
               "The tax rate that applies to this product",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             .config=${this._getTaxGroupPropertyConfig()}
             .validation=${{ mandatory: true }}>
           </umb-property>

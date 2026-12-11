@@ -14,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Merchello.uSync.Services;
 
 /// <summary>
-/// Exports and imports zero-PII, zero-secret Merchello store configurations to/from <c>uSync/v18/Merchello</c> (P6.1).
+/// Exports and imports zero-PII, zero-secret Merchello store configurations to/from <c>uSync/v19/Merchello</c> (P6.1).
 /// Emits both deterministic indented JSON (<c>{storeKey}.json</c>) and a uSync-compatible XML manifest (<c>{storeKey}.config</c>).
 /// </summary>
 public class MerchelloUSyncService(

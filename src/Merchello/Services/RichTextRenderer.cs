@@ -104,7 +104,7 @@ public partial class RichTextRenderer(
     /// Renders blocks by replacing block tags with rendered partial view content.
     /// Partial views are loaded from ~/Views/Partials/richtext/Components/{ContentTypeAlias}.cshtml
     /// </summary>
-    private async Task<string> RenderBlocksAsync(string markup, RichTextBlocksData blocksData)
+    internal async Task<string> RenderBlocksAsync(string markup, RichTextBlocksData blocksData)
     {
         // Build dictionaries for content and settings lookup by key
         var contentByKey = blocksData.ContentData?
@@ -184,15 +184,13 @@ public partial class RichTextRenderer(
 
         try
         {
-            // Convert block data to IPublishedElement (4-arg overload kept for Umbraco 18.0+ compatibility)
             var blockItemData = CreateBlockItemData(contentData);
-#pragma warning disable CS0618
             var contentElement = blockEditorConverter.ConvertToElement(
                 CreateMinimalOwner(),
                 blockItemData,
                 PropertyCacheLevel.None,
-                preview: false);
-#pragma warning restore CS0618
+                preview: false,
+                owningPropertyCulture: null);
 
             if (contentElement == null)
             {
@@ -214,13 +212,12 @@ public partial class RichTextRenderer(
             {
                 settingsKey = parsedSettingsKey;
                 var settingsItemData = CreateBlockItemData(settingsData);
-#pragma warning disable CS0618
                 settingsElement = blockEditorConverter.ConvertToElement(
                     CreateMinimalOwner(),
                     settingsItemData,
                     PropertyCacheLevel.None,
-                    preview: false);
-#pragma warning restore CS0618
+                    preview: false,
+                    owningPropertyCulture: null);
             }
 
             // Create block item and render via partial view engine
@@ -311,8 +308,8 @@ public partial class RichTextRenderer(
     /// <summary>
     /// Regex to match RTE block tags in the markup.
     /// </summary>
-    [GeneratedRegex("""<umb-rte-block(?:-inline)?(?: class="(?:.[^"]*)")? data-content-key="(?<key>.[^"]*)">(?:<!--Umbraco-Block-->)?</umb-rte-block(?:-inline)?>""")]
-    private static partial Regex BlockRegex();
+    [GeneratedRegex("""<umb-rte-block(?<inline>(?:-inline)?)(?:\s+[\w:-]+(?:="[^"]*")?)*\s+data-content-key="(?<key>[^"]+)"(?:\s+[\w:-]+(?:="[^"]*")?)*\s*>(?:<!--Umbraco-Block-->)?</umb-rte-block\k<inline>>""", RegexOptions.IgnoreCase)]
+    internal static partial Regex BlockRegex();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

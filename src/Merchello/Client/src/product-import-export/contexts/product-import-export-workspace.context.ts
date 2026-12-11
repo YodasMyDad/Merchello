@@ -1,7 +1,6 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
 import { UmbContextToken } from "@umbraco-cms/backoffice/context-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
-import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
@@ -192,17 +191,9 @@ export class MerchelloProductImportExportWorkspaceContext
     if (this.#connection && this.#connection.state !== HubConnectionState.Disconnected) return;
 
     try {
-      const authContext = await this.getContext(UMB_AUTH_CONTEXT);
-      if (this.#destroyed) return;
-
-      const tokenFn = authContext?.getOpenApiConfiguration()?.token;
       const connection = new HubConnectionBuilder()
         .withUrl(buildDataSyncHubUrl(), {
           withCredentials: true,
-          accessTokenFactory: async () => {
-            const token = tokenFn ? await tokenFn() : undefined;
-            return token ?? "";
-          },
         })
         .withAutomaticReconnect()
         .build();

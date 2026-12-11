@@ -1,6 +1,5 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
-import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 import { UMB_CURRENT_USER_CONTEXT } from "@umbraco-cms/backoffice/current-user";
 import { UmbArrayState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import {
@@ -158,20 +157,9 @@ export class MerchelloPresenceContext extends UmbContextBase {
 
     let connection: HubConnection | undefined;
     try {
-      // Get auth token from Umbraco's auth context
-      const authContext = await this.getContext(UMB_AUTH_CONTEXT);
-      if (this.#destroyed) return;
-
-      const config = authContext?.getOpenApiConfiguration();
-      const tokenFn = config?.token;
-
       connection = new HubConnectionBuilder()
         .withUrl(buildHubUrl(), {
           withCredentials: true,
-          accessTokenFactory: async () => {
-            const token = tokenFn ? await tokenFn() : undefined;
-            return token ?? "";
-          },
         })
         .configureLogging(LogLevel.None)
         .withAutomaticReconnect()

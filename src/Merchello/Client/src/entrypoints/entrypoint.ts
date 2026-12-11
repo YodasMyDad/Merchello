@@ -343,12 +343,11 @@ export const onInit: UmbEntryPointOnInit = (_host, _extensionRegistry) => {
       return;
     }
 
-    const config = authContext.getOpenApiConfiguration();
+    const { base, credentials } = authContext.getOpenApiConfiguration();
 
     setApiConfig({
-      token: config?.token,
-      baseUrl: config?.base ?? "",
-      credentials: config?.credentials ?? "include",
+      baseUrl: base ?? "",
+      credentials: credentials ?? "include",
       storeId: () => getActiveStoreId(),
       isAuthorized: () => authContext.getIsAuthorized(),
     });

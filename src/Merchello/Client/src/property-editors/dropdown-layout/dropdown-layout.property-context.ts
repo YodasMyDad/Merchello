@@ -4,6 +4,7 @@ import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import type { UmbPropertyEditorUiElement } from "@umbraco-cms/backoffice/property-editor";
 
 const DROPDOWN_EDITOR_TAG = "umb-property-editor-ui-dropdown";
+const SINGLE_DROPDOWN_EDITOR_TAG = "umb-property-editor-ui-single-dropdown";
 const SELECT_EDITOR_TAG = "umb-property-editor-ui-select";
 const INPUT_DROPDOWN_TAG = "umb-input-dropdown-list";
 const UUI_SELECT_TAG = "uui-select";
@@ -44,7 +45,13 @@ export class MerchelloDropdownLayoutPropertyContext extends UmbControllerBase {
     if (!editorElement) return;
 
     const editorTag = editorElement.tagName.toLowerCase();
-    if (editorTag !== DROPDOWN_EDITOR_TAG && editorTag !== SELECT_EDITOR_TAG) return;
+    if (
+      editorTag !== DROPDOWN_EDITOR_TAG &&
+      editorTag !== SINGLE_DROPDOWN_EDITOR_TAG &&
+      editorTag !== SELECT_EDITOR_TAG
+    ) {
+      return;
+    }
 
     applyFullWidth(editorElement);
 

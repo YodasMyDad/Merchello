@@ -63,7 +63,14 @@ public class StarterProductMediaSyncService(
         }
 
         // Allow startup migrations and initial boot tasks to settle
-        await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
 

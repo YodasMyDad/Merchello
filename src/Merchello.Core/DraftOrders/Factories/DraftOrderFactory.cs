@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.DraftOrders.Models;
+using Merchello.Core.Locality.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared.Extensions;
 
@@ -33,6 +34,13 @@ public class DraftOrderFactory
         string? createdBy = null)
     {
         var now = DateTime.UtcNow;
+        var resolvedBilling = billingAddress ?? new Address();
+        var resolvedShipping = shippingAddress is null
+            ? new Address()
+            : ReferenceEquals(resolvedBilling, shippingAddress)
+                ? shippingAddress.Clone()
+                : shippingAddress;
+
         return new DraftOrder
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -40,8 +48,8 @@ public class DraftOrderFactory
             Status = DraftOrderStatus.Open,
             CustomerId = customerId,
             CustomerEmail = string.IsNullOrWhiteSpace(customerEmail) ? billingAddress?.Email : customerEmail.Trim(),
-            BillingAddress = billingAddress ?? new Address(),
-            ShippingAddress = shippingAddress ?? new Address(),
+            BillingAddress = resolvedBilling,
+            ShippingAddress = resolvedShipping,
             ShippingSameAsBilling = shippingSameAsBilling,
             CurrencyCode = currencyCode,
             CurrencySymbol = currencySymbol,

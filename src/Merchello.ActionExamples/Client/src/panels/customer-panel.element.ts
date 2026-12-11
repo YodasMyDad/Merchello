@@ -25,8 +25,8 @@ export class MerchelloCustomerPanelElement extends UmbElementMixin(LitElement) {
   @state() private _loading = true;
   @state() private _error: string | null = null;
 
-  #tokenFn?: () => Promise<string | undefined>;
   #baseUrl = "";
+  #credentials: RequestCredentials = "include";
   #authReady = false;
   #lastFetchedId = "";
   #requestId = 0;
@@ -35,9 +35,9 @@ export class MerchelloCustomerPanelElement extends UmbElementMixin(LitElement) {
     super();
     this.consumeContext(UMB_AUTH_CONTEXT, (authContext) => {
       if (!authContext) return;
-      const config = authContext.getOpenApiConfiguration();
-      this.#tokenFn = config.token;
-      this.#baseUrl = config.base ?? "";
+      const { base, credentials } = authContext.getOpenApiConfiguration();
+      this.#baseUrl = base ?? "";
+      this.#credentials = credentials ?? "include";
       this.#authReady = true;
       void this._fetchData();
     });
@@ -60,14 +60,9 @@ export class MerchelloCustomerPanelElement extends UmbElementMixin(LitElement) {
     this._error = null;
 
     try {
-      let token: string | undefined;
-      if (this.#tokenFn) {
-        token = await this.#tokenFn();
-        if (!this.isConnected || requestId !== this.#requestId) return;
-      }
-      const headers = buildMerchelloApiHeaders(token);
+      const headers = buildMerchelloApiHeaders();
       const res = await fetch(`${this.#baseUrl}/umbraco/api/v1/customers/${encodeURIComponent(this.customerId)}`, {
-        credentials: "same-origin",
+        credentials: this.#credentials,
         headers,
       });
       if (!this.isConnected || requestId !== this.#requestId) return;

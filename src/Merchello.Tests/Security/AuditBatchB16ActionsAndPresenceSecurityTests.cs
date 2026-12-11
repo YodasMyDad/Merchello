@@ -257,6 +257,69 @@ public class AuditBatchB16ActionsAndPresenceSecurityTests
         presenceTracking.Verify(p => p.Join(allowedKey, It.IsAny<EntityPresenceRecord>(), true), Times.Once);
     }
 
+    [Fact]
+    public async Task MerchelloPresenceHub_JoinEntity_SucceedsForUmbraco19CookiePrincipalWithIntegerNameIdentifierAndSubGuid()
+    {
+        var userKey = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+
+        var userMock = new Mock<IUser>();
+        userMock.SetupGet(u => u.Key).Returns(userKey);
+        userMock.SetupGet(u => u.Name).Returns("Cookie Auth User");
+        userMock.SetupGet(u => u.Avatar).Returns((string?)null);
+
+        var userService = new Mock<IUserService>();
+        userService.Setup(u => u.GetAsync(userKey)).ReturnsAsync(userMock.Object);
+
+        var evaluator = new Mock<IMerchelloPermissionEvaluator>();
+        evaluator.Setup(e => e.IsAdministrator(userMock.Object)).Returns(true);
+        evaluator.Setup(e => e.HasPermission(userMock.Object, MerchelloPermissions.Orders.Read)).Returns(true);
+
+        var presenceTracking = new Mock<IPresenceTrackingService>();
+        presenceTracking.Setup(p => p.Join(It.IsAny<string>(), It.IsAny<EntityPresenceRecord>(), true)).Returns(true);
+        presenceTracking.Setup(p => p.GetPresence(It.IsAny<string>())).Returns([]);
+
+        var groups = new Mock<IGroupManager>();
+        var clientProxy = new Mock<IClientProxy>();
+        var clients = new Mock<IHubCallerClients>();
+        clients.Setup(c => c.Group(It.IsAny<string>())).Returns(clientProxy.Object);
+
+        // Umbraco 19 BackOffice cookie principal carries integer NameIdentifier AND GUID sub claim.
+        var cookiePrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.NameIdentifier, "42"),
+                new Claim(Constants.Security.OpenIdDictSubClaimType, userKey.ToString())
+            ],
+            Constants.Security.BackOfficeAuthenticationType));
+
+        var hubContext = new Mock<HubCallerContext>();
+        hubContext.SetupGet(c => c.ConnectionId).Returns("conn-cookie-1");
+        hubContext.SetupGet(c => c.User).Returns(cookiePrincipal);
+        hubContext.SetupGet(c => c.ConnectionAborted).Returns(CancellationToken.None);
+
+        var hub = new MerchelloPresenceHub(
+            presenceTracking.Object,
+            userService.Object,
+            authorizationHelper: null,
+            permissionEvaluator: evaluator.Object)
+        {
+            Context = hubContext.Object,
+            Groups = groups.Object,
+            Clients = clients.Object
+        };
+
+        var entityKey = $"invoice:{invoiceId}";
+        await hub.JoinEntity(entityKey);
+
+        groups.Verify(g => g.AddToGroupAsync("conn-cookie-1", entityKey, It.IsAny<CancellationToken>()), Times.Once);
+        presenceTracking.Verify(
+            p => p.Join(
+                entityKey,
+                It.Is<EntityPresenceRecord>(r => r.UserKey == userKey && r.DisplayName == "Cookie Auth User"),
+                true),
+            Times.Once);
+    }
+
     private static Mock<IMerchelloAction> CreateMockAction(string key, ActionCategory category, ActionBehavior behavior)
     {
         var action = new Mock<IMerchelloAction>();

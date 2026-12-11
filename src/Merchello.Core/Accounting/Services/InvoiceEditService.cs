@@ -540,8 +540,9 @@ public class InvoiceEditService(
                             ?.ToString();
                         var discountValueRaw = existingDiscount.ExtendedData?.GetValueOrDefault(Constants.ExtendedDataKeys.DiscountValue);
 
-                        var discountValue = discountValueRaw != null
-                            ? Convert.ToDecimal(discountValueRaw.UnwrapJsonElement(), CultureInfo.InvariantCulture)
+                        var discountValue = discountValueRaw != null &&
+                                            DecimalConversionExtensions.TryConvertToDecimal(discountValueRaw, out var parsedDiscountValue)
+                            ? parsedDiscountValue
                             : Math.Abs(existingDiscount.Amount);
 
                         effectiveDiscount = new LineItemDiscountDto
@@ -3023,14 +3024,9 @@ public class InvoiceEditService(
         if (string.Equals(typeStr, nameof(DiscountValueType.Percentage), StringComparison.OrdinalIgnoreCase) &&
             discountLineItem.ExtendedData?.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj) == true)
         {
-            try
+            if (DecimalConversionExtensions.TryConvertToDecimal(valueObj, out var pct))
             {
-                var pct = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture);
                 return currencyService.Round(subTotal * (pct / 100m), currencyCode);
-            }
-            catch
-            {
-                // Fall back to stored amount
             }
         }
         else if (string.Equals(typeStr, nameof(DiscountValueType.Free), StringComparison.OrdinalIgnoreCase))
@@ -3051,14 +3047,9 @@ public class InvoiceEditService(
         if (string.Equals(typeStr, nameof(DiscountValueType.Percentage), StringComparison.OrdinalIgnoreCase) &&
             discountLineItem.ExtendedData?.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj) == true)
         {
-            try
+            if (DecimalConversionExtensions.TryConvertToDecimal(valueObj, out var pct))
             {
-                var pct = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture);
                 return currencyService.Round(itemTotal * (pct / 100m), currencyCode);
-            }
-            catch
-            {
-                // Fall back to stored amount
             }
         }
         else if (string.Equals(typeStr, nameof(DiscountValueType.Free), StringComparison.OrdinalIgnoreCase))
@@ -3988,10 +3979,10 @@ public class InvoiceEditService(
                     }
                 }
 
-                if (d.ExtendedData?.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj) == true)
+                if (d.ExtendedData?.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj) == true &&
+                    DecimalConversionExtensions.TryConvertToDecimal(valueObj, out var parsedDiscountValue))
                 {
-                    try { discountValue = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-                    catch { /* keep default */ }
+                    discountValue = parsedDiscountValue;
                 }
 
                 return new DiscountLineItemDto
@@ -4086,10 +4077,10 @@ public class InvoiceEditService(
             }
         }
 
-        if (d.ExtendedData?.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj) == true)
+        if (d.ExtendedData?.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj) == true &&
+            DecimalConversionExtensions.TryConvertToDecimal(valueObj, out var parsedDiscountValue))
         {
-            try { discountValue = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-            catch { /* keep default */ }
+            discountValue = parsedDiscountValue;
         }
 
         return new DiscountLineItemDto

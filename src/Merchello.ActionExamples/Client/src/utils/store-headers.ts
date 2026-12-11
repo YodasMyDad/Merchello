@@ -12,11 +12,8 @@ export function getActiveStoreId(): string | undefined {
   }
 }
 
-export function buildMerchelloApiHeaders(token?: string): Record<string, string> {
+export function buildMerchelloApiHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
   const activeStoreId = getActiveStoreId();
   if (activeStoreId) {
     headers["X-Merchello-Store"] = activeStoreId;

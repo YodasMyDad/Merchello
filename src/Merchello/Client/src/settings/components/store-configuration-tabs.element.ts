@@ -1662,8 +1662,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_logoDescription",
               "Media item used as the store logo.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
-            .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
+            property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker.Single"
+            .config=${[{ alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
 
           <umb-property
@@ -1728,7 +1728,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Inventory count at or below this value is considered low stock.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
           </umb-property>
         </umb-property-dataset>
       </uui-box>
@@ -1757,7 +1757,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "How many days before an invoice due date to send the first reminder.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
           </umb-property>
           <umb-property
             alias="overdueReminderIntervalDays"
@@ -1772,7 +1772,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Number of days between overdue reminder emails.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 1 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 1 } }]}>
           </umb-property>
           <umb-property
             alias="maxOverdueReminders"
@@ -1787,7 +1787,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Maximum number of overdue reminders to send per invoice.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 0 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
           </umb-property>
           <umb-property
             alias="checkIntervalHours"
@@ -1802,7 +1802,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "How often the reminder job checks for invoices that need reminder emails.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 1 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 1 } }]}>
           </umb-property>
         </umb-property-dataset>
       </uui-box>
@@ -1984,8 +1984,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_headerBgImageDescription",
               "Background image displayed behind the checkout header area.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
-            .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
+            property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker.Single"
+            .config=${[{ alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
           ${this._renderColorProperty(
             localizeTerm(
@@ -2020,7 +2020,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_logoPositionDescription",
               "Horizontal alignment of the store logo in the checkout header.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             .config=${this._getLogoPositionConfig()}>
           </umb-property>
           <umb-property
@@ -2032,7 +2032,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Maximum width in pixels for the store logo image.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 1 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 1 } }]}>
           </umb-property>
           ${this._renderColorProperty(
             localizeTerm(this, "merchelloSettings_primaryColorLabel", "Primary Colour"),
@@ -2096,7 +2096,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_headingFontFamilyDescription",
               "Font used for headings, section titles, and the store name.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             .config=${this._getFontFamilyConfig()}>
           </umb-property>
           <umb-property
@@ -2107,7 +2107,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_bodyFontFamilyDescription",
               "Font used for body text, form labels, and all other checkout text.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             .config=${this._getFontFamilyConfig()}>
           </umb-property>
           <umb-property
@@ -2359,7 +2359,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-                  .config=${[{ alias: "min", value: 0.5 }]}>
+                  .config=${[{ alias: "validationRange", value: { min: 0.5 } }]}>
                 </umb-property>
                 <umb-property
                   alias="recoveryExpiryDays"
@@ -2375,7 +2375,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-                  .config=${[{ alias: "min", value: 1 }]}>
+                  .config=${[{ alias: "validationRange", value: { min: 1 } }]}>
                 </umb-property>
                 <umb-property
                   alias="checkIntervalMinutes"
@@ -2391,7 +2391,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-                  .config=${[{ alias: "min", value: 5 }]}>
+                  .config=${[{ alias: "validationRange", value: { min: 5 } }]}>
                 </umb-property>
                 <umb-property
                   alias="maxRecoveryEmails"
@@ -2407,7 +2407,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                   ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-                  .config=${[{ alias: "min", value: 0 }, { alias: "max", value: 3 }]}>
+                  .config=${[{ alias: "validationRange", value: { min: 0, max: 3 } }]}>
                 </umb-property>
                 ${configuration.abandonedCheckout.maxRecoveryEmails >= 1
                   ? html`
@@ -2425,7 +2425,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                         )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                         ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-                        .config=${[{ alias: "min", value: 0 }]}>
+                        .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
                       </umb-property>
                     `
                   : nothing}
@@ -2445,7 +2445,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                         )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                         ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-                        .config=${[{ alias: "min", value: 0 }]}>
+                        .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
                       </umb-property>
                     `
                   : nothing}
@@ -2465,7 +2465,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                         )}
                         property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
                         ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-                        .config=${[{ alias: "min", value: 0 }]}>
+                        .config=${[{ alias: "validationRange", value: { min: 0 } }]}>
                       </umb-property>
                     `
                   : nothing}
@@ -2598,7 +2598,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_emailFontFamilyDescription",
               "Font used for all text in email templates.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             ?readonly=${!canWriteSettings}
             .config=${this._getEmailFontFamilyConfig(theme.fontFamily)}>
           </umb-property>
@@ -2716,7 +2716,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Timeout in seconds (1–300) for outbound UCP agent webhook calls.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
-            .config=${[{ alias: "min", value: 1 }, { alias: "max", value: 300 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 1, max: 300 } }]}>
           </umb-property>
         </uui-box>
 

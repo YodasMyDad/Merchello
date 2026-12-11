@@ -15,7 +15,7 @@ namespace Merchello.Controllers;
 
 /// <summary>
 /// Exclusively Backoffice-authenticated API for reviewing, executing, cancelling, and completing
-/// AI-staged write proposals (<c>OpenIddictValidationAspNetCoreDefaults</c> only — MCP bearer tokens are rejected).
+/// AI-staged write proposals (Umbraco Backoffice cookie or OpenIddict bearer authentication — MCP bearer tokens are rejected).
 /// </summary>
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]

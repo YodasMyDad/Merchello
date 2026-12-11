@@ -5,6 +5,7 @@ import type {
   UmbExtensionCondition,
 } from "@umbraco-cms/backoffice/extension-api";
 import { UmbConditionBase } from "@umbraco-cms/backoffice/extension-registry";
+import { isApiAuthReady } from "@api/merchello-api.js";
 import {
   getConfiguredLanguages,
   isMultiLanguageActive,
@@ -36,9 +37,11 @@ export class MerchelloMultiLanguageCondition
       this.permitted = overview.isMultiLanguage;
     });
 
-    void getConfiguredLanguages().then((overview) => {
-      this.permitted = overview.isMultiLanguage;
-    });
+    if (isApiAuthReady()) {
+      void getConfiguredLanguages().then((overview) => {
+        this.permitted = overview.isMultiLanguage;
+      });
+    }
   }
 
   override destroy(): void {

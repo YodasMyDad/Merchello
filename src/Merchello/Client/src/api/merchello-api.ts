@@ -6,7 +6,7 @@ const API_BASE = '/umbraco/api/v1';
 let apiConfig = {
   token: undefined as (() => Promise<string | undefined>) | undefined,
   baseUrl: '',
-  credentials: 'same-origin' as RequestCredentials,
+  credentials: 'include' as RequestCredentials,
   storeId: undefined as (() => string | undefined) | undefined,
   isAuthorized: undefined as (() => boolean) | undefined,
 };
@@ -26,13 +26,7 @@ export function setApiConfig(config: {
  * Used by extension conditions so they do not issue unauthenticated 401 requests during login/boot.
  */
 export function isApiAuthReady(): boolean {
-  if (typeof apiConfig.token !== 'function') {
-    return false;
-  }
-  if (typeof apiConfig.isAuthorized === 'function') {
-    return apiConfig.isAuthorized();
-  }
-  return true;
+  return typeof apiConfig.isAuthorized === 'function' && apiConfig.isAuthorized();
 }
 
 async function getHeaders(): Promise<HeadersInit> {

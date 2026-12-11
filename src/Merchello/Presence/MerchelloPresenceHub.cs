@@ -43,17 +43,13 @@ public sealed class MerchelloPresenceHub(
             return;
         }
 
-        var userKey = GetUserKey();
-        if (userKey == Guid.Empty || Context.ConnectionAborted.IsCancellationRequested)
+        var user = await ResolveUserAsync();
+        if (user == null || user.Key == Guid.Empty || Context.ConnectionAborted.IsCancellationRequested)
         {
             return;
         }
 
-        var user = await ResolveUserAsync(userKey);
-        if (user == null || Context.ConnectionAborted.IsCancellationRequested)
-        {
-            return;
-        }
+        var userKey = user.Key;
 
         if (!await CanJoinEntityAsync(entityKey!, user, Context.ConnectionAborted))
         {
@@ -142,7 +138,7 @@ public sealed class MerchelloPresenceHub(
             .Select(r => new PresenceUserDto(r.UserKey.ToString(), r.DisplayName, r.AvatarUrls))
             .ToList();
 
-    private async Task<IUser?> ResolveUserAsync(Guid userKey)
+    private async Task<IUser?> ResolveUserAsync()
     {
         if (Context.User != null &&
             authorizationHelper != null &&
@@ -150,6 +146,12 @@ public sealed class MerchelloPresenceHub(
             authUser != null)
         {
             return authUser;
+        }
+
+        var userKey = GetUserKey();
+        if (userKey == Guid.Empty)
+        {
+            return null;
         }
 
         return await userService.GetAsync(userKey);

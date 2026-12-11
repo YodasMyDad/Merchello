@@ -8,7 +8,7 @@
     "watch": "tsc && vite build --watch"
   },
   "devDependencies": {
-    "@umbraco-cms/backoffice": "^18.3.2",
+    "@umbraco-cms/backoffice": "^19.0.0",
     "typescript": "^5.9.3",
     "vite": "^7.1.9"
   }

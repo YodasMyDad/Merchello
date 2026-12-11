@@ -40,6 +40,7 @@ using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Locality.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Services.Interfaces;
@@ -2795,7 +2796,7 @@ public class CheckoutService(
                 billingAddress.Email = parameters.Email;
 
                 var shippingAddress = parameters.ShippingSameAsBilling
-                    ? billingAddress
+                    ? billingAddress.Clone()
                     : MapDtoToAddress(parameters.ShippingAddress ?? parameters.BillingAddress);
 
                 if (!parameters.ShippingSameAsBilling && parameters.ShippingAddress != null)

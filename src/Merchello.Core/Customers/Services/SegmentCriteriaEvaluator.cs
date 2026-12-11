@@ -196,17 +196,17 @@ public class SegmentCriteriaEvaluator(
             if (customer == null)
                 return null;
 
-            // Query order metrics (exclude deleted and cancelled invoices)
-            // Cast decimal to double for SQLite compatibility (avoids ef_sum error)
-            // Compute Min/Max in memory because SQLite does not support EF's aggregate projection translation.
+            // Query order metrics (exclude deleted and cancelled invoices).
+            // Materialize minimal columns and aggregate in memory so SQLite avoids ef_sum/ef_min/ef_max
+            // while preserving exact decimal precision on .NET 11.
             var invoiceStats = await db.Invoices
                 .AsNoTracking()
                 .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
-                .Select(i => new { Amount = (double)(i.TotalInStoreCurrency ?? i.Total), i.DateCreated })
+                .Select(i => new { Amount = i.TotalInStoreCurrency ?? i.Total, i.DateCreated })
                 .ToListAsync(ct);
 
             var orderCount = invoiceStats.Count;
-            var totalSpend = (decimal)invoiceStats.Sum(x => x.Amount);
+            var totalSpend = invoiceStats.Sum(x => x.Amount);
             var firstOrderDate = invoiceStats.Count > 0 ? invoiceStats.Min(x => x.DateCreated) : (DateTime?)null;
             var lastOrderDate = invoiceStats.Count > 0 ? invoiceStats.Max(x => x.DateCreated) : (DateTime?)null;
 
@@ -383,19 +383,7 @@ public class SegmentCriteriaEvaluator(
     }
 
     private static bool TryConvertToDecimal(object? value, out decimal result)
-    {
-        result = 0;
-        value = value.UnwrapJsonElement();
-        if (value == null) return false;
-
-        if (value is decimal d) { result = d; return true; }
-        if (value is int i) { result = i; return true; }
-        if (value is long l) { result = l; return true; }
-        if (value is double dbl) { result = (decimal)dbl; return true; }
-        if (value is float f) { result = (decimal)f; return true; }
-
-        return decimal.TryParse(value.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
-    }
+        => DecimalConversionExtensions.TryConvertToDecimal(value, out result);
 
     private static bool TryConvertToDateTime(object? value, out DateTime result)
     {

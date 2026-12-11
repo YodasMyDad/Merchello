@@ -18,14 +18,14 @@ export const manifests: ManifestPropertyEditorUi[] = [
             label: "#merchelloPropertyEditors_minItemsLabel",
             description: "{#merchelloPropertyEditors_minProductsDescription}",
             propertyEditorUiAlias: "Umb.PropertyEditorUi.Integer",
-            config: [{ alias: "min", value: 0 }],
+            config: [{ alias: "validationRange", value: { min: 0 } }],
           },
           {
             alias: "maxItems",
             label: "#merchelloPropertyEditors_maxItemsLabel",
             description: "{#merchelloPropertyEditors_maxProductsDescription}",
             propertyEditorUiAlias: "Umb.PropertyEditorUi.Integer",
-            config: [{ alias: "min", value: 0 }],
+            config: [{ alias: "validationRange", value: { min: 0 } }],
           },
           {
             alias: "collectionIds",

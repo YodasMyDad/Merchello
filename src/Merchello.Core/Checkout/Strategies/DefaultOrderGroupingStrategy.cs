@@ -950,14 +950,7 @@ public class DefaultOrderGroupingStrategy(
             return 0m;
         }
 
-        try
-        {
-            return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture);
-        }
-        catch
-        {
-            return 0m;
-        }
+        return DecimalConversionExtensions.TryConvertToDecimal(value, out var parsed) ? parsed : 0m;
     }
 
     private static void RecordConsumedStock(

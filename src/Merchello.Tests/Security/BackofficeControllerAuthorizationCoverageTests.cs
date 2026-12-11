@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.SignalR;
+using OpenIddict.Validation.AspNetCore;
 using Shouldly;
+using Umbraco.Cms.Core;
 using Umbraco.Cms.Web.Common.Routing;
 using Xunit;
 
@@ -234,5 +236,33 @@ public class BackofficeControllerAuthorizationCoverageTests
             $"SignalR hubs must enforce SectionAccessMerchello: {string.Join(", ", unprotectedHubs)}");
         anonymousHubMembers.ShouldBeEmpty(
             $"SignalR hubs/methods must never carry [AllowAnonymous]: {string.Join(", ", anonymousHubMembers)}");
+    }
+
+    [Fact]
+    public void AllRegisteredMerchelloPolicies_IncludeBothOpenIddictAndBackOfficeCookieAuthenticationSchemes()
+    {
+        var options = new AuthorizationOptions();
+        MerchelloAuthorizationPolicies.Register(options);
+
+        var allPolicyNames = typeof(MerchelloAuthorizationPolicies)
+            .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)
+            .Where(f => f.IsLiteral && !f.IsInitOnly && f.FieldType == typeof(string))
+            .Select(f => (string)f.GetRawConstantValue()!)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+
+        allPolicyNames.Count.ShouldBeGreaterThan(10);
+
+        foreach (var policyName in allPolicyNames)
+        {
+            var policy = options.GetPolicy(policyName);
+            policy.ShouldNotBeNull($"Policy '{policyName}' was not registered.");
+            policy.AuthenticationSchemes.ShouldContain(
+                OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme,
+                $"Policy '{policyName}' must allow OpenIddict bearer authentication.");
+            policy.AuthenticationSchemes.ShouldContain(
+                Constants.Security.BackOfficeAuthenticationType,
+                $"Policy '{policyName}' must allow Umbraco 19 BackOffice cookie authentication.");
+        }
     }
 }

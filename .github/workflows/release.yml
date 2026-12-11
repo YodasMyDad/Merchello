@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (example: 2.0.0, 3.0.0, or 3.0.0-rc.1)"
+        description: "Version to release (example: 2.7.0, 3.7.0, 4.7.0, or 4.7.0-rc.1)"
         required: true
         type: string
       ref:
-        description: "Git ref to release from (example: v17/main or v18/main)"
+        description: "Git ref to release from (example: v17/main, v18/main, or v19/main)"
         required: false
-        default: "v18/main"
+        default: "v19/main"
         type: string
 
 permissions:
@@ -72,7 +72,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: src/Merchello/Client/package-lock.json
 
@@ -85,7 +85,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Restore, build, and test .NET solution
         run: |
@@ -114,12 +114,12 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: src/Merchello/Client/package-lock.json
 

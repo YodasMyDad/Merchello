@@ -5,14 +5,13 @@
          so it must keep explicit inline PackageReference versions. -->
     <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectName)' != 'Merchello.Site' AND '$(MSBuildProjectName)' != 'Merchello.StarterSite.Template'">true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled Condition="'$(ManagePackageVersionsCentrally)' == 'true'">true</CentralPackageTransitivePinningEnabled>
-    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == '' AND ('$(MSBuildProjectName)' == 'Merchello.Automate' OR '$(MSBuildProjectName)' == 'Merchello.uSync' OR '$(MSBuildProjectName)' == 'Merchello.Tests')">[18.1.0, 19.0.0)</UmbracoCmsPackageVersion>
-    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[18.0.0, 19.0.0)</UmbracoCmsPackageVersion>
-    <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[18.9.0, 19.0.0)</UmbracoAiPackageVersion>
-    <UmbracoAutomatePackageVersion Condition="'$(UmbracoAutomatePackageVersion)' == ''">[18.6.0, 19.0.0)</UmbracoAutomatePackageVersion>
-    <USyncPackageVersion Condition="'$(USyncPackageVersion)' == ''">[18.3.0, 19.0.0)</USyncPackageVersion>
+    <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[19.0.0, 20.0.0)</UmbracoCmsPackageVersion>
+    <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[19.0.0, 20.0.0)</UmbracoAiPackageVersion>
+    <UmbracoAutomatePackageVersion Condition="'$(UmbracoAutomatePackageVersion)' == ''">[19.0.0, 20.0.0)</UmbracoAutomatePackageVersion>
+    <USyncPackageVersion Condition="'$(USyncPackageVersion)' == ''">[19.0.0, 20.0.0)</USyncPackageVersion>
   </PropertyGroup>
 
-  <!-- Umbraco CMS v18 (bounded major range matching Umbraco enterprise package standards) -->
+  <!-- Umbraco CMS v19 (bounded major range matching Umbraco enterprise package standards) -->
   <ItemGroup>
     <PackageVersion Include="Umbraco.Cms.Core" Version="$(UmbracoCmsPackageVersion)" />
     <PackageVersion Include="Umbraco.Cms.Persistence.EFCore" Version="$(UmbracoCmsPackageVersion)" />
@@ -22,39 +21,33 @@
     <PackageVersion Include="Umbraco.Cms.Api.Management" Version="$(UmbracoCmsPackageVersion)" />
   </ItemGroup>
 
-  <!-- Umbraco.AI v18 (companion package Umbraco.Community.Merchello.AI) -->
+  <!-- Umbraco.AI v19 (companion package Umbraco.Community.Merchello.AI) -->
   <ItemGroup>
     <PackageVersion Include="Umbraco.AI.Core" Version="$(UmbracoAiPackageVersion)" />
   </ItemGroup>
 
-  <!-- Umbraco Automate v18 (companion package Umbraco.Community.Merchello.Automate) -->
+  <!-- Umbraco Automate v19 (companion package Umbraco.Community.Merchello.Automate) -->
   <ItemGroup>
     <PackageVersion Include="Umbraco.Automate.Core" Version="$(UmbracoAutomatePackageVersion)" />
     <PackageVersion Include="Umbraco.Automate.Testing" Version="$(UmbracoAutomatePackageVersion)" />
   </ItemGroup>
 
-  <!-- uSync v18 (companion package Umbraco.Community.Merchello.uSync) -->
+  <!-- uSync v19 (companion package Umbraco.Community.Merchello.uSync) -->
   <ItemGroup>
     <PackageVersion Include="uSync.BackOffice" Version="$(USyncPackageVersion)" />
   </ItemGroup>
 
-  <!-- Entity Framework Core & Microsoft Extensions (.NET 10) -->
+  <!-- Entity Framework Core & Microsoft Extensions (.NET 11) -->
   <ItemGroup>
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
   </ItemGroup>
 
   <!-- Transitive Security Pins (clear NU1902/NU1903 advisories across Umbraco/EF transitive graph) -->
   <ItemGroup>
-    <PackageVersion Include="MessagePack" Version="3.1.12" />
-    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Identity.Core" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.OpenApi" Version="2.11.0" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="OpenTelemetry.Api" Version="1.21.0" />
-    <PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
-    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
-    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
   </ItemGroup>
 
   <!-- Core Libraries -->
@@ -84,8 +77,8 @@
 
   <!-- Analyzers -->
   <ItemGroup>
-    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.9.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
   </ItemGroup>
 
   <!-- Testing -->

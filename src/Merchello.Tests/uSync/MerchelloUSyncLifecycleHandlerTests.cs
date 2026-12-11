@@ -68,7 +68,7 @@ public class MerchelloUSyncLifecycleHandlerTests
         {
             log.ExportCount++;
             log.ResolvedScopeIds.Add(scopedDependency.InstanceId);
-            return Task.FromResult(new MerchelloUSyncRunSummary { FolderPath = "uSync/v18/Merchello", StoresProcessed = 1 });
+            return Task.FromResult(new MerchelloUSyncRunSummary { FolderPath = "uSync/v19/Merchello", StoresProcessed = 1 });
         }
 
         public Task<MerchelloUSyncRunSummary> ReportFromFolderAsync(string? folderOverride = null, CancellationToken ct = default) =>
@@ -78,7 +78,7 @@ public class MerchelloUSyncLifecycleHandlerTests
         {
             log.ImportCount++;
             log.ResolvedScopeIds.Add(scopedDependency.InstanceId);
-            return Task.FromResult(new MerchelloUSyncRunSummary { FolderPath = "uSync/v18/Merchello", StoresProcessed = 1 });
+            return Task.FromResult(new MerchelloUSyncRunSummary { FolderPath = "uSync/v19/Merchello", StoresProcessed = 1 });
         }
     }
 }

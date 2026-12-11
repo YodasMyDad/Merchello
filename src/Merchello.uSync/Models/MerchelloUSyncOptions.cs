@@ -11,5 +11,5 @@ public class MerchelloUSyncOptions
     public bool Enabled { get; set; } = true;
 
     /// <summary>Relative folder under the site content root where Merchello config files are written.</summary>
-    public string FolderPath { get; set; } = "uSync/v18/Merchello";
+    public string FolderPath { get; set; } = "uSync/v19/Merchello";
 }

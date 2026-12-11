@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "@open-wc/testing": "^4.0.0",
-    "@umbraco-cms/backoffice": "^18.3.2",
+    "@umbraco-cms/backoffice": "^19.0.0",
     "@vitest/ui": "^3.0.0",
     "autoprefixer": "^10.4.21",
     "jsdom": "^28.1.0",

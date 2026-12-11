@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MerchelloApi, setApiConfig } from "@api/merchello-api.js";
+import { isApiAuthReady, MerchelloApi, setApiConfig } from "@api/merchello-api.js";
 
 interface MockResponseOptions {
   ok?: boolean;
@@ -402,6 +402,29 @@ describe("merchello api client", () => {
         }),
       })
     );
+  });
+
+  it("supports Umbraco 19 cookie-only auth mode without Authorization header and tracks isApiAuthReady()", async () => {
+    let authorized = false;
+    setApiConfig({
+      token: undefined,
+      baseUrl: "",
+      credentials: "include",
+      isAuthorized: () => authorized,
+    });
+
+    expect(isApiAuthReady()).toBe(false);
+    authorized = true;
+    expect(isApiAuthReady()).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(createMockResponse({ jsonData: "pong" }));
+    await MerchelloApi.ping();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.credentials).toBe("include");
+    const headers = init.headers as Record<string, string>;
+    expect(headers["Authorization"]).toBeUndefined();
   });
 
   it("builds list queries by excluding empty values but keeping false and zero", async () => {

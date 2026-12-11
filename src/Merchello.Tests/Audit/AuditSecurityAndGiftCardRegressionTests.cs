@@ -431,19 +431,19 @@ public class AuditSecurityAndGiftCardRegressionTests : IClassFixture<ServiceTest
                 _fixture.GetService<IMerchelloMultiStoreService>(),
                 _fixture.GetService<IStoreContext>(),
                 webEnv.Object,
-                Options.Create(new MerchelloUSyncOptions { FolderPath = "uSync/v18/Merchello" }));
+                Options.Create(new MerchelloUSyncOptions { FolderPath = "uSync/v19/Merchello" }));
 
             // Path traversal outside ContentRootPath must throw ArgumentException
             await Should.ThrowAsync<ArgumentException>(() =>
                 uSyncService.ExportToFolderAsync("../../outside-root"));
 
-            var exportSummary = await uSyncService.ExportToFolderAsync("uSync/v18/Merchello");
+            var exportSummary = await uSyncService.ExportToFolderAsync("uSync/v19/Merchello");
             var jsonFile = exportSummary.WrittenFiles.Single(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
 
             // Tamper with exported JSON -> import/report must fail SHA-256 check
             await File.AppendAllTextAsync(jsonFile, "\n ");
             await Should.ThrowAsync<InvalidOperationException>(() =>
-                uSyncService.ReportFromFolderAsync("uSync/v18/Merchello"));
+                uSyncService.ReportFromFolderAsync("uSync/v19/Merchello"));
         }
         finally
         {

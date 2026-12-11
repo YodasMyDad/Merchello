@@ -1406,27 +1406,7 @@ public class TaxTransactionLifecycleHandler(
             return false;
         }
 
-        var unwrapped = raw?.UnwrapJsonElement();
-        switch (unwrapped)
-        {
-            case decimal d:
-                value = d;
-                return true;
-            case int i:
-                value = i;
-                return true;
-            case long l:
-                value = l;
-                return true;
-            case double dbl:
-                value = Convert.ToDecimal(dbl, CultureInfo.InvariantCulture);
-                return true;
-            case string s when decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed):
-                value = parsed;
-                return true;
-            default:
-                return false;
-        }
+        return DecimalConversionExtensions.TryConvertToDecimal(raw, out value);
     }
 
     private static HashSet<string> ParseRecordedRefundIds(Invoice invoice)

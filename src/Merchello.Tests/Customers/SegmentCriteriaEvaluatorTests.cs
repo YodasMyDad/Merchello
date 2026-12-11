@@ -1150,5 +1150,33 @@ public class SegmentCriteriaEvaluatorTests
         count.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task EvaluateAsync_TotalSpend_MatchesExactFractionalDoubleThresholdOnDotNet11()
+    {
+        // BC-9 regression: on .NET 11, (decimal)1.65d is 1.6499999999999999111821580300m instead of 1.65m.
+        var customer = _dataBuilder.CreateCustomer("bc9-precision@test.com");
+        var invoice = _dataBuilder.CreateInvoice(total: 1.65m, customer: customer);
+        invoice.TotalInStoreCurrency = 1.65m;
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var criteriaSet = new SegmentCriteriaSet
+        {
+            MatchMode = SegmentMatchMode.All,
+            Criteria =
+            [
+                new SegmentCriteria
+                {
+                    Field = "TotalSpend",
+                    Operator = SegmentCriteriaOperator.Equals,
+                    Value = 1.65d
+                }
+            ]
+        };
+
+        var matches = await _evaluator.EvaluateAsync(customer.Id, criteriaSet);
+        matches.ShouldBeTrue();
+    }
+
     #endregion
 }

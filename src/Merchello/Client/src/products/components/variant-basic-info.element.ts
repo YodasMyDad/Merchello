@@ -213,7 +213,7 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
               "Customer-facing price (excluding tax)",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
-            .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}
+            .config=${[{ alias: "validationRange", value: { min: 0 } }, { alias: "step", value: 0.01 }]}
             .validation=${{ mandatory: true }}>
           </umb-property>
 
@@ -226,7 +226,7 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
               "Your cost for profit margin calculation",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
-            .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}>
+            .config=${[{ alias: "validationRange", value: { min: 0 } }, { alias: "step", value: 0.01 }]}>
           </umb-property>
 
           ${this._renderMarginSummary()}
@@ -249,7 +249,7 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
                     "Original price to show discount",
                   )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
-                  .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}>
+                  .config=${[{ alias: "validationRange", value: { min: 0 } }, { alias: "step", value: 0.01 }]}>
                 </umb-property>
               `
             : nothing}

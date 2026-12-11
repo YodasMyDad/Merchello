@@ -313,8 +313,9 @@ public class OrderConfirmationService(
             DownloadLinks = downloadLinks,
 
             EffectiveShippingTaxRate = invoice.ExtendedData.TryGetValue(
-                Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateValue)
-                ? Convert.ToDecimal(rateValue.UnwrapJsonElement(), CultureInfo.InvariantCulture)
+                Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateValue) &&
+                DecimalConversionExtensions.TryConvertToDecimal(rateValue, out var parsedRate)
+                ? parsedRate
                 : null,
 
             IsCancelled = invoice.IsCancelled,

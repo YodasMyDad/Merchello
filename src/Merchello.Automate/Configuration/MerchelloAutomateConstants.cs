@@ -25,7 +25,7 @@ public static class MerchelloAutomateConstants
 
     public static class EditorUiAliases
     {
-        public const string Dropdown = "Umb.PropertyEditorUi.Dropdown";
+        public const string Dropdown = "Umb.PropertyEditorUi.Dropdown.Single";
         public const string TextArea = "Umb.PropertyEditorUi.TextArea";
         public const string MemberPicker = "Umb.PropertyEditorUi.MemberPicker";
         public const string DatePicker = "Umb.PropertyEditorUi.DatePicker";

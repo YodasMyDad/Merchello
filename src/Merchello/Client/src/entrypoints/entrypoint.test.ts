@@ -19,6 +19,10 @@ vi.mock("@umbraco-cms/backoffice/localization-api", () => ({
 
 vi.mock("@api/merchello-api.js", () => ({
   setApiConfig: vi.fn(),
+  MerchelloApi: {
+    getAccessibleStores: vi.fn().mockResolvedValue({ data: { stores: [], isMultiStore: false } }),
+    getConfiguredLanguages: vi.fn().mockResolvedValue({ data: { languages: [], isMultiLanguage: false } }),
+  },
 }));
 
 vi.mock("@api/store-settings.js", () => ({
@@ -31,6 +35,7 @@ vi.mock("@permissions/services/permissions.store.js", () => ({
 }));
 
 import { onInit, onUnload } from "@entrypoints/entrypoint.js";
+import { setApiConfig } from "@api/merchello-api.js";
 
 interface TestController {
   hostDisconnected?: () => void;
@@ -188,5 +193,41 @@ describe("entrypoint UI fixes", () => {
     document.body.appendChild(merchelloHost);
 
     expect(hasInjectedStyle(select.shadowRoot, "merchello-select-caret-fix", "appearance: none")).toBe(false);
+  });
+
+  it("configures cookie-based backoffice auth without passing or invoking deprecated token()", () => {
+    const setApiConfigMock = vi.mocked(setApiConfig);
+    setApiConfigMock.mockClear();
+
+    const deprecatedTokenSpy = vi.fn(async () => "should-not-be-called");
+    const consumeContext = vi.fn((_token: unknown, callback: (ctx: unknown) => void) => {
+      if (consumeContext.mock.calls.length === 1) {
+        callback({
+          getOpenApiConfiguration: () => ({
+            base: "https://shop.example",
+            credentials: "include" as RequestCredentials,
+            token: deprecatedTokenSpy,
+          }),
+          getIsAuthorized: () => true,
+          isAuthorized: {
+            subscribe: (fn: (val: boolean) => void) => {
+              fn(true);
+              return { unsubscribe: vi.fn() };
+            },
+          },
+        });
+      }
+    });
+
+    const host = { consumeContext } as unknown as Parameters<UmbEntryPointOnInit>[0];
+    onInit(host, createRegistry());
+
+    expect(setApiConfigMock).toHaveBeenCalledTimes(1);
+    const configArg = setApiConfigMock.mock.calls[0][0];
+    expect(configArg.baseUrl).toBe("https://shop.example");
+    expect(configArg.credentials).toBe("include");
+    expect(configArg.token).toBeUndefined();
+    expect(configArg.isAuthorized?.()).toBe(true);
+    expect(deprecatedTokenSpy).not.toHaveBeenCalled();
   });
 });

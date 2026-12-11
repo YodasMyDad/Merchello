@@ -65,6 +65,6 @@ public sealed class MerchelloPackageManifestReader : IPackageManifestReader
             return $"{assemblyVersion.Major}.{assemblyVersion.Minor}.{build}";
         }
 
-        return "2.0.0";
+        return "4.7.0";
     }
 }
