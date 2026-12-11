@@ -40,21 +40,29 @@ describe("Umbraco.AI frontend manifests and localization", () => {
     ]);
   });
 
-  it("provides Umbraco.AI tool scope localization keys for all 5 Merchello scopes", () => {
+  it("provides Umbraco.AI camelCase tool scope localization keys for all 7 Merchello scopes", () => {
     const scopeSection = (enLocalization as Record<string, Record<string, string>>).uaiToolScope;
     expect(scopeSection).toBeDefined();
 
-    const scopeIds = [
-      "merchello-catalog-read",
-      "merchello-orders-read",
-      "merchello-customers-read",
-      "merchello-analytics-read",
-      "merchello-discounts-read",
+    // Umbraco.AI converts kebab-case scope IDs (e.g. "merchello-catalog-read") to camelCase
+    const camelCaseScopeKeys = [
+      "merchelloCatalogRead",
+      "merchelloOrdersRead",
+      "merchelloCustomersRead",
+      "merchelloAnalyticsRead",
+      "merchelloDiscountsRead",
+      "merchelloSetupRead",
+      "merchelloSetupStage",
     ];
 
-    for (const id of scopeIds) {
-      expect(scopeSection[`${id}Label`]).toBeTruthy();
-      expect(scopeSection[`${id}Description`]).toBeTruthy();
+    for (const key of camelCaseScopeKeys) {
+      expect(scopeSection[`${key}Label`]).toBeTruthy();
+      expect(scopeSection[`${key}Description`]).toBeTruthy();
+    }
+
+    // Ensure no legacy kebab-case keys remain
+    for (const key of Object.keys(scopeSection)) {
+      expect(key).not.toContain("-");
     }
   });
 });
@@ -213,6 +221,8 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
             fulfilmentProviderName: "ShipBob",
             status: "Shipped",
             statusLabel: "Shipped",
+            customOrderStatusAlias: "awaiting-engraving",
+            customOrderStatusName: "Awaiting Engraving",
             shippingCost: 10,
             deliveryMethod: "Express",
             lineItems: [
@@ -247,6 +257,8 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
     expect(orders.length).toBe(1);
     expect(orders[0].warehouseName).toBe("London Hub");
     expect(orders[0].fulfilmentProviderName).toBe("ShipBob");
+    expect(orders[0].customOrderStatusAlias).toBe("awaiting-engraving");
+    expect(orders[0].customOrderStatusName).toBe("Awaiting Engraving");
 
     const unloadedSerialized = await adapter.serializeForLlm({
       getEntityType: () => MERCHELLO_ORDERS_ENTITY_TYPE,

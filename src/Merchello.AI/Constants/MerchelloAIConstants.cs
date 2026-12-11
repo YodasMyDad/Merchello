@@ -10,7 +10,9 @@ public static class MerchelloAIConstants
     public const string KnowledgeSetId = "merchello";
 
     /// <summary>
-    /// Tool scope IDs matching frontend localization keys (<c>uaiToolScope_{id}Label</c> / <c>Description</c>).
+    /// Tool scope IDs matching frontend localization keys (<c>uaiToolScope_{camelCaseId}Label</c> / <c>Description</c>).
+    /// Umbraco.AI converts kebab-case IDs (e.g. <c>merchello-catalog-read</c>) to camelCase
+    /// (<c>merchelloCatalogRead</c>) before looking up localization terms.
     /// </summary>
     public static class ToolScopes
     {
@@ -21,6 +23,27 @@ public static class MerchelloAIConstants
         public const string DiscountsRead = "merchello-discounts-read";
         public const string SetupRead = "merchello-setup-read";
         public const string SetupStage = "merchello-setup-stage";
+    }
+
+    /// <summary>
+    /// Native Umbraco.AI Context Resource Type IDs for grounding AI prompts and Copilot with live Merchello data.
+    /// </summary>
+    public static class ContextResourceTypes
+    {
+        public const string MerchelloStore = "merchello-store";
+        public const string MerchelloProduct = "merchello-product";
+        public const string MerchelloCollection = "merchello-collection";
+    }
+
+    /// <summary>
+    /// Backoffice Property Editor UI aliases used by Merchello AI Context Resource Type settings forms.
+    /// Registered passively by <c>src/Merchello/Client</c> with zero npm dependency on Umbraco.AI.
+    /// </summary>
+    public static class EditorUiAliases
+    {
+        public const string StorePicker = "Merchello.PropertyEditorUi.StorePicker";
+        public const string ProductRootPicker = "Merchello.PropertyEditorUi.ProductRootPicker";
+        public const string CollectionPicker = "Merchello.PropertyEditorUi.CollectionPicker";
     }
 
     /// <summary>

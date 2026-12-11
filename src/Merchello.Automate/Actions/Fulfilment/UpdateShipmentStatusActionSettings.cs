@@ -8,8 +8,9 @@ public sealed class UpdateShipmentStatusActionSettings
 {
     [Required]
     [Field(
-        Label = "Shipment ID",
-        Description = "The Merchello shipment GUID to update (supports ${...} bindings).",
+        Label = "Shipment",
+        Description = "Choose the Merchello shipment to update.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.ShipmentPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string ShipmentId { get; set; } = string.Empty;

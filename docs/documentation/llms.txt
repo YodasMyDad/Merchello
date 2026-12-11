@@ -140,14 +140,14 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## AI & Automation - AI & Agents
 
 - [AI Overview](https://YodasMyDad.github.io/Merchello/ai/): Native Umbraco.AI integration, Built-In OAuth 2.1 MCP Server with guarded setup proposals, and Universal Commerce Protocol (UCP) in Merchello.
-- [Umbraco.AI Package](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/): Install and configure Umbraco.Community.Merchello.AI for 6 contextual entity adapters, TipTap & Element Type prompts, 25 RBAC-gated Copilot tools across 7 scopes, and MerchelloKnowledgeSet.
+- [Umbraco.AI Package](https://YodasMyDad.github.io/Merchello/ai/umbraco-ai/): Install and configure Umbraco.Community.Merchello.AI for 6 contextual entity adapters, 3 native Context Resource Types, TipTap & Element Type prompts, 25 RBAC-gated store-scoped Copilot tools across 7 scopes, and MerchelloKnowledgeSet.
 - [Built-In MCP Server & Guardrails](https://YodasMyDad.github.io/Merchello/ai/mcp-server/): Connect ChatGPT, Claude.ai, Claude Desktop, Cursor, VS Code Copilot, and Claude Code to Merchello's built-in OAuth 2.1 Streamable HTTP MCP server with 91 tools, mode/collection/slice filtering, 10-layer write guardrails, and zero-secret provider handoffs.
 - [Developer Setup with AI](https://YodasMyDad.github.io/Merchello/ai/developer-setup-with-ai/): Go from dotnet new umbraco to a live Merchello ecommerce store in minutes by combining llms.txt, the Merchello Agent Skill, Umbraco's @umbraco-cms/mcp-dev, and Merchello's built-in MCP server.
 - [Universal Commerce Protocol (UCP)](https://YodasMyDad.github.io/Merchello/ucp/ucp-overview/): Expose your Merchello store via the Universal Commerce Protocol (UCP) for AI agents and external commerce platforms.
 
 ## AI & Automation - Umbraco Automate
 
-- [Overview, Setup & Security](https://YodasMyDad.github.io/Merchello/automation/): Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 5 Backoffice pickers.
+- [Overview, Setup & Security](https://YodasMyDad.github.io/Merchello/automation/): Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 22 native Backoffice pickers.
 - [Triggers Reference](https://YodasMyDad.github.io/Merchello/automation/triggers/): Complete reference for all 36 store-aware Umbraco Automate triggers provided by Umbraco.Community.Merchello.Automate, including aliases, required permissions, StoreId filters, and output bindings.
 - [Actions Reference](https://YodasMyDad.github.io/Merchello/automation/actions/): Complete reference for all 30 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including multi-store scoping, permissions, custom Backoffice pickers, branching outcomes, and outputs.
 - [Recipes, Extending & Loop Prevention](https://YodasMyDad.github.io/Merchello/automation/extending-and-loops/): Production workflow recipes, dual-layer loop prevention, invoking IMerchelloAction plugins, authoring custom Automate actions with singleton DI safety, ActionTestHarness testing, and Deploy-portable Backoffice pickers.

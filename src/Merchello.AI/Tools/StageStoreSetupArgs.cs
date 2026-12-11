@@ -31,4 +31,6 @@ public sealed record StageStoreSetupArgs(
     [property: Description("Shipping region mode: 'domestic', 'worldwide', or 'custom'. Defaults to 'domestic'.")]
     string ShippingRegionMode = "domestic",
     [property: Description("Whether to install sample catalog data when enabled in host config. Defaults to false.")]
-    bool InstallSampleData = false);
+    bool InstallSampleData = false,
+    [property: Description("Optional Merchello store key (e.g. 'uk-store') or store GUID. Omit to use the active store.")]
+    string? StoreKey = null);

@@ -32,7 +32,7 @@ public sealed class CreateUniqueDiscountCodeActionSettings
     [Required]
     [Field(
         Label = "Discount Value",
-        Description = "Discount percentage (1–100) or fixed amount in store currency.",
+        Description = "Discount percentage (1-100) or fixed amount in store currency.",
         SupportsBindings = true,
         SortOrder = 4)]
     public decimal Value { get; set; } = 10m;
@@ -56,17 +56,21 @@ public sealed class CreateUniqueDiscountCodeActionSettings
     public decimal? MinimumPurchaseAmount { get; set; }
 
     [Field(
-        Label = "Restrict to Customer ID",
-        Description = "Optional Merchello customer GUID to restrict eligibility exclusively to that customer (supports ${...} bindings).",
+        Label = "Restrict to Customer",
+        Description = "Optional Merchello customer to restrict eligibility exclusively to that customer.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerPicker,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 8)]
     public string? CustomerId { get; set; }
 
     [Field(
         Label = "Store",
-        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        Description = "Optional Merchello store scope. Leave as 'Default store' to use the default store.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerActionOptional,
         SupportsBindings = true,
+        BindingMustResolve = true,
         Group = "Advanced",
         SortOrder = 9)]
     public string? StoreId { get; set; }

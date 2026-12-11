@@ -838,6 +838,8 @@ export interface FulfillmentLineItemDto {
 export interface ShipmentDetailDto {
   id: string;
   orderId: string;
+  invoiceId?: string | null;
+  invoiceNumber?: string | null;
   /** Current status of the shipment */
   status: ShipmentStatus;
   /** Human-readable status label (e.g., "Preparing", "Shipped") */
@@ -858,6 +860,26 @@ export interface ShipmentDetailDto {
   canMarkAsDelivered: boolean;
   /** Whether the shipment can be cancelled (not in terminal state) */
   canCancel: boolean;
+}
+
+/** Lookup details for a single warehouse-level fulfillment order */
+export interface FulfillmentOrderLookupDto {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  customerName: string;
+  customerEmail: string | null;
+  warehouseId: string;
+  warehouseName: string | null;
+  status: number;
+  statusLabel: string;
+  statusCssClass: string;
+  customOrderStatusAlias: string | null;
+  customOrderStatusName: string | null;
+  itemCount: number;
+  shippingCost: number;
+  currencyCode: string;
+  dateCreated: string;
 }
 
 /** Line item within a shipment */

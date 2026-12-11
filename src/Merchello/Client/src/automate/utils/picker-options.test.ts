@@ -91,19 +91,47 @@ describe("Automate picker options utilities", () => {
     expect(deletedPreserved[3].selected).toBe(true);
   });
 
-  it("registers all five expected propertyEditorUi aliases", () => {
-    expect(manifests.map((m) => m.alias)).toEqual([
+  it("registers all expected propertyEditorUi and modal aliases", () => {
+    const propertyEditors = manifests.filter((m) => m.type === "propertyEditorUi");
+    const modals = manifests.filter((m) => m.type === "modal");
+
+    expect(propertyEditors.map((m) => m.alias)).toEqual([
       "Merchello.PropertyEditorUi.WarehousePicker",
       "Merchello.PropertyEditorUi.CustomerSegmentPicker",
       "Merchello.PropertyEditorUi.ProductFeedPicker",
       "Merchello.PropertyEditorUi.ServerSideActionPicker",
       "Merchello.PropertyEditorUi.StorePicker",
+      "Merchello.PropertyEditorUi.ProductRootPicker",
+      "Merchello.PropertyEditorUi.CustomerPicker",
+      "Merchello.PropertyEditorUi.SupplierPicker",
+      "Merchello.PropertyEditorUi.DiscountPicker",
+      "Merchello.PropertyEditorUi.InvoicePicker",
+      "Merchello.PropertyEditorUi.OrderPicker",
+      "Merchello.PropertyEditorUi.DraftOrderPicker",
+      "Merchello.PropertyEditorUi.SubscriptionPicker",
+      "Merchello.PropertyEditorUi.PaymentPicker",
+      "Merchello.PropertyEditorUi.ShipmentPicker",
+      "Merchello.PropertyEditorUi.OrderCustomStatusPicker",
+      "Merchello.PropertyEditorUi.PaymentProviderPicker",
+      "Merchello.PropertyEditorUi.FulfilmentProviderPicker",
+      "Merchello.PropertyEditorUi.ExchangeRateProviderPicker",
+      "Merchello.PropertyEditorUi.CurrencyPicker",
+      "Merchello.PropertyEditorUi.CustomerTagPicker",
     ]);
 
-    for (const manifest of manifests) {
-      expect(manifest.type).toBe("propertyEditorUi");
+    for (const manifest of propertyEditors) {
       expect(manifest.meta.group).toBe("Merchello");
       expect(manifest.meta.propertyEditorSchemaAlias).toBe("Umbraco.Plain.String");
     }
+
+    expect(modals.map((m) => m.alias)).toEqual([
+      "Merchello.DiscountPicker.Modal",
+      "Merchello.InvoicePicker.Modal",
+      "Merchello.OrderPicker.Modal",
+      "Merchello.DraftOrderPicker.Modal",
+      "Merchello.SubscriptionPicker.Modal",
+      "Merchello.PaymentPicker.Modal",
+      "Merchello.ShipmentPicker.Modal",
+    ]);
   });
 });

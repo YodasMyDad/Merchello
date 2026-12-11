@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
 namespace Merchello.Automate.Actions.Orders;
@@ -7,16 +8,20 @@ public sealed class SetOrderCustomStatusActionSettings
 {
     [Required]
     [Field(
-        Label = "Order ID",
-        Description = "The Merchello order GUID to update (supports ${...} bindings).",
+        Label = "Order",
+        Description = "Choose the Merchello fulfillment order to update.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.OrderPicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string OrderId { get; set; } = string.Empty;
 
     [Field(
-        Label = "Custom Status Alias or ID",
-        Description = "Alias (e.g. awaiting-engraving) or GUID of the custom order sub-status. Leave blank to clear.",
+        Label = "Custom Order Status",
+        Description = "Choose the custom order sub-status to assign, or leave as 'Clear custom status' to clear it.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.OrderCustomStatusPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.OrderCustomStatusClearable,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 2)]
     public string? CustomStatusAliasOrId { get; set; }
 

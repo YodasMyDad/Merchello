@@ -1,3 +1,4 @@
+using Merchello.Automate.Configuration;
 using Merchello.Automate.Triggers.Base;
 using Umbraco.Automate.Core.Settings;
 
@@ -6,8 +7,10 @@ namespace Merchello.Automate.Triggers.Payments;
 public sealed class PaymentDisputeOpenedTriggerSettings : MerchelloTriggerSettingsBase
 {
     [Field(
-        Label = "Payment Provider Alias",
-        Description = "Optional payment provider alias filter (for example stripe, paypal).",
+        Label = "Payment Provider",
+        Description = "Optional payment provider filter. Leave as 'Any payment provider' to match all providers.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.PaymentProviderPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.PaymentProviderFilter,
         SortOrder = 1)]
     public string? PaymentProviderAlias { get; set; }
 

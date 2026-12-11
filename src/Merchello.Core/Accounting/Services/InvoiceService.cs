@@ -3017,6 +3017,7 @@ public class InvoiceService(
             await db.Orders
                 .AsNoTracking()
                 .Include(o => o.Invoice)
+                .Include(o => o.CustomOrderStatus)
                 .Include(o => o.LineItems)
                 .Include(o => o.Shipments)
                 .AsSplitQuery()

@@ -40,27 +40,30 @@ public sealed class MerchelloKnowledgeSet : AIKnowledgeSetBase
                     """),
             AIKnowledgeSetItem.FromContent(
                 key: "orders-payments-fulfilment",
-                name: "Merchello Orders, Invoices, Payments & Fulfilment",
-                description: "Relationship between Invoices, multi-warehouse Orders, LineItems, PaymentStatus, Shipments, and Fulfilment.",
+                name: "Merchello Orders, Invoices, Payments, Subscriptions & Fulfilment",
+                description: "Relationship between Invoices, multi-warehouse Orders, Custom Order Sub-Statuses, Draft Orders, Subscriptions, LineItems, PaymentStatus, Shipments, and Fulfilment.",
                 content: """
-                    # Orders, Invoices & Fulfilment
+                    # Orders, Invoices, Subscriptions & Fulfilment
 
-                    - **Invoice** is the financial record created from a customer checkout (or manual draft order). It holds customer billing/shipping addresses, `invoiceNumber`, currency totals (`subTotal`, `discount`, `tax`, `total`), `payments`, and `source` (`web`, `ucp`, `api`, `pos`, `draft`, `mobile`, `import`, `other`).
-                    - **Order** is a fulfillment unit under an `Invoice`. One `Invoice` can contain multiple `Order` records when items ship from different warehouses or vendor groups. Each `Order` tracks `status` (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`), shipping method, `lineItems`, and `shipments`.
+                    - **Invoice** is the financial record created from a customer checkout (or manual/draft order). It holds customer billing/shipping addresses, `invoiceNumber`, currency totals (`subTotal`, `discount`, `tax`, `total`), `payments`, and `source` (`web`, `ucp`, `api`, `pos`, `draft`, `mobile`, `import`, `other`).
+                    - **Order** is a fulfillment unit under an `Invoice`. One `Invoice` can contain multiple `Order` records when items ship from different warehouses or vendor groups. Each `Order` tracks canonical `status` (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`), an optional merchant-defined **Custom Order Sub-Status** (`customOrderStatusAlias` / `customOrderStatusName`), shipping method, `lineItems`, and `shipments`.
+                    - **Draft Orders (B2B Quotes)**: Pre-checkout quotes managed via `merchello_search_draft_orders` and `merchello_get_draft_order` with shareable payment links that convert into live invoices upon payment.
+                    - **Subscriptions**: Recurring billing plans tracked via `merchello_search_subscriptions` (with statuses `Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid` and store-currency MRR reporting).
                     - **Payment Status** (`Unpaid`, `AwaitingPayment`, `PartiallyPaid`, `Paid`, `PartiallyRefunded`, `Refunded`) is always computed from `Invoice.Payments` against `Invoice.Total` via `IPaymentService.CalculatePaymentStatus()`.
                     - **Inventory Lifecycle**: Reserve (`Reserved += qty`) at order creation → Allocate/Ship (`Stock -= qty`, `Reserved -= qty`) on shipment → Release (`Reserved -= qty`) on cancellation.
                     """),
             AIKnowledgeSetItem.FromContent(
                 key: "pricing-currency-promotions",
-                name: "Merchello Multi-Currency, Tax, Discounts & Upsells",
-                description: "How store currency vs presentment currency, tax calculation, promotional discounts, and upsell rules work.",
+                name: "Merchello Multi-Store, Markets, Pricing, Tax, Discounts & Gift Cards",
+                description: "How Multi-Store scoping, Markets, fixed Price Lists, Gross Pricing/B2B VAT stripping, Discounts, Gift Cards, and Upsells work.",
                 content: """
-                    # Pricing, Multi-Currency & Promotions
+                    # Multi-Store, Markets, Pricing & Promotions
 
-                    - **Store Currency vs Presentment Currency**: Catalog prices and reporting are stored in the store's base currency (`StoreCurrencyCode`). Customers browsing in another currency see converted display prices; at invoice creation the exchange rate (`PricingExchangeRate`) is locked and store-currency reporting fields (`*InStoreCurrency`) are recorded.
-                    - **Discounts**: Support `Code` (voucher code) and `Automatic` methods across categories (`AmountOffProducts`, `AmountOffOrder`, `BuyXGetY`, `FreeShipping`), with lifecycle statuses (`Draft`, `Active`, `Scheduled`, `Expired`, `Disabled`), usage limits, minimum purchase/quantity requirements, and combination rules.
-                    - **Upsells**: Rule-based product recommendations surfaced on product pages, basket, checkout, or post-purchase surfaces with customizable headings, messages, and display locations.
-                    - **Email Configurations**: Event-driven transactional emails (order confirmation, shipping updates, abandoned checkout recovery) with customizable subject lines, descriptions, and Razor/MJML templates.
+                    - **Multi-Store Scoping**: Use `merchello_list_stores` to discover accessible stores (`storeId`, `storeKey`, currency, domains). Every store-scoped Merchello AI tool accepts an optional `storeKey` (store key slug or store GUID) to query a specific store without changing the Backoffice active store.
+                    - **Store Currency vs Presentment Currency & Markets**: Catalog prices and reporting are stored in the store's base currency (`StoreCurrencyCode`). Regional **Markets** and fixed **Price Lists** (`merchello_list_markets`) configure per-country currencies, rounding rules, percentage adjustments, and fixed presentment prices with zero FX rounding drift. At invoice creation `PricingExchangeRate` is locked and `*InStoreCurrency` reporting fields are recorded.
+                    - **Gross Pricing & B2B VAT Stripping**: Under `PricesIncludeTax`, VAT is backed out via `net = Round(gross / (1 + rate))`, `tax = gross - net` after discounts; authenticated tax-exempt B2B customers have embedded home VAT stripped on both products and gross shipping.
+                    - **Discounts & Gift Cards**: Discounts support `Code` and `Automatic` methods (`AmountOffProducts`, `AmountOffOrder`, `BuyXGetY`, `FreeShipping`) with lifecycle statuses (`Draft`, `Active`, `Scheduled`, `Expired`, `Disabled`). Gift cards (`merchello_search_gift_cards`, `merchello_get_gift_card`) track balances and redemptions while strictly masking raw codes and PINs.
+                    - **Upsells & Email Configurations**: Rule-based product recommendations across product, basket, checkout, and post-purchase surfaces; event-driven transactional emails built with Razor + MJML templates.
                     """),
             AIKnowledgeSetItem.FromContent(
                 key: "setup-datasync-and-mcp-handoff",

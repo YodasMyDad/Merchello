@@ -21,8 +21,10 @@ public sealed class CheckoutAbandonedTriggerSettings : MerchelloTriggerSettingsB
     public decimal? MinBasketTotalInStoreCurrency { get; set; }
 
     [Field(
-        Label = "Currency Code",
-        Description = "Optional ISO 4217 currency filter (for example GBP, USD, EUR).",
+        Label = "Currency",
+        Description = "Optional currency filter. Leave as 'Any currency' to match all currencies.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CurrencyPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.CurrencyFilter,
         SortOrder = 3)]
     public string? CurrencyCode { get; set; }
 }

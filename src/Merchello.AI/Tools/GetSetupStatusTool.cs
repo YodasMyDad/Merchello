@@ -16,12 +16,19 @@ namespace Merchello.AI.Tools;
     ScopeId = MerchelloAIConstants.ToolScopes.SetupRead,
     Tags = ["merchello", "setup", "onboarding", "checklist"])]
 public sealed class GetSetupStatusTool(
-    IServiceScopeFactory serviceScopeFactory) : AIToolBase
+    IServiceScopeFactory serviceScopeFactory) : AIToolBase<StoreScopedToolArgs>
 {
     public override string Description =>
         "Gets Merchello's live store setup status, store mode (simple vs advanced), currency/country defaults, entity counts, and Getting Started checklist items.";
 
-    protected override async Task<object> ExecuteAsync(CancellationToken cancellationToken = default)
+    protected override string? DescribeInvocation(StoreScopedToolArgs args) =>
+        string.IsNullOrWhiteSpace(args.StoreKey)
+            ? "Loading Merchello store setup status"
+            : $"Loading Merchello store setup status for '{args.StoreKey}'";
+
+    protected override async Task<object> ExecuteAsync(
+        StoreScopedToolArgs args,
+        CancellationToken cancellationToken = default)
     {
         using var scope = serviceScopeFactory.CreateScope();
         var authorizer = scope.ServiceProvider.GetRequiredService<IMerchelloAIToolAuthorizer>();
@@ -30,9 +37,14 @@ public sealed class GetSetupStatusTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Read);
         }
 
-        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+            scope.ServiceProvider,
+            authorizer,
+            args.StoreKey,
+            cancellationToken);
+        if (storeLease.ErrorResult is not null)
         {
-            return storeDenied;
+            return storeLease.ErrorResult;
         }
 
         var setupService = scope.ServiceProvider.GetRequiredService<IStoreSetupService>();
@@ -43,7 +55,7 @@ public sealed class GetSetupStatusTool(
             setupCompletedUtc = status.SetupCompletedUtc,
             storeMode = status.StoreMode,
             isSimpleMode = status.IsSimpleMode,
-            storeName = status.StoreName,
+            storeName = MerchelloAIOutputSanitizer.RedactText(status.StoreName),
             storeCurrencyCode = status.StoreCurrencyCode,
             defaultShippingCountry = status.DefaultShippingCountry,
             displayPricesIncTax = status.DisplayPricesIncTax,
@@ -58,8 +70,8 @@ public sealed class GetSetupStatusTool(
             checklist = status.Checklist.Select(c => new
             {
                 key = c.Key,
-                title = c.Title,
-                description = c.Description,
+                title = MerchelloAIOutputSanitizer.RedactText(c.Title),
+                description = MerchelloAIOutputSanitizer.RedactText(c.Description),
                 isCompleted = c.IsCompleted,
                 actionLabel = c.ActionLabel,
                 actionTarget = c.ActionTarget

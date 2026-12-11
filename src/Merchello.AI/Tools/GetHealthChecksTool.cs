@@ -37,9 +37,14 @@ public sealed class GetHealthChecksTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Read);
         }
 
-        if (await MerchelloAIToolResults.EnsureActiveStoreAccessAsync(scope.ServiceProvider, authorizer, cancellationToken) is { } storeDenied)
+        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+            scope.ServiceProvider,
+            authorizer,
+            args.StoreKey,
+            cancellationToken);
+        if (storeLease.ErrorResult is not null)
         {
-            return storeDenied;
+            return storeLease.ErrorResult;
         }
 
         var healthCheckService = scope.ServiceProvider.GetRequiredService<IHealthCheckService>();
@@ -63,10 +68,10 @@ public sealed class GetHealthChecksTool(
             return new
             {
                 alias = match.Alias,
-                name = match.Name,
-                description = match.Description,
+                name = MerchelloAIOutputSanitizer.RedactText(match.Name),
+                description = MerchelloAIOutputSanitizer.RedactText(match.Description),
                 status = singleResult.Status.ToString(),
-                summary = singleResult.Summary,
+                summary = MerchelloAIOutputSanitizer.WrapText(singleResult.Summary),
                 affectedCount = singleResult.AffectedCount
             };
         }
@@ -83,10 +88,10 @@ public sealed class GetHealthChecksTool(
             results.Add(new
             {
                 alias = check.Alias,
-                name = check.Name,
-                description = check.Description,
+                name = MerchelloAIOutputSanitizer.RedactText(check.Name),
+                description = MerchelloAIOutputSanitizer.RedactText(check.Description),
                 status = res.Status.ToString(),
-                summary = res.Summary,
+                summary = MerchelloAIOutputSanitizer.WrapText(res.Summary),
                 affectedCount = res.AffectedCount
             });
         }

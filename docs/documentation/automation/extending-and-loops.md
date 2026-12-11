@@ -134,15 +134,39 @@ routed.Result.Status.ShouldBe(ActionResultStatus.Success);
 
 ## Backoffice Pickers & Umbraco Deploy Portability
 
-All **5** passive pickers in `src/Merchello/Client/src/automate/` store portable GUIDs/keys (never integer IDs), preserve `${...}` bindings and unknown cross-environment GUIDs, and serialize cleanly via **`Umbraco.Deploy.Automate`**:
+Merchello ships **21** passive `propertyEditorUi` pickers and **7** searchable sidebar modals in `src/Merchello/Client/src/automate/` (alongside core `Merchello.PropertyEditorUi.ProductPicker` and Umbraco CMS's `Umb.PropertyEditorUi.MemberPicker` / `Umb.PropertyEditorUi.DatePicker`). Every picker stores portable GUIDs, aliases, or ISO codes (never integer IDs), integrates with Automate's `${...}` dynamic binding toggle (`ua-bindable-editor`) with `BindingMustResolve = true` on optional fields, preserves unknown cross-environment values cleanly, and serializes via **`Umbraco.Deploy.Automate`**:
 
-| Property Editor UI Alias | Stores | Used On |
+### Live Lookup Pickers (11)
+
+| Property Editor UI Alias | Stores | Highlights |
 | --- | --- | --- |
-| `Merchello.PropertyEditorUi.StorePicker` | Store GUID | All 36 triggers & 30 actions (optional multi-store scope) |
-| `Merchello.PropertyEditorUi.WarehousePicker` | Warehouse GUID | `OrderCreated`, `OrderStatusChanged`, `LowStock`, `StockAdjusted`, `FulfilmentSubmitted`, `GetProductStock`, `GetLowStockProducts`, `AdjustStock` |
-| `Merchello.PropertyEditorUi.CustomerSegmentPicker` | Segment GUID | `CheckCustomerSegment` (all), `ManageCustomerSegment` (`manualOnly: true`) |
-| `Merchello.PropertyEditorUi.ProductFeedPicker` | Product Feed GUID | `RebuildProductFeed` |
-| `Merchello.PropertyEditorUi.ServerSideActionPicker` | `IMerchelloAction` Key | `InvokeMerchelloAction` |
+| `Merchello.PropertyEditorUi.StorePicker` | Store GUID | Optional multi-store filter/scope across all triggers & actions |
+| `Merchello.PropertyEditorUi.WarehousePicker` | Warehouse GUID | Warehouses with code labels (`Name (CODE)`) |
+| `Merchello.PropertyEditorUi.CustomerSegmentPicker` | Segment GUID | Supports `manualOnly: true` for membership mutation actions |
+| `Merchello.PropertyEditorUi.ProductFeedPicker` | Product Feed GUID | Configured shopping/product feeds |
+| `Merchello.PropertyEditorUi.ServerSideActionPicker` | `IMerchelloAction` Key | Discovered `ActionBehavior.ServerSide` actions |
+| `Merchello.PropertyEditorUi.OrderCustomStatusPicker` | Custom Status Alias | Live custom order sub-statuses (maps legacy GUIDs cleanly) |
+| `Merchello.PropertyEditorUi.PaymentProviderPicker` | Provider Alias | Configured payment providers (`paymentLinksOnly: true` supported) |
+| `Merchello.PropertyEditorUi.FulfilmentProviderPicker` | Provider Key | Configured 3PL / fulfilment providers |
+| `Merchello.PropertyEditorUi.ExchangeRateProviderPicker` | Provider Alias | Configured exchange rate providers |
+| `Merchello.PropertyEditorUi.CurrencyPicker` | ISO 4217 Code | Store & market currencies (e.g. `USD`, `GBP`, `EUR`) |
+| `Merchello.PropertyEditorUi.CustomerTagPicker` | Tag string | Select an existing customer tag or toggle to enter a new custom tag |
+
+### Searchable Entity Picker Modals (11)
+
+| Property Editor UI Alias | Modal / UX | Stores |
+| --- | --- | --- |
+| `Merchello.PropertyEditorUi.ProductPicker` | Existing Merchello Product Picker *(single-select variant)* | Product Variant GUID |
+| `Merchello.PropertyEditorUi.ProductRootPicker` | Existing Merchello Product Picker *(`selectRoots: true`)* | Product Root GUID |
+| `Merchello.PropertyEditorUi.CustomerPicker` | Existing Merchello Customer Picker *(auto-loads recent + search)* | Customer GUID |
+| `Merchello.PropertyEditorUi.SupplierPicker` | Existing Merchello Supplier Picker *(single-select)* | Supplier GUID |
+| `Merchello.PropertyEditorUi.DiscountPicker` | `Merchello.DiscountPicker.Modal` *(searchable table)* | Discount GUID |
+| `Merchello.PropertyEditorUi.InvoicePicker` | `Merchello.InvoicePicker.Modal` *(searchable table)* | Invoice GUID |
+| `Merchello.PropertyEditorUi.DraftOrderPicker` | `Merchello.DraftOrderPicker.Modal` *(searchable table)* | Draft Order GUID |
+| `Merchello.PropertyEditorUi.SubscriptionPicker` | `Merchello.SubscriptionPicker.Modal` *(searchable table)* | Subscription GUID |
+| `Merchello.PropertyEditorUi.OrderPicker` | `Merchello.OrderPicker.Modal` *(2-step Invoice → Fulfillment Orders drill-down)* | Fulfillment Order GUID |
+| `Merchello.PropertyEditorUi.PaymentPicker` | `Merchello.PaymentPicker.Modal` *(2-step Invoice → Payments drill-down)* | Payment GUID |
+| `Merchello.PropertyEditorUi.ShipmentPicker` | `Merchello.ShipmentPicker.Modal` *(2-step Invoice → Shipments drill-down)* | Shipment GUID |
 
 ## Related Guides
 

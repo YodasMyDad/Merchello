@@ -8,8 +8,9 @@ public sealed class AddInvoiceNoteActionSettings
 {
     [Required]
     [Field(
-        Label = "Invoice ID",
-        Description = "The Merchello invoice GUID to annotate (supports ${...} bindings).",
+        Label = "Invoice",
+        Description = "Choose the Merchello invoice to annotate.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.InvoicePicker,
         SupportsBindings = true,
         SortOrder = 1)]
     public string InvoiceId { get; set; } = string.Empty;

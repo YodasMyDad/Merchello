@@ -9,7 +9,7 @@ public sealed class RebuildProductFeedActionSettings
     [Required]
     [Field(
         Label = "Product Feed",
-        Description = "The Merchello product feed to rebuild (supports ${...} bindings).",
+        Description = "Choose the Merchello product feed to rebuild.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.ProductFeedPicker,
         SupportsBindings = true,
         SortOrder = 1)]

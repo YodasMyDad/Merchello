@@ -58,7 +58,7 @@ public sealed class ListStoresTool(
             {
                 storeId = s.Id,
                 storeKey = s.StoreKey,
-                displayName = !string.IsNullOrWhiteSpace(s.DisplayName) ? s.DisplayName : s.StoreName,
+                displayName = MerchelloAIOutputSanitizer.WrapText(!string.IsNullOrWhiteSpace(s.DisplayName) ? s.DisplayName : s.StoreName),
                 currencyCode = s.StoreCurrencyCode,
                 defaultShippingCountry = s.DefaultShippingCountry,
                 storeMode = s.StoreMode.ToString(),

@@ -17,4 +17,6 @@ public sealed record StageProviderHandoffArgs(
     [property: Description("Whether to enable the provider once the merchant saves secret credentials in Backoffice. Defaults to true.")]
     bool EnableAfterSave = true,
     [property: Description("Non-sensitive provider configuration fields ONLY. NEVER pass API keys, passwords, or webhook secrets.")]
-    Dictionary<string, string>? Configuration = null);
+    Dictionary<string, string>? Configuration = null,
+    [property: Description("Optional Merchello store key (e.g. 'uk-store') or store GUID. Omit to use the active store.")]
+    string? StoreKey = null);

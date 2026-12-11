@@ -5504,10 +5504,11 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
    - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/manifest.ts` using local TS interface mirrors (`uai-entity-adapter.types.ts`) — safely ignored when Umbraco.AI is absent: `Merchello.AI.EntityAdapter.{Product,Order,Customer,Discount,Email,Upsell}`.
    - Every routable Merchello workspace exposes a reactive RxJS `unique` observable (`id` / `"new"` / `undefined`) synced with `UmbEntityContext.setUnique(...)` so `UaiWorkspaceRegistryContext` tracks the active record.
    - `MerchelloProductsWorkspaceContext` implements Umbraco 17.8+'s content workspace surface (`IS_CONTENT_WORKSPACE_CONTEXT = true`, `UMB_CONTENT_WORKSPACE_CONTEXT`, `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT`, `contentTypeAliases`, `getContentTypeProperties`, `propertyStructureById`) with `<umb-property-dataset>` + `<umb-property>` so the **TipTap AI toolbar** and property-level Prompts attach to descriptions and custom [Element Type properties](../products/element-type-properties.md) automatically.
-   - Provides localization keys (`uaiToolScope_*`) for Merchello's tool scopes across all **28 Umbraco v17 languages**.
+   - Provides localization keys (`uaiToolScope_{camelCaseId}Label`/`Description`) for Merchello's 7 tool scopes across all **28 Umbraco v17 languages** and passive Merchello pickers (`StorePicker`, `ProductRootPicker`, `CollectionPicker`) used by Context Resource Types.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
-   - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping).
-   - Auto-registers **7 `AIToolScopeBase` scopes**, **25 permission-gated `AIToolBase` tools** (22 read-only + 3 guarded Backoffice staging tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).
+   - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping and custom order sub-status serialization on Orders).
+   - Auto-registers **3 native `AIContextResourceTypeBase`** resources (**Merchello Store**, **Merchello Product**, **Merchello Collection**) selectable in **AI → Contexts** using native Merchello pickers.
+   - Auto-registers **7 `AIToolScopeBase` scopes**, **25 permission-gated `AIToolBase` tools** (22 read-only + 3 guarded Backoffice staging tools, with explicit `storeKey` scoping across all 24 store-scoped tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).
 
 ## Compatibility & Installation
 
@@ -5537,7 +5538,7 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
     ```
 
 !!! note "Host dependencies & automatic composition"
-    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 25 tools, 7 scopes, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters and tools as **singletons**, every Merchello adapter/tool injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).
+    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 25 tools, 7 scopes, 3 Context Resource Types, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters, tools, and context resource types as **singletons**, every Merchello implementation injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).
 
 ---
 
@@ -5548,7 +5549,7 @@ Entity adapters let Prompts and Contextual Copilot inspect the open Merchello re
 | Entity | Alias | Backend Adapter | Contextual Read | Staged Edits & Save | Prompt Subtypes |
 | --- | --- | --- | --- | --- | --- |
 | **Products** | `merchello-products` | `MerchelloProductEntityAdapter` | Root metadata, TipTap description, SEO, options, variants, Element Type properties | Yes (`rootName`, `description`, `pageTitle`, `metaDescription`, `rootUrl`, `canonicalUrl`, feed fields, Element Type properties) | **Yes** (by Merchello Product Type) |
-| **Orders / Invoices** | `merchello-orders` | `MerchelloOrderEntityAdapter` | Invoice number, totals (presentment & store), payment status, orders, line items *(zero secrets)* | Read-only (financial ledger protection) | — |
+| **Orders / Invoices** | `merchello-orders` | `MerchelloOrderEntityAdapter` | Invoice number, totals (presentment & store), payment status, orders (including custom sub-status alias/name), line items *(zero secrets)* | Read-only (financial ledger protection) | — |
 | **Customer Segments** | `merchello-customers` | `MerchelloCustomerEntityAdapter` | Segment name, type (`Manual`/`Automated`), criteria, match mode, member count | Read-only | — |
 | **Discounts** | `merchello-discounts` | `MerchelloDiscountEntityAdapter` | Rules, method (`Code`/`Automatic`), schedule, usage limits, status | Yes (`name`, `description`, `code`, `value`, `feedAutoDiscountName`) | — |
 | **Emails** | `merchello-emails` | `MerchelloEmailEntityAdapter` | Topic, template path, enabled state, delivery stats | Yes (`name`, `subjectExpression`, `description`) | — |
@@ -5564,9 +5565,21 @@ Entity adapters let Prompts and Contextual Copilot inspect the open Merchello re
 
 ---
 
+## Native Context Resource Types (`AI → Contexts`)
+
+Ground Prompts and Copilot agents with live Merchello commerce data by adding Merchello resources directly inside **AI → Contexts** — configured via native searchable Merchello pickers (no raw GUID pasting). Every resource enforces live RBAC (`IMerchelloAIToolAuthorizer` + store allow-lists), wraps merchant text in `<untrusted>` boundaries, and redacts any secret-shaped patterns before reaching the LLM:
+
+| Resource Type ID | Display Name | Picker UI | Required Permission | What It Injects |
+| --- | --- | --- | --- | --- |
+| `merchello-store` | **Merchello Store** | `Merchello.PropertyEditorUi.StorePicker` *(optional; defaults to active store)* | `Settings.Read` or `Catalog.Read` | Store identity, base currency, tax display mode, default shipping country, warehouses, and active regional markets |
+| `merchello-product` | **Merchello Product** | `Merchello.PropertyEditorUi.ProductRootPicker` | `Merchello.Catalog.Read` | Product root details, product type, tax group, description, options, variant SKUs/prices/availability, and optional SEO metadata |
+| `merchello-collection` | **Merchello Collection** | `Merchello.PropertyEditorUi.CollectionPicker` | `Merchello.Catalog.Read` | Collection name and a bounded catalog summary of matching products (SKUs, pricing, variant counts) |
+
+---
+
 ## Copilot Tools, Scopes & Knowledge Set
 
-All **25 tools** (22 read-only + 3 guarded staging) across **7 scopes** work from **any** Umbraco workspace (e.g., querying products/discounts while authoring a CMS campaign page), accept optional `storeKey`/`storeId` multi-store filtering, and enforce live Backoffice RBAC via `IMerchelloAIToolAuthorizer` + `IMerchelloPermissionEvaluator`:
+All **25 tools** (22 read-only + 3 guarded staging) across **7 scopes** work from **any** Umbraco workspace (e.g., querying products/discounts while authoring a CMS campaign page). Every store-scoped tool (all 24 tools outside `merchello_list_stores`) accepts an optional `storeKey` parameter (accepting either a store slug such as `"uk-flagship"` or a store GUID), switches `IStoreContext.BeginScope(...)` after verifying per-store User Group access, and enforces live Backoffice RBAC via `IMerchelloAIToolAuthorizer` + `IMerchelloPermissionEvaluator`:
 
 1. Verifies `Merchello.Section` access and per-store User Group access.
 2. Verifies the exact required `Merchello.*` capability verb.
@@ -5601,8 +5614,8 @@ Separated from read scopes so admins explicitly control which agents can propose
 Auto-discovered by Umbraco.AI; provides four on-demand domain modules to Prompts and Copilot:
 
 1. **`catalog-and-variants`** — `ProductRoot` vs `Product` variants, `IsVariant` vs add-on options, digital products, TipTap HTML and SEO length guidelines (`pageTitle` 50–60 chars, `metaDescription` 140–160 chars).
-2. **`orders-payments-fulfilment`** — `Invoice` (+ `Source`) vs multi-warehouse `Order`s, `IPaymentService.CalculatePaymentStatus()` source of truth, stock reserve/allocate/release lifecycle.
-3. **`pricing-currency-promotions`** — store vs presentment currency, locked `PricingExchangeRate`, discount methods/categories, upsell placements, email templates.
+2. **`orders-payments-fulfilment`** — `Invoice` (+ `Source`) vs multi-warehouse `Order`s, custom order sub-statuses, B2B Draft Orders, Subscriptions, `IPaymentService.CalculatePaymentStatus()` source of truth, stock reserve/allocate/release lifecycle.
+3. **`pricing-currency-promotions`** — Multi-Store (`storeKey`), regional Markets & fixed Price Lists, Gross Pricing & B2B VAT stripping, store vs presentment currency, locked `PricingExchangeRate`, Gift Cards, discount methods/categories, upsell placements, email templates.
 4. **`setup-datasync-and-mcp-handoff`** — zero-secret handoff rules, diff-previewed proposals, DataSync sessions, Store Settings single-owner model.
 
 ### Configuring Tool Scopes in Backoffice
@@ -5621,7 +5634,7 @@ SOURCE: docs/documentation/automation/index.md
 
 # Automation (Umbraco Automate)
 
-**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS and Umbraco 18, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **5 native Backoffice pickers** (including **Store Picker** for multi-store workflows).
+**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS and Umbraco 18, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **22 native Backoffice pickers** (plus Umbraco CMS Member and Date pickers) so merchants never have to hunt for or paste raw GUIDs or provider aliases.
 
 -   :material-flash-outline:{ .lg .middle .merch-icon } **36 Triggers & 30 Actions**
 
@@ -5653,7 +5666,7 @@ SOURCE: docs/documentation/automation/index.md
 
 Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Automate:
 
-1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers):** Ships 5 `propertyEditorUi` Lit pickers in `src/Merchello/Client/src/automate/` (`WarehousePicker`, `CustomerSegmentPicker`, `ProductFeedPicker`, `ServerSideActionPicker`, `StorePicker`). Each stores portable GUIDs or action keys (never integer IDs) for clean `Umbraco.Deploy.Automate` portability.
+1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers & Modals):** Ships **21** `propertyEditorUi` Lit pickers and **7** searchable sidebar modals in `src/Merchello/Client/src/automate/` (plus `Merchello.PropertyEditorUi.ProductPicker` from core property editors) covering Stores, Warehouses, Customer Segments, Product Feeds, Server-Side Actions, Order Custom Statuses, Payment/Fulfilment/Exchange-Rate Providers, Currencies, Customer Tags, Products (Variants & Roots), Customers, Suppliers, Discounts, Invoices, Draft Orders, Subscriptions, and **2-step Invoice drill-down modals** for Fulfillment Orders, Payments, and Shipments. Every picker works seamlessly with Umbraco Automate's `${...}` dynamic binding toggle (`ua-bindable-editor`) and stores portable GUIDs, keys, or ISO codes compatible with `Umbraco.Deploy.Automate`.
 2. **`Umbraco.Community.Merchello.Automate` (Optional Companion Package):** References only `Umbraco.Automate.Core` contracts, auto-composes via `MerchelloAutomateComposer` (`builder.AddMerchelloAutomate()` with idempotency guard; `IDiscoverable` registers all **36 triggers** and **30 actions** with zero `Program.cs` wiring), and bridges `MerchelloNotificationPublisher` → `IEventAggregator` at **`[NotificationHandlerPriority(2250)]`** (after timeline `2000`, email `2100`, and webhooks `2200`). Short-circuits with **zero DB queries** when `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` is `false`, `ISeedDataInstallationState.IsInstalling` is `true`, or `Merchello:Automate:Enabled` is `false`.
 
 ---

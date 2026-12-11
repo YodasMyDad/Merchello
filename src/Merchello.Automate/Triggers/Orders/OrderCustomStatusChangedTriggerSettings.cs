@@ -7,14 +7,18 @@ namespace Merchello.Automate.Triggers.Orders;
 public sealed class OrderCustomStatusChangedTriggerSettings : MerchelloTriggerSettingsBase
 {
     [Field(
-        Label = "From Custom Status Alias",
-        Description = "Optional previous custom sub-status alias filter (for example awaiting-engraving). Leave blank to match any.",
+        Label = "From Custom Status",
+        Description = "Optional previous custom order sub-status filter. Leave as 'Any custom status' to match any.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.OrderCustomStatusPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.OrderCustomStatusFilter,
         SortOrder = 1)]
     public string? FromCustomStatusAlias { get; set; }
 
     [Field(
-        Label = "To Custom Status Alias",
-        Description = "Optional new custom sub-status alias filter (for example ready-for-dispatch). Leave blank to match any.",
+        Label = "To Custom Status",
+        Description = "Optional new custom order sub-status filter. Leave as 'Any custom status' to match any.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.OrderCustomStatusPicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.OrderCustomStatusFilter,
         SortOrder = 2)]
     public string? ToCustomStatusAlias { get; set; }
 

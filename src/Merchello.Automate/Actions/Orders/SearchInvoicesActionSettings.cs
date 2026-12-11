@@ -13,9 +13,11 @@ public sealed class SearchInvoicesActionSettings
     public string? Search { get; set; }
 
     [Field(
-        Label = "Customer ID",
-        Description = "Optional Merchello customer GUID filter (supports ${...} bindings).",
+        Label = "Customer",
+        Description = "Optional Merchello customer filter.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.CustomerPicker,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 2)]
     public string? CustomerId { get; set; }
 
@@ -23,7 +25,7 @@ public sealed class SearchInvoicesActionSettings
         Label = "Payment Status",
         Description = "Optional filter for Paid or Unpaid invoices.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.Dropdown,
-        EditorConfig = """[{ "alias": "items", "value": [{ "name": "All", "value": "" }, { "name": "Paid", "value": "Paid" }, { "name": "Unpaid", "value": "Unpaid" }] }]""",
+        EditorConfig = """[{ "alias": "placeholder", "value": "All" }, { "alias": "items", "value": [{ "name": "Paid", "value": "Paid" }, { "name": "Unpaid", "value": "Unpaid" }] }]""",
         SortOrder = 3)]
     public string? PaymentStatus { get; set; }
 
@@ -31,7 +33,7 @@ public sealed class SearchInvoicesActionSettings
         Label = "Fulfillment Status",
         Description = "Optional filter for Fulfilled or Unfulfilled invoices.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.Dropdown,
-        EditorConfig = """[{ "alias": "items", "value": [{ "name": "All", "value": "" }, { "name": "Fulfilled", "value": "Fulfilled" }, { "name": "Unfulfilled", "value": "Unfulfilled" }] }]""",
+        EditorConfig = """[{ "alias": "placeholder", "value": "All" }, { "alias": "items", "value": [{ "name": "Fulfilled", "value": "Fulfilled" }, { "name": "Unfulfilled", "value": "Unfulfilled" }] }]""",
         SortOrder = 4)]
     public string? FulfillmentStatus { get; set; }
 
@@ -52,16 +54,22 @@ public sealed class SearchInvoicesActionSettings
     public string? SourceType { get; set; }
 
     [Field(
-        Label = "Created From (ISO 8601 UTC)",
-        Description = "Optional inclusive start date/time in ISO 8601 format (supports ${...} bindings).",
+        Label = "Created From (UTC)",
+        Description = "Optional inclusive start date/time (UTC).",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.DatePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.DatePickerDateTime,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 7)]
     public string? DateFromUtc { get; set; }
 
     [Field(
-        Label = "Created To (ISO 8601 UTC)",
-        Description = "Optional inclusive end date/time in ISO 8601 format (supports ${...} bindings).",
+        Label = "Created To (UTC)",
+        Description = "Optional inclusive end date/time (UTC).",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.DatePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.DatePickerDateTime,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 8)]
     public string? DateToUtc { get; set; }
 
@@ -73,9 +81,11 @@ public sealed class SearchInvoicesActionSettings
 
     [Field(
         Label = "Store",
-        Description = "Optional Merchello store scope. Leave blank to use the default store.",
+        Description = "Optional Merchello store scope. Leave as 'Default store' to use the default store.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerActionOptional,
         SupportsBindings = true,
+        BindingMustResolve = true,
         Group = "Advanced",
         SortOrder = 10)]
     public string? StoreId { get; set; }
