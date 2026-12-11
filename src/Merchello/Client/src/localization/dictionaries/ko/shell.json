@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "스타터 스토어프론트가 준비되었습니다",
     "starterKitInstallWarningHeadline": "스타터 스토어프론트 안내",
     "starterKitInstallFailedHeadline": "스타터 스토어프론트 가져오기 실패",
-    "starterKitInstallFailedFallback": "지금 스타터 스토어프론트를 설치할 수 없습니다. 설정 > uSync > 가져오기를 직접 실행할 수도 있습니다.",
+    "starterKitInstallFailedFallback": "지금 스타터 스토어프론트를 설치할 수 없습니다. uSync 대시보드에서 가져오기를 실행할 수도 있습니다.",
     "installingStarterKit": "설치 중..."
   },
   "merchelloSetup": {

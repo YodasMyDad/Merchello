@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Starter-webshop is live",
     "starterKitInstallWarningHeadline": "Opmerking over starter-webshop",
     "starterKitInstallFailedHeadline": "Import van starter-webshop mislukt",
-    "starterKitInstallFailedFallback": "De starter-webshop kon nu niet worden geïnstalleerd. Je kunt ook Instellingen > uSync > Importeren uitvoeren.",
+    "starterKitInstallFailedFallback": "De starter-webshop kon nu niet worden geïnstalleerd. Je kunt ook Importeren uitvoeren vanaf het uSync-dashboard.",
     "installingStarterKit": "Installeren..."
   },
   "merchelloSetup": {

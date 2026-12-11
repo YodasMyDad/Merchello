@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "La boutique de démarrage est en ligne",
     "starterKitInstallWarningHeadline": "Remarque sur la boutique de démarrage",
     "starterKitInstallFailedHeadline": "Échec de l’importation de la boutique de démarrage",
-    "starterKitInstallFailedFallback": "Impossible d’installer la boutique de démarrage pour le moment. Vous pouvez aussi exécuter Paramètres > uSync > Importer.",
+    "starterKitInstallFailedFallback": "Impossible d’installer la boutique de démarrage pour le moment. Vous pouvez aussi exécuter Importer depuis le tableau de bord uSync.",
     "installingStarterKit": "Installation..."
   },
   "merchelloSetup": {

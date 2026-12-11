@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Başlangıç mağazası yayında",
     "starterKitInstallWarningHeadline": "Başlangıç mağazası notu",
     "starterKitInstallFailedHeadline": "Başlangıç mağazası içe aktarılamadı",
-    "starterKitInstallFailedFallback": "Başlangıç mağazası şu anda yüklenemedi. Ayarlar > uSync > İçe Aktar işlemini de çalıştırabilirsiniz.",
+    "starterKitInstallFailedFallback": "Başlangıç mağazası şu anda yüklenemedi. uSync panosundan İçe Aktar işlemini de çalıştırabilirsiniz.",
     "installingStarterKit": "Yükleniyor..."
   },
   "merchelloSetup": {

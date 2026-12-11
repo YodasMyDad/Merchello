@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Startbutiken är live",
     "starterKitInstallWarningHeadline": "Notering om startbutiken",
     "starterKitInstallFailedHeadline": "Import av startbutiken misslyckades",
-    "starterKitInstallFailedFallback": "Kunde inte installera startbutiken just nu. Du kan även köra Inställningar > uSync > Importera.",
+    "starterKitInstallFailedFallback": "Kunde inte installera startbutiken just nu. Du kan även köra Importera från uSync-panelen.",
     "installingStarterKit": "Installerar..."
   },
   "merchelloSetup": {

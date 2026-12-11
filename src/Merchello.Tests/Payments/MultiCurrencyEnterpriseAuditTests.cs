@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -188,14 +189,18 @@ public class MultiCurrencyEnterpriseAuditTests : IClassFixture<ServiceTestFixtur
     }
 
     [Theory]
-    [InlineData("JPY", 15000, 1500.6, 1501)]
-    [InlineData("KWD", 50.000, 12.3456, 12.346)]
+    [InlineData("JPY", "15000", "1500.6", "1501")]
+    [InlineData("KWD", "50.000", "12.3456", "12.346")]
     public async Task RecordManualRefundAsync_HonorsZeroAndThreeDecimalCurrencies(
         string currencyCode,
-        decimal invoiceTotal,
-        decimal requestedRefund,
-        decimal expectedRoundedRefund)
+        string invoiceTotalText,
+        string requestedRefundText,
+        string expectedRoundedRefundText)
     {
+        var invoiceTotal = decimal.Parse(invoiceTotalText, CultureInfo.InvariantCulture);
+        var requestedRefund = decimal.Parse(requestedRefundText, CultureInfo.InvariantCulture);
+        var expectedRoundedRefund = decimal.Parse(expectedRoundedRefundText, CultureInfo.InvariantCulture);
+
         var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: invoiceTotal);
         invoice.CurrencyCode = currencyCode;
@@ -259,16 +264,17 @@ public class MultiCurrencyEnterpriseAuditTests : IClassFixture<ServiceTestFixtur
     }
 
     [Theory]
-    [InlineData("USD", 10.5, "10.50")]
-    [InlineData("GBP", 99.995, "100.00")]
-    [InlineData("JPY", 1500.4, "1500")]
-    [InlineData("HUF", 2499.6, "2500")]
-    [InlineData("TWD", 1200.2, "1200")]
+    [InlineData("USD", "10.5", "10.50")]
+    [InlineData("GBP", "99.995", "100.00")]
+    [InlineData("JPY", "1500.4", "1500")]
+    [InlineData("HUF", "2499.6", "2500")]
+    [InlineData("TWD", "1200.2", "1200")]
     public void PayPalPaymentProvider_FormatPayPalAmount_HonorsPayPalZeroDecimalCurrencies(
         string currencyCode,
-        decimal amount,
+        string amountText,
         string expected)
     {
+        var amount = decimal.Parse(amountText, CultureInfo.InvariantCulture);
         var provider = new PayPalPaymentProvider(
             new Mock<IHttpClientFactory>().Object,
             _currencyService);

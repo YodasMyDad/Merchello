@@ -195,9 +195,6 @@ $devAppSettings = @"
       "Global": {
         "UseHttps": false
       },
-      "Content": {
-        "MacroErrors": "Throw"
-      },
       "Hosting": {
         "Debug": true
       }

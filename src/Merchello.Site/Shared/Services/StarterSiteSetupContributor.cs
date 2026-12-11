@@ -47,7 +47,7 @@ public class StarterSiteSetupContributor(
             CanInstallAutomatically = hasUSyncFiles,
             RecommendsSampleData = true,
             StorefrontUrl = "/",
-            ManualInstructions = "Open Settings > uSync and run Import to load the starter pages, document types, and templates."
+            ManualInstructions = "Open the uSync dashboard and run Import to load the starter pages, document types, and templates."
         };
 
         return Task.FromResult<StarterKitSetupStatusDto?>(status);
@@ -73,7 +73,7 @@ public class StarterSiteSetupContributor(
             return new InstallStarterKitResultDto
             {
                 Success = false,
-                Message = "Starter uSync files were not found in this project. Run Settings > uSync > Import manually if you moved your uSync folder."
+                Message = "Starter uSync files were not found in this project. Run Import from the uSync dashboard manually if you moved your uSync folder."
             };
         }
 
@@ -113,7 +113,7 @@ public class StarterSiteSetupContributor(
                 Success = false,
                 ItemsImported = importedCount,
                 Message = string.IsNullOrWhiteSpace(firstFailure)
-                    ? "Starter storefront import did not publish the starter Home page. Open Settings > uSync to inspect and run Import."
+                    ? "Starter storefront import did not publish the starter Home page. Open the uSync dashboard to inspect and run Import."
                     : $"Starter storefront import failed: {firstFailure}"
             };
         }
@@ -126,7 +126,7 @@ public class StarterSiteSetupContributor(
                 failedActions.Count,
                 failedActions[0].Message);
 
-            warning = $"Starter storefront is live, though {failedActions.Count} uSync item(s) reported warnings. Check Settings > uSync for details.";
+            warning = $"Starter storefront is live, though {failedActions.Count} uSync item(s) reported warnings. Check the uSync dashboard for details.";
         }
 
         logger.LogInformation(

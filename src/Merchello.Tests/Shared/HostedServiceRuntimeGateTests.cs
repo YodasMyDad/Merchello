@@ -15,16 +15,63 @@ public class HostedServiceRuntimeGateTests
     public async Task RunIsolatedAsync_DoesNotFlowAsyncLocalAcrossAsyncBoundary()
     {
         var ambient = new AsyncLocal<string?> { Value = "ambient-value" };
-        string? observed = null;
+        string? observedSyncPrefix = "unset";
+        string? observedAfterYield = "unset";
+        string? observedAfterDelay = "unset";
+        string? observedAfterNestedAsync = "unset";
+        string? observedAfterValueTask = "unset";
+        string? observedAfterFileIo = "unset";
 
-        await HostedServiceRuntimeGate.RunIsolatedAsync(async _ =>
+        var tempFile = Path.Combine(Path.GetTempPath(), $"merchello-runtime-gate-{Guid.NewGuid():N}.txt");
+        try
         {
-            await Task.Yield();
-            observed = ambient.Value;
-        }, CancellationToken.None);
+            await File.WriteAllTextAsync(tempFile, "probe");
 
-        observed.ShouldBeNull();
+            await HostedServiceRuntimeGate.RunIsolatedAsync(async ct =>
+            {
+                observedSyncPrefix = ambient.Value;
+
+                await Task.Yield();
+                observedAfterYield = ambient.Value;
+
+                await Task.Delay(1, ct);
+                observedAfterDelay = ambient.Value;
+
+                observedAfterNestedAsync = await ObserveNestedAsync(ambient, ct);
+
+                await CompleteValueTaskAsync(ct);
+                observedAfterValueTask = ambient.Value;
+
+                _ = await File.ReadAllTextAsync(tempFile, ct);
+                observedAfterFileIo = ambient.Value;
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+            {
+                File.Delete(tempFile);
+            }
+        }
+
+        observedSyncPrefix.ShouldBeNull();
+        observedAfterYield.ShouldBeNull();
+        observedAfterDelay.ShouldBeNull();
+        observedAfterNestedAsync.ShouldBeNull();
+        observedAfterValueTask.ShouldBeNull();
+        observedAfterFileIo.ShouldBeNull();
         ambient.Value.ShouldBe("ambient-value");
+    }
+
+    private static async Task<string?> ObserveNestedAsync(AsyncLocal<string?> ambient, CancellationToken ct)
+    {
+        await Task.Delay(1, ct);
+        return ambient.Value;
+    }
+
+    private static async ValueTask CompleteValueTaskAsync(CancellationToken ct)
+    {
+        await Task.Delay(1, ct);
     }
 
     [Theory]

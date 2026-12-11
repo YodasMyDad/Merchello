@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.BuiltIn;
@@ -330,16 +331,16 @@ public class ManualPaymentProviderTests
 
     [Theory]
     [InlineData(null, null)]
-    [InlineData(0.0, null)]
-    [InlineData(-10.0, null)]
-    public async Task RefundPayment_WithNonPositiveAmount_ReturnsFailure(double? amount, double? originalAmount)
+    [InlineData("0.0", null)]
+    [InlineData("-10.0", null)]
+    public async Task RefundPayment_WithNonPositiveAmount_ReturnsFailure(string? amountText, string? originalAmountText)
     {
         var request = new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
             TransactionId = "manual_tx_1",
-            Amount = amount.HasValue ? (decimal)amount.Value : null,
-            OriginalAmount = originalAmount.HasValue ? (decimal)originalAmount.Value : null
+            Amount = amountText is not null ? decimal.Parse(amountText, CultureInfo.InvariantCulture) : null,
+            OriginalAmount = originalAmountText is not null ? decimal.Parse(originalAmountText, CultureInfo.InvariantCulture) : null
         };
 
         var result = await _provider.RefundPaymentAsync(request);
@@ -387,16 +388,16 @@ public class ManualPaymentProviderTests
 
     [Theory]
     [InlineData(null)]
-    [InlineData(0.0)]
-    [InlineData(-5.0)]
-    public async Task ProcessPayment_ManualMethod_WithNonPositiveAmount_ReturnsFailure(double? amount)
+    [InlineData("0.0")]
+    [InlineData("-5.0")]
+    public async Task ProcessPayment_ManualMethod_WithNonPositiveAmount_ReturnsFailure(string? amountText)
     {
         var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
             InvoiceId = Guid.NewGuid(),
             ProviderAlias = "manual",
             MethodAlias = "manual",
-            Amount = amount.HasValue ? (decimal)amount.Value : null
+            Amount = amountText is not null ? decimal.Parse(amountText, CultureInfo.InvariantCulture) : null
         });
 
         result.Success.ShouldBeFalse();

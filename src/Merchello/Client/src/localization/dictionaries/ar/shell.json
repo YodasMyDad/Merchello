@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "واجهة المتجر المبدئية متاحة الآن",
     "starterKitInstallWarningHeadline": "ملاحظة حول واجهة المتجر المبدئية",
     "starterKitInstallFailedHeadline": "فشل استيراد واجهة المتجر المبدئية",
-    "starterKitInstallFailedFallback": "تعذر تثبيت واجهة المتجر المبدئية الآن. يمكنك أيضًا تشغيل الإعدادات > uSync > استيراد.",
+    "starterKitInstallFailedFallback": "تعذر تثبيت واجهة المتجر المبدئية الآن. يمكنك أيضًا تشغيل الاستيراد من لوحة تحكم uSync.",
     "installingStarterKit": "جارٍ التثبيت..."
   },
   "merchelloSetup": {

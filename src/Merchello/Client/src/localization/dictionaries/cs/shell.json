@@ -121,7 +121,7 @@
     "starterKitInstalledHeadline": "Startovací e-shop je spuštěn",
     "starterKitInstallWarningHeadline": "Poznámka ke startovacímu e-shopu",
     "starterKitInstallFailedHeadline": "Import startovacího e-shopu selhal",
-    "starterKitInstallFailedFallback": "Startovací e-shop se teď nepodařilo nainstalovat. Můžete také spustit Nastavení > uSync > Import.",
+    "starterKitInstallFailedFallback": "Startovací e-shop se teď nepodařilo nainstalovat. Můžete také spustit import z přehledu uSync.",
     "installingStarterKit": "Instaluje se..."
   },
   "merchelloSetup": {
