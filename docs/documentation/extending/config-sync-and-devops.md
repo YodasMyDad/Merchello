@@ -9,7 +9,7 @@ Promoting store settings, tax groups, regional markets, custom order statuses, d
 
 Merchello provides **three tightly integrated DevOps layers** built on a single deterministic, zero-PII, zero-secret engine (`IStoreConfigSyncService`):
 
-1. **Built-In Backoffice JSON Config Sync** (`Configuration &amp; Developer &gt; Store Settings &gt; Config Sync` + REST API)
+1. **Built-In Backoffice JSON Config Sync** (`Configuration & Developer > Store Settings > Config Sync` + REST API)
 2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`)
 3. **`Umbraco.Community.Merchello.Deploy`** (Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifacts)
 

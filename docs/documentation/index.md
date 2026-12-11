@@ -219,7 +219,7 @@ Click any screenshot below to inspect it full-size.
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/backoffice-price-lists.png" alt="Fixed Per-Currency Price Lists" loading="lazy" />
-        <figcaption><strong>Markets &amp; Fixed Price Lists:</strong> Pin exact regional prices (<code>&euro;22.99</code> / <code>&euro;14.99</code>) with zero reverse-FX rounding drift plus B2B quantity tiers.</figcaption>
+        <figcaption><strong>Markets &amp; Fixed Price Lists:</strong> Pin exact regional prices (<code>€22.99</code> / <code>€14.99</code>) with zero reverse-FX rounding drift plus B2B quantity tiers.</figcaption>
       </figure>
       <figure class="merch-shot">
         <div class="merch-shot__chrome">
@@ -399,7 +399,7 @@ All **10 lockstep NuGet packages** target Umbraco 17 LTS (`2.x`) and Umbraco 18 
 
     ---
 
-    Unlimited regional stores, pinned Store Switcher, exact per-currency fixed Price Lists (`&pound;19.99`/`$24.99`/`&euro;22.99`), Gross/Net VAT with B2B stripping, and 28 languages + RTL.
+    Unlimited regional stores, pinned Store Switcher, exact per-currency fixed Price Lists (`£19.99`/`$24.99`/`€22.99`), Gross/Net VAT with B2B stripping, and 28 languages + RTL.
 
     [Multi-Store Setup](global-commerce/multi-store.md) &middot; [Storefront &amp; Routing](global-commerce/multi-store-storefront.md) &middot; [Markets &amp; Price Lists](global-commerce/markets-and-price-lists.md) &middot; [Multi-Language](global-commerce/multi-language.md) &middot; [Tax](tax/tax-overview.md)
 
