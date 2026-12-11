@@ -1,6 +1,7 @@
 using System.Net;
 using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Services;
+using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ProductSync.Services;
 using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.DependencyInjection;
@@ -247,6 +248,12 @@ internal static partial class MerchelloBuilderExtensions
         {
             client.Timeout = TimeSpan.FromSeconds(15);
         });
+
+        builder.Services.AddHttpClient(FrankfurterExchangeRateProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateMetadataSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
 
         return builder;
     }

@@ -97,16 +97,42 @@ public static class UrlSecurityValidator
     public static SocketsHttpHandler CreateSafeSocketsHttpHandler(
         DecompressionMethods automaticDecompression = DecompressionMethods.None)
     {
-        return new SocketsHttpHandler
+        return CreateValidatedSocketsHttpHandler(
+            automaticDecompression,
+            pooledConnectionLifetime: null,
+            blockAllPrivateAndLocal: true);
+    }
+
+    /// <summary>
+    /// Creates a <see cref="SocketsHttpHandler"/> for admin-configured service endpoints that may be
+    /// self-hosted on internal networks (e.g. Docker/LAN), while disabling automatic redirects and
+    /// blocking cloud metadata, link-local, unspecified, and multicast targets at connect time.
+    /// </summary>
+    public static SocketsHttpHandler CreateMetadataSafeSocketsHttpHandler(
+        DecompressionMethods automaticDecompression = DecompressionMethods.None,
+        TimeSpan? pooledConnectionLifetime = null)
+    {
+        return CreateValidatedSocketsHttpHandler(
+            automaticDecompression,
+            pooledConnectionLifetime ?? TimeSpan.FromMinutes(10),
+            blockAllPrivateAndLocal: false);
+    }
+
+    private static SocketsHttpHandler CreateValidatedSocketsHttpHandler(
+        DecompressionMethods automaticDecompression,
+        TimeSpan? pooledConnectionLifetime,
+        bool blockAllPrivateAndLocal)
+    {
+        var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             AutomaticDecompression = automaticDecompression,
             ConnectCallback = async (context, cancellationToken) =>
             {
                 var host = context.DnsEndPoint.Host;
-                if (IsLocalHostName(host))
+                if (blockAllPrivateAndLocal ? IsLocalHostName(host) : IsCloudMetadataHostName(host))
                 {
-                    throw new HttpRequestException($"Outbound connection blocked: local hostname '{host}' is not allowed.");
+                    throw new HttpRequestException($"Outbound connection blocked: hostname '{host}' is not allowed.");
                 }
 
                 IPAddress[] addresses;
@@ -126,9 +152,16 @@ public static class UrlSecurityValidator
 
                 foreach (var address in addresses)
                 {
-                    if (IsPrivateOrReservedAddress(address))
+                    var isBlocked = blockAllPrivateAndLocal
+                        ? IsPrivateOrReservedAddress(address)
+                        : IsMetadataOrLinkLocalAddress(address);
+
+                    if (isBlocked)
                     {
-                        throw new HttpRequestException($"Outbound connection blocked: host '{host}' resolved to a private or reserved IP address.");
+                        var reason = blockAllPrivateAndLocal
+                            ? "a private or reserved IP address"
+                            : "a link-local, cloud metadata, or reserved IP address";
+                        throw new HttpRequestException($"Outbound connection blocked: host '{host}' resolved to {reason}.");
                     }
                 }
 
@@ -159,6 +192,145 @@ public static class UrlSecurityValidator
                 throw lastException ?? new HttpRequestException($"Failed to connect to host '{host}'.");
             }
         };
+
+        if (pooledConnectionLifetime.HasValue)
+        {
+            handler.PooledConnectionLifetime = pooledConnectionLifetime.Value;
+        }
+
+        return handler;
+    }
+
+    internal static bool IsCloudMetadataHostName(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return true;
+        }
+
+        var normalized = host.Trim().TrimEnd('.');
+        if (normalized.Length == 0)
+        {
+            return true;
+        }
+
+        return normalized.Equals("metadata.google.internal", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith(".metadata.google.internal", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("metadata.goog", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith(".metadata.goog", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("metadata.azure.internal", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("instance-data", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("instance-data.ec2.internal", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsMetadataOrLinkLocalAddress(IPAddress address)
+    {
+        var ip = address;
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (ip.Equals(IPAddress.Any) ||
+            ip.Equals(IPAddress.None) ||
+            ip.Equals(IPAddress.IPv6Any) ||
+            ip.Equals(IPAddress.IPv6None))
+        {
+            return true;
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6Teredo)
+            {
+                return true;
+            }
+
+            var bytes = ip.GetAddressBytes();
+
+            // AWS EC2 IPv6 IMDS endpoint: fd00:ec2::254
+            if (bytes[0] == 0xFD && bytes[1] == 0x00 &&
+                bytes[2] == 0x0E && bytes[3] == 0xC2 &&
+                bytes[4] == 0x00 && bytes[5] == 0x00 &&
+                bytes[6] == 0x00 && bytes[7] == 0x00 &&
+                bytes[8] == 0x00 && bytes[9] == 0x00 &&
+                bytes[10] == 0x00 && bytes[11] == 0x00 &&
+                bytes[12] == 0x00 && bytes[13] == 0x00 &&
+                bytes[14] == 0x02 && bytes[15] == 0x54)
+            {
+                return true;
+            }
+
+            // IPv4-compatible IPv6 (::a.b.c.d — first 12 bytes zero), excluding ::1 loopback
+            if (!IPAddress.IsLoopback(ip))
+            {
+                var isIpv4Compatible = true;
+                for (var i = 0; i < 12; i++)
+                {
+                    if (bytes[i] != 0)
+                    {
+                        isIpv4Compatible = false;
+                        break;
+                    }
+                }
+
+                if (isIpv4Compatible)
+                {
+                    var embeddedIpv4 = new IPAddress(bytes.AsSpan(12, 4));
+                    if (IsMetadataOrLinkLocalAddress(embeddedIpv4))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            // NAT64 well-known prefix 64:ff9b::/96 and local-use 64:ff9b:1::/48
+            if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B)
+            {
+                if ((bytes[4] == 0 && bytes[5] == 1) ||
+                    (bytes[4] == 0 && bytes[5] == 0 && bytes[6] == 0 && bytes[7] == 0 &&
+                     bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0 && bytes[11] == 0))
+                {
+                    var embeddedIpv4 = new IPAddress(bytes.AsSpan(12, 4));
+                    if (IsMetadataOrLinkLocalAddress(embeddedIpv4))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            // 6to4 (2002::/16) — embeds IPv4 in bytes 2..5
+            if (bytes[0] == 0x20 && bytes[1] == 0x02)
+            {
+                var embeddedIpv4 = new IPAddress(bytes.AsSpan(2, 4));
+                if (IsMetadataOrLinkLocalAddress(embeddedIpv4))
+                {
+                    return true;
+                }
+            }
+
+            // Teredo (2001:0000::/32)
+            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        if (ip.AddressFamily != AddressFamily.InterNetwork)
+        {
+            return true;
+        }
+
+        var bytes4 = ip.GetAddressBytes();
+        var first = bytes4[0];
+        var second = bytes4[1];
+
+        return first == 0 ||                                                                        // 0.0.0.0/8 unspecified
+               (first == 169 && second == 254) ||                                                   // 169.254.0.0/16 link-local & AWS/Azure/GCP IMDS
+               (first == 100 && second == 100 && bytes4[2] == 100 && bytes4[3] == 200) ||           // 100.100.100.200 Alibaba Cloud IMDS
+               first >= 224;                                                                        // Multicast/reserved
     }
 
     internal static bool IsLocalHostName(string host)

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Authorization;
+using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
@@ -631,6 +632,25 @@ public class ProviderHandoffProposalHandler(
         if (!result.Success)
         {
             return result;
+        }
+
+        if (string.Equals(provider.Metadata.Alias, "frankfurter", StringComparison.OrdinalIgnoreCase) &&
+            merged.TryGetValue(FrankfurterExchangeRateProvider.BaseUrlKey, out var baseUrlRaw))
+        {
+            merged.Remove(FrankfurterExchangeRateProvider.BaseUrlKey);
+            if (!string.IsNullOrWhiteSpace(baseUrlRaw))
+            {
+                if (!FrankfurterExchangeRateProvider.TryValidateBaseUrl(
+                        baseUrlRaw,
+                        out var normalizedBaseUrl,
+                        out var baseUrlError))
+                {
+                    result.AddErrorMessage(baseUrlError);
+                    return result;
+                }
+
+                merged[FrankfurterExchangeRateProvider.BaseUrlKey] = normalizedBaseUrl;
+            }
         }
 
         var saved = await mgr.SaveProviderSettingsAsync(provider.Metadata.Alias, merged, ct);
