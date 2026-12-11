@@ -14,7 +14,7 @@ public class SupplierDialogOpenAction : IMerchelloAction
         Icon = "icon-chat",
         Description = "Opens a sidebar panel showing supplier details.",
         SortOrder = 100,
-        SidebarJsModule = "/_content/Merchello.ActionExamples/merchello-action-examples.js",
+        SidebarJsModule = "/merchello-action-examples.js",
         SidebarElementTag = "merchello-supplier-panel",
         SidebarSize = "medium"
     };

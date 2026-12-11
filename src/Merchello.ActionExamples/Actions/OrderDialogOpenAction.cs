@@ -14,7 +14,7 @@ public class OrderDialogOpenAction : IMerchelloAction
         Icon = "icon-chat",
         Description = "Opens a sidebar panel showing fulfillment order details.",
         SortOrder = 100,
-        SidebarJsModule = "/_content/Merchello.ActionExamples/merchello-action-examples.js",
+        SidebarJsModule = "/merchello-action-examples.js",
         SidebarElementTag = "merchello-order-panel",
         SidebarSize = "medium"
     };

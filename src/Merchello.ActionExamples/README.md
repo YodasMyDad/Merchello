@@ -15,7 +15,7 @@ dotnet build src/Merchello.ActionExamples/Merchello.ActionExamples.csproj
 ```
 
 - **Manifest:** `Client/public/App_Plugins/Merchello.ActionExamples/umbraco-package.json` (copied to `wwwroot/` on build).
-- **RCL module URL:** Use `/_content/Merchello.ActionExamples/merchello-action-examples.js` (`/_content/{AssemblyName}/...`) for `SidebarJsModule` dynamic `import()`.
+- **RCL module URL:** Because `Merchello.ActionExamples.csproj` sets `<StaticWebAssetBasePath>/</StaticWebAssetBasePath>`, use `/merchello-action-examples.js` for `SidebarJsModule` dynamic `import()`.
 
 ## Included Actions (15) & Sidebar Panels (7)
 
