@@ -116,7 +116,13 @@
     "noNewCustomers": "Nenhum novo cliente",
     "recentOrders": "Pedidos recentes",
     "viewAllOrders": "Ver todos os pedidos",
-    "noOrdersYet": "Nenhum pedido ainda. Assim que os clientes finalizarem uma compra, os pedidos recentes aparecerão aqui."
+    "noOrdersYet": "Nenhum pedido ainda. Assim que os clientes finalizarem uma compra, os pedidos recentes aparecerão aqui.",
+    "viewStorefront": "Ver loja",
+    "starterKitInstalledHeadline": "A loja inicial está no ar",
+    "starterKitInstallWarningHeadline": "Aviso da loja inicial",
+    "starterKitInstallFailedHeadline": "Falha ao importar a loja inicial",
+    "starterKitInstallFailedFallback": "Não foi possível instalar a loja inicial agora. Você também pode executar Configurações > uSync > Importar.",
+    "installingStarterKit": "Instalando..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Bem-vindo ao Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Popula sua loja com dados de exemplo multiarmazém do Reino Unido/UE/EUA, fornecedores, produtos, clientes, descontos e faturas.",
     "configuringWithSampleData": "Configurando sua loja e instalando dados de exemplo...",
     "configuringStore": "Configurando sua loja...",
-    "keepTabOpen": "Mantenha esta aba aberta até que a configuração seja concluída."
+    "keepTabOpen": "Mantenha esta aba aberta até que a configuração seja concluída.",
+    "starterKitHeadline": "Loja inicial",
+    "starterKitDetectedBadge": "Kit inicial detectado",
+    "installStarterKitLabel": "Instalar %0%",
+    "starterKitSampleDataHint": "Os dados de exemplo serão instalados automaticamente para que as páginas de categorias e produtos já fiquem preenchidas.",
+    "starterKitAlreadyInstalled": "%0% já está instalado e publicado.",
+    "starterKitManualHeadline": "Importação manual da loja",
+    "configuringWithStarterKit": "Configurando sua loja e importando a loja inicial...",
+    "configuringWithSampleDataAndStarterKit": "Configurando sua loja, instalando dados de exemplo e importando a loja inicial...",
+    "starterKitNoteHeadline": "Aviso da loja inicial",
+    "launchSuccessHeadline": "Sua loja está no ar",
+    "launchSuccessSubtitle": "Tudo foi configurado e publicado. Abra sua loja agora ou acesse o painel do Merchello.",
+    "launchSummaryStoreReady": "Configurações da loja, impostos e frete configurados",
+    "launchSummarySampleDataReady": "Catálogo de exemplo, variantes e fotos de estúdio importados",
+    "launchSummaryStarterReady": "Página inicial, carrinho e páginas de categorias publicados",
+    "viewLiveStorefront": "Ver loja ao vivo",
+    "goToDashboard": "Ir para o painel"
   },
   "merchelloStores": {
     "modeSimple": "Simples",

@@ -116,7 +116,13 @@
     "noNewCustomers": "لا يوجد عملاء جدد",
     "recentOrders": "الطلبات الأخيرة",
     "viewAllOrders": "عرض جميع الطلبات",
-    "noOrdersYet": "لا توجد طلبات بعد. بمجرد أن يُتم العملاء طلباتهم، ستظهر الطلبات الأخيرة هنا."
+    "noOrdersYet": "لا توجد طلبات بعد. بمجرد أن يُتم العملاء طلباتهم، ستظهر الطلبات الأخيرة هنا.",
+    "viewStorefront": "عرض المتجر",
+    "starterKitInstalledHeadline": "واجهة المتجر المبدئية متاحة الآن",
+    "starterKitInstallWarningHeadline": "ملاحظة حول واجهة المتجر المبدئية",
+    "starterKitInstallFailedHeadline": "فشل استيراد واجهة المتجر المبدئية",
+    "starterKitInstallFailedFallback": "تعذر تثبيت واجهة المتجر المبدئية الآن. يمكنك أيضًا تشغيل الإعدادات > uSync > استيراد.",
+    "installingStarterKit": "جارٍ التثبيت..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "مرحباً بك في Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "يملأ متجرك ببيانات تجريبية متعددة المستودعات في المملكة المتحدة والاتحاد الأوروبي والولايات المتحدة، وموردين، ومنتجات، وعملاء، وخصومات، وفواتير.",
     "configuringWithSampleData": "جارٍ تهيئة متجرك وتثبيت البيانات التجريبية...",
     "configuringStore": "جارٍ تهيئة متجرك...",
-    "keepTabOpen": "يُرجى إبقاء علامة التبويب هذه مفتوحة حتى يكتمل الإعداد."
+    "keepTabOpen": "يُرجى إبقاء علامة التبويب هذه مفتوحة حتى يكتمل الإعداد.",
+    "starterKitHeadline": "واجهة المتجر المبدئية",
+    "starterKitDetectedBadge": "تم اكتشاف حزمة البداية",
+    "installStarterKitLabel": "تثبيت %0%",
+    "starterKitSampleDataHint": "سيتم تثبيت بيانات المتجر التجريبية تلقائيًا لتعبئة صفحات الفئات وعروض المنتجات فورًا.",
+    "starterKitAlreadyInstalled": "%0% مثبت ومنشور بالفعل.",
+    "starterKitManualHeadline": "استيراد يدوي لواجهة المتجر",
+    "configuringWithStarterKit": "جارٍ إعداد متجرك واستيراد واجهة المتجر المبدئية...",
+    "configuringWithSampleDataAndStarterKit": "جارٍ إعداد متجرك وتثبيت البيانات التجريبية واستيراد واجهة المتجر المبدئية...",
+    "starterKitNoteHeadline": "ملاحظة حول واجهة المتجر المبدئية",
+    "launchSuccessHeadline": "متجرك متاح الآن",
+    "launchSuccessSubtitle": "تم إعداد ونشر كل شيء. افتح واجهة متجرك الآن أو انتقل إلى لوحة تحكم Merchello.",
+    "launchSummaryStoreReady": "تم إعداد إعدادات المتجر والضرائب والشحن",
+    "launchSummarySampleDataReady": "تمت إضافة الكتالوج التجريبي والمتغيرات وصور الاستوديو",
+    "launchSummaryStarterReady": "تم نشر الصفحة الرئيسية وسلة التسوق وصفحات الفئات المبدئية",
+    "viewLiveStorefront": "عرض المتجر المباشر",
+    "goToDashboard": "الانتقال إلى لوحة التحكم"
   },
   "merchelloStores": {
     "modeSimple": "بسيط",

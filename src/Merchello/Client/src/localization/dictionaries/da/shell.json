@@ -116,7 +116,13 @@
     "noNewCustomers": "Ingen nye kunder",
     "recentOrders": "Seneste ordrer",
     "viewAllOrders": "Vis alle ordrer",
-    "noOrdersYet": "Ingen ordrer endnu. Når kunder gennemfører køb, vises de seneste ordrer her."
+    "noOrdersYet": "Ingen ordrer endnu. Når kunder gennemfører køb, vises de seneste ordrer her.",
+    "viewStorefront": "Vis webshop",
+    "starterKitInstalledHeadline": "Starter-webshoppen er live",
+    "starterKitInstallWarningHeadline": "Bemærkning om starter-webshop",
+    "starterKitInstallFailedHeadline": "Import af starter-webshop mislykkedes",
+    "starterKitInstallFailedFallback": "Kunne ikke installere starter-webshoppen lige nu. Du kan også køre Indstillinger > uSync > Import.",
+    "installingStarterKit": "Installerer..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Velkommen til Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Udfylder din butik med flerlagrede UK/EU/US-eksempeldata, leverandører, produkter, kunder, rabatter og fakturaer.",
     "configuringWithSampleData": "Konfigurerer din butik og installerer eksempeldata...",
     "configuringStore": "Konfigurerer din butik...",
-    "keepTabOpen": "Hold venligst denne fane åben, indtil opsætningen er færdig."
+    "keepTabOpen": "Hold venligst denne fane åben, indtil opsætningen er færdig.",
+    "starterKitHeadline": "Starter-webshop",
+    "starterKitDetectedBadge": "Starterpakke fundet",
+    "installStarterKitLabel": "Installer %0%",
+    "starterKitSampleDataHint": "Eksempeldata installeres automatisk, så kategorisider og produktvisninger udfyldes med det samme.",
+    "starterKitAlreadyInstalled": "%0% er allerede installeret og udgivet.",
+    "starterKitManualHeadline": "Manuel import af webshop",
+    "configuringWithStarterKit": "Konfigurerer din butik og importerer starter-webshoppen...",
+    "configuringWithSampleDataAndStarterKit": "Konfigurerer din butik, installerer eksempeldata og importerer starter-webshoppen...",
+    "starterKitNoteHeadline": "Bemærkning om starter-webshop",
+    "launchSuccessHeadline": "Din webshop er live",
+    "launchSuccessSubtitle": "Alt er konfigureret og udgivet. Åbn din webshop nu eller gå til Merchello-oversigten.",
+    "launchSummaryStoreReady": "Butiksindstillinger, moms og levering konfigureret",
+    "launchSummarySampleDataReady": "Eksempelkatalog, varianter og studiefotos oprettet",
+    "launchSummaryStarterReady": "Forside, kurv og kategorisider udgivet",
+    "viewLiveStorefront": "Åbn live webshop",
+    "goToDashboard": "Gå til oversigt"
   },
   "merchelloStores": {
     "modeSimple": "Enkel",

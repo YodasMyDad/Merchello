@@ -116,7 +116,13 @@
     "noNewCustomers": "Aucun nouveau client",
     "recentOrders": "Commandes récentes",
     "viewAllOrders": "Voir toutes les commandes",
-    "noOrdersYet": "Aucune commande pour le moment. Dès que les clients finaliseront un achat, les commandes récentes apparaîtront ici."
+    "noOrdersYet": "Aucune commande pour le moment. Dès que les clients finaliseront un achat, les commandes récentes apparaîtront ici.",
+    "viewStorefront": "Voir la boutique",
+    "starterKitInstalledHeadline": "La boutique de démarrage est en ligne",
+    "starterKitInstallWarningHeadline": "Remarque sur la boutique de démarrage",
+    "starterKitInstallFailedHeadline": "Échec de l’importation de la boutique de démarrage",
+    "starterKitInstallFailedFallback": "Impossible d’installer la boutique de démarrage pour le moment. Vous pouvez aussi exécuter Paramètres > uSync > Importer.",
+    "installingStarterKit": "Installation..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Bienvenue dans Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Remplit votre boutique avec des données d'exemple multi-entrepôts R.-U./UE/É.-U., des fournisseurs, des produits, des clients, des remises et des factures.",
     "configuringWithSampleData": "Configuration de votre boutique et installation des données d'exemple...",
     "configuringStore": "Configuration de votre boutique...",
-    "keepTabOpen": "Veuillez garder cet onglet ouvert jusqu'à la fin de la configuration."
+    "keepTabOpen": "Veuillez garder cet onglet ouvert jusqu'à la fin de la configuration.",
+    "starterKitHeadline": "Boutique de démarrage",
+    "starterKitDetectedBadge": "Kit de démarrage détecté",
+    "installStarterKitLabel": "Installer %0%",
+    "starterKitSampleDataHint": "Les données de démonstration seront installées automatiquement afin que les pages de catégories et produits soient immédiatement remplies.",
+    "starterKitAlreadyInstalled": "%0% est déjà installé et publié.",
+    "starterKitManualHeadline": "Importation manuelle de la vitrine",
+    "configuringWithStarterKit": "Configuration de votre boutique et importation de la boutique de démarrage...",
+    "configuringWithSampleDataAndStarterKit": "Configuration de votre boutique, installation des données de démonstration et importation de la boutique de démarrage...",
+    "starterKitNoteHeadline": "Remarque sur la boutique de démarrage",
+    "launchSuccessHeadline": "Votre boutique est en ligne",
+    "launchSuccessSubtitle": "Tout est configuré et publié. Ouvrez votre boutique maintenant ou accédez au tableau de bord Merchello.",
+    "launchSummaryStoreReady": "Paramètres, taxes et livraison configurés",
+    "launchSummarySampleDataReady": "Catalogue exemple, variantes et photos studio importés",
+    "launchSummaryStarterReady": "Page d’accueil, panier et pages de catégories publiés",
+    "viewLiveStorefront": "Voir la boutique",
+    "goToDashboard": "Aller au tableau de bord"
   },
   "merchelloStores": {
     "modeSimple": "Simple",

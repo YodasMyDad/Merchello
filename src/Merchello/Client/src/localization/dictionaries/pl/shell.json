@@ -116,7 +116,13 @@
     "noNewCustomers": "Brak nowych klientów",
     "recentOrders": "Ostatnie zamówienia",
     "viewAllOrders": "Zobacz wszystkie zamówienia",
-    "noOrdersYet": "Brak zamówień. Gdy klienci złożą zamówienie w kasie, ostatnie zamówienia pojawią się tutaj."
+    "noOrdersYet": "Brak zamówień. Gdy klienci złożą zamówienie w kasie, ostatnie zamówienia pojawią się tutaj.",
+    "viewStorefront": "Zobacz sklep",
+    "starterKitInstalledHeadline": "Sklep startowy jest online",
+    "starterKitInstallWarningHeadline": "Uwaga dotycząca sklepu startowego",
+    "starterKitInstallFailedHeadline": "Nie udało się zaimportować sklepu startowego",
+    "starterKitInstallFailedFallback": "Nie można teraz zainstalować sklepu startowego. Możesz też uruchomić Ustawienia > uSync > Importuj.",
+    "installingStarterKit": "Instalowanie..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Witamy w Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Wypełnia sklep przykładowymi danymi wielomagazynowymi dla UK/UE/USA, dostawcami, produktami, klientami, rabatami i fakturami.",
     "configuringWithSampleData": "Konfigurowanie sklepu i instalowanie przykładowych danych...",
     "configuringStore": "Konfigurowanie sklepu...",
-    "keepTabOpen": "Nie zamykaj tej karty, dopóki konfiguracja się nie zakończy."
+    "keepTabOpen": "Nie zamykaj tej karty, dopóki konfiguracja się nie zakończy.",
+    "starterKitHeadline": "Sklep startowy",
+    "starterKitDetectedBadge": "Wykryto pakiet startowy",
+    "installStarterKitLabel": "Zainstaluj %0%",
+    "starterKitSampleDataHint": "Przykładowe dane sklepu zostaną zainstalowane automatycznie, aby strony kategorii i produktów od razu zawierały treść.",
+    "starterKitAlreadyInstalled": "%0% jest już zainstalowany i opublikowany.",
+    "starterKitManualHeadline": "Ręczny import sklepu",
+    "configuringWithStarterKit": "Konfigurowanie sklepu i importowanie sklepu startowego...",
+    "configuringWithSampleDataAndStarterKit": "Konfigurowanie sklepu, instalowanie przykładowych danych i importowanie sklepu startowego...",
+    "starterKitNoteHeadline": "Uwaga dotycząca sklepu startowego",
+    "launchSuccessHeadline": "Twój sklep jest już online",
+    "launchSuccessSubtitle": "Wszystko zostało skonfigurowane i opublikowane. Otwórz swój sklep teraz lub przejdź do panelu Merchello.",
+    "launchSummaryStoreReady": "Skonfigurowano ustawienia sklepu, podatki i wysyłkę",
+    "launchSummarySampleDataReady": "Dodano przykładowy katalog, warianty i zdjęcia studyjne",
+    "launchSummaryStarterReady": "Opublikowano stronę główną, koszyk i strony kategorii",
+    "viewLiveStorefront": "Otwórz sklep",
+    "goToDashboard": "Przejdź do panelu"
   },
   "merchelloStores": {
     "modeSimple": "Prosty",

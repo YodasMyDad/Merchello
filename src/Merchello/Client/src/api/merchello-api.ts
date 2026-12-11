@@ -931,6 +931,7 @@ import type {
   CompleteStoreSetupDto,
   CompleteStoreSetupResultDto,
   CurrencyDto,
+  InstallStarterKitResultDto,
   StoreModeValue,
   StoreSetupStatusDto,
 } from '@setup/types/setup.types.js';
@@ -1411,6 +1412,7 @@ export const MerchelloApi = {
   skipSetup: () => apiPost<StoreSettingsDto>('setup/skip'),
   setGettingStartedDismissed: (dismissed: boolean) =>
     apiPost<boolean>('setup/getting-started', { dismissed }),
+  installStarterKit: () => apiPost<InstallStarterKitResultDto>('setup/install-starter-kit'),
   // Upgrade Assistant (v1 -> v2)
   getUpgradeStatus: () => apiGet<UpgradeStatusDto>('upgrade/status'),
   runUpgradeAudit: () => apiGet<UpgradeAuditReportDto>('upgrade/audit'),

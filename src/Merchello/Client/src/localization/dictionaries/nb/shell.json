@@ -116,7 +116,13 @@
     "noNewCustomers": "Ingen nye kunder",
     "recentOrders": "Siste ordrer",
     "viewAllOrders": "Vis alle ordrer",
-    "noOrdersYet": "Ingen ordrer ennå. Når kunder fullfører kjøp i kassen, vises de siste ordrene her."
+    "noOrdersYet": "Ingen ordrer ennå. Når kunder fullfører kjøp i kassen, vises de siste ordrene her.",
+    "viewStorefront": "Vis nettbutikk",
+    "starterKitInstalledHeadline": "Starternettbutikken er live",
+    "starterKitInstallWarningHeadline": "Merknad om starternettbutikk",
+    "starterKitInstallFailedHeadline": "Import av starternettbutikk mislyktes",
+    "starterKitInstallFailedFallback": "Kunne ikke installere starternettbutikken akkurat nå. Du kan også kjøre Innstillinger > uSync > Import.",
+    "installingStarterKit": "Installerer..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Velkommen til Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Fyller butikken din med eksempeldata for flere lagre i UK/EU/US, leverandører, produkter, kunder, rabatter og fakturaer.",
     "configuringWithSampleData": "Konfigurerer butikken din og installerer eksempeldata...",
     "configuringStore": "Konfigurerer butikken din...",
-    "keepTabOpen": "Hold denne fanen åpen til oppsettet er fullført."
+    "keepTabOpen": "Hold denne fanen åpen til oppsettet er fullført.",
+    "starterKitHeadline": "Starternettbutikk",
+    "starterKitDetectedBadge": "Startpakke oppdaget",
+    "installStarterKitLabel": "Installer %0%",
+    "starterKitSampleDataHint": "Eksempeldata installeres automatisk slik at kategorisider og produktvisninger fylles med innhold med én gang.",
+    "starterKitAlreadyInstalled": "%0% er allerede installert og publisert.",
+    "starterKitManualHeadline": "Manuell import av nettbutikk",
+    "configuringWithStarterKit": "Konfigurerer butikken og importerer starternettbutikken...",
+    "configuringWithSampleDataAndStarterKit": "Konfigurerer butikken, installerer eksempeldata og importerer starternettbutikken...",
+    "starterKitNoteHeadline": "Merknad om starternettbutikk",
+    "launchSuccessHeadline": "Nettbutikken din er live",
+    "launchSuccessSubtitle": "Alt er konfigurert og publisert. Åpne nettbutikken nå eller gå til Merchello-oversikten.",
+    "launchSummaryStoreReady": "Butikkinnstillinger, mva og frakt konfigurert",
+    "launchSummarySampleDataReady": "Eksempelkatalog, varianter og studiofoto lagt inn",
+    "launchSummaryStarterReady": "Forside, handlekurv og kategorisider publisert",
+    "viewLiveStorefront": "Åpne nettbutikk",
+    "goToDashboard": "Gå til oversikt"
   },
   "merchelloStores": {
     "modeSimple": "Enkel",

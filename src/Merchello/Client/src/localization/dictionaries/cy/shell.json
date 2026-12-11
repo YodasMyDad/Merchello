@@ -116,7 +116,13 @@
     "noNewCustomers": "Dim cwsmeriaid newydd",
     "recentOrders": "Archebion Diweddar",
     "viewAllOrders": "Gweld pob archeb",
-    "noOrdersYet": "Dim archebion eto. Unwaith y bydd cwsmeriaid yn talu wrth y ddesg dalu, bydd archebion diweddar yn ymddangos yma."
+    "noOrdersYet": "Dim archebion eto. Unwaith y bydd cwsmeriaid yn talu wrth y ddesg dalu, bydd archebion diweddar yn ymddangos yma.",
+    "viewStorefront": "Gweld y Blaen Siop",
+    "starterKitInstalledHeadline": "Mae’r blaen siop cychwynnol yn fyw",
+    "starterKitInstallWarningHeadline": "Nodyn blaen siop cychwynnol",
+    "starterKitInstallFailedHeadline": "Methodd mewnforio’r blaen siop cychwynnol",
+    "starterKitInstallFailedFallback": "Ni ellid gosod y blaen siop cychwynnol ar hyn o bryd. Gallwch hefyd redeg Gosodiadau > uSync > Mewnforio.",
+    "installingStarterKit": "Yn gosod..."
   },
   "merchelloSetup": {
     "welcomeHeadline": "Croeso i Merchello",
@@ -265,7 +271,23 @@
     "sampleDataEnterpriseDescription": "Yn llenwi eich siop â data enghreifftiol aml-warws y DU/UE/UDA, cyflenwyr, cynhyrchion, cwsmeriaid, gostyngiadau ac anfonebau.",
     "configuringWithSampleData": "Wrthi'n ffurfweddu eich siop ac yn gosod data enghreifftiol...",
     "configuringStore": "Wrthi'n ffurfweddu eich siop...",
-    "keepTabOpen": "Cadwch y tab hwn ar agor nes bod y gosod wedi gorffen."
+    "keepTabOpen": "Cadwch y tab hwn ar agor nes bod y gosod wedi gorffen.",
+    "starterKitHeadline": "Blaen Siop Cychwynnol",
+    "starterKitDetectedBadge": "Pecyn Cychwynnol wedi’i Ganfod",
+    "installStarterKitLabel": "Gosod %0%",
+    "starterKitSampleDataHint": "Bydd data sampl y siop yn cael ei osod yn awtomatig fel bod tudalennau categori a chynnyrch yn llawn yn syth.",
+    "starterKitAlreadyInstalled": "Mae %0% eisoes wedi’i osod a’i gyhoeddi.",
+    "starterKitManualHeadline": "Mewnforio blaen siop â llaw",
+    "configuringWithStarterKit": "Yn ffurfweddu eich siop ac yn mewnforio’r blaen siop cychwynnol...",
+    "configuringWithSampleDataAndStarterKit": "Yn ffurfweddu eich siop, yn gosod data sampl, ac yn mewnforio’r blaen siop cychwynnol...",
+    "starterKitNoteHeadline": "Nodyn blaen siop cychwynnol",
+    "launchSuccessHeadline": "Mae eich blaen siop yn fyw",
+    "launchSuccessSubtitle": "Mae popeth wedi’i ffurfweddu a’i gyhoeddi. Agorwch eich blaen siop nawr neu ewch i ddangosfwrdd Merchello.",
+    "launchSummaryStoreReady": "Gosodiadau siop, treth a chludiant wedi’u ffurfweddu",
+    "launchSummarySampleDataReady": "Catalog sampl, amrywiadau a ffotograffiaeth stiwdio wedi’u hadu",
+    "launchSummaryStarterReady": "Hafan, basged a thudalennau categori cychwynnol wedi’u cyhoeddi",
+    "viewLiveStorefront": "Gweld y Blaen Siop Fyw",
+    "goToDashboard": "Ewch i’r Dangosfwrdd"
   },
   "merchelloStores": {
     "modeSimple": "Syml",

@@ -79,6 +79,8 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
   ];
 
   @state() private _installSampleData = false;
+  @state() private _installStarterKit = false;
+  @state() private _completedResult: CompleteStoreSetupResultDto | null = null;
 
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
@@ -180,6 +182,46 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
         isNextDay: false,
       },
     ];
+
+    const starterKit = status.starterKit;
+    if (
+      !status.setupCompleted &&
+      starterKit &&
+      !starterKit.isInstalled &&
+      starterKit.canInstallAutomatically
+    ) {
+      this._installStarterKit = true;
+      if (starterKit.recommendsSampleData && status.seedDataEnabled && !status.seedDataInstalled) {
+        this._installSampleData = true;
+      }
+    } else {
+      this._installStarterKit = false;
+    }
+  }
+
+  private _handleStarterKitToggle(checked: boolean): void {
+    this._installStarterKit = checked;
+    const starterKit = this.setupStatus?.starterKit;
+    if (
+      checked &&
+      starterKit?.recommendsSampleData &&
+      this.setupStatus?.seedDataEnabled === true &&
+      this.setupStatus?.seedDataInstalled === false
+    ) {
+      this._installSampleData = true;
+    }
+  }
+
+  private _finishCompletedWizard(): void {
+    const result = this._completedResult;
+    if (!result) return;
+    this.dispatchEvent(
+      new CustomEvent<CompleteStoreSetupResultDto>("setup-completed", {
+        detail: result,
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   private _getDefaultStandardShippingName(): string {
@@ -510,6 +552,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       shippingCountryCodes: this._shippingCountryCodes,
       shippingOptions: this._shippingOptions,
       installSampleData: this._installSampleData,
+      installStarterKit: this._installStarterKit,
     };
 
     const { data, error } = await MerchelloApi.completeSetup(payload);
@@ -545,6 +588,20 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           message: data.sampleDataWarning,
         },
       });
+    }
+
+    if (data.starterKitWarning) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloSetup_starterKitNoteHeadline", "Starter storefront note"),
+          message: data.starterKitWarning,
+        },
+      });
+    }
+
+    if (data.starterKitInstalled && data.storefrontUrl) {
+      this._completedResult = data;
+      return;
     }
 
     this.dispatchEvent(
@@ -1399,6 +1456,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     const currencySymbol = this._getCurrencySymbol();
     const canInstallSeedData =
       this.setupStatus?.seedDataEnabled === true && this.setupStatus?.seedDataInstalled === false;
+    const starterKit = this.setupStatus?.starterKit ?? null;
     const providers = this.setupStatus?.availablePaymentProviders ?? [];
 
     const regionSummary =
@@ -1538,6 +1596,100 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
           </div>
         </uui-box>
 
+        ${starterKit
+          ? html`
+              <uui-box headline=${localizeTerm(this, "merchelloSetup_starterKitHeadline", "Starter Storefront")}>
+                ${starterKit.isInstalled
+                  ? html`
+                      <div class="info-callout">
+                        <uui-icon name="icon-check"></uui-icon>
+                        <div>
+                          <strong>
+                            ${localizeTerm(
+                              this,
+                              "merchelloSetup_starterKitAlreadyInstalled",
+                              "%0% is already installed and published.",
+                              starterKit.displayName,
+                            )}
+                          </strong>
+                          ${starterKit.storefrontUrl
+                            ? html`
+                                <p>
+                                  <uui-button
+                                    look="secondary"
+                                    compact
+                                    label=${localizeTerm(this, "merchelloSetup_viewLiveStorefront", "View Live Storefront")}
+                                    href=${starterKit.storefrontUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer">
+                                    ${localizeTerm(this, "merchelloSetup_viewLiveStorefront", "View Live Storefront")}
+                                  </uui-button>
+                                </p>
+                              `
+                            : nothing}
+                        </div>
+                      </div>
+                    `
+                  : starterKit.canInstallAutomatically
+                    ? html`
+                        <umb-property-layout
+                          label=${localizeTerm(
+                            this,
+                            "merchelloSetup_installStarterKitLabel",
+                            "Install %0%",
+                            starterKit.displayName,
+                          )}
+                          description=${starterKit.description}>
+                          <div slot="editor">
+                            <uui-toggle
+                              label=${localizeTerm(
+                                this,
+                                "merchelloSetup_installStarterKitLabel",
+                                "Install %0%",
+                                starterKit.displayName,
+                              )}
+                              .checked=${this._installStarterKit}
+                              @change=${(e: Event) =>
+                                this._handleStarterKitToggle((e.target as HTMLInputElement).checked)}>
+                              <uui-visually-hidden>
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloSetup_installStarterKitLabel",
+                                  "Install %0%",
+                                  starterKit.displayName,
+                                )}
+                              </uui-visually-hidden>
+                            </uui-toggle>
+                          </div>
+                        </umb-property-layout>
+                        ${this._installStarterKit && starterKit.recommendsSampleData && canInstallSeedData
+                          ? html`
+                              <div class="starter-kit-hint">
+                                <uui-icon name="icon-info"></uui-icon>
+                                <span>
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloSetup_starterKitSampleDataHint",
+                                    "Sample store data will be installed automatically so the starter category pages and product views are populated right away.",
+                                  )}
+                                </span>
+                              </div>
+                            `
+                          : nothing}
+                      `
+                    : html`
+                        <div class="info-callout">
+                          <uui-icon name="icon-info"></uui-icon>
+                          <div>
+                            <strong>${localizeTerm(this, "merchelloSetup_starterKitManualHeadline", "Manual storefront import")}</strong>
+                            <p>${starterKit.manualInstructions || starterKit.description}</p>
+                          </div>
+                        </div>
+                      `}
+              </uui-box>
+            `
+          : nothing}
+
         ${canInstallSeedData
           ? html`
               <uui-box headline=${localizeTerm(this, "merchelloSetup_sampleDataHeadline", "Sample Store Data (Optional)")}>
@@ -1573,13 +1725,25 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                 <div class="submitting-state">
                   <uui-loader-bar></uui-loader-bar>
                   <strong>
-                    ${this._installSampleData
+                    ${this._installSampleData && this._installStarterKit
                       ? localizeTerm(
                           this,
-                          "merchelloSetup_configuringWithSampleData",
-                          "Configuring your store and installing sample data...",
+                          "merchelloSetup_configuringWithSampleDataAndStarterKit",
+                          "Configuring your store, installing sample data, and importing the starter storefront...",
                         )
-                      : localizeTerm(this, "merchelloSetup_configuringStore", "Configuring your store...")}
+                      : this._installStarterKit
+                        ? localizeTerm(
+                            this,
+                            "merchelloSetup_configuringWithStarterKit",
+                            "Configuring your store and importing the starter storefront...",
+                          )
+                        : this._installSampleData
+                          ? localizeTerm(
+                              this,
+                              "merchelloSetup_configuringWithSampleData",
+                              "Configuring your store and installing sample data...",
+                            )
+                          : localizeTerm(this, "merchelloSetup_configuringStore", "Configuring your store...")}
                   </strong>
                   <p>${localizeTerm(this, "merchelloSetup_keepTabOpen", "Please keep this tab open until setup finishes.")}</p>
                 </div>
@@ -1605,7 +1769,96 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
     }
   }
 
+  private _renderCompletedLaunchView(result: CompleteStoreSetupResultDto) {
+    const viewStorefrontLabel = localizeTerm(
+      this,
+      "merchelloSetup_viewLiveStorefront",
+      "View Live Storefront",
+    );
+    const goToDashboardLabel = localizeTerm(this, "merchelloSetup_goToDashboard", "Go to Dashboard");
+
+    return html`
+      <umb-body-layout header-fit-height main-no-padding>
+        <div class="wizard-shell">
+          <uui-box>
+            <div class="launch-ready-card">
+              <div class="launch-ready-icon">
+                <uui-icon name="icon-check"></uui-icon>
+              </div>
+              <h1>${localizeTerm(this, "merchelloSetup_launchSuccessHeadline", "Your storefront is live")}</h1>
+              <p class="launch-ready-subtitle">
+                ${localizeTerm(
+                  this,
+                  "merchelloSetup_launchSuccessSubtitle",
+                  "Everything is configured and published. Open your storefront now or head into the Merchello dashboard.",
+                )}
+              </p>
+
+              <ul class="launch-summary-list">
+                <li>
+                  <uui-icon name="icon-check"></uui-icon>
+                  <span>${localizeTerm(this, "merchelloSetup_launchSummaryStoreReady", "Store settings, tax, and shipping configured")}</span>
+                </li>
+                ${result.sampleDataInstalled
+                  ? html`
+                      <li>
+                        <uui-icon name="icon-check"></uui-icon>
+                        <span>${localizeTerm(this, "merchelloSetup_launchSummarySampleDataReady", "Sample catalog, variants, and studio photography seeded")}</span>
+                      </li>
+                    `
+                  : nothing}
+                ${result.starterKitInstalled
+                  ? html`
+                      <li>
+                        <uui-icon name="icon-check"></uui-icon>
+                        <span>${localizeTerm(this, "merchelloSetup_launchSummaryStarterReady", "Starter homepage, basket, and category pages published")}</span>
+                      </li>
+                    `
+                  : nothing}
+              </ul>
+
+              ${result.sampleDataWarning || result.starterKitWarning
+                ? html`
+                    <div class="launch-warnings">
+                      ${result.sampleDataWarning ? html`<p>${result.sampleDataWarning}</p>` : nothing}
+                      ${result.starterKitWarning ? html`<p>${result.starterKitWarning}</p>` : nothing}
+                    </div>
+                  `
+                : nothing}
+
+              <div class="launch-ready-actions">
+                ${result.storefrontUrl
+                  ? html`
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        label=${viewStorefrontLabel}
+                        href=${result.storefrontUrl}
+                        target="_blank"
+                        rel="noopener noreferrer">
+                        ${viewStorefrontLabel}
+                      </uui-button>
+                    `
+                  : nothing}
+                <uui-button
+                  look="secondary"
+                  label=${goToDashboardLabel}
+                  @click=${this._finishCompletedWizard}>
+                  ${goToDashboardLabel}
+                </uui-button>
+              </div>
+            </div>
+          </uui-box>
+        </div>
+      </umb-body-layout>
+    `;
+  }
+
   override render() {
+    if (this._completedResult) {
+      return this._renderCompletedLaunchView(this._completedResult);
+    }
+
     if (this._isLoadingLookups) {
       return html`
         <umb-body-layout header-fit-height main-no-padding>
@@ -1635,7 +1888,20 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                 <umb-icon name="icon-shopping-basket-alt-2"></umb-icon>
               </div>
               <div>
-                <h1>${localizeTerm(this, "merchelloSetup_welcomeHeadline", "Welcome to Merchello")}</h1>
+                <div class="wizard-title-row">
+                  <h1>${localizeTerm(this, "merchelloSetup_welcomeHeadline", "Welcome to Merchello")}</h1>
+                  ${this.setupStatus?.starterKit && !this.setupStatus.starterKit.isInstalled
+                    ? html`
+                        <uui-tag color="positive" look="secondary">
+                          ${localizeTerm(
+                            this,
+                            "merchelloSetup_starterKitDetectedBadge",
+                            "Starter Kit Detected",
+                          )}
+                        </uui-tag>
+                      `
+                    : nothing}
+                </div>
                 <p>${localizeTerm(this, "merchelloSetup_welcomeSubtitle", "Let's configure your store essentials so you're ready to add products and take orders.")}</p>
               </div>
             </div>
@@ -2191,6 +2457,106 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       color: var(--uui-color-text-alt);
     }
 
+    .starter-kit-hint {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      margin-top: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .starter-kit-hint uui-icon {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--uui-color-selected);
+    }
+
+    .launch-ready-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: var(--uui-size-space-4);
+      padding: var(--uui-size-layout-2) var(--uui-size-layout-1);
+    }
+
+    .launch-ready-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--uui-color-positive);
+      color: var(--uui-color-positive-contrast);
+      font-size: 1.5rem;
+    }
+
+    .launch-ready-card h1 {
+      margin: 0;
+      font-size: var(--uui-type-h3-size);
+    }
+
+    .launch-ready-subtitle {
+      margin: 0;
+      max-width: 560px;
+      color: var(--uui-color-text-alt);
+    }
+
+    .launch-summary-list {
+      list-style: none;
+      margin: 0;
+      padding: var(--uui-size-space-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-3);
+      width: 100%;
+      max-width: 520px;
+      text-align: start;
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+    }
+
+    .launch-summary-list li {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      font-weight: 500;
+    }
+
+    .launch-summary-list uui-icon {
+      color: var(--uui-color-positive);
+      flex-shrink: 0;
+    }
+
+    .launch-warnings {
+      width: 100%;
+      max-width: 520px;
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-warning-standalone);
+      color: var(--uui-color-warning-contrast);
+      text-align: start;
+      font-size: var(--uui-type-small-size);
+    }
+
+    .launch-warnings p {
+      margin: 0;
+    }
+
+    .launch-ready-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: var(--uui-size-space-3);
+      margin-top: var(--uui-size-space-2);
+    }
+
     .error-banner {
       display: flex;
       align-items: center;
@@ -2199,6 +2565,13 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
+    }
+
+    .wizard-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
     }
 
     .wizard-footer {
