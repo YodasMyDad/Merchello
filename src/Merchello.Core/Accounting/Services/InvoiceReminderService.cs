@@ -32,6 +32,8 @@ public class InvoiceReminderService(
     private const string OverdueReminderCountKey = "InvoiceReminder:OverdueCount";
     private const string LastOverdueReminderSentKey = "InvoiceReminder:LastOverdueSent";
 
+    private const int HydrationBatchSize = 200;
+
     public async Task<InvoiceReminderResult> ProcessRemindersAsync(
         InvoiceReminderSettings settings,
         CancellationToken cancellationToken = default)
@@ -39,56 +41,120 @@ public class InvoiceReminderService(
         var now = DateTime.UtcNow;
         var reminderCutoff = now.AddDays(settings.ReminderDaysBeforeDue);
 
-        // Phase 1 (read scope): Load active unpaid candidate invoices outside notification publishing
-        List<Invoice> invoicesNeedingAttention;
+        // Phase 1 (read scope): Push unsettled-invoice filtering into SQL so historical fully paid and refunded
+        // invoices are never hydrated with Payments/Orders/LineItems into memory.
+        List<Guid> candidateInvoiceIds;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            invoicesNeedingAttention = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
+            candidateInvoiceIds = await scope.ExecuteWithContextAsync(async db =>
+            {
+                const double eps = 0.00001;
+                var paymentTotalsByInvoice = db.Payments
+                    .AsNoTracking()
+                    .Where(p => p.PaymentSuccess &&
+                                ((p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured) ||
+                                 p.PaymentType == PaymentType.Refund ||
+                                 p.PaymentType == PaymentType.PartialRefund))
+                    .Select(p => new
+                    {
+                        p.InvoiceId,
+                        PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
+                        RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                            ? Math.Abs((double)p.Amount)
+                            : 0.0
+                    })
+                    .GroupBy(p => p.InvoiceId)
+                    .Select(g => new
+                    {
+                        InvoiceId = g.Key,
+                        TotalPaid = g.Sum(x => x.PaidAmount),
+                        TotalRefunded = g.Sum(x => x.RefundAmount)
+                    });
+
+                var scopedInvoices = db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Include(i => i.Payments)
-                    .Include(i => i.Orders!)
-                        .ThenInclude(o => o.LineItems)
-                    .AsSplitQuery()
-                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DueDate != null && i.DueDate <= reminderCutoff)
-                    .ToListAsync(cancellationToken));
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DueDate != null && i.DueDate <= reminderCutoff);
+
+                return await (
+                    from i in scopedInvoices
+                    join pt in paymentTotalsByInvoice on i.Id equals pt.InvoiceId into ptJoin
+                    from pt in ptJoin.DefaultIfEmpty()
+                    let totalPaid = (double?)pt.TotalPaid ?? 0.0
+                    let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
+                    where (double)i.Total > eps &&
+                          totalPaid < (double)i.Total - eps &&
+                          !(totalRefunded > eps && (totalPaid - totalRefunded) <= eps)
+                    orderby i.DueDate, i.Id
+                    select i.Id).ToListAsync(cancellationToken);
+            });
             scope.Complete();
+        }
+
+        if (candidateInvoiceIds.Count == 0)
+        {
+            return new InvoiceReminderResult(0, 0);
         }
 
         var remindersSent = 0;
         var overdueRemindersSent = 0;
 
-        foreach (var invoice in invoicesNeedingAttention)
+        // Phase 2: Hydrate and process candidate unpaid invoices in bounded batches outside write/notification scopes
+        foreach (var chunk in candidateInvoiceIds.Chunk(HydrationBatchSize))
         {
-            // Compute payment status synchronously from already-loaded payments (no N+1 query / nested scope)
-            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            var chunkIds = chunk.ToList();
+            List<Invoice> batchInvoices;
+            using (var batchScope = efCoreScopeProvider.CreateScope())
             {
-                Payments = invoice.Payments ?? [],
-                InvoiceTotal = invoice.Total,
-                CurrencyCode = invoice.CurrencyCode
-            });
-
-            // Skip paid, refunded, and settled partially-refunded invoices
-            if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded ||
-                (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoice.Total) ||
-                paymentStatus.BalanceDue <= 0m)
-            {
-                continue;
+                batchInvoices = await batchScope.ExecuteWithContextAsync(async db =>
+                    await db.Invoices
+                        .AsNoTracking()
+                        .Include(i => i.Payments)
+                        .Include(i => i.Orders!)
+                            .ThenInclude(o => o.LineItems)
+                        .AsSplitQuery()
+                        .Where(i => chunkIds.Contains(i.Id))
+                        .ToListAsync(cancellationToken));
+                batchScope.Complete();
             }
 
-            var dueDate = invoice.DueDate!.Value;
-            var isOverdue = dueDate < now;
+            var invoiceLookup = batchInvoices.ToDictionary(i => i.Id);
+            foreach (var invoiceId in chunkIds)
+            {
+                if (!invoiceLookup.TryGetValue(invoiceId, out var invoice))
+                {
+                    continue;
+                }
 
-            if (isOverdue)
-            {
-                var sent = await TrySendOverdueReminderAsync(invoice, dueDate, now, settings, cancellationToken);
-                if (sent) overdueRemindersSent++;
-            }
-            else
-            {
-                var sent = await TrySendDueSoonReminderAsync(invoice, dueDate, now, cancellationToken);
-                if (sent) remindersSent++;
+                // Compute payment status synchronously from already-loaded payments (no N+1 query / nested scope)
+                var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = invoice.Payments ?? [],
+                    InvoiceTotal = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode
+                });
+
+                // Skip paid, refunded, and settled partially-refunded invoices
+                if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded ||
+                    (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoice.Total) ||
+                    paymentStatus.BalanceDue <= 0m)
+                {
+                    continue;
+                }
+
+                var dueDate = invoice.DueDate!.Value;
+                var isOverdue = dueDate < now;
+
+                if (isOverdue)
+                {
+                    var sent = await TrySendOverdueReminderAsync(invoice, dueDate, now, settings, cancellationToken);
+                    if (sent) overdueRemindersSent++;
+                }
+                else
+                {
+                    var sent = await TrySendDueSoonReminderAsync(invoice, dueDate, now, cancellationToken);
+                    if (sent) remindersSent++;
+                }
             }
         }
 

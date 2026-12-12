@@ -530,9 +530,17 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             yield return "FTP/SFTP password is required";
         }
 
-        if (settings.ConnectionSettings.Port <= 0)
+        if (settings.ConnectionSettings.Port is <= 0 or > 65535)
         {
-            yield return "FTP/SFTP port must be greater than 0";
+            yield return "FTP/SFTP port must be between 1 and 65535";
+        }
+        else if (!string.IsNullOrWhiteSpace(settings.ConnectionSettings.Host) &&
+                 !Shared.Security.UrlSecurityValidator.TryValidatePublicHost(
+                     settings.ConnectionSettings.Host,
+                     settings.ConnectionSettings.Port,
+                     out var hostError))
+        {
+            yield return $"FTP/SFTP host is not allowed: {hostError}";
         }
 
         if (settings.ConnectionSettings.TimeoutSeconds <= 0)

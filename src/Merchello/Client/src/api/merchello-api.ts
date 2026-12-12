@@ -176,7 +176,7 @@ function extractFilenameFromContentDisposition(
   return candidate || fallback;
 }
 
-async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error }> {
+async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error; statusCode?: number }> {
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
@@ -188,7 +188,7 @@ async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error }>
 
     if (!response.ok) {
       const message = await extractApiErrorMessage(response);
-      return { error: new Error(message) };
+      return { error: new Error(message), statusCode: response.status };
     }
 
     // Handle both JSON and plain text responses

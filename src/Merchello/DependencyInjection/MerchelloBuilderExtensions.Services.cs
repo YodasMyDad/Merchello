@@ -143,7 +143,11 @@ using Merchello.Tax.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Configuration.Models;
 using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Cms.Core.Mail;
 using Umbraco.Extensions;
 
 namespace Merchello.DependencyInjection;
@@ -460,6 +464,30 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IEmailTemplateRenderer, EmailRazorViewRenderer>();
         builder.Services.AddSingleton<ISampleNotificationFactory, SampleNotificationFactory>();
         builder.Services.AddScoped<IEmailService, EmailService>();
+
+        // Decorate Umbraco's IEmailSender so Merchello can emit RFC 8058 List-Unsubscribe headers
+        // for both network SMTP and pickup-directory deliveries.
+        var existingEmailSenderDescriptor = builder.Services.LastOrDefault(d => d.ServiceType == typeof(IEmailSender));
+        if (existingEmailSenderDescriptor != null &&
+            existingEmailSenderDescriptor.ImplementationType != typeof(MerchelloHeaderAwareEmailSender))
+        {
+            builder.Services.Remove(existingEmailSenderDescriptor);
+            builder.Services.Add(new ServiceDescriptor(
+                typeof(IEmailSender),
+                sp =>
+                {
+                    var inner = existingEmailSenderDescriptor.ImplementationInstance as IEmailSender
+                        ?? (existingEmailSenderDescriptor.ImplementationFactory != null
+                            ? (IEmailSender)existingEmailSenderDescriptor.ImplementationFactory(sp)
+                            : (IEmailSender)ActivatorUtilities.CreateInstance(sp, existingEmailSenderDescriptor.ImplementationType!));
+
+                    return new MerchelloHeaderAwareEmailSender(
+                        inner,
+                        sp.GetRequiredService<IOptionsMonitor<GlobalSettings>>(),
+                        sp.GetRequiredService<ILogger<MerchelloHeaderAwareEmailSender>>());
+                },
+                existingEmailSenderDescriptor.Lifetime));
+        }
 
         // PDF & Statements
         builder.Services.AddSingleton<IPdfService, PdfService>();

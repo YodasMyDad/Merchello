@@ -20,7 +20,7 @@ public class AbandonedCheckoutDbMapping : IEntityTypeConfiguration<AbandonedChec
         builder.Property(x => x.Culture).HasMaxLength(20);
         builder.Property(x => x.RecoveryToken).HasMaxLength(64);
         builder.Property(x => x.CurrencyCode).HasMaxLength(10);
-        builder.Property(x => x.CurrencySymbol).HasMaxLength(5);
+        builder.Property(x => x.CurrencySymbol).HasMaxLength(16);
         builder.Property(x => x.CustomerName).HasMaxLength(256);
         builder.Property(x => x.BasketTotal).HasPrecision(18, 4);
         builder.Property(x => x.BasketTotalInStoreCurrency).HasPrecision(18, 4);

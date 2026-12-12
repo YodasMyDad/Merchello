@@ -175,7 +175,8 @@ public class FlatRateShippingProvider(
                 totalQuantity,
                 request.CountryCode,
                 request.RegionCode,
-                request.PostalCode);
+                request.PostalCode,
+                request.CurrencyCode);
 
             errors.AddRange(itemErrors);
 
@@ -270,7 +271,8 @@ public class FlatRateShippingProvider(
         int itemQuantity,
         string countryCode,
         string? regionCode,
-        string? postalCode)
+        string? postalCode,
+        string? currencyCode)
     {
         List<string> errors = [];
 
@@ -304,7 +306,8 @@ public class FlatRateShippingProvider(
                 orderSubTotal,
                 orderTax,
                 countryCode,
-                regionCode);
+                regionCode,
+                currencyCode);
         }
 
         if (!tierCost.HasValue && option.QuantityTiers.Count > 0)

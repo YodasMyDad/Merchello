@@ -169,6 +169,7 @@ describe("product sync runs list", () => {
   });
 
   it("downloads export artifacts and applies server filename", async () => {
+    vi.useFakeTimers();
     const element = new MerchelloProductSyncRunsListElement();
     const downloadBlob = new Blob(["export"], { type: "text/csv" });
     apiMocks.downloadProductSyncExport.mockResolvedValue({
@@ -200,12 +201,17 @@ describe("product sync runs list", () => {
     expect(apiMocks.downloadProductSyncExport).toHaveBeenCalledWith("run-2");
     expect(createObjectUrl).toHaveBeenCalledWith(downloadBlob);
     expect(link.download).toBe("shopify-export.csv");
+    expect(link.getAttribute("data-router-slot")).toBe("disabled");
     expect(addEventListenerSpy).toHaveBeenCalledWith("click", expect.any(Function), { once: true });
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(removeSpy).toHaveBeenCalledTimes(1);
     expect(appendChildSpy).toHaveBeenCalledWith(link);
+    expect(revokeObjectUrl).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1000);
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:test");
 
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 });

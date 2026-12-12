@@ -12,8 +12,10 @@ using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.UCP.Dtos.Catalog;
 using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -393,12 +395,7 @@ public class UcpCatalogService(
 
     private async Task<bool> IsProductAllowedInActiveStoreAsync(Guid productRootId, CancellationToken ct)
     {
-        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return true;
-        }
-
-        var allowed = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+        var allowed = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
         return allowed == null || allowed.Contains(productRootId);
     }
 
@@ -984,7 +981,9 @@ public class UcpCatalogService(
                 media.Add(new
                 {
                     type = "image",
-                    url = BuildAbsoluteUrl(publicBaseUrl, img),
+                    url = img.TrimStart().StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
+                        ? StoreUrlHelper.BuildOriginRootUrl(publicBaseUrl, img)
+                        : BuildAbsoluteUrl(publicBaseUrl, img),
                     alt_text = string.IsNullOrWhiteSpace(altText) ? null : altText
                 });
             }
@@ -994,16 +993,7 @@ public class UcpCatalogService(
     }
 
     private static string BuildAbsoluteUrl(string publicBaseUrl, string path)
-    {
-        if (Uri.TryCreate(path, UriKind.Absolute, out var abs) &&
-            (abs.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-             abs.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
-        {
-            return abs.AbsoluteUri;
-        }
-
-        return $"{publicBaseUrl.TrimEnd('/')}/{path.TrimStart('/')}";
-    }
+        => StoreUrlHelper.BuildStorefrontUrl(publicBaseUrl, path);
 
     private string GetStoreCurrency(MerchelloStoreRuntimeSettings? runtimeSettings)
         => !string.IsNullOrWhiteSpace(runtimeSettings?.Merchello.StoreCurrencyCode)

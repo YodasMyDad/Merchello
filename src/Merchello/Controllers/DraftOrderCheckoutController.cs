@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.DraftOrders.Models;
@@ -12,6 +13,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -37,10 +39,12 @@ public class DraftOrderCheckoutController(
     IExchangeRateCache? exchangeRateCache = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStorefrontContextService? storefrontContext = null,
-    IStoreContext? storeContext = null) : ControllerBase
+    IStoreContext? storeContext = null,
+    IInvoiceService? invoiceService = null) : ControllerBase
 {
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxDraftLinkAttemptsPerMinute = 20;
+    private const string PaymentInProgressError = "A payment for this draft order is already being processed.";
 
     [HttpGet("api/merchello/checkout/draft/{token}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -60,9 +64,17 @@ public class DraftOrderCheckoutController(
             return NotFound(new { error = "Payment link not found." });
         }
 
-        if (draft.Status == DraftOrderStatus.Completed)
+        var paymentState = draft.Status == DraftOrderStatus.Completed
+            ? DraftOrderCheckoutPaymentState.Paid
+            : await GetConvertedInvoicePaymentStateAsync(draft, ct);
+        if (paymentState == DraftOrderCheckoutPaymentState.Paid)
         {
             return StatusCode(StatusCodes.Status410Gone, new { error = "This draft order has already been paid." });
+        }
+
+        if (paymentState == DraftOrderCheckoutPaymentState.PaymentInProgress)
+        {
+            return StatusCode(StatusCodes.Status410Gone, new { error = PaymentInProgressError });
         }
 
         if (draft.Status is DraftOrderStatus.Cancelled or DraftOrderStatus.Expired ||
@@ -119,6 +131,14 @@ public class DraftOrderCheckoutController(
             (draft.PaymentLinkExpiresAtUtc.HasValue && draft.PaymentLinkExpiresAtUtc.Value <= DateTime.UtcNow))
         {
             return StatusCode(StatusCodes.Status410Gone, new { error = "This payment link is no longer active." });
+        }
+
+        switch (await GetConvertedInvoicePaymentStateAsync(draft, ct))
+        {
+            case DraftOrderCheckoutPaymentState.Paid:
+                return StatusCode(StatusCodes.Status410Gone, new { error = "This payment link is no longer active." });
+            case DraftOrderCheckoutPaymentState.PaymentInProgress:
+                return StatusCode(StatusCodes.Status410Gone, new { error = PaymentInProgressError });
         }
 
         var redirectUrl = ResolveSafeLocalRedirect(draft.PaymentLinkLandingUrl);
@@ -258,6 +278,8 @@ public class DraftOrderCheckoutController(
     }
 
     [HttpGet("checkout/draft/{token}")]
+    [HttpGet("{storePrefix}/checkout/draft/{token}")]
+    [HttpGet("{storePrefix1}/{storePrefix2}/checkout/draft/{token}")]
     [ApiExplorerSettings(IgnoreApi = true)]
     public async Task<IActionResult> HostedDraftLanding(string token, CancellationToken ct = default)
     {
@@ -278,9 +300,10 @@ public class DraftOrderCheckoutController(
 
     private string ResolveSafeLocalRedirect(string? candidate)
     {
+        var defaultCheckoutUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext);
         if (string.IsNullOrWhiteSpace(candidate))
         {
-            return "/checkout";
+            return defaultCheckoutUrl;
         }
 
         var trimmed = candidate.Trim();
@@ -289,10 +312,23 @@ public class DraftOrderCheckoutController(
             trimmed.StartsWith("/\\", StringComparison.Ordinal) ||
             !trimmed.StartsWith("/", StringComparison.Ordinal))
         {
-            return "/checkout";
+            return defaultCheckoutUrl;
         }
 
-        return Url != null && !Url.IsLocalUrl(trimmed) ? "/checkout" : trimmed;
+        if (Url != null && !Url.IsLocalUrl(trimmed))
+        {
+            return defaultCheckoutUrl;
+        }
+
+        return StoreRoutingHelper.ApplyStorePrefixToCheckoutPath(HttpContext, trimmed) ?? defaultCheckoutUrl;
+    }
+
+    private async Task<DraftOrderCheckoutPaymentState> GetConvertedInvoicePaymentStateAsync(DraftOrder draft, CancellationToken ct)
+    {
+        var convertedInvoice = draft.ConvertedInvoiceId.HasValue && invoiceService != null
+            ? await invoiceService.GetInvoiceAsync(draft.ConvertedInvoiceId.Value, ct)
+            : null;
+        return draftOrderService.GetConvertedInvoicePaymentState(convertedInvoice);
     }
 
     private bool TryAcquireRateLimit(string bucket)

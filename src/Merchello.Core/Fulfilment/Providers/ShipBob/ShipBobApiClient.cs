@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Fulfilment.Providers.ShipBob.Models;
+using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Fulfilment.Providers.ShipBob;
@@ -32,8 +33,13 @@ public sealed class ShipBobApiClient : IDisposable
     public ShipBobApiClient(ShipBobSettings settings, ILogger? logger = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        if (!ShipBobSettings.IsAllowedApiBaseUrl(settings.ApiBaseUrl))
+        {
+            throw new ArgumentException("ShipBob ApiBaseUrl must be an official ShipBob HTTPS endpoint.", nameof(settings));
+        }
+
         _logger = logger;
-        _httpClient = new HttpClient
+        _httpClient = new HttpClient(UrlSecurityValidator.CreateSafeSocketsHttpHandler())
         {
             BaseAddress = new Uri(settings.ApiBaseUrl.TrimEnd('/')),
             Timeout = TimeSpan.FromSeconds(Math.Max(1, settings.TimeoutSeconds))
@@ -328,6 +334,20 @@ public sealed class ShipBobApiClient : IDisposable
 
         try
         {
+            if (_httpClient.BaseAddress == null && !ShipBobSettings.IsAllowedApiBaseUrl(_settings.ApiBaseUrl))
+            {
+                return new ShipBobApiResult<TResponse>
+                {
+                    Success = false,
+                    Error = new ShipBobApiError
+                    {
+                        StatusCode = 0,
+                        Message = "ShipBob API base URL is not allowed.",
+                        Type = "InvalidBaseUrl"
+                    }
+                };
+            }
+
             var requestUri = _httpClient.BaseAddress != null
                 ? new Uri(url, UriKind.Relative)
                 : new Uri($"{_settings.ApiBaseUrl.TrimEnd('/')}{url}", UriKind.Absolute);

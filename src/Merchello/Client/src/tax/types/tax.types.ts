@@ -33,6 +33,10 @@ export interface PreviewCustomItemTaxRequestDto {
   shippingCountryCode?: string;
   /** Optional destination region/state code for geographic tax rate lookup */
   shippingRegionCode?: string;
+  /** Optional override indicating whether the entered price is tax-inclusive (gross) */
+  pricesIncludeTax?: boolean;
+  /** Whether the target order/customer is tax-exempt */
+  isTaxExempt?: boolean;
 }
 
 /** Result DTO for custom item tax preview calculation */

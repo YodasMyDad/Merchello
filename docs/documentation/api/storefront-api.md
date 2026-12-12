@@ -155,6 +155,9 @@ All endpoints (including `/providers`) require Umbraco member authentication (`4
 
 Self-service endpoints backing the drop-in `<merchello-account-portal>` widget and custom SPA account portals (`CustomerAccountApiController`). All endpoints require Umbraco member authentication (`401` JSON when unauthenticated) and enforce strict customer ownership.
 
+!!! note "CSRF protection on mutating calls"
+    Every `POST`/`PUT`/`DELETE` to `/api/merchello/account/*` must send `X-Requested-With: XMLHttpRequest` or `X-Merchello-Csrf: 1` (the drop-in widget does this for you), otherwise it returns `403`. A browser `Origin`/`Referer` must be the API host itself, the store's **Website URL** origin, or an origin your CORS policy allows **with credentials** (`.WithOrigins(...)` + `.AllowCredentials()`; `AllowAnyOrigin()` is never trusted). Split-origin SPAs must also allow the custom header in the CORS policy (`.AllowAnyHeader()` or `.WithHeaders("Content-Type", "X-Requested-With")`).
+
 | Area | Method & Route | Purpose |
 | --- | --- | --- |
 | **Profile** | `GET /profile`, `PUT /profile` | Read or update customer profile (`UpdateCustomerProfileDto`) |

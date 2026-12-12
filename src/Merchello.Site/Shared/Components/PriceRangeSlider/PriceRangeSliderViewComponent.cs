@@ -1,3 +1,4 @@
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
@@ -30,8 +31,7 @@ public class PriceRangeSliderViewComponent(IStorefrontContextService storefrontC
         };
 
         var includesTax = resolvedContext.DisplayPricesIncTax && !hasMixedTaxRates && taxRate > 0;
-        var taxMultiplier = includesTax ? 1m + (taxRate / 100m) : 1m;
-        var displayMultiplier = taxMultiplier * resolvedContext.ExchangeRate;
+        var displayMultiplier = resolvedContext.GetCatalogPriceDisplayMultiplier(taxRate, hasMixedTaxRates);
 
         var displayRangeMin = Math.Round(normalizedMin * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero);
         var displayRangeMax = Math.Round(normalizedMax * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero);

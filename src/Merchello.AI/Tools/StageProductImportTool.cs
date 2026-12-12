@@ -44,15 +44,19 @@ public sealed class StageProductImportTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Write);
         }
 
-        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+        var resolvedStore = await MerchelloAIStoreScopeHelper.ResolveStoreScopeAsync(
             scope.ServiceProvider,
             authorizer,
             args.StoreKey,
             cancellationToken);
-        if (storeLease.ErrorResult is not null)
+        if (resolvedStore.ErrorResult is not null)
         {
-            return storeLease.ErrorResult;
+            return resolvedStore.ErrorResult;
         }
+
+        using var storeScope = MerchelloAIStoreScopeHelper.BeginResolvedStoreScope(
+            scope.ServiceProvider,
+            resolvedStore);
 
         if (!Enum.TryParse<DataSyncEntityType>(args.EntityType, ignoreCase: true, out var entityType) ||
             (entityType != DataSyncEntityType.Products && entityType != DataSyncEntityType.Inventory))
@@ -150,7 +154,7 @@ public sealed class StageProductImportTool(
             var err = uploadResult.Messages
                 .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
                 ?? "Failed to stage DataSync import session.";
-            return MerchelloAIToolResults.InvalidArgument(err);
+            return MerchelloAIToolResults.InvalidArgument(MerchelloAIOutputSanitizer.RedactText(err) ?? "Failed to stage DataSync import session.");
         }
 
         var session = uploadResult.ResultObject;
@@ -188,8 +192,8 @@ public sealed class StageProductImportTool(
                 rowNumber = i.RowNumber,
                 severity = i.SeverityLabel,
                 code = i.Code,
-                field = i.Field,
-                message = i.Message
+                field = MerchelloAIOutputSanitizer.WrapText(i.Field),
+                message = MerchelloAIOutputSanitizer.WrapText(i.Message)
             }).ToList(),
             autoFixCodes = (session.Validation?.Groups ?? [])
                 .Where(g => !string.IsNullOrWhiteSpace(g.AutoFixCode))

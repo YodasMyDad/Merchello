@@ -167,6 +167,11 @@ public class OrderDetailDto
     public bool CreditLimitExceeded { get; set; }
 
     /// <summary>
+    /// Whether the customer has B2B account payment terms enabled.
+    /// </summary>
+    public bool HasAccountTerms { get; set; }
+
+    /// <summary>
     /// Payment due date for account customers with payment terms.
     /// Null means payment is due immediately.
     /// </summary>

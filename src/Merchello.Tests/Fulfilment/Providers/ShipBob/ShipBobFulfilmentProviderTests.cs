@@ -261,7 +261,7 @@ public class ShipBobFulfilmentProviderTests
             {
                 PersonalAccessToken = "pat_test_token",
                 ChannelId = 12345,
-                ApiBaseUrl = "https://api.shipbob.test"
+                ApiBaseUrl = "https://sandbox-api.shipbob.com"
             }.ToJson()
         });
 
@@ -488,7 +488,7 @@ public class ShipBobFulfilmentProviderTests
             {
                 PersonalAccessToken = "pat_test_token",
                 ChannelId = 12345,
-                ApiBaseUrl = "https://api.shipbob.test",
+                ApiBaseUrl = "https://sandbox-api.shipbob.com",
                 ApiVersion = "2026-01"
             }.ToJson()
         });

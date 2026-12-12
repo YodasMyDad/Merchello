@@ -575,6 +575,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
 
         var authorizer = new Mock<IMerchelloAIToolAuthorizer>();
         authorizer.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(true);
+        authorizer.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var services = new ServiceCollection();
         services.AddScoped(_ => authorizer.Object);

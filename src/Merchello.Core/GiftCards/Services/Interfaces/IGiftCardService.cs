@@ -22,6 +22,23 @@ public interface IGiftCardService
     Task<GiftCard?> GetGiftCardByCodeAsync(string code, CancellationToken cancellationToken = default);
     Task<List<GiftCard>> GetGiftCardsForCustomerAsync(Guid customerId, string? customerEmail = null, CancellationToken cancellationToken = default);
     Task<PaginatedList<GiftCard>> QueryGiftCardsAsync(GiftCardQueryParameters parameters, CancellationToken cancellationToken = default);
+    Task<List<GiftCard>> GetGiftCardsBySourceInvoiceAsync(Guid sourceInvoiceId, CancellationToken cancellationToken = default) =>
+        GetGiftCardsBySourceInvoiceFallbackAsync(sourceInvoiceId, cancellationToken);
+
+    private async Task<List<GiftCard>> GetGiftCardsBySourceInvoiceFallbackAsync(Guid sourceInvoiceId, CancellationToken cancellationToken)
+    {
+        var page = await QueryGiftCardsAsync(new GiftCardQueryParameters
+        {
+            SourceInvoiceId = sourceInvoiceId,
+            Page = 1,
+            PageSize = 200
+        }, cancellationToken);
+
+        // SourceInvoiceId is a newer query property: a replacement or decorated service compiled against an earlier
+        // version ignores it and returns the store's first page of cards. Callers act on every card returned here
+        // (e.g. refund clawback cancels/suspends them), so only cards that really match may be returned.
+        return page.Items.Where(c => c.SourceInvoiceId == sourceInvoiceId).ToList();
+    }
     Task<List<GiftCardTransaction>> GetTransactionsAsync(Guid giftCardId, CancellationToken cancellationToken = default);
 
     Task<int> ProcessExpirationsAsync(int expiringWarningDays = 7, CancellationToken cancellationToken = default);

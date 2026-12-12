@@ -38,30 +38,31 @@ public class DraftOrderDsarExportContributor(
 
         return drafts.Select<Models.DraftOrder, object>(d =>
         {
-            // When another customer owns this draft order and the requesting customer only appears on the shipping address,
-            // disclose ONLY the requesting customer's own recipient shipping details (never the owner's billing/order PII).
+            // When another customer owns this draft order, disclose ONLY the field(s) matching the requesting
+            // data subject's own email (never third-party shipping or billing PII).
             if (d.CustomerId.HasValue && d.CustomerId.Value != customerId)
             {
+                var matchesShipping = !string.IsNullOrWhiteSpace(d.ShippingAddress.Email) &&
+                                      string.Equals(d.ShippingAddress.Email.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase);
+                var matchesBilling = !string.IsNullOrWhiteSpace(d.BillingAddress.Email) &&
+                                     string.Equals(d.BillingAddress.Email.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase);
+                var matchesCustomerEmail = !string.IsNullOrWhiteSpace(d.CustomerEmail) &&
+                                           string.Equals(d.CustomerEmail.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase);
+
+                var role = matchesShipping && !matchesBilling && !matchesCustomerEmail
+                    ? "ShippingRecipient"
+                    : matchesBilling && !matchesShipping
+                        ? "BillingContact"
+                        : "ReferencedContact";
+
                 return new
                 {
                     id = d.Id,
                     draftNumber = d.DraftNumber,
-                    role = "ShippingRecipient",
-                    shippingAddress = new
-                    {
-                        d.ShippingAddress.Name,
-                        d.ShippingAddress.Company,
-                        d.ShippingAddress.AddressOne,
-                        d.ShippingAddress.AddressTwo,
-                        d.ShippingAddress.TownCity,
-                        countyState = d.ShippingAddress.CountyState?.Name,
-                        regionCode = d.ShippingAddress.CountyState?.RegionCode,
-                        d.ShippingAddress.PostalCode,
-                        d.ShippingAddress.Country,
-                        d.ShippingAddress.CountryCode,
-                        d.ShippingAddress.Email,
-                        d.ShippingAddress.Phone
-                    },
+                    role,
+                    customerEmail = matchesCustomerEmail ? d.CustomerEmail : null,
+                    billingAddress = matchesBilling ? MapAddress(d.BillingAddress) : null,
+                    shippingAddress = matchesShipping ? MapAddress(d.ShippingAddress) : null,
                     dateCreated = d.DateCreated
                 };
             }
@@ -75,36 +76,8 @@ public class DraftOrderDsarExportContributor(
                 customerEmail = d.CustomerEmail,
                 purchaseOrder = d.PurchaseOrder,
                 notes = d.Notes,
-                billingAddress = new
-                {
-                    d.BillingAddress.Name,
-                    d.BillingAddress.Company,
-                    d.BillingAddress.AddressOne,
-                    d.BillingAddress.AddressTwo,
-                    d.BillingAddress.TownCity,
-                    countyState = d.BillingAddress.CountyState?.Name,
-                    regionCode = d.BillingAddress.CountyState?.RegionCode,
-                    d.BillingAddress.PostalCode,
-                    d.BillingAddress.Country,
-                    d.BillingAddress.CountryCode,
-                    d.BillingAddress.Email,
-                    d.BillingAddress.Phone
-                },
-                shippingAddress = new
-                {
-                    d.ShippingAddress.Name,
-                    d.ShippingAddress.Company,
-                    d.ShippingAddress.AddressOne,
-                    d.ShippingAddress.AddressTwo,
-                    d.ShippingAddress.TownCity,
-                    countyState = d.ShippingAddress.CountyState?.Name,
-                    regionCode = d.ShippingAddress.CountyState?.RegionCode,
-                    d.ShippingAddress.PostalCode,
-                    d.ShippingAddress.Country,
-                    d.ShippingAddress.CountryCode,
-                    d.ShippingAddress.Email,
-                    d.ShippingAddress.Phone
-                },
+                billingAddress = MapAddress(d.BillingAddress),
+                shippingAddress = MapAddress(d.ShippingAddress),
                 currencyCode = d.CurrencyCode,
                 subTotal = d.SubTotal,
                 tax = d.Tax,
@@ -114,4 +87,20 @@ public class DraftOrderDsarExportContributor(
             };
         }).ToList();
     }
+
+    private static object MapAddress(Core.Locality.Models.Address address) => new
+    {
+        address.Name,
+        address.Company,
+        address.AddressOne,
+        address.AddressTwo,
+        address.TownCity,
+        countyState = address.CountyState?.Name,
+        regionCode = address.CountyState?.RegionCode,
+        address.PostalCode,
+        address.Country,
+        address.CountryCode,
+        address.Email,
+        address.Phone
+    };
 }

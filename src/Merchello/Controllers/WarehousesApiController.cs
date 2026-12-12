@@ -223,6 +223,7 @@ public class WarehousesApiController(
     [HttpGet("warehouses/{warehouseId:guid}/products")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
     [ProducesResponseType<ProductPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ProductPageDto> GetWarehouseProducts(
         Guid warehouseId,
         [FromQuery] int page = 1,
@@ -230,6 +231,24 @@ public class WarehousesApiController(
         [FromQuery] string? search = null,
         CancellationToken ct = default)
     {
+        var warehouse = await warehouseService.GetWarehouseByIdAsync(warehouseId, ct);
+        if (warehouse == null)
+        {
+            if (HttpContext != null)
+            {
+                Response.StatusCode = StatusCodes.Status404NotFound;
+            }
+
+            return new ProductPageDto
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0
+            };
+        }
+
         var result = await productService.QueryProductsSummary(
             new ProductQueryParameters
             {
@@ -713,15 +732,20 @@ public class WarehousesApiController(
             return BadRequest("FtpSettings.username is required.");
         }
 
-        if (dto.FtpSettings.Port is { } invalidPort && invalidPort <= 0)
+        if (dto.FtpSettings.Port is { } invalidPort && invalidPort is <= 0 or > 65535)
         {
-            return BadRequest("FtpSettings.port must be greater than 0.");
+            return BadRequest("FtpSettings.port must be between 1 and 65535.");
         }
 
         var useSftp = deliveryMethod == SupplierDirectDeliveryMethod.Sftp;
         var port = dto.FtpSettings.Port ?? (useSftp
             ? SupplierDirectProviderDefaults.DefaultSftpPort
             : SupplierDirectProviderDefaults.DefaultFtpPort);
+
+        if (!Core.Shared.Security.UrlSecurityValidator.TryValidatePublicHost(host, port, out var hostError))
+        {
+            return BadRequest($"FtpSettings.host is not allowed: {hostError}");
+        }
 
         var isPasswordMissingOrMasked =
             string.IsNullOrWhiteSpace(password) || ProviderSettingsMaskingHelper.IsMaskedValue(password);
@@ -960,10 +984,12 @@ public class WarehousesApiController(
             var submittedPassword = dto.FtpSettings.Password;
             var hasNewPassword = !string.IsNullOrWhiteSpace(submittedPassword) &&
                                  !ProviderSettingsMaskingHelper.IsMaskedValue(submittedPassword);
+            var canCarryOverPassword = existingProfile?.FtpSettings?.Password is { Length: > 0 } &&
+                                       MatchesStoredFtpTarget(deliveryMethod, dto.FtpSettings, existingProfile);
             var resolvedPassword = hasNewPassword
                 ? _settingsProtector.Protect(submittedPassword!)
-                : existingProfile?.FtpSettings?.Password is { Length: > 0 } existingPassword
-                    ? _settingsProtector.Protect(existingPassword)
+                : canCarryOverPassword
+                    ? _settingsProtector.Protect(existingProfile!.FtpSettings!.Password!)
                     : null;
 
             ftpSettings = new FtpDeliverySettings
@@ -1034,9 +1060,9 @@ public class WarehousesApiController(
             return "SupplierDirectProfile.emailSettings.ccAddresses contains an invalid email address.";
         }
 
-        if (dto.FtpSettings?.Port is { } port && port <= 0)
+        if (dto.FtpSettings?.Port is { } port && port is <= 0 or > 65535)
         {
-            return "SupplierDirectProfile.ftpSettings.port must be greater than 0.";
+            return "SupplierDirectProfile.ftpSettings.port must be between 1 and 65535.";
         }
 
         if (dto.CsvSettings != null)
@@ -1050,6 +1076,30 @@ public class WarehousesApiController(
 
         if (deliveryMethod is SupplierDirectDeliveryMethod.Ftp or SupplierDirectDeliveryMethod.Sftp)
         {
+            var useSftp = deliveryMethod == SupplierDirectDeliveryMethod.Sftp;
+            var effectivePort = dto.FtpSettings?.Port ?? (useSftp
+                ? SupplierDirectProviderDefaults.DefaultSftpPort
+                : SupplierDirectProviderDefaults.DefaultFtpPort);
+            var submittedHost = dto.FtpSettings?.Host?.Trim();
+            if (!string.IsNullOrWhiteSpace(submittedHost) &&
+                !Core.Shared.Security.UrlSecurityValidator.TryValidatePublicHost(submittedHost, effectivePort, out var hostError))
+            {
+                return $"SupplierDirectProfile.ftpSettings.host is not allowed: {hostError}";
+            }
+
+            var submittedPassword = dto.FtpSettings?.Password;
+            var isPasswordMissingOrMasked =
+                string.IsNullOrWhiteSpace(submittedPassword) ||
+                ProviderSettingsMaskingHelper.IsMaskedValue(submittedPassword);
+
+            if (dto.FtpSettings != null &&
+                isPasswordMissingOrMasked &&
+                existingProfile?.FtpSettings?.Password is { Length: > 0 } &&
+                !MatchesStoredFtpTarget(deliveryMethod, dto.FtpSettings, existingProfile))
+            {
+                return "SupplierDirectProfile.ftpSettings.password must be re-entered when changing the FTP/SFTP host, port, protocol, or username.";
+            }
+
             if (dto.FtpSettings?.Password != null &&
                 string.IsNullOrWhiteSpace(dto.FtpSettings.Password) &&
                 string.IsNullOrWhiteSpace(existingProfile?.FtpSettings?.Password))
@@ -1059,6 +1109,34 @@ public class WarehousesApiController(
         }
 
         return null;
+    }
+
+    private static bool MatchesStoredFtpTarget(
+        SupplierDirectDeliveryMethod newDeliveryMethod,
+        FtpDeliverySettingsDto newFtpSettings,
+        SupplierDirectProfile existingProfile)
+    {
+        var storedFtp = existingProfile.FtpSettings;
+        if (storedFtp == null)
+        {
+            return false;
+        }
+
+        var newUseSftp = newDeliveryMethod == SupplierDirectDeliveryMethod.Sftp;
+        var storedUseSftp = existingProfile.DeliveryMethod == SupplierDirectDeliveryMethod.Sftp;
+        var newPort = newFtpSettings.Port ?? (newUseSftp
+            ? SupplierDirectProviderDefaults.DefaultSftpPort
+            : SupplierDirectProviderDefaults.DefaultFtpPort);
+        var storedPort = storedFtp.Port ?? (storedUseSftp
+            ? SupplierDirectProviderDefaults.DefaultSftpPort
+            : SupplierDirectProviderDefaults.DefaultFtpPort);
+
+        return existingProfile.DeliveryMethod == newDeliveryMethod &&
+               storedUseSftp == newUseSftp &&
+               storedFtp.UseSftp == newFtpSettings.UseSftp &&
+               string.Equals(storedFtp.Host?.Trim(), newFtpSettings.Host?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+               storedPort == newPort &&
+               string.Equals(storedFtp.Username?.Trim(), newFtpSettings.Username?.Trim(), StringComparison.Ordinal);
     }
 
     private static CsvColumnMapping? BuildCsvSettings(CsvDeliverySettingsDto dto)
@@ -1121,7 +1199,14 @@ public class WarehousesApiController(
                     return "SupplierDirectProfile.csvSettings.columns has an empty field key.";
                 }
 
-                if (!seenFields.Add(column.Key.Trim()))
+                var trimmedKey = column.Key.Trim();
+                if (trimmedKey.StartsWith("SupplierDirect:", StringComparison.OrdinalIgnoreCase) ||
+                    trimmedKey.StartsWith("Fulfilment:SupplierDirect:", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"SupplierDirectProfile.csvSettings.columns cannot reference internal transport key '{column.Key}'.";
+                }
+
+                if (!seenFields.Add(trimmedKey))
                 {
                     return $"SupplierDirectProfile.csvSettings.columns contains a duplicate field key '{column.Key}'.";
                 }

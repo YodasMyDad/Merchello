@@ -47,4 +47,14 @@ public class PasswordResetViewModel
     /// Localized checkout strings for the view.
     /// </summary>
     public Dictionary<string, string> LocalizedStrings { get; set; } = [];
+
+    /// <summary>
+    /// Base checkout URL for the active store (e.g. "/checkout" or "/uk/checkout").
+    /// </summary>
+    public string CheckoutBaseUrl { get; init; } = "/checkout";
+
+    /// <summary>
+    /// Base home URL for the active store (e.g. "/" or "/uk/").
+    /// </summary>
+    public string StoreHomeUrl { get; init; } = "/";
 }

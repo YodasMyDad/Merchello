@@ -30,6 +30,20 @@ export interface ApiResultBase {
   warnings?: string[];
 }
 
+/**
+ * Client-side transport metadata `fetchJson` attaches to failed results. Never sent by the server.
+ */
+export interface ApiFailureInfo {
+  /** HTTP status of the non-OK or unreadable response. */
+  httpStatus?: number;
+  /**
+   * True when the failure is not a well-formed rejection from the checkout API (5xx, 408, 429, a non-JSON or
+   * unparseable body, or an error body without a `success` flag), so the server may still have completed
+   * the operation. Callers must not treat it as a definitive rejection.
+   */
+  isAmbiguousFailure?: boolean;
+}
+
 export interface InitializeCheckoutPayload {
   countryCode: string;
   regionCode?: string | null;
@@ -313,6 +327,10 @@ export async function fetchWithTimeout(
   }
 }
 
+function isAmbiguousStatus(status: number): boolean {
+  return status >= 500 || status === 408 || status === 429;
+}
+
 async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 30000): Promise<T> {
   const response = await fetchWithTimeout(
     url,
@@ -336,7 +354,13 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
   if (!isJson) {
     if (!response.ok) {
       const msg = `Request failed with status ${response.status}`;
-      return { success: false, message: msg, errorMessage: msg } as T;
+      return {
+        success: false,
+        message: msg,
+        errorMessage: msg,
+        httpStatus: response.status,
+        isAmbiguousFailure: true,
+      } as T;
     }
     return { success: true } as T;
   }
@@ -346,7 +370,13 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
     data = await response.json();
   } catch {
     const msg = `Invalid server response (status ${response.status})`;
-    return { success: false, message: msg, errorMessage: msg } as T;
+    return {
+      success: false,
+      message: msg,
+      errorMessage: msg,
+      httpStatus: response.status,
+      isAmbiguousFailure: true,
+    } as T;
   }
 
   if (!response.ok && data && typeof data === "object" && !("success" in data)) {
@@ -363,6 +393,29 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
       success: false,
       message: msg,
       errorMessage: msg,
+      httpStatus: response.status,
+      isAmbiguousFailure: true,
+    } as T;
+  }
+
+  if (!response.ok && data && typeof data === "object") {
+    // Server-supplied result (carries its own `success` flag): definitive unless the status itself is retryable.
+    return {
+      ...(data as Record<string, unknown>),
+      httpStatus: response.status,
+      ...(isAmbiguousStatus(response.status) ? { isAmbiguousFailure: true } : {}),
+    } as T;
+  }
+
+  if (!response.ok) {
+    // Non-object JSON (`null`, a bare string or number) on an error status is not a checkout API result.
+    const msg = `Request failed with status ${response.status}`;
+    return {
+      success: false,
+      message: msg,
+      errorMessage: msg,
+      httpStatus: response.status,
+      isAmbiguousFailure: true,
     } as T;
   }
 
@@ -628,8 +681,8 @@ export class CheckoutApiClient {
       acceptedRecurringBilling?: boolean;
     },
     signal?: AbortSignal,
-  ): Promise<ProcessPaymentResultDto> {
-    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
+  ): Promise<ProcessPaymentResultDto & ApiFailureInfo> {
+    return fetchJson<ProcessPaymentResultDto & ApiFailureInfo>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
       method: "POST",
       body: JSON.stringify(payload),
       signal,

@@ -52,7 +52,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
   private _allProductTypes: ProductTypeDto[] = [];
 
   #modalManager?: typeof UMB_MODAL_MANAGER_CONTEXT.TYPE;
-  #isConnected = false;
+  private _isConnected = false;
   #loadingRequestId = 0; // Track request ID to handle race conditions
 
   // Sorter for multi-select drag-to-reorder
@@ -79,7 +79,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this.#isConnected = true;
+    this._isConnected = true;
     if (this.value) {
       void this.#loadSelectionFromValue(this.value);
     }
@@ -87,7 +87,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.#isConnected = false;
+    this._isConnected = false;
     this._isLoading = false;
   }
 
@@ -116,7 +116,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
 
   public override set value(val: string | undefined) {
     super.value = val;
-    if (this.#isConnected) {
+    if (this._isConnected) {
       void this.#loadSelectionFromValue(val);
     } else if (!val) {
       this._selection = [];
@@ -158,11 +158,11 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
         const { data } = await MerchelloApi.getProductTypes();
 
         // Check if this request is still the latest and component is still connected
-        if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
+        if (!this._isConnected || requestId !== this.#loadingRequestId) return;
 
         this._allProductTypes = data ?? [];
       } finally {
-        if (this.#isConnected && requestId === this.#loadingRequestId) {
+        if (this._isConnected && requestId === this.#loadingRequestId) {
           this._isLoading = false;
         }
       }
@@ -171,7 +171,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
     }
 
     // Check again after async operation
-    if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
+    if (!this._isConnected || requestId !== this.#loadingRequestId) return;
 
     // Map IDs to full product type info, marking missing items as notFound
     const selection: SelectedProductType[] = [];
@@ -219,10 +219,10 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
       this._isLoading = true;
       try {
         const { data } = await MerchelloApi.getProductTypes();
-        if (!this.#isConnected) return;
+        if (!this._isConnected) return;
         this._allProductTypes = data ?? [];
       } finally {
-        if (this.#isConnected) {
+        if (this._isConnected) {
           this._isLoading = false;
         }
       }
@@ -241,7 +241,7 @@ export class MerchelloPropertyEditorUiProductTypePickerElement
       .onSubmit()
       .catch(() => undefined);
 
-    if (!this.#isConnected || !result || result.selectedIds.length === 0) return;
+    if (!this._isConnected || !result || result.selectedIds.length === 0) return;
 
     // Build new selection from result
     const newItems: SelectedProductType[] = result.selectedIds.map((id, index) => {

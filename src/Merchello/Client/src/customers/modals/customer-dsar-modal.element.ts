@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import type { CustomerPrivacySummaryDto } from "@customers/types/customer.types.js";
 import type {
@@ -94,16 +95,7 @@ export class MerchelloCustomerDsarModalElement extends UmbModalBaseElement<
       return;
     }
 
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename ?? `dsar-customer-${customerId}.json`;
-    link.style.display = "none";
-    link.addEventListener("click", (e) => e.stopImmediatePropagation());
-    this.shadowRoot?.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename ?? `dsar-customer-${customerId}.json`);
 
     this.#notificationContext?.peek("positive", {
       data: {

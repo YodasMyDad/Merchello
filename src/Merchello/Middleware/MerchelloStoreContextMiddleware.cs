@@ -1,9 +1,11 @@
+using Merchello.Controllers;
 using Merchello.Core;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
@@ -26,6 +28,8 @@ public class MerchelloStoreContextMiddleware(
     ILogger<MerchelloStoreContextMiddleware> logger,
     IRuntimeState? runtimeState = null)
 {
+    private const string VersionedApiPathPrefix = "/umbraco/api/v";
+
     public async Task InvokeAsync(
         HttpContext context,
         IStoreContext storeContext,
@@ -48,21 +52,27 @@ public class MerchelloStoreContextMiddleware(
             return;
         }
 
+        // Umbraco.AI's own endpoints are a "soft" backoffice path: store auto-switching still applies so Merchello AI
+        // tools run in the right store, but users without any accessible Merchello store are never blocked here.
+        var isSoftBackofficePath = path.StartsWith("/umbraco/ai/", StringComparison.OrdinalIgnoreCase);
         var isBackofficeApi =
-            path.StartsWith("/umbraco/api/v1", StringComparison.OrdinalIgnoreCase) ||
+            IsMerchelloBackofficeApiRequest(context, path) ||
+            isSoftBackofficePath ||
             path.StartsWith("/umbraco/merchello/presenceHub", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/umbraco/merchello/dataSyncHub", StringComparison.OrdinalIgnoreCase);
+        var hasExplicitRequestToken = false;
 
         try
         {
             var explicitHeader = context.Request.Headers[Constants.MultiStore.StoreHeaderName].FirstOrDefault();
             var explicitQuery = context.Request.Query[Constants.MultiStore.StoreQueryParam].FirstOrDefault();
             var explicitToken = !string.IsNullOrWhiteSpace(explicitHeader) ? explicitHeader.Trim() : explicitQuery?.Trim();
-            var hasExplicitRequestToken = !string.IsNullOrWhiteSpace(explicitToken);
+            hasExplicitRequestToken = !string.IsNullOrWhiteSpace(explicitToken);
 
             var isAllRequested = isBackofficeApi &&
                 string.Equals(explicitToken, Constants.MultiStore.AllStoresScopeToken, StringComparison.OrdinalIgnoreCase);
-            var isAccessibleBootstrap = path.Equals("/umbraco/api/v1/stores/accessible", StringComparison.OrdinalIgnoreCase);
+            var isAccessibleBootstrap = TryGetVersionedApiRouteRemainder(path, out var accessibleRemainder) &&
+                accessibleRemainder.Equals("/stores/accessible", StringComparison.OrdinalIgnoreCase);
             var skipSingleStoreApply = false;
 
             Guid? umbracoRootKey = null;
@@ -255,6 +265,12 @@ public class MerchelloStoreContextMiddleware(
                         {
                             resolvedStore = accessible[0];
                         }
+                        else if (isSoftBackofficePath)
+                        {
+                            // e.g. a content editor using Umbraco.AI chat: never apply a store they cannot access,
+                            // and let Merchello's AI tools fail closed per call.
+                            resolvedStore = null;
+                        }
                         else
                         {
                             await WriteForbiddenAsync(context);
@@ -306,7 +322,7 @@ public class MerchelloStoreContextMiddleware(
         }
         catch (Exception ex)
         {
-            if (isBackofficeApi)
+            if (isBackofficeApi && (!isSoftBackofficePath || hasExplicitRequestToken))
             {
                 logger.LogError(ex, "Store context resolution failed for backoffice request {Path}; failing closed.", path);
                 if (!context.Response.HasStarted)
@@ -366,18 +382,53 @@ public class MerchelloStoreContextMiddleware(
 
     private static bool IsMutatingProviderManagementRequest(string method, string path)
     {
-        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method))
+        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method) ||
+            !TryGetVersionedApiRouteRemainder(path, out var route))
         {
             return false;
         }
 
-        return path.StartsWith("/umbraco/api/v1/payment-providers", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/umbraco/api/v1/shipping-providers", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/umbraco/api/v1/fulfilment-providers", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/umbraco/api/v1/tax-providers", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/umbraco/api/v1/exchange-rate-providers", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/umbraco/api/v1/address-lookup-providers", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/umbraco/api/v1/search-providers", StringComparison.OrdinalIgnoreCase);
+        return route.StartsWith("/payment-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/shipping-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/fulfilment-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/tax-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/exchange-rate-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/address-lookup-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/search-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/upgrade", StringComparison.OrdinalIgnoreCase)
+            || (route.StartsWith("/tax-groups", StringComparison.OrdinalIgnoreCase) &&
+                !route.StartsWith("/tax-groups/preview-custom-item", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// A request is a Merchello backoffice API call when routing matched a <see cref="MerchelloApiControllerBase"/>
+    /// action, or (fail-closed fallback, e.g. before an endpoint is selected) when its path sits under
+    /// <c>/umbraco/api/v{version}/</c> in any spelling Asp.Versioning accepts (<c>v1</c>, <c>v01</c>, <c>v1.0</c>, ...).
+    /// </summary>
+    private static bool IsMerchelloBackofficeApiRequest(HttpContext context, string path)
+    {
+        var controllerType = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>()?.ControllerTypeInfo;
+        return (controllerType != null && typeof(MerchelloApiControllerBase).IsAssignableFrom(controllerType)) ||
+            TryGetVersionedApiRouteRemainder(path, out _);
+    }
+
+    /// <summary>
+    /// For <c>/umbraco/api/v{version}/rest</c>, returns <c>/rest</c> so route checks behave identically for every
+    /// API-version spelling. Returns <see langword="false"/> when the path is not a versioned backoffice API path.
+    /// </summary>
+    private static bool TryGetVersionedApiRouteRemainder(string path, out string remainder)
+    {
+        remainder = string.Empty;
+        if (path.Length <= VersionedApiPathPrefix.Length ||
+            !path.StartsWith(VersionedApiPathPrefix, StringComparison.OrdinalIgnoreCase) ||
+            !char.IsAsciiDigit(path[VersionedApiPathPrefix.Length]))
+        {
+            return false;
+        }
+
+        var versionEnd = path.IndexOf('/', VersionedApiPathPrefix.Length);
+        remainder = versionEnd < 0 ? string.Empty : path[versionEnd..];
+        return true;
     }
 
     private static async Task WriteStoreNotFoundAsync(HttpContext context)

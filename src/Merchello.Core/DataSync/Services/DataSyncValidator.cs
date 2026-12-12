@@ -1178,16 +1178,6 @@ public class DataSyncValidator(
             _ => null
         };
 
-    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken cancellationToken)
-    {
-        if (storeContext == null ||
-            multiStoreService == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
-    }
+    private Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken cancellationToken) =>
+        storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
 }

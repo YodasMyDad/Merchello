@@ -65,10 +65,12 @@ export class MerchelloProductImportExportWorkspaceContext
 
   #connection?: HubConnection;
   #subscribedRunId?: string;
+  #connectionGeneration = 0;
   #destroyed = false;
 
   #handleStoreChanged = (): void => {
     if (this.#destroyed) return;
+    const generation = ++this.#connectionGeneration;
     this.#activeSession.setValue(null);
     this.#activeRun.setValue(null);
     this.#liveProgress.setValue(null);
@@ -77,10 +79,12 @@ export class MerchelloProductImportExportWorkspaceContext
       const old = this.#connection;
       this.#connection = undefined;
       old.stop().catch(() => {}).finally(() => {
-        if (!this.#destroyed) {
+        if (!this.#destroyed && generation === this.#connectionGeneration) {
           void this.#connectProgressHub();
         }
       });
+    } else {
+      void this.#connectProgressHub();
     }
   };
 
@@ -176,6 +180,7 @@ export class MerchelloProductImportExportWorkspaceContext
 
   override destroy(): void {
     this.#destroyed = true;
+    this.#connectionGeneration++;
     if (typeof window !== "undefined") {
       window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     }
@@ -190,6 +195,8 @@ export class MerchelloProductImportExportWorkspaceContext
     if (this.#destroyed) return;
     if (this.#connection && this.#connection.state !== HubConnectionState.Disconnected) return;
 
+    const generation = ++this.#connectionGeneration;
+
     try {
       const connection = new HubConnectionBuilder()
         .withUrl(buildDataSyncHubUrl(), {
@@ -199,19 +206,27 @@ export class MerchelloProductImportExportWorkspaceContext
         .build();
 
       connection.on("DataSyncProgress", (update: DataSyncProgressUpdate) => {
-        if (this.#destroyed) return;
+        if (this.#destroyed || generation !== this.#connectionGeneration) return;
         this.#liveProgress.setValue(update);
       });
 
       connection.onreconnected(() => {
-        if (!this.#destroyed && this.#subscribedRunId) {
+        if (!this.#destroyed && generation === this.#connectionGeneration && this.#subscribedRunId) {
           void this.#subscribeRun(this.#subscribedRunId);
         }
       });
 
       this.#connection = connection;
       await connection.start();
-      if (!this.#destroyed && this.#subscribedRunId) {
+      if (this.#destroyed || generation !== this.#connectionGeneration) {
+        if (this.#connection === connection) {
+          this.#connection = undefined;
+        }
+        connection.stop().catch(() => {});
+        return;
+      }
+
+      if (this.#subscribedRunId) {
         await this.#subscribeRun(this.#subscribedRunId);
       }
     } catch {

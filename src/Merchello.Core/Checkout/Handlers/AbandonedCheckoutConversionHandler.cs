@@ -5,6 +5,9 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
 
@@ -20,7 +23,9 @@ namespace Merchello.Core.Checkout.Handlers;
 public class AbandonedCheckoutConversionHandler(
     IAbandonedCheckoutService abandonedCheckoutService,
     IInvoiceService invoiceService,
-    ILogger<AbandonedCheckoutConversionHandler> logger)
+    ILogger<AbandonedCheckoutConversionHandler> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>
@@ -55,6 +60,9 @@ public class AbandonedCheckoutConversionHandler(
                 return;
             }
 
+            var storeScopeTarget = await ResolveInvoiceStoreScopeTargetAsync(invoice.StoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
             await abandonedCheckoutService.CompleteCheckoutForBasketAsync(
                 invoice.BasketId,
                 invoice.Id,
@@ -83,6 +91,9 @@ public class AbandonedCheckoutConversionHandler(
                 return;
             }
 
+            var storeScopeTarget = await ResolveInvoiceStoreScopeTargetAsync(invoice.StoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
             await abandonedCheckoutService.CompleteCheckoutForBasketAsync(
                 invoice.BasketId,
                 invoice.Id,
@@ -98,5 +109,31 @@ public class AbandonedCheckoutConversionHandler(
         {
             logger.LogError(ex, "Failed to complete abandoned checkout tracking for invoice {InvoiceId}.", payment.InvoiceId);
         }
+    }
+
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveInvoiceStoreScopeTargetAsync(
+        Guid? invoiceStoreId,
+        CancellationToken ct)
+    {
+        if (storeContext == null)
+        {
+            return null;
+        }
+
+        if (invoiceStoreId.HasValue && invoiceStoreId.Value != Guid.Empty)
+        {
+            var store = multiStoreService != null
+                ? await multiStoreService.GetStoreByIdAsync(invoiceStoreId.Value, ct)
+                : null;
+            return (invoiceStoreId.Value, store?.StoreKey ?? storeContext.CurrentStoreKey, store?.IsDefault ?? false);
+        }
+
+        var defaultStore = multiStoreService != null
+            ? await multiStoreService.GetDefaultStoreAsync(ct)
+            : null;
+        return (
+            defaultStore?.Id ?? Guid.Empty,
+            defaultStore?.StoreKey ?? StoreContext.DefaultStoreKey,
+            true);
     }
 }

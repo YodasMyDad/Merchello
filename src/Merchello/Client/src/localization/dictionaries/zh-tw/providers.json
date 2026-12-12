@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "確認安全儲存設定失敗。",
     "noVaultedMethodAvailable": "沒有可用的已儲存付款方式。",
     "failedToChargeVaultedMethod": "已儲存付款方式扣款失敗。",
-    "failedToDeleteVaultedMethod": "刪除已儲存的付款方式失敗"
+    "failedToDeleteVaultedMethod": "刪除已儲存的付款方式失敗",
+    "testDisabledLiveMode": "執行測試前，請先在供應商設定中啟用測試模式。",
+    "liveModeTestingBlocked": "當此供應商處於正式模式時，測試功能已停用。請在供應商設定中啟用測試模式以執行測試作業。"
   },
   "merchelloTax": {
     "loadingProviders": "正在載入稅務服務商...",

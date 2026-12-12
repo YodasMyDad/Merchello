@@ -24,6 +24,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
       return target;
     },
     state: () => (_proto: unknown, _key: string) => {},
+    property: () => (_proto: unknown, _key: string) => {},
   };
 });
 

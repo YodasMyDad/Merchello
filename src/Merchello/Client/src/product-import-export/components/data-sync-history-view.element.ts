@@ -20,6 +20,7 @@ import {
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-data-sync-history-view")
@@ -42,6 +43,20 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #loadGeneration = 0;
+
+  #handleStoreChanged = (): void => {
+    if (!this.#isConnected) return;
+    this.#loadGeneration++;
+    this._page = 1;
+    this._runs = [];
+    this._expandedRunId = null;
+    this._issues = [];
+    this._confirmRevertRunId = null;
+    this._busyRunId = null;
+    this._errorMessage = null;
+    void this._loadRuns();
+  };
 
   private _canCancel(run: DataSyncRunDto): boolean {
     return run.canCancel && canCancelDataSyncRun(this.#permissions, run.entityType, run.direction);
@@ -87,15 +102,18 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._loadRuns();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   private async _loadRuns(): Promise<void> {
+    const generation = ++this.#loadGeneration;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -109,7 +127,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
       pageSize: 20,
     });
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
     this._isLoading = false;
 
     if (error || !data) {
@@ -134,11 +152,12 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
   }
 
   private async _loadIssues(runId: string): Promise<void> {
+    const generation = this.#loadGeneration;
     this._isLoadingIssues = true;
     const severity =
       this._severityFilter === "all" ? undefined : (Number(this._severityFilter) as DataSyncIssueSeverity);
     const { data } = await MerchelloApi.getDataSyncRunIssues(runId, { severity, page: 1, pageSize: 100 });
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
     this._issues = data?.items ?? [];
     this._isLoadingIssues = false;
   }

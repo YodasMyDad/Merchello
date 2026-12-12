@@ -52,6 +52,13 @@ public interface IAbandonedCheckoutService
     Task<AbandonedCheckout?> GetByIdAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
+    /// Resolves the store ID of an abandoned checkout without applying ambient store-scope filtering,
+    /// enabling cross-store notification handlers to scope outbound emails and webhooks accurately.
+    /// </summary>
+    Task<(bool Found, Guid? StoreId)> TryGetStoreIdAsync(Guid id, CancellationToken ct = default)
+        => Task.FromResult<(bool Found, Guid? StoreId)>((false, null));
+
+    /// <summary>
     /// Gets an abandoned checkout by ID with its basket eagerly loaded (for detail view).
     /// </summary>
     Task<AbandonedCheckout?> GetDetailByIdAsync(Guid id, CancellationToken ct = default);
@@ -120,6 +127,13 @@ public interface IAbandonedCheckoutService
     // =====================================================
     // Recovery & Unsubscribe
     // =====================================================
+
+    /// <summary>
+    /// Returns the existing unexpired recovery link for an abandoned checkout without mutating database state
+    /// or rotating tokens. Returns <c>null</c> if the checkout does not exist, is ineligible, or has no active token.
+    /// </summary>
+    Task<string?> GetExistingRecoveryLinkAsync(Guid id, CancellationToken ct = default)
+        => Task.FromResult<string?>(null);
 
     /// <summary>
     /// Generates a recovery link for an abandoned checkout.

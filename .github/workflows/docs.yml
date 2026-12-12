@@ -6,6 +6,16 @@ on:
       - main
     paths:
       - 'docs/documentation/**'
+      - 'docs/requirements.txt'
+      - 'mkdocs.yml'
+      - 'scripts/generate-llms-txt.ps1'
+  pull_request:
+    branches:
+      - main
+      - v17/main
+    paths:
+      - 'docs/documentation/**'
+      - 'docs/requirements.txt'
       - 'mkdocs.yml'
       - 'scripts/generate-llms-txt.ps1'
   workflow_dispatch:  # Allow manual trigger from GitHub UI
@@ -14,8 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: "pages-${{ github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -27,8 +37,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install MkDocs and dependencies
-        run: pip install mkdocs-material
+      - name: Install MkDocs and pinned dependencies
+        run: pip install -r docs/requirements.txt
 
       - name: Generate llms.txt and llms-full.txt
         run: pwsh ./scripts/generate-llms-txt.ps1
@@ -37,11 +47,13 @@ jobs:
         run: mkdocs build --strict
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: site
 
   deploy:
+    if: github.event_name != 'pull_request'
     permissions:
       pages: write
       id-token: write

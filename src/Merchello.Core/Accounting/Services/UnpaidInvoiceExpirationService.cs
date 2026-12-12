@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Discounts.Services;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Payments.Models;
@@ -140,16 +141,17 @@ public class UnpaidInvoiceExpirationService(
             return 0;
         }
 
-        var stockReleases = new List<(Guid InvoiceId, Guid OrderId, Guid LineItemId, Guid ProductId, Guid WarehouseId, int Quantity)>();
         var expiredCount = 0;
 
-        // Phase 2: Process each invoice under its per-invoice payment lock so concurrent payment commits
-        // cannot race with cancellation. Re-verify all eligibility invariants fresh inside the lock.
+        // Phase 2: Process each invoice under its shared re-entrant per-invoice payment lock so concurrent
+        // payment commits cannot race with cancellation. Always VOID gift-card Payment rows & cancel the
+        // invoice atomically FIRST, and ONLY credit gift card balances AFTER commit succeeds.
         foreach (var candidateId in candidateIds)
         {
-            var invoiceLock = InvoicePaymentLocks.GetLock(candidateId);
-            await invoiceLock.WaitAsync(cancellationToken);
-            try
+            // Populated only once this invoice's cancellation is durably committed.
+            var committedStockReleases = new List<(Guid InvoiceId, Guid OrderId, Guid LineItemId, Guid ProductId, Guid WarehouseId, int Quantity)>();
+
+            async Task ExpireCandidateAsync()
             {
                 Invoice? snapshot;
                 using (var verifyScope = efCoreScopeProvider.CreateScope())
@@ -168,7 +170,7 @@ public class UnpaidInvoiceExpirationService(
                 if (snapshot == null ||
                     !IsEligibleForExpiration(snapshot, now, out var activeGiftCards, out var hasUnparseableGiftCard))
                 {
-                    continue;
+                    return;
                 }
 
                 if (hasUnparseableGiftCard)
@@ -176,7 +178,7 @@ public class UnpaidInvoiceExpirationService(
                     logger.LogWarning(
                         "Skipping expiration for unpaid invoice {InvoiceId}: contains a gift card payment whose GiftCardId could not be parsed.",
                         candidateId);
-                    continue;
+                    return;
                 }
 
                 if (activeGiftCards.Count > 0 && giftCardService == null)
@@ -184,7 +186,7 @@ public class UnpaidInvoiceExpirationService(
                     logger.LogWarning(
                         "Skipping expiration for unpaid split-tender invoice {InvoiceId}: IGiftCardService is unavailable to reverse gift card balance.",
                         candidateId);
-                    continue;
+                    return;
                 }
 
                 var snapshotActiveOrders = (snapshot.Orders ?? [])
@@ -196,10 +198,9 @@ public class UnpaidInvoiceExpirationService(
                     logger.LogWarning(
                         "Skipping expiration for unpaid invoice {InvoiceId}: contains shipped/partially shipped/completed orders.",
                         candidateId);
-                    continue;
+                    return;
                 }
 
-                var canCancelAll = true;
                 foreach (var order in snapshotActiveOrders)
                 {
                     if (!await statusHandler.CanTransitionAsync(order, OrderStatus.Cancelled, cancellationToken))
@@ -208,80 +209,14 @@ public class UnpaidInvoiceExpirationService(
                             "Skipping expiration for unpaid invoice {InvoiceId}: order {OrderId} cannot transition to Cancelled.",
                             candidateId,
                             order.Id);
-                        canCancelAll = false;
-                        break;
+                        return;
                     }
                 }
 
-                if (!canCancelAll)
-                {
-                    continue;
-                }
-
-                // Reverse any abandoned split-tender gift card redemptions OUTSIDE any open EF Core scope
-                // (while still holding the per-invoice payment lock) using the same deterministic idempotency
-                // reference format as CheckoutGiftCardHelper so cancel + expiry can never double-credit.
-                var reversedGiftCardPaymentIds = new HashSet<Guid>();
-                var giftCardCompensationFailed = false;
-                if (activeGiftCards.Count > 0 && giftCardService != null)
-                {
-                    foreach (var gcEntry in activeGiftCards)
-                    {
-                        var txRef = !string.IsNullOrWhiteSpace(gcEntry.Payment.IdempotencyKey)
-                            ? gcEntry.Payment.IdempotencyKey
-                            : $"gc-cancel-{gcEntry.Payment.Id:N}";
-                        try
-                        {
-                            var refundResult = await giftCardService.RefundToGiftCardAsync(
-                                new RefundToGiftCardParameters
-                                {
-                                    GiftCardId = gcEntry.GiftCardId,
-                                    Amount = gcEntry.UnrefundedAmount,
-                                    InvoiceId = candidateId,
-                                    PaymentId = gcEntry.Payment.Id,
-                                    Description = "Automatic reversal on expired unpaid checkout invoice",
-                                    TransactionReference = $"gc-comp-{txRef}",
-                                    PerformedBy = "System"
-                                },
-                                CancellationToken.None);
-
-                            if (!refundResult.Success)
-                            {
-                                logger.LogError(
-                                    "Failed to restore gift card {GiftCardId} ({Amount}) while expiring abandoned split-tender invoice {InvoiceId}: {Error}. Skipping invoice cancellation.",
-                                    gcEntry.GiftCardId,
-                                    gcEntry.UnrefundedAmount,
-                                    candidateId,
-                                    refundResult.Messages.FirstOrDefault()?.Message);
-                                giftCardCompensationFailed = true;
-                                break;
-                            }
-
-                            reversedGiftCardPaymentIds.Add(gcEntry.Payment.Id);
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogError(
-                                ex,
-                                "Exception restoring gift card {GiftCardId} ({Amount}) while expiring abandoned split-tender invoice {InvoiceId}. Skipping invoice cancellation.",
-                                gcEntry.GiftCardId,
-                                gcEntry.UnrefundedAmount,
-                                candidateId);
-                            giftCardCompensationFailed = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (giftCardCompensationFailed)
-                {
-                    continue;
-                }
-
-                // Commit the invoice/order cancellation and voided gift card rows in a short write scope.
-                // Once gift card funds have been restored, do not abort the matching invoice state update.
-                var writeCt = reversedGiftCardPaymentIds.Count > 0 ? CancellationToken.None : cancellationToken;
+                // Step 2a: Atomically re-verify eligibility (including !HasSettledNonGiftCardPayment), void any
+                // active gift card Payment rows, cancel orders/invoice, and release bulk coupon redemptions FIRST.
                 var invoiceStockReleases = new List<(Guid InvoiceId, Guid OrderId, Guid LineItemId, Guid ProductId, Guid WarehouseId, int Quantity)>();
+                var voidedGiftCards = new List<(Guid PaymentId, Guid GiftCardId, decimal UnrefundedAmount, string TxRef)>();
                 var cancelledThisInvoice = false;
 
                 using (var writeScope = efCoreScopeProvider.CreateScope())
@@ -293,32 +228,17 @@ public class UnpaidInvoiceExpirationService(
                             .Include(i => i.Orders!)
                                 .ThenInclude(o => o.LineItems)
                             .AsSplitQuery()
-                            .FirstOrDefaultAsync(i => i.Id == candidateId, writeCt);
+                            .FirstOrDefaultAsync(i => i.Id == candidateId, cancellationToken);
 
                         if (invoice == null ||
-                            invoice.IsDeleted ||
-                            invoice.IsCancelled ||
-                            !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
-                            invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished) ||
-                            IsWithinPendingAsyncPaymentWindow(invoice, now) ||
-                            HasSettledNonGiftCardPayment(invoice.Payments))
+                            !IsEligibleForExpiration(invoice, now, out var trackedActiveGiftCards, out var trackedHasUnparseableGiftCard))
                         {
                             return false;
                         }
 
-                        if (reversedGiftCardPaymentIds.Count > 0 && invoice.Payments != null)
+                        if (trackedHasUnparseableGiftCard || (trackedActiveGiftCards.Count > 0 && giftCardService == null))
                         {
-                            foreach (var gcPayment in invoice.Payments.Where(p => reversedGiftCardPaymentIds.Contains(p.Id)))
-                            {
-                                gcPayment.AuthorizedAmount ??= gcPayment.Amount;
-                                gcPayment.CaptureStatus = PaymentCaptureStatus.Voided;
-                                gcPayment.PaymentSuccess = false;
-                                const string voidNote = "Voided: Automatic reversal on expired unpaid checkout invoice";
-                                var combined = string.IsNullOrWhiteSpace(gcPayment.Description)
-                                    ? voidNote
-                                    : $"{gcPayment.Description} | {voidNote}";
-                                gcPayment.Description = combined.Length > 1000 ? combined[..1000] : combined;
-                            }
+                            return false;
                         }
 
                         var activeOrders = (invoice.Orders ?? [])
@@ -330,6 +250,24 @@ public class UnpaidInvoiceExpirationService(
                             return false;
                         }
 
+                        foreach (var gcEntry in trackedActiveGiftCards)
+                        {
+                            var gcPayment = gcEntry.Payment;
+                            gcPayment.AuthorizedAmount ??= gcPayment.Amount;
+                            gcPayment.CaptureStatus = PaymentCaptureStatus.Voided;
+                            gcPayment.PaymentSuccess = false;
+                            const string voidNote = "Voided: Automatic reversal on expired unpaid checkout invoice";
+                            var combined = string.IsNullOrWhiteSpace(gcPayment.Description)
+                                ? voidNote
+                                : $"{gcPayment.Description} | {voidNote}";
+                            gcPayment.Description = combined.Length > 1000 ? combined[..1000] : combined;
+
+                            var txRef = !string.IsNullOrWhiteSpace(gcPayment.IdempotencyKey)
+                                ? gcPayment.IdempotencyKey
+                                : $"gc-cancel-{gcPayment.Id:N}";
+                            voidedGiftCards.Add((gcPayment.Id, gcEntry.GiftCardId, gcEntry.UnrefundedAmount, txRef));
+                        }
+
                         foreach (var order in activeOrders)
                         {
                             foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && li.Quantity > 0 && !IsDigitalLineItem(li)))
@@ -338,11 +276,11 @@ public class UnpaidInvoiceExpirationService(
                             }
 
                             var oldStatus = order.Status;
-                            await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, writeCt);
+                            await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
                             order.Status = OrderStatus.Cancelled;
                             order.CancellationReason = ExpirationReason;
                             order.DateUpdated = now;
-                            await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, writeCt);
+                            await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
                         }
 
                         invoice.IsCancelled = true;
@@ -356,52 +294,99 @@ public class UnpaidInvoiceExpirationService(
                             DateCreated = now,
                             Author = "System",
                             VisibleToCustomer = false,
-                            Description = reversedGiftCardPaymentIds.Count > 0
+                            Description = voidedGiftCards.Count > 0
                                 ? $"Automatically cancelled abandoned split-tender checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without primary payment and restored gift card balance."
                                 : $"Automatically cancelled unpaid checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without payment."
                         });
 
-                        await db.DiscountCouponCodes
-                            .Where(c => c.RedeemedInvoiceId == invoice.Id && c.RedemptionCount > 0)
-                            .ExecuteUpdateAsync(setters => setters
-                                .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount - 1)
-                                .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null), writeCt);
+                        await DiscountService.ReleaseBulkCouponCodesForInvoicesAsync(db, [invoice.Id], cancellationToken);
 
-                        await db.SaveChangesAsync(writeCt);
+                        await db.SaveChangesAsync(cancellationToken);
                         return true;
                     });
-                    writeScope.Complete();
+                    if (cancelledThisInvoice)
+                    {
+                        writeScope.Complete();
+                    }
                 }
 
-                if (cancelledThisInvoice)
+                if (!cancelledThisInvoice)
                 {
-                    expiredCount++;
-                    stockReleases.AddRange(invoiceStockReleases);
+                    return;
                 }
+
+                expiredCount++;
+                committedStockReleases.AddRange(invoiceStockReleases);
+
+                // Step 2b: ONLY AFTER the invoice cancellation and payment row voids are durably committed,
+                // credit the voided gift card balances back (outside any open EF Core scope, using CancellationToken.None
+                // and deterministic idempotency keys matching CheckoutGiftCardHelper).
+                if (voidedGiftCards.Count > 0 && giftCardService != null)
+                {
+                    foreach (var gcEntry in voidedGiftCards)
+                    {
+                        try
+                        {
+                            var refundResult = await giftCardService.RefundToGiftCardAsync(
+                                new RefundToGiftCardParameters
+                                {
+                                    GiftCardId = gcEntry.GiftCardId,
+                                    Amount = gcEntry.UnrefundedAmount,
+                                    InvoiceId = candidateId,
+                                    PaymentId = gcEntry.PaymentId,
+                                    Description = "Automatic reversal on expired unpaid checkout invoice",
+                                    TransactionReference = $"gc-comp-{gcEntry.TxRef}",
+                                    PerformedBy = "System"
+                                },
+                                CancellationToken.None);
+
+                            if (!refundResult.Success)
+                            {
+                                logger.LogCritical(
+                                    "CRITICAL: Invoice {InvoiceId} was cancelled and payment {PaymentId} voided, but restoring gift card {GiftCardId} ({Amount}, ref {TxRef}) failed: {Error}",
+                                    candidateId,
+                                    gcEntry.PaymentId,
+                                    gcEntry.GiftCardId,
+                                    gcEntry.UnrefundedAmount,
+                                    gcEntry.TxRef,
+                                    refundResult.Messages.FirstOrDefault()?.Message);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogCritical(
+                                ex,
+                                "CRITICAL: Invoice {InvoiceId} was cancelled and payment {PaymentId} voided, but restoring gift card {GiftCardId} ({Amount}, ref {TxRef}) threw an exception.",
+                                candidateId,
+                                gcEntry.PaymentId,
+                                gcEntry.GiftCardId,
+                                gcEntry.UnrefundedAmount,
+                                gcEntry.TxRef);
+                        }
+                    }
+                }
+            }
+
+            try
+            {
+                await InvoicePaymentLocks.ExecuteLockedAsync(candidateId, ExpireCandidateAsync, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // One failing invoice (e.g. a transient SQLite lock) must not abort the batch: anything it did not
+                // commit is still an eligible candidate on the next run. Cancellation of the job itself still
+                // propagates and stops the loop.
+                logger.LogError(
+                    ex,
+                    "Failed to expire unpaid checkout invoice {InvoiceId}; it will be retried on the next run.",
+                    candidateId);
             }
             finally
             {
-                invoiceLock.Release();
-            }
-        }
-
-        // Phase 3: Release reserved stock OUTSIDE the DB scope and lock so InventoryService retries
-        // and notifications run on clean, independent EFCoreScopes after expiration is durably committed.
-        foreach (var release in stockReleases)
-        {
-            var releaseResult = await inventoryService.ReleaseReservationAsync(
-                release.ProductId,
-                release.WarehouseId,
-                release.Quantity,
-                CancellationToken.None);
-
-            if (!releaseResult.ResultObject)
-            {
-                logger.LogWarning(
-                    "Failed to release reservation while expiring unpaid invoice {InvoiceId}, order {OrderId}, line item {LineItemId}.",
-                    release.InvoiceId,
-                    release.OrderId,
-                    release.LineItemId);
+                // Phase 3: Release this invoice's reserved stock OUTSIDE the DB scope and lock, as soon as its
+                // cancellation is durably committed. A cancelled invoice is no longer a candidate on later runs,
+                // so its releases must never wait on (or be discarded by a failure of) the invoices that follow.
+                await ReleaseCommittedStockReservationsAsync(committedStockReleases);
             }
         }
 
@@ -414,6 +399,45 @@ public class UnpaidInvoiceExpirationService(
         }
 
         return expiredCount;
+    }
+
+    /// <summary>
+    /// Releases the reservations of an invoice whose cancellation is already committed. Never observes the
+    /// job token and isolates each item so InventoryService retries and notifications run on clean,
+    /// independent EFCoreScopes and one failing item cannot strand the rest.
+    /// </summary>
+    private async Task ReleaseCommittedStockReservationsAsync(
+        List<(Guid InvoiceId, Guid OrderId, Guid LineItemId, Guid ProductId, Guid WarehouseId, int Quantity)> stockReleases)
+    {
+        foreach (var release in stockReleases)
+        {
+            try
+            {
+                var releaseResult = await inventoryService.ReleaseReservationAsync(
+                    release.ProductId,
+                    release.WarehouseId,
+                    release.Quantity,
+                    CancellationToken.None);
+
+                if (!releaseResult.ResultObject)
+                {
+                    logger.LogWarning(
+                        "Failed to release reservation while expiring unpaid invoice {InvoiceId}, order {OrderId}, line item {LineItemId}.",
+                        release.InvoiceId,
+                        release.OrderId,
+                        release.LineItemId);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Error releasing reservation while expiring unpaid invoice {InvoiceId}, order {OrderId}, line item {LineItemId}.",
+                    release.InvoiceId,
+                    release.OrderId,
+                    release.LineItemId);
+            }
+        }
     }
 
     private static bool IsEligibleForExpiration(
@@ -496,7 +520,11 @@ public class UnpaidInvoiceExpirationService(
             p.PaymentType == PaymentType.Payment &&
             !string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsWithinPendingAsyncPaymentWindow(Invoice invoice, DateTime nowUtc)
+    /// <summary>
+    /// Whether <paramref name="invoice"/> carries a pending asynchronous/redirect payment marker that is still inside
+    /// the pending-payment window (older markers are stale and no longer protect the invoice).
+    /// </summary>
+    internal static bool IsWithinPendingAsyncPaymentWindow(Invoice invoice, DateTime nowUtc)
     {
         if (!invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc, out var rawValue))
         {

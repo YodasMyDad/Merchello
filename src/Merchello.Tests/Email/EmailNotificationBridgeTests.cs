@@ -139,7 +139,7 @@ public class EmailNotificationBridgeTests : IClassFixture<ServiceTestFixture>
         await _notificationPublisher.PublishAsync(notification);
 
         notification.State.ShouldContainKey("EmailsQueued");
-        ((int)notification.State["EmailsQueued"]!).ShouldBe(1);
+        notification.State["EmailsQueued"].ShouldBe(1);
     }
 
     private async Task CreateEmailConfigurationAsync(string topic, string name)

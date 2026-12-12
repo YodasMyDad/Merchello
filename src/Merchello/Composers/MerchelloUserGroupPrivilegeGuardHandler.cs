@@ -114,11 +114,14 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
         EffectiveRefundCap incomingCap,
         EffectiveRefundCap actorCap)
     {
+        var existingBuckets = GetFiniteCapBuckets(existingCap);
+        var incomingBuckets = GetFiniteCapBuckets(incomingCap);
+
         // Unchanged cap is never an escalation (allows non-admins to edit unrelated group properties).
         if (existingCap.CanRefund == incomingCap.CanRefund &&
             existingCap.IsUnlimited == incomingCap.IsUnlimited &&
-            existingCap.MaxRefundAmount == incomingCap.MaxRefundAmount &&
-            existingCap.EnforcePerInvoiceCumulative == incomingCap.EnforcePerInvoiceCumulative)
+            existingBuckets.Count == incomingBuckets.Count &&
+            incomingBuckets.All(incoming => existingBuckets.Any(existing => IsSameCapBucket(existing, incoming))))
         {
             return false;
         }
@@ -144,19 +147,57 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
             return true;
         }
 
-        if (incomingCap.MaxRefundAmount.GetValueOrDefault() > actorCap.MaxRefundAmount.GetValueOrDefault())
+        // Every currency bucket (GroupCaps), not just the primary one, must stay within the actor's own cap for that
+        // currency. Buckets left exactly as they were are never an escalation.
+        var actorBuckets = GetFiniteCapBuckets(actorCap);
+        foreach (var incomingBucket in incomingBuckets)
         {
-            return true;
-        }
+            if (existingBuckets.Any(existing => IsSameCapBucket(existing, incomingBucket)))
+            {
+                continue;
+            }
 
-        // Actor is constrained per-invoice cumulative; switching off the cumulative constraint is always an escalation
-        // because multiple non-cumulative refunds against one invoice can exceed the actor's cumulative ceiling.
-        if (actorCap.EnforcePerInvoiceCumulative &&
-            !incomingCap.EnforcePerInvoiceCumulative)
-        {
-            return true;
+            // Non-admin with a finite cap cannot switch or add a cap currency (e.g. JPY -> USD) they do not hold.
+            var actorBucket = actorBuckets.FirstOrDefault(actor =>
+                string.Equals(actor.CurrencyCode, incomingBucket.CurrencyCode, StringComparison.OrdinalIgnoreCase));
+            if (actorBucket == null)
+            {
+                return true;
+            }
+
+            if (incomingBucket.MaxRefundAmount.GetValueOrDefault() > actorBucket.MaxRefundAmount.GetValueOrDefault())
+            {
+                return true;
+            }
+
+            // Actor is constrained per-invoice cumulative; switching off the cumulative constraint is always an escalation
+            // because multiple non-cumulative refunds against one invoice can exceed the actor's cumulative ceiling.
+            if (actorBucket.EnforcePerInvoiceCumulative &&
+                !incomingBucket.EnforcePerInvoiceCumulative)
+            {
+                return true;
+            }
         }
 
         return false;
     }
+
+    /// <summary>
+    /// Returns the finite per-currency caps of a resolved refund cap: its <see cref="EffectiveRefundCap.GroupCaps"/>
+    /// when several currencies are configured, otherwise the cap itself (empty for denied/unlimited caps).
+    /// </summary>
+    private static IReadOnlyList<EffectiveRefundCap> GetFiniteCapBuckets(EffectiveRefundCap cap)
+    {
+        if (!cap.CanRefund || cap.IsUnlimited || !cap.MaxRefundAmount.HasValue)
+        {
+            return [];
+        }
+
+        return cap.GroupCaps is { Count: > 0 } groupCaps ? groupCaps : [cap];
+    }
+
+    private static bool IsSameCapBucket(EffectiveRefundCap left, EffectiveRefundCap right) =>
+        left.MaxRefundAmount == right.MaxRefundAmount &&
+        left.EnforcePerInvoiceCumulative == right.EnforcePerInvoiceCumulative &&
+        string.Equals(left.CurrencyCode, right.CurrencyCode, StringComparison.OrdinalIgnoreCase);
 }

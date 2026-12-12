@@ -1,8 +1,7 @@
-import { html, css, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { html, css } from "@umbraco-cms/backoffice/external/lit";
+import { customElement } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { renderSafeMarkdownFragment } from "@shared/utils/sanitize-markdown.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import type {
   SetupInstructionsModalData,
@@ -15,27 +14,6 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
   SetupInstructionsModalData,
   SetupInstructionsModalValue
 > {
-  @state() private _renderedContent: string = "";
-
-  override connectedCallback(): void {
-    super.connectedCallback();
-    this._renderMarkdown();
-  }
-
-  private async _renderMarkdown(): Promise<void> {
-    const instructions = this.data?.instructions ?? "";
-    
-    // Configure marked for safe rendering
-    marked.setOptions({
-      breaks: true,
-      gfm: true,
-    });
-
-    const parsed = await marked.parse(instructions);
-    // Sanitize the HTML to prevent XSS attacks
-    this._renderedContent = DOMPurify.sanitize(parsed);
-  }
-
   private _handleClose(): void {
     this.modalContext?.submit();
   }
@@ -44,6 +22,7 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
     const providerName =
       this.data?.providerName ??
       localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
+    const instructions = this.data?.instructions ?? "";
 
     return html`
       <umb-body-layout
@@ -56,7 +35,7 @@ export class MerchelloSetupInstructionsModalElement extends UmbModalBaseElement<
       >
         <div id="main">
           <div class="markdown-content">
-            ${unsafeHTML(this._renderedContent)}
+            ${renderSafeMarkdownFragment(instructions, { openLinksInNewTab: true })}
           </div>
         </div>
 

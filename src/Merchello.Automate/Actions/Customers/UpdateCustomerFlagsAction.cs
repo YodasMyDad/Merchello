@@ -49,7 +49,7 @@ public sealed class UpdateCustomerFlagsAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, storeIdOrKey: null, async () =>
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
             var customerService = scope.ServiceProvider.GetRequiredService<ICustomerService>();
 

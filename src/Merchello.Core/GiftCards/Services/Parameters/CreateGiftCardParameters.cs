@@ -20,6 +20,7 @@ public class CreateGiftCardParameters
     public string? PersonalMessage { get; set; }
     public Guid? SourceInvoiceId { get; set; }
     public Guid? SourceLineItemId { get; set; }
+    public int? IssuanceIndex { get; set; }
     public DateTime? ActivationDate { get; set; }
     public DateTime? ExpirationDate { get; set; }
     public string? PhysicalCardNumber { get; set; }

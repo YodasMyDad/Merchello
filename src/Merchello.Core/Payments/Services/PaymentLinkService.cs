@@ -9,6 +9,7 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -106,6 +107,13 @@ public class PaymentLinkService(
                 return;
             }
 
+            if (paymentDetails.Status == InvoicePaymentStatus.Authorized ||
+                (paymentDetails.TotalAuthorized > 0m && paymentDetails.TotalAuthorized >= paymentDetails.BalanceDue))
+            {
+                crudResult.AddErrorMessage("Cannot create payment link for an invoice with an existing authorized payment awaiting capture.");
+                return;
+            }
+
             if (paymentDetails.BalanceDue <= 0m)
             {
                 crudResult.AddErrorMessage("No balance due on this invoice.");
@@ -121,15 +129,25 @@ public class PaymentLinkService(
                 ? GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkProviderAlias)
                 : null;
 
-            // Build the payment link request including store-scoped webhook & return URLs when WebsiteUrl is configured
+            // Build the payment link request:
+            // - WebhookUrl targets host-root PaymentWebhookController (/umbraco/merchello/webhooks/payments/{alias}[/{storeKey}])
+            // - ReturnUrl targets storefront checkout return route preserving any store path prefix (e.g. /eu/checkout/return)
             var websiteUrl = storeSettingsService != null
                 ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.Store.WebsiteUrl
                 : merchelloSettings?.Value.Store.WebsiteUrl;
             var activeStoreKey = storeContext != null && !storeContext.IsDefaultStore && !storeContext.IsAllStoresScope
                 ? storeContext.CurrentStoreKey
                 : null;
-            var webhookUrl = BuildPublicUrl(websiteUrl, registeredProvider.Metadata.WebhookPath, activeStoreKey);
-            var returnUrl = BuildPublicUrl(websiteUrl, $"/checkout/return?invoiceId={invoiceId}&provider={Uri.EscapeDataString(providerAlias)}", storeKey: null);
+            var webhookPath = registeredProvider.Metadata.WebhookPath;
+            if (!string.IsNullOrWhiteSpace(webhookPath) && !string.IsNullOrWhiteSpace(activeStoreKey))
+            {
+                webhookPath = $"{webhookPath.TrimEnd('/')}/{Uri.EscapeDataString(activeStoreKey)}";
+            }
+
+            var webhookUrl = StoreUrlHelper.TryBuildOriginRootUrl(websiteUrl, webhookPath);
+            var returnUrl = StoreUrlHelper.TryBuildStorefrontUrl(
+                websiteUrl,
+                $"/checkout/return?invoiceId={invoiceId}&provider={Uri.EscapeDataString(providerAlias)}");
 
             var linkAmount = paymentDetails.BalanceDue;
             var request = new PaymentLinkRequest
@@ -190,6 +208,12 @@ public class PaymentLinkService(
                     if (latestPaymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
                     {
                         return "Cannot create payment link for an already paid or refunded invoice.";
+                    }
+
+                    if (latestPaymentDetails.Status == InvoicePaymentStatus.Authorized ||
+                        (latestPaymentDetails.TotalAuthorized > 0m && latestPaymentDetails.TotalAuthorized >= latestPaymentDetails.BalanceDue))
+                    {
+                        return "Cannot create payment link for an invoice with an existing authorized payment awaiting capture.";
                     }
 
                     if (latestPaymentDetails.BalanceDue <= 0m)
@@ -499,28 +523,5 @@ public class PaymentLinkService(
         }
 
         return rawValue.UnwrapJsonElement() as string;
-    }
-
-    private static string? BuildPublicUrl(string? websiteUrl, string path, string? storeKey)
-    {
-        if (string.IsNullOrWhiteSpace(websiteUrl) || string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
-        var trimmedBase = websiteUrl.Trim().TrimEnd('/');
-        if (!Uri.TryCreate(trimmedBase, UriKind.Absolute, out var baseUri) ||
-            (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
-        {
-            return null;
-        }
-
-        var normalizedPath = path.StartsWith('/') ? path : $"/{path}";
-        if (!string.IsNullOrWhiteSpace(storeKey))
-        {
-            normalizedPath = $"{normalizedPath.TrimEnd('/')}/{Uri.EscapeDataString(storeKey)}";
-        }
-
-        return $"{trimmedBase}{normalizedPath}";
     }
 }

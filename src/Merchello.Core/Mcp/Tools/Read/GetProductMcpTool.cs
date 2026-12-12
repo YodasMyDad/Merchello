@@ -3,6 +3,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Tools.Read;
@@ -33,16 +34,10 @@ public class GetProductMcpTool(
             return McpToolResult.Error("invalid_params", "A valid productRootId UUID is required.");
         }
 
-        if (storeContext != null &&
-            multiStoreService != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds != null && !allowedProductRootIds.Contains(productRootId.Value))
         {
-            var allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-            if (allowedProductRootIds != null && !allowedProductRootIds.Contains(productRootId.Value))
-            {
-                return McpToolResult.Error("not_found", $"Product root '{productRootId}' was not found.");
-            }
+            return McpToolResult.Error("not_found", $"Product root '{productRootId}' was not found.");
         }
 
         var detail = await productService.GetProductRootWithDetails(productRootId.Value, ct);

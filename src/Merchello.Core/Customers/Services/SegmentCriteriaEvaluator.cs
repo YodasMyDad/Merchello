@@ -4,6 +4,9 @@ using System.Text.Json;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +20,10 @@ namespace Merchello.Core.Customers.Services;
 /// </summary>
 public class SegmentCriteriaEvaluator(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ILogger<SegmentCriteriaEvaluator> logger) : ISegmentCriteriaEvaluator
+    ILogger<SegmentCriteriaEvaluator> logger,
+    IStoreContext? storeContext = null,
+    IExchangeRateCache? exchangeRateCache = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ISegmentCriteriaEvaluator
 {
     /// <inheritdoc />
     public async Task<bool> EvaluateAsync(Guid customerId, SegmentCriteriaSet criteriaSet, CancellationToken ct = default)
@@ -184,57 +190,114 @@ public class SegmentCriteriaEvaluator(
     /// </summary>
     private async Task<CustomerMetrics?> GetCustomerMetricsAsync(Guid customerId, CancellationToken ct)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
+
+        Customer? customer;
+        List<(decimal Amount, DateTime DateCreated, string StoreCurrencyCode, string CurrencyCode, string? Country)> invoiceStats;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var customer = await db.Customers
-                .AsNoTracking()
-                .Where(c => c.Id == customerId && !c.IsAnonymized)
-                .OrderBy(c => c.Id)
-                .FirstOrDefaultAsync(ct);
-
-            if (customer == null)
-                return null;
-
-            // Query order metrics (exclude deleted and cancelled invoices).
-            // Materialize minimal columns and aggregate in memory so SQLite avoids ef_sum/ef_min/ef_max
-            // while preserving exact decimal precision on .NET 11.
-            var invoiceStats = await db.Invoices
-                .AsNoTracking()
-                .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
-                .Select(i => new { Amount = i.TotalInStoreCurrency ?? i.Total, i.DateCreated })
-                .ToListAsync(ct);
-
-            var orderCount = invoiceStats.Count;
-            var totalSpend = invoiceStats.Sum(x => x.Amount);
-            var firstOrderDate = invoiceStats.Count > 0 ? invoiceStats.Min(x => x.DateCreated) : (DateTime?)null;
-            var lastOrderDate = invoiceStats.Count > 0 ? invoiceStats.Max(x => x.DateCreated) : (DateTime?)null;
-
-            // Get country from most recent invoice
-            var recentCountry = await db.Invoices
-                .AsNoTracking()
-                .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
-                .OrderByDescending(i => i.DateCreated)
-                .Select(i => i.BillingAddress.Country)
-                .FirstOrDefaultAsync(ct);
-
-            return new CustomerMetrics
+            (customer, invoiceStats) = await scope.ExecuteWithContextAsync(async db =>
             {
-                OrderCount = orderCount,
-                TotalSpend = totalSpend,
-                FirstOrderDate = firstOrderDate,
-                LastOrderDate = lastOrderDate,
-                DaysSinceLastOrder = lastOrderDate != null
-                    ? (DateTime.UtcNow.Date - lastOrderDate.Value.Date).Days
-                    : null,
-                DateCreated = customer.DateCreated,
-                Email = customer.Email,
-                Country = recentCountry,
-                Tags = customer.Tags
-            };
-        });
-        scope.Complete();
-        return result;
+                var foundCustomer = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Id == customerId && !c.IsAnonymized)
+                    .OrderBy(c => c.Id)
+                    .FirstOrDefaultAsync(ct);
+
+                if (foundCustomer == null)
+                    return ((Customer?)null, new List<(decimal, DateTime, string, string, string?)>());
+
+                var invoiceQuery = db.Invoices
+                    .AsNoTracking()
+                    .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled);
+
+                if (isConcreteStoreScope)
+                {
+                    invoiceQuery = invoiceQuery.ApplyStoreScope(storeContext, i => i.StoreId);
+                }
+
+                // Compute aggregates in memory because SQLite does not support EF's Min/Max/decimal Sum projections.
+                var rows = await invoiceQuery
+                    .Select(i => new
+                    {
+                        Amount = i.TotalInStoreCurrency ?? i.Total,
+                        i.DateCreated,
+                        i.StoreCurrencyCode,
+                        i.CurrencyCode,
+                        Country = i.BillingAddress.Country
+                    })
+                    .ToListAsync(ct);
+
+                var mapped = rows
+                    .Select(r => (r.Amount, r.DateCreated, r.StoreCurrencyCode, r.CurrencyCode, (string?)r.Country))
+                    .ToList();
+
+                return (foundCustomer, mapped);
+            });
+            scope.Complete();
+        }
+
+        if (customer == null)
+            return null;
+
+        var orderCount = invoiceStats.Count;
+        decimal totalSpend;
+
+        if (!isConcreteStoreScope && invoiceStats.Count > 0)
+        {
+            var distinctCurrencies = invoiceStats
+                .Select(x => NormalizeCurrencyCode(x.StoreCurrencyCode, x.CurrencyCode))
+                .Where(c => !string.IsNullOrEmpty(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var targetCurrency = await ResolveTargetCurrencyCodeAsync(distinctCurrencies.FirstOrDefault(), ct);
+            var needsConversion =
+                !string.IsNullOrEmpty(targetCurrency) &&
+                (distinctCurrencies.Count > 1 ||
+                 distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase)));
+
+            if (needsConversion && exchangeRateCache != null)
+            {
+                var rates = await ResolveConversionRatesAsync(distinctCurrencies, targetCurrency!, ct);
+                totalSpend = invoiceStats.Sum(x => ConvertAmount(
+                    x.Amount,
+                    NormalizeCurrencyCode(x.StoreCurrencyCode, x.CurrencyCode),
+                    targetCurrency!,
+                    rates));
+            }
+            else
+            {
+                totalSpend = invoiceStats.Sum(x => x.Amount);
+            }
+        }
+        else
+        {
+            totalSpend = invoiceStats.Sum(x => x.Amount);
+        }
+
+        var firstOrderDate = invoiceStats.Count > 0 ? invoiceStats.Min(x => x.DateCreated) : (DateTime?)null;
+        var lastOrderDate = invoiceStats.Count > 0 ? invoiceStats.Max(x => x.DateCreated) : (DateTime?)null;
+        var recentCountry = invoiceStats
+            .OrderByDescending(x => x.DateCreated)
+            .Select(x => x.Country)
+            .FirstOrDefault();
+
+        return new CustomerMetrics
+        {
+            OrderCount = orderCount,
+            TotalSpend = totalSpend,
+            FirstOrderDate = firstOrderDate,
+            LastOrderDate = lastOrderDate,
+            DaysSinceLastOrder = lastOrderDate != null
+                ? (DateTime.UtcNow.Date - lastOrderDate.Value.Date).Days
+                : null,
+            DateCreated = customer.DateCreated,
+            Email = customer.Email,
+            Country = recentCountry,
+            Tags = customer.Tags
+        };
     }
 
     private bool EvaluateCriterion(SegmentCriteria criterion, CustomerMetrics metrics)
@@ -457,6 +520,17 @@ public class SegmentCriteriaEvaluator(
         if (criteriaSet.Criteria.Count == 0)
             return new PaginatedList<Guid>([], 0, page, pageSize);
 
+        // In All-Stores mode with multi-currency invoices, normalize spend to a single target currency before evaluating spend criteria.
+        var multiCurrencyMatches = await TryEvaluateMultiCurrencyAllStoresAsync(criteriaSet, ct);
+        if (multiCurrencyMatches != null)
+        {
+            var pageIds = multiCurrencyMatches
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+            return new PaginatedList<Guid>(pageIds, multiCurrencyMatches.Count, page, pageSize);
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -616,6 +690,12 @@ public class SegmentCriteriaEvaluator(
         if (criteriaSet.Criteria.Count == 0)
             return 0;
 
+        var multiCurrencyMatches = await TryEvaluateMultiCurrencyAllStoresAsync(criteriaSet, ct);
+        if (multiCurrencyMatches != null)
+        {
+            return multiCurrencyMatches.Count;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -698,9 +778,13 @@ public class SegmentCriteriaEvaluator(
     /// Builds the base query that joins customers with their invoice aggregates.
     /// Uses LEFT JOIN so customers with no orders are included.
     /// </summary>
-    private static IQueryable<CustomerWithMetrics> BuildCustomerWithMetricsQuery(MerchelloDbContext db)
+    private IQueryable<CustomerWithMetrics> BuildCustomerWithMetricsQuery(MerchelloDbContext db)
     {
         var activeInvoices = db.Invoices.AsNoTracking().Where(i => !i.IsDeleted && !i.IsCancelled);
+        if (storeContext != null && !storeContext.IsAllStoresScope)
+        {
+            activeInvoices = activeInvoices.ApplyStoreScope(storeContext, i => i.StoreId);
+        }
 
         // Subquery for invoice aggregates per customer
         // Keep TotalSpend as double throughout for SQLite compatibility
@@ -885,8 +969,8 @@ public class SegmentCriteriaEvaluator(
                 }
 
                 // Skip coarse SQL pre-filter if the tag contains characters that System.Text.Json
-                // may escape as \uXXXX in TagsJson (e.g., quotes, backslashes, <, >, &, +, non-ASCII).
-                if (rawTag.Any(ch => ch > 127 || ch is '"' or '\\' or '<' or '>' or '&' or '+'))
+                // may escape as \uXXXX in TagsJson (including apostrophes encoded as \u0027 and control chars).
+                if (rawTag.Any(ch => ch < 32 || ch > 127 || ch is '"' or '\'' or '\\' or '<' or '>' or '&' or '+'))
                 {
                     return null;
                 }
@@ -1414,5 +1498,220 @@ public class SegmentCriteriaEvaluator(
             SegmentCriteriaOperator.IsNotEmpty => c => c.Tags.Count > 0,
             _ => _ => false
         };
+    }
+
+    private async Task<List<Guid>?> TryEvaluateMultiCurrencyAllStoresAsync(
+        SegmentCriteriaSet criteriaSet,
+        CancellationToken ct)
+    {
+        if (exchangeRateCache == null || (storeContext != null && !storeContext.IsAllStoresScope))
+        {
+            return null;
+        }
+
+        var hasSpendCriterion = criteriaSet.Criteria.Any(c =>
+            string.Equals(c.Field, nameof(SegmentCriteriaField.TotalSpend), StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(c.Field, nameof(SegmentCriteriaField.AverageOrderValue), StringComparison.OrdinalIgnoreCase));
+        if (!hasSpendCriterion)
+        {
+            return null;
+        }
+
+        List<string> distinctCurrencies;
+        using (var currencyScope = efCoreScopeProvider.CreateScope())
+        {
+            var pairs = await currencyScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => !i.IsDeleted && !i.IsCancelled)
+                    .Select(i => new { i.StoreCurrencyCode, i.CurrencyCode })
+                    .Distinct()
+                    .ToListAsync(ct));
+            currencyScope.Complete();
+
+            distinctCurrencies = pairs
+                .Select(p => NormalizeCurrencyCode(p.StoreCurrencyCode, p.CurrencyCode))
+                .Where(c => !string.IsNullOrEmpty(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        if (distinctCurrencies.Count == 0)
+        {
+            return null;
+        }
+
+        var targetCurrency = await ResolveTargetCurrencyCodeAsync(distinctCurrencies[0], ct);
+        if (string.IsNullOrEmpty(targetCurrency))
+        {
+            return null;
+        }
+
+        var needsConversion = distinctCurrencies.Count > 1 ||
+            distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase));
+        if (!needsConversion)
+        {
+            return null;
+        }
+
+        var rates = await ResolveConversionRatesAsync(distinctCurrencies, targetCurrency, ct);
+
+        List<(Guid Id, string Email, DateTime DateCreated, string? TagsJson)> customers;
+        List<(Guid CustomerId, decimal Amount, DateTime DateCreated, string StoreCurrencyCode, string CurrencyCode, string? Country)> invoices;
+
+        using (var dataScope = efCoreScopeProvider.CreateScope())
+        {
+            (customers, invoices) = await dataScope.ExecuteWithContextAsync(async db =>
+            {
+                var customerRows = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => !c.IsAnonymized)
+                    .OrderBy(c => c.DateCreated)
+                    .ThenBy(c => c.Id)
+                    .Select(c => new { c.Id, c.Email, c.DateCreated, c.TagsJson })
+                    .ToListAsync(ct);
+
+                var invoiceRows = await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => !i.IsDeleted && !i.IsCancelled)
+                    .Select(i => new
+                    {
+                        i.CustomerId,
+                        Amount = i.TotalInStoreCurrency ?? i.Total,
+                        i.DateCreated,
+                        i.StoreCurrencyCode,
+                        i.CurrencyCode,
+                        Country = i.BillingAddress.Country
+                    })
+                    .ToListAsync(ct);
+
+                return (
+                    customerRows.Select(c => (c.Id, c.Email, c.DateCreated, c.TagsJson)).ToList(),
+                    invoiceRows.Select(i => (i.CustomerId, i.Amount, i.DateCreated, i.StoreCurrencyCode, i.CurrencyCode, (string?)i.Country)).ToList());
+            });
+            dataScope.Complete();
+        }
+
+        var invoicesByCustomer = invoices
+            .GroupBy(i => i.CustomerId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var utcToday = DateTime.UtcNow.Date;
+        List<Guid> matchedIds = [];
+
+        foreach (var c in customers)
+        {
+            invoicesByCustomer.TryGetValue(c.Id, out var custInvoices);
+            var orderCount = custInvoices?.Count ?? 0;
+            var totalSpend = custInvoices != null
+                ? custInvoices.Sum(x => ConvertAmount(
+                    x.Amount,
+                    NormalizeCurrencyCode(x.StoreCurrencyCode, x.CurrencyCode),
+                    targetCurrency,
+                    rates))
+                : 0m;
+            var firstOrderDate = custInvoices is { Count: > 0 } ? custInvoices.Min(x => x.DateCreated) : (DateTime?)null;
+            var lastOrderDate = custInvoices is { Count: > 0 } ? custInvoices.Max(x => x.DateCreated) : (DateTime?)null;
+            var recentCountry = custInvoices?
+                .OrderByDescending(x => x.DateCreated)
+                .Select(x => x.Country)
+                .FirstOrDefault();
+
+            var metrics = new CustomerMetrics
+            {
+                OrderCount = orderCount,
+                TotalSpend = totalSpend,
+                FirstOrderDate = firstOrderDate,
+                LastOrderDate = lastOrderDate,
+                DaysSinceLastOrder = lastOrderDate != null ? (utcToday - lastOrderDate.Value.Date).Days : null,
+                DateCreated = c.DateCreated,
+                Email = c.Email,
+                Country = recentCountry,
+                Tags = ParseTags(c.TagsJson)
+            };
+
+            if (EvaluateCriteriaSet(criteriaSet, metrics))
+            {
+                matchedIds.Add(c.Id);
+            }
+        }
+
+        return matchedIds;
+    }
+
+    private static string NormalizeCurrencyCode(string? storeCurrencyCode, string? currencyCode)
+    {
+        var raw = !string.IsNullOrWhiteSpace(storeCurrencyCode) ? storeCurrencyCode : currencyCode;
+        return string.IsNullOrWhiteSpace(raw) ? string.Empty : raw.Trim().ToUpperInvariant();
+    }
+
+    private async Task<string?> ResolveTargetCurrencyCodeAsync(string? fallbackCurrency, CancellationToken ct)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                return runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(fallbackCurrency) ? null : fallbackCurrency.Trim().ToUpperInvariant();
+    }
+
+    private async Task<Dictionary<string, decimal?>> ResolveConversionRatesAsync(
+        IReadOnlyCollection<string> currencies,
+        string targetCurrency,
+        CancellationToken ct)
+    {
+        var rates = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var currency in currencies)
+        {
+            if (string.IsNullOrWhiteSpace(currency) ||
+                string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                rates[currency] = 1m;
+                continue;
+            }
+
+            if (exchangeRateCache == null)
+            {
+                rates[currency] = null;
+                continue;
+            }
+
+            var rate = await exchangeRateCache.GetRateAsync(currency, targetCurrency, ct);
+            if (rate is null or <= 0m)
+            {
+                logger.LogWarning(
+                    "Unable to convert segment spend from {FromCurrency} to {ToCurrency}: exchange rate unavailable; excluding unconvertible foreign spend.",
+                    currency,
+                    targetCurrency);
+                rates[currency] = null;
+            }
+            else
+            {
+                rates[currency] = rate.Value;
+            }
+        }
+
+        return rates;
+    }
+
+    private static decimal ConvertAmount(
+        decimal amount,
+        string currency,
+        string targetCurrency,
+        Dictionary<string, decimal?> rates)
+    {
+        if (string.IsNullOrWhiteSpace(currency) ||
+            string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return amount;
+        }
+
+        return rates.TryGetValue(currency, out var rate) && rate is > 0m
+            ? amount * rate.Value
+            : 0m;
     }
 }

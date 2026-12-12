@@ -689,6 +689,18 @@ public class CheckoutApiController(
             });
         }
 
+        var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+        var ipRateLimit = rateLimiter.TryAcquire($"discount-code-ip:{clientIp}", 15, TimeSpan.FromMinutes(1));
+        if (!ipRateLimit.IsAllowed)
+        {
+            logger.LogWarning("Discount code IP rate limit exceeded for IP {ClientIp}", clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyDiscountResponseDto
+            {
+                Success = false,
+                Message = "Too many discount code attempts. Please try again later."
+            });
+        }
+
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket == null)
         {
@@ -1231,7 +1243,7 @@ public class CheckoutApiController(
 
                     if (!string.IsNullOrWhiteSpace(richTextJson))
                     {
-                        var html = richTextJson.ToTipTapHtml(richTextRenderer);
+                        var html = await richTextRenderer.RenderAsync(richTextJson);
                         return Ok(new { success = true, html = html.ToHtmlString() });
                     }
                 }
@@ -1377,12 +1389,22 @@ public class CheckoutApiController(
             });
         }
 
-        // Rate limit by IP and email to mitigate credential stuffing and brute-force attacks
+        // Rate limit by IP first (short-circuit before allocating per-account buckets) to mitigate credential stuffing and bucket-eviction floods
         var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var ipRateLimit = rateLimiter.TryAcquire($"checkout-sign-in-ip:{clientIp}", 30, TimeSpan.FromMinutes(5));
+        if (!ipRateLimit.IsAllowed)
+        {
+            logger.LogWarning("Checkout sign-in IP rate limit exceeded for IP {ClientIp}", clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new SignInResultDto
+            {
+                Success = false,
+                ErrorMessage = "Too many sign-in attempts. Please try again later."
+            });
+        }
+
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var accountRateLimit = rateLimiter.TryAcquire($"checkout-sign-in:{clientIp}:{normalizedEmail}", 10, TimeSpan.FromMinutes(5));
-        if (!ipRateLimit.IsAllowed || !accountRateLimit.IsAllowed)
+        if (!accountRateLimit.IsAllowed)
         {
             logger.LogWarning("Checkout sign-in rate limit exceeded for IP {ClientIp}", clientIp);
             return StatusCode(StatusCodes.Status429TooManyRequests, new SignInResultDto

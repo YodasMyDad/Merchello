@@ -33,6 +33,17 @@ public interface IDraftOrderService
         Task.FromResult(false);
 
     /// <summary>
+    /// Classifies the payment state of the checkout invoice a draft order was converted into, so the payment link is
+    /// never reused while that invoice is paid or a payment on it is still in progress.
+    /// The default fails closed: any active converted invoice is reported as <see cref="DraftOrderCheckoutPaymentState.PaymentInProgress"/>.
+    /// </summary>
+    /// <param name="convertedInvoice">The draft's converted invoice (with payments loaded), or <c>null</c> when there is none.</param>
+    DraftOrderCheckoutPaymentState GetConvertedInvoicePaymentState(Invoice? convertedInvoice) =>
+        convertedInvoice is { IsDeleted: false, IsCancelled: false }
+            ? DraftOrderCheckoutPaymentState.PaymentInProgress
+            : DraftOrderCheckoutPaymentState.None;
+
+    /// <summary>
     /// Deletes a non-completed draft order and releases any held inventory.
     /// </summary>
     Task<CrudResult<bool>> DeleteAsync(Guid id, CancellationToken ct = default)

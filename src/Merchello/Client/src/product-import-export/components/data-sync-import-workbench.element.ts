@@ -38,9 +38,13 @@ import {
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 type WorkbenchStep = 1 | 2 | 3 | 4 | 5;
+
+/** Consecutive failed status polls tolerated before polling gives up (transient 5xx / network blips). */
+const MAX_CONSECUTIVE_POLL_FAILURES = 5;
 
 @customElement("merchello-data-sync-import-workbench")
 export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(LitElement) {
@@ -76,7 +80,32 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   #studioContext?: MerchelloProductImportExportWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
   #pollTimer?: ReturnType<typeof setInterval>;
+  #pollRunId?: string;
+  #pollFailureCount = 0;
   #isConnected = false;
+  #loadGeneration = 0;
+
+  #handleStoreChanged = (): void => {
+    if (!this.#isConnected) return;
+    this.#loadGeneration++;
+    this._resetSessionState();
+    this._presets = [];
+    this._warehouses = [];
+    this._taxGroups = [];
+    void this._loadReferenceData();
+  };
+
+  private _resetSessionState(): void {
+    this._stopPolling();
+    this._session = null;
+    this._activeRun = null;
+    this._gridPage = null;
+    this._gridPageNum = 1;
+    this._pendingCellEdits = new Map();
+    this._confirmRevert = false;
+    this._errorMessage = null;
+    this._step = 1;
+  }
 
   constructor() {
     super();
@@ -94,8 +123,17 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       });
 
       this.observe(ctx.activeSession, (session) => {
-        if (session && session.id !== this._session?.id) {
+        if (!session) {
+          if (this._session || this._activeRun) {
+            this._resetSessionState();
+          }
+          return;
+        }
+        if (session.id !== this._session?.id) {
+          this._stopPolling();
           this._session = session;
+          this._activeRun = null;
+          this._gridPage = null;
           this._entityType = session.entityType;
           this._adapterAlias = session.sourceAdapterAlias;
           this._step = 1;
@@ -140,6 +178,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._loadReferenceData();
     void this._loadDeepLinkedSession();
   }
@@ -149,8 +188,9 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const sessionId = params.get("sessionId")?.trim();
     if (!sessionId || this._session?.id === sessionId) return;
 
+    const generation = this.#loadGeneration;
     const { data, error } = await MerchelloApi.getDataSyncSession(sessionId);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
 
     if (error || !data) {
       this._errorMessage =
@@ -170,6 +210,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._stopPolling();
   }
 
@@ -178,21 +219,24 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       clearInterval(this.#pollTimer);
       this.#pollTimer = undefined;
     }
+    this.#pollRunId = undefined;
   }
 
   private async _loadReferenceData(): Promise<void> {
+    const generation = this.#loadGeneration;
     const [whRes, taxRes] = await Promise.all([
       MerchelloApi.getWarehousesList(),
       MerchelloApi.getTaxGroups(),
     ]);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
     this._warehouses = whRes.data ?? [];
     this._taxGroups = taxRes.data ?? [];
   }
 
   private async _loadPresets(entityType: DataSyncEntityType): Promise<void> {
+    const generation = this.#loadGeneration;
     const { data } = await MerchelloApi.getDataSyncPresets(entityType);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
     this._presets = data ?? [];
   }
 
@@ -452,15 +496,42 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
   private _startPolling(runId: string): void {
     this._stopPolling();
+    this.#pollFailureCount = 0;
+    this.#pollRunId = runId;
     this.#pollTimer = setInterval(() => {
       this._refreshRunDetails(runId);
     }, 1500);
   }
 
   private async _refreshRunDetails(runId: string): Promise<void> {
-    const { data } = await MerchelloApi.getDataSyncRun(runId);
-    if (!this.#isConnected || !data) return;
+    const generation = this.#loadGeneration;
+    const { data, error, statusCode } = await MerchelloApi.getDataSyncRun(runId);
+    // Disconnecting and store switches stop polling themselves.
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
 
+    if (this._activeRun?.id !== runId) {
+      // Stale response for a run that is no longer active. Stop only a timer that is still polling that
+      // run; a newer run's timer must keep going.
+      if (this.#pollRunId === runId) {
+        this._stopPolling();
+      }
+      return;
+    }
+
+    if (error || !data) {
+      // Keep polling through transient failures; give up only when the run is definitively unreachable
+      // (403/404) or the failures persist.
+      this.#pollFailureCount++;
+      if (statusCode === 403 || statusCode === 404 || this.#pollFailureCount >= MAX_CONSECUTIVE_POLL_FAILURES) {
+        this._stopPolling();
+        this._errorMessage =
+          error?.message ??
+          localizeTerm(this, "merchelloImportExport_unableToLoadRunHistory", "Unable to load run history.");
+      }
+      return;
+    }
+
+    this.#pollFailureCount = 0;
     this._activeRun = data;
     if (data.status !== DataSyncRunStatus.Queued && data.status !== DataSyncRunStatus.Running) {
       this._stopPolling();

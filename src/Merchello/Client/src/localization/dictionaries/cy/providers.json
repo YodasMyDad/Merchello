@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Methwyd â chadarnhau gosod y gladdgell.",
     "noVaultedMethodAvailable": "Dim dull yn y gladdgell ar gael.",
     "failedToChargeVaultedMethod": "Methwyd â chodi tâl ar y dull yn y gladdgell.",
-    "failedToDeleteVaultedMethod": "Methwyd â dileu'r dull yn y gladdgell"
+    "failedToDeleteVaultedMethod": "Methwyd â dileu'r dull yn y gladdgell",
+    "testDisabledLiveMode": "Galluogwch y Modd Prawf yn gosodiadau'r darparwr cyn rhedeg profion.",
+    "liveModeTestingBlocked": "Mae profi wedi'i analluogi tra bod y darparwr hwn yn y modd byw. Galluogwch y Modd Prawf yn gosodiadau'r darparwr i redeg gweithrediadau prawf."
   },
   "merchelloTax": {
     "loadingProviders": "Yn llwytho darparwyr treth...",

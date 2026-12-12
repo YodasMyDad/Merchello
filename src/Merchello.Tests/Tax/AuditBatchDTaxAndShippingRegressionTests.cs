@@ -365,6 +365,13 @@ public class AuditBatchDTaxAndShippingRegressionTests : IClassFixture<ServiceTes
                 invoice.Total.ShouldBe(30.00m);
                 invoice.Total.ShouldBe(draft.Total);
 
+                // S14-05: Assert persisted Order.ShippingCost reconciles with stripped £10.00 net shipping
+                await using (var initialOrderDb = _fixture.CreateDbContext())
+                {
+                    var initialOrder = await initialOrderDb.Orders.SingleAsync(o => o.InvoiceId == invoice.Id);
+                    initialOrder.ShippingCost.ShouldBe(10.00m);
+                }
+
                 // 4. InvoiceEditService: GetInvoiceForEdit, PreviewInvoiceEdit, and EditInvoice preserve £10 stripped shipping & £30 total
                 _fixture.DbContext.ChangeTracker.Clear();
                 var editView = await _invoiceEditService.GetInvoiceForEditAsync(invoice.Id);
@@ -408,10 +415,11 @@ public class AuditBatchDTaxAndShippingRegressionTests : IClassFixture<ServiceTes
 
                 await using (var verifyDb1 = _fixture.CreateDbContext())
                 {
-                    var afterFirstEdit = await verifyDb1.Invoices.SingleAsync(i => i.Id == invoice.Id);
+                    var afterFirstEdit = await verifyDb1.Invoices.Include(i => i.Orders).SingleAsync(i => i.Id == invoice.Id);
                     afterFirstEdit.AdjustedSubTotal.ShouldBe(20.00m);
                     afterFirstEdit.Tax.ShouldBe(0m);
                     afterFirstEdit.Total.ShouldBe(40.00m); // £20 product + £20 stripped shipping (£24 / 1.20)
+                    afterFirstEdit.Orders!.Single().ShippingCost.ShouldBe(20.00m);
                 }
 
                 var editBackTo12 = await _invoiceEditService.EditInvoiceAsync(new EditInvoiceParameters
@@ -435,10 +443,11 @@ public class AuditBatchDTaxAndShippingRegressionTests : IClassFixture<ServiceTes
                 editBackTo12.Success.ShouldBeTrue();
 
                 await using var verifyDb = _fixture.CreateDbContext();
-                var persistedInvoice = await verifyDb.Invoices.SingleAsync(i => i.Id == invoice.Id);
+                var persistedInvoice = await verifyDb.Invoices.Include(i => i.Orders).SingleAsync(i => i.Id == invoice.Id);
                 persistedInvoice.AdjustedSubTotal.ShouldBe(20.00m);
                 persistedInvoice.Tax.ShouldBe(0m);
                 persistedInvoice.Total.ShouldBe(30.00m);
+                persistedInvoice.Orders!.Single().ShippingCost.ShouldBe(10.00m);
             });
     }
 

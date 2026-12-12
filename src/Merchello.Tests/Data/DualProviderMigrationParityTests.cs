@@ -70,14 +70,14 @@ public class DualProviderMigrationParityTests : IClassFixture<ServiceTestFixture
                 mismatches.Add($"{left.Name}: table name mismatch (SQLite='{left.GetTableName()}', SqlServer='{right.GetTableName()}')");
             }
 
-            // Properties: name, CLR type, nullability, max length
+            // Properties: name, column name, CLR type, nullability, max length, precision, scale, concurrency, defaults
             var leftProps = left.GetProperties()
                 .OrderBy(p => p.Name, StringComparer.Ordinal)
-                .Select(p => $"{p.Name}:{p.ClrType.FullName}:nullable={p.IsNullable}:maxLen={p.GetMaxLength()}")
+                .Select(DescribeProperty)
                 .ToList();
             var rightProps = right.GetProperties()
                 .OrderBy(p => p.Name, StringComparer.Ordinal)
-                .Select(p => $"{p.Name}:{p.ClrType.FullName}:nullable={p.IsNullable}:maxLen={p.GetMaxLength()}")
+                .Select(DescribeProperty)
                 .ToList();
 
             if (!leftProps.SequenceEqual(rightProps))
@@ -153,29 +153,67 @@ public class DualProviderMigrationParityTests : IClassFixture<ServiceTestFixture
     }
 
     [Fact]
-    public void S14_07_BothProviders_HaveNoPendingModelChanges()
+    public void S14_04_BothProviders_HaveNoPendingModelChanges()
     {
-        var sqliteOptions = new DbContextOptionsBuilder<MerchelloDbContext>()
-            .UseSqlite(
-                "Data Source=:memory:",
-                sqlite => sqlite.MigrationsAssembly(typeof(SqliteMigrationProvider).Assembly.GetName().Name))
-            .Options;
+        using var sqliteDb = new SqliteDbContextFactory().CreateDbContext([]);
+        using var sqlServerDb = new SqlServerDbContextFactory().CreateDbContext([]);
 
-        using (var sqliteContext = new MerchelloDbContext(sqliteOptions))
+        AssertNoPendingModelChanges(sqliteDb, "SQLite");
+        AssertNoPendingModelChanges(sqlServerDb, "SQL Server");
+    }
+
+    private static void AssertNoPendingModelChanges(MerchelloDbContext dbContext, string providerName)
+    {
+        var migrationsAssembly = dbContext.GetService<IMigrationsAssembly>();
+        var modelDiffer = dbContext.GetService<IMigrationsModelDiffer>();
+        var designTimeModel = dbContext.GetService<IDesignTimeModel>();
+        var runtimeInitializer = dbContext.GetService<IModelRuntimeInitializer>();
+
+        migrationsAssembly.ModelSnapshot.ShouldNotBeNull(
+            $"{providerName} migrations assembly must contain a ModelSnapshot.");
+
+        var snapshotModel = runtimeInitializer.Initialize(migrationsAssembly.ModelSnapshot.Model);
+        var differences = modelDiffer.GetDifferences(
+            snapshotModel.GetRelationalModel(),
+            designTimeModel.Model.GetRelationalModel());
+
+        var diffSummary = string.Join(
+            Environment.NewLine,
+            differences.Select(op => op.GetType().Name));
+
+        differences.ShouldBeEmpty(
+            $"{providerName} has pending EF Core model changes not captured by a migration. Run .\\scripts\\add-migration.ps1 on v17/main.{Environment.NewLine}{diffSummary}");
+
+        dbContext.Database.HasPendingModelChanges().ShouldBeFalse(
+            $"{providerName} Database.HasPendingModelChanges() returned true.");
+    }
+
+    private static string DescribeProperty(IProperty property)
+    {
+        var defaultVal = NormalizeDefaultValue(property.GetDefaultValue());
+        var defaultSql = NormalizeDefaultValueSql(property.GetDefaultValueSql());
+        return $"{property.Name}:col={property.GetColumnName()}:{property.ClrType.FullName}:nullable={property.IsNullable}:maxLen={property.GetMaxLength()}:prec={property.GetPrecision()}:scale={property.GetScale()}:concurrency={property.IsConcurrencyToken}:def={defaultVal}:defSql={defaultSql}";
+    }
+
+    private static string NormalizeDefaultValue(object? value)
+    {
+        return value switch
         {
-            sqliteContext.Database.HasPendingModelChanges().ShouldBeFalse(
-                "SQLite MerchelloDbContext has pending EF Core model changes relative to its compiled ModelSnapshot.");
+            null => string.Empty,
+            bool b => b ? "true" : "false",
+            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            _ => value.ToString() ?? string.Empty
+        };
+    }
+
+    private static string NormalizeDefaultValueSql(string? sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            return string.Empty;
         }
 
-        var sqlServerOptions = new DbContextOptionsBuilder<MerchelloDbContext>()
-            .UseSqlServer(
-                "Server=(localdb)\\MSSQLLocalDB;Database=MerchelloPendingModelCheck;Trusted_Connection=True;",
-                sql => sql.MigrationsAssembly(typeof(SqlServerMigrationProvider).Assembly.GetName().Name))
-            .Options;
-
-        using var sqlServerContext = new MerchelloDbContext(sqlServerOptions);
-        sqlServerContext.Database.HasPendingModelChanges().ShouldBeFalse(
-            "SQL Server MerchelloDbContext has pending EF Core model changes relative to its compiled ModelSnapshot.");
+        return sql.Trim().Trim('(', ')').Trim();
     }
 
     private static List<string> GetMigrationIds(Assembly assembly)

@@ -75,6 +75,37 @@ export function isConfirmedStripePaymentIntentStatus(status: string | undefined 
   return typeof status === "string" && CONFIRMED_STRIPE_INTENT_STATUSES.has(status);
 }
 
+export function resolveAdapterCheckoutPath(subPath: string): string {
+  const configuredBase = window.MerchelloPayment?.checkoutBaseUrl?.trim() || "/checkout";
+  const normalizedBase = configuredBase.replace(/\/+$/, "") || "/checkout";
+  const trimmed = (subPath || "").trim();
+  if (!trimmed) {
+    return normalizedBase;
+  }
+
+  // Already prefixed with the configured store checkout base (e.g. "/eu/checkout/...")
+  const lowerTrimmed = trimmed.toLowerCase();
+  const lowerBase = normalizedBase.toLowerCase();
+  if (
+    lowerTrimmed === lowerBase ||
+    lowerTrimmed.startsWith(`${lowerBase}/`) ||
+    lowerTrimmed.startsWith(`${lowerBase}?`)
+  ) {
+    return trimmed;
+  }
+
+  // Strip default "/checkout" prefix before re-attaching store-scoped checkout base
+  if (lowerTrimmed === "/checkout") {
+    return normalizedBase;
+  }
+  if (lowerTrimmed.startsWith("/checkout/") || lowerTrimmed.startsWith("/checkout?")) {
+    return `${normalizedBase}${trimmed.slice("/checkout".length)}`;
+  }
+
+  const normalizedSuffix = trimmed.startsWith("/") || trimmed.startsWith("?") ? trimmed : `/${trimmed}`;
+  return `${normalizedBase}${normalizedSuffix}`;
+}
+
 export function buildStripePendingReturnResult(
   invoiceId: string,
   providerAlias = "stripe",
@@ -83,7 +114,9 @@ export function buildStripePendingReturnResult(
     success: true,
     status: "pending",
     invoiceId,
-    redirectUrl: `/checkout/return?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
+    redirectUrl: resolveAdapterCheckoutPath(
+      `return?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
+    ),
   };
 }
 
@@ -330,11 +363,18 @@ export function getCustomerContext(): PaymentCustomerContext | null {
 }
 
 export function safeAdapterRedirect(url: string): void {
+  const trimmed = (url || "").trim();
+  const lower = trimmed.toLowerCase();
+  const resolvedUrl =
+    lower === "/checkout" || lower.startsWith("/checkout/") || lower.startsWith("/checkout?")
+      ? resolveAdapterCheckoutPath(trimmed)
+      : trimmed;
+
   if (window.MerchelloPayment?.safeRedirect) {
-    window.MerchelloPayment.safeRedirect(url, { allowExternal: true });
+    window.MerchelloPayment.safeRedirect(resolvedUrl, { allowExternal: true });
     return;
   }
-  safeRedirect(url, { allowExternal: true });
+  safeRedirect(resolvedUrl, { allowExternal: true });
 }
 
 export async function fetchWithTimeout(

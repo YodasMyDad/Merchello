@@ -11,6 +11,7 @@ using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Middleware;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -338,12 +339,9 @@ public partial class WellKnownController(
             configuredBaseUrl = runtimeSettings?.Merchello.Store.WebsiteUrl;
         }
 
-        if (!string.IsNullOrWhiteSpace(configuredBaseUrl) &&
-            Uri.TryCreate(configuredBaseUrl.Trim(), UriKind.Absolute, out var parsed) &&
-            (string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        if (StoreUrlHelper.NormalizeOriginRoot(configuredBaseUrl, settings.Value.RequireHttps) is { } originRoot)
         {
-            return parsed.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+            return originRoot;
         }
 
         var scheme = settings.Value.RequireHttps ? Uri.UriSchemeHttps : Request.Scheme;

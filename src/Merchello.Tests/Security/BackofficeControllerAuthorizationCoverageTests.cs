@@ -61,9 +61,7 @@ public class BackofficeControllerAuthorizationCoverageTests
         "DataSyncApiController.UpdateSession",
         "DataSyncApiController.GetSessionGrid",
         "DataSyncApiController.PatchSessionCells",
-        "DataSyncApiController.AutoMap",
         "DataSyncApiController.ApplyAutoFix",
-        "DataSyncApiController.ValidateSession",
         "DataSyncApiController.CommitSession",
         "DataSyncApiController.StartExport",
         "DataSyncApiController.GetRuns",
@@ -78,6 +76,16 @@ public class BackofficeControllerAuthorizationCoverageTests
         "DataSyncApiController.DownloadTemplate",
         "StoresApiController.GetAccessibleStores",
         "LocalizationApiController.GetLanguages",
+    };
+
+    /// <summary>
+    /// Explicitly audited public webhook receivers mounted under <c>umbraco/merchello/webhooks/*</c>
+    /// that authenticate via cryptographic webhook signatures rather than backoffice cookie sessions.
+    /// </summary>
+    private static readonly HashSet<string> AuditedPublicUmbracoWebhookControllers = new(StringComparer.Ordinal)
+    {
+        "FulfilmentWebhookController",
+        "PaymentWebhookController"
     };
 
     private static readonly string[] MerchelloAssemblyNames =
@@ -100,8 +108,13 @@ public class BackofficeControllerAuthorizationCoverageTests
         baseAuthorize.ShouldContain(MerchelloAuthorizationPolicies.SectionAccessMerchello);
         typeof(MerchelloApiControllerBase).GetCustomAttribute<AllowAnonymousAttribute>(inherit: true).ShouldBeNull();
 
-        var controllers = typeof(MerchelloApiControllerBase).Assembly
-            .GetTypes()
+        var assemblies = MerchelloAssemblyNames
+            .Select(Assembly.Load)
+            .Distinct()
+            .ToList();
+
+        var controllers = assemblies
+            .SelectMany(a => a.GetTypes())
             .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
             .OrderBy(t => t.Name, StringComparer.Ordinal)
             .ToList();
@@ -111,6 +124,7 @@ public class BackofficeControllerAuthorizationCoverageTests
         var uncoveredActions = new List<string>();
         var unknownPolicies = new List<string>();
         var unexpectedAllowAnonymous = new List<string>();
+        var discoveredActionKeys = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var controller in controllers)
         {
@@ -120,18 +134,23 @@ public class BackofficeControllerAuthorizationCoverageTests
             }
 
             var classPolicies = controller
-                .GetCustomAttributes<AuthorizeAttribute>(inherit: false)
+                .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
                 .Select(a => a.Policy)
                 .Where(p => !string.IsNullOrWhiteSpace(p))
                 .ToList();
 
             var actions = controller
-                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                .Where(m => !m.IsSpecialName && m.GetCustomAttributes<HttpMethodAttribute>(inherit: true).Any());
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(m => !m.IsSpecialName &&
+                            m.DeclaringType != typeof(ControllerBase) &&
+                            m.DeclaringType != typeof(object) &&
+                            (m.GetCustomAttributes(inherit: true).OfType<IActionHttpMethodProvider>().Any() ||
+                             m.GetCustomAttributes(inherit: true).OfType<IRouteTemplateProvider>().Any()));
 
             foreach (var action in actions)
             {
                 var actionKey = $"{controller.Name}.{action.Name}";
+                discoveredActionKeys.Add(actionKey);
                 if (action.GetCustomAttribute<AllowAnonymousAttribute>(inherit: true) != null)
                 {
                     unexpectedAllowAnonymous.Add(actionKey);
@@ -170,11 +189,18 @@ public class BackofficeControllerAuthorizationCoverageTests
             }
         }
 
+        var staleAllowlistEntries = AuditedAllowlist
+            .Where(entry => !discoveredActionKeys.Contains(entry))
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
         unexpectedAllowAnonymous.ShouldBeEmpty(
             $"Backoffice controllers/actions must never carry [AllowAnonymous]: {string.Join(", ", unexpectedAllowAnonymous)}");
         unknownPolicies.ShouldBeEmpty();
         uncoveredActions.ShouldBeEmpty(
             $"Backoffice actions missing granular [Authorize(Policy = ...)] attribute: {string.Join(", ", uncoveredActions)}");
+        staleAllowlistEntries.ShouldBeEmpty(
+            $"AuditedAllowlist contains stale entries that no longer match any action: {string.Join(", ", staleAllowlistEntries)}");
     }
 
     [Fact]
@@ -195,10 +221,21 @@ public class BackofficeControllerAuthorizationCoverageTests
             foreach (var type in assembly.GetTypes().Where(t => !t.IsAbstract))
             {
                 if (typeof(ControllerBase).IsAssignableFrom(type) &&
-                    type.GetCustomAttribute<BackOfficeRouteAttribute>(inherit: true) != null &&
-                    !typeof(MerchelloApiControllerBase).IsAssignableFrom(type))
+                    !typeof(MerchelloApiControllerBase).IsAssignableFrom(type) &&
+                    !AuditedPublicUmbracoWebhookControllers.Contains(type.Name))
                 {
-                    strayBackofficeControllers.Add(type.FullName ?? type.Name);
+                    var hasBackOfficeRouteAttr = type.GetCustomAttribute<BackOfficeRouteAttribute>(inherit: true) != null;
+                    var hasUmbracoRouteTemplate = type
+                        .GetCustomAttributes(inherit: true)
+                        .OfType<IRouteTemplateProvider>()
+                        .Any(r => !string.IsNullOrWhiteSpace(r.Template) &&
+                                  (r.Template.StartsWith("umbraco/", StringComparison.OrdinalIgnoreCase) ||
+                                   r.Template.StartsWith("/umbraco/", StringComparison.OrdinalIgnoreCase)));
+
+                    if (hasBackOfficeRouteAttr || hasUmbracoRouteTemplate)
+                    {
+                        strayBackofficeControllers.Add(type.FullName ?? type.Name);
+                    }
                 }
 
                 if (typeof(Hub).IsAssignableFrom(type))

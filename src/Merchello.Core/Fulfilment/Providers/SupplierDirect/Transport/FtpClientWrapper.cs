@@ -1,4 +1,5 @@
 using FluentFTP;
+using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Fulfilment.Providers.SupplierDirect.Transport;
@@ -8,21 +9,38 @@ namespace Merchello.Core.Fulfilment.Providers.SupplierDirect.Transport;
 /// </summary>
 public sealed class FtpClientWrapper : IFtpClient
 {
-    private readonly AsyncFtpClient _client;
+    private readonly PinnedAsyncFtpClient _client;
     private readonly FtpConnectionSettings _settings;
     private readonly ILogger<FtpClientWrapper> _logger;
     private bool _disposed;
 
+    /// <summary>The validated IP address sockets are pinned to, or null when the host name is resolved at connect time.</summary>
+    internal string? ResolvedConnectAddress => _client.PinnedAddress;
+
     public FtpClientWrapper(FtpConnectionSettings settings, ILogger<FtpClientWrapper> logger)
+        : this(settings, logger, resolvedConnectAddress: null)
+    {
+    }
+
+    /// <param name="settings">Connection settings; FTPS certificates are always validated against <see cref="FtpConnectionSettings.Host"/>.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="resolvedConnectAddress">
+    /// Pre-validated IP address to connect to instead of re-resolving <see cref="FtpConnectionSettings.Host"/> (DNS-rebinding protection).
+    /// </param>
+    public FtpClientWrapper(
+        FtpConnectionSettings settings,
+        ILogger<FtpClientWrapper> logger,
+        string? resolvedConnectAddress)
     {
         _settings = settings;
         _logger = logger;
 
-        _client = new AsyncFtpClient(
+        _client = new PinnedAsyncFtpClient(
             _settings.Host,
             _settings.Username,
             _settings.Password,
-            _settings.Port)
+            _settings.Port,
+            resolvedConnectAddress)
         {
             Config = new FtpConfig
             {
@@ -44,6 +62,7 @@ public sealed class FtpClientWrapper : IFtpClient
     {
         try
         {
+            await EnsureHostAllowedAsync(ct);
             await _client.Connect(ct);
 
             var exists = await _client.DirectoryExists(_settings.RemotePath, ct);
@@ -75,6 +94,7 @@ public sealed class FtpClientWrapper : IFtpClient
     {
         if (!_client.IsConnected)
         {
+            await EnsureHostAllowedAsync(ct);
             await _client.Connect(ct);
         }
 
@@ -108,10 +128,23 @@ public sealed class FtpClientWrapper : IFtpClient
     {
         if (!_client.IsConnected)
         {
+            await EnsureHostAllowedAsync(ct);
             await _client.Connect(ct);
         }
 
         return await _client.FileExists(remotePath, ct);
+    }
+
+    private async Task EnsureHostAllowedAsync(CancellationToken ct)
+    {
+        var (isValid, _, error) = await UrlSecurityValidator.TryResolveAndValidatePublicHostAsync(
+            _settings.Host,
+            _settings.Port,
+            ct);
+        if (!isValid)
+        {
+            throw new InvalidOperationException($"FTP connection blocked: {error}");
+        }
     }
 
     /// <inheritdoc />

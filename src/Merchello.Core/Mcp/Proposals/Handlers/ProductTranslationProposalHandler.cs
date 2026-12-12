@@ -6,6 +6,7 @@ using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -247,12 +248,7 @@ public class ProductTranslationProposalHandler(
 
     private async Task<bool> IsProductRootAllowedInStoreAsync(Guid productRootId, CancellationToken ct)
     {
-        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return true;
-        }
-
-        var allowed = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+        var allowed = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
         return allowed == null || allowed.Contains(productRootId);
     }
 

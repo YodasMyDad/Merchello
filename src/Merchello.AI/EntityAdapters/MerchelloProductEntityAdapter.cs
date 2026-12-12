@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Merchello.AI.Security;
+using Merchello.Core.Authorization;
 using Merchello.Core.Products.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.EntityAdapter;
@@ -28,6 +29,12 @@ public sealed class MerchelloProductEntityAdapter(IServiceScopeFactory serviceSc
         CancellationToken cancellationToken = default)
     {
         using var scope = serviceScopeFactory.CreateScope();
+        var authorizer = scope.ServiceProvider.GetService<IMerchelloAIToolAuthorizer>();
+        if (authorizer is not null && !authorizer.HasPermission(MerchelloPermissions.Catalog.Read))
+        {
+            return [];
+        }
+
         var productTypeService = scope.ServiceProvider.GetRequiredService<IProductTypeService>();
         var productTypes = await productTypeService.GetProductTypes(cancellationToken);
 

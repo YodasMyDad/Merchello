@@ -246,7 +246,7 @@ public class DefaultOrderGroupingStrategy(
 
         // Recompute flat-rate option costs using grouped package weight and postcode rules.
         // This ensures weight tiers and postcode surcharges are applied from the final per-group package set.
-        ApplyFlatRateWeightPricing(orderGroups, context);
+        ApplyFlatRateWeightPricing(orderGroups, context, storeCurrencyCode);
 
         // Apply per-warehouse flat-rate exclusions and markup overrides consistently with ShippingQuoteService.
         await ApplyFlatRateWarehouseConfigAsync(orderGroups, storeCurrencyCode, warehouseConfigsByWarehouse, cancellationToken);
@@ -469,7 +469,8 @@ public class DefaultOrderGroupingStrategy(
 
     private void ApplyFlatRateWeightPricing(
         List<OrderGroup> orderGroups,
-        OrderGroupingContext context)
+        OrderGroupingContext context,
+        string storeCurrencyCode)
     {
         if (orderGroups.Count == 0 || string.IsNullOrWhiteSpace(context.ShippingAddress.CountryCode))
         {
@@ -547,7 +548,10 @@ public class DefaultOrderGroupingStrategy(
                         PostalCode = postalCode,
                         OrderSubTotal = groupSubTotal,
                         OrderTax = groupTax,
-                        ItemQuantity = groupQuantity
+                        ItemQuantity = groupQuantity,
+                        // Group subtotal/tax are store-currency amounts (Basket.Currency is only the shopper's
+                        // display currency), so percentage tiers must round with the store currency's decimals.
+                        CurrencyCode = storeCurrencyCode
                     })
                     : shippingCostResolver.GetTotalShippingCost(
                         shippingOption,

@@ -8,6 +8,7 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
@@ -58,8 +59,8 @@ public class InventoryDataSyncProcessor(
 
         var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
 
-        // Preload SKU -> (ProductId, ProductRootId, ExistingStockByWarehouse)
-        Dictionary<string, (Guid ProductId, Guid ProductRootId, Dictionary<Guid, int> WarehouseStocks)> skuLookup;
+        // Preload SKU -> (ProductId, ProductRootId, ExistingWarehouseStockSnapshots)
+        Dictionary<string, (Guid ProductId, Guid ProductRootId, Dictionary<Guid, (int Stock, bool TrackStock, int? ReorderPoint, int? ReorderQuantity)> WarehouseStocks)> skuLookup;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             skuLookup = await scope.ExecuteWithContextAsync(async db =>
@@ -81,14 +82,24 @@ public class InventoryDataSyncProcessor(
                         p.Id,
                         p.ProductRootId,
                         Sku = p.Sku!,
-                        Stocks = p.ProductWarehouses.Select(pw => new { pw.WarehouseId, pw.Stock }).ToList()
+                        Stocks = p.ProductWarehouses.Select(pw => new
+                        {
+                            pw.WarehouseId,
+                            pw.Stock,
+                            pw.TrackStock,
+                            pw.ReorderPoint,
+                            pw.ReorderQuantity
+                        }).ToList()
                     })
                     .ToListAsync(ct);
 
-                var dict = new Dictionary<string, (Guid, Guid, Dictionary<Guid, int>)>(StringComparer.OrdinalIgnoreCase);
+                var dict = new Dictionary<string, (Guid, Guid, Dictionary<Guid, (int, bool, int?, int?)>)>(StringComparer.OrdinalIgnoreCase);
                 foreach (var p in products)
                 {
-                    dict.TryAdd(p.Sku, (p.Id, p.ProductRootId, p.Stocks.ToDictionary(s => s.WarehouseId, s => s.Stock)));
+                    dict.TryAdd(p.Sku, (
+                        p.Id,
+                        p.ProductRootId,
+                        p.Stocks.ToDictionary(s => s.WarehouseId, s => (s.Stock, s.TrackStock, s.ReorderPoint, s.ReorderQuantity))));
                 }
 
                 return dict;
@@ -148,7 +159,11 @@ public class InventoryDataSyncProcessor(
                     }, ct);
                 }
 
-                var previousStock = productInfo.WarehouseStocks.GetValueOrDefault(warehouseId, 0);
+                var hasPrev = productInfo.WarehouseStocks.TryGetValue(warehouseId, out var prevSnapshot);
+                var previousStock = hasPrev ? prevSnapshot.Stock : 0;
+                var previousTrackStock = hasPrev ? prevSnapshot.TrackStock : true;
+                int? previousReorderPoint = hasPrev ? prevSnapshot.ReorderPoint : null;
+                int? previousReorderQuantity = hasPrev ? prevSnapshot.ReorderQuantity : null;
                 var clampedStock = Math.Max(0, stockQty.Value);
 
                 var dimUnit = row.Get("PackedDimensionUnit");
@@ -162,6 +177,7 @@ public class InventoryDataSyncProcessor(
                 var hsCode = DataSyncHelpers.Truncate(row.Get("HsCode"), 10);
 
                 // Update stock strictly via IProductService.UpdateVariant (never direct ProductWarehouse.Stock mutation)
+                // preserving existing ReorderPoint and ReorderQuantity thresholds.
                 var updateRes = await productService.UpdateVariant(productInfo.ProductRootId, productInfo.ProductId, new UpdateVariantDto
                 {
                     HsCode = !string.IsNullOrWhiteSpace(hsCode) ? hsCode : null,
@@ -172,7 +188,9 @@ public class InventoryDataSyncProcessor(
                         {
                             WarehouseId = warehouseId,
                             Stock = clampedStock,
-                            TrackStock = true
+                            TrackStock = true,
+                            ReorderPoint = previousReorderPoint,
+                            ReorderQuantity = previousReorderQuantity
                         }
                     ]
                 }, ct);
@@ -180,12 +198,16 @@ public class InventoryDataSyncProcessor(
                 if (updateRes.Success)
                 {
                     result.ItemsUpdated++;
-                    result.Records.Add(recordFactory.Create(
+                    // The trailing segment is the level this run imported: a revert only restores the before-image
+                    // while the row still holds that value (see DataSyncService.RevertRunAsync).
+                    var record = recordFactory.Create(
                         context.Run.Id,
                         "InventoryStock",
                         productInfo.ProductId,
                         DataSyncRecordAction.Updated,
-                        $"stock:{productInfo.ProductRootId:N}:{warehouseId:N}:{previousStock}"));
+                        $"stock:{productInfo.ProductRootId:N}:{warehouseId:N}:{previousStock}:{(previousTrackStock ? 1 : 0)}:{previousReorderPoint?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{previousReorderQuantity?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{clampedStock.ToString(CultureInfo.InvariantCulture)}");
+                    result.Records.Add(record);
+                    context.SharedRecords.Add(record);
                 }
                 else
                 {
@@ -401,29 +423,9 @@ public class InventoryDataSyncProcessor(
         return fallbackWarehouseId;
     }
 
-    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct)
-    {
-        if (storeContext == null ||
-            multiStoreService == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
+    private Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
 
-        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-    }
-
-    private async Task<HashSet<Guid>?> ResolveAllowedWarehouseIdsAsync(CancellationToken ct)
-    {
-        if (storeContext == null ||
-            multiStoreService == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
-    }
+    private Task<HashSet<Guid>?> ResolveAllowedWarehouseIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
 }

@@ -145,7 +145,7 @@ public partial class ShopPayPaymentProvider(
         }
         """;
 
-    private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient
+    private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(UrlSecurityValidator.CreateSafeSocketsHttpHandler())
     {
         Timeout = TimeSpan.FromSeconds(30)
     });
@@ -890,10 +890,11 @@ public partial class ShopPayPaymentProvider(
 
         try
         {
+            var isTestMode = config?.IsTestMode ?? IsTestMode;
             return topic switch
             {
-                "orders/paid" => ProcessOrderWebhook(payload, WebhookEventType.PaymentCompleted, topic, webhookId),
-                "orders/cancelled" => ProcessOrderWebhook(payload, WebhookEventType.PaymentCancelled, topic, webhookId),
+                "orders/paid" => ProcessOrderWebhook(payload, WebhookEventType.PaymentCompleted, topic, webhookId, isTestMode),
+                "orders/cancelled" => ProcessOrderWebhook(payload, WebhookEventType.PaymentCancelled, topic, webhookId, isTestMode),
                 "refunds/create" => await ProcessRefundWebhookAsync(payload, topic, webhookId, config, cancellationToken),
                 "disputes/create" => await ProcessDisputeWebhookAsync(payload, isUpdate: false, topic, webhookId, config, cancellationToken),
                 "disputes/update" => await ProcessDisputeWebhookAsync(payload, isUpdate: true, topic, webhookId, config, cancellationToken),
@@ -1086,16 +1087,26 @@ public partial class ShopPayPaymentProvider(
     // Webhook Helpers
     // =====================================================
 
-    private static WebhookProcessingResult ProcessOrderWebhook(
+    private WebhookProcessingResult ProcessOrderWebhook(
         string payload,
         WebhookEventType eventType,
         string topic,
-        string? webhookId)
+        string? webhookId,
+        bool isTestMode)
     {
         var order = JsonSerializer.Deserialize<ShopPayWebhookOrder>(payload, ShopPayJsonOptions.Webhook);
         if (order is null)
         {
             return WebhookProcessingResult.Failure("Invalid Shop Pay order webhook payload.");
+        }
+
+        if (!isTestMode && order.Test)
+        {
+            logger.LogWarning(
+                "Rejected Shop Pay test-mode webhook for topic {Topic} (OrderId={OrderId}) on live store configuration.",
+                topic,
+                ExtractJsonIdString(order.Id));
+            return WebhookProcessingResult.Failure("Test-mode Shop Pay webhooks cannot be accepted in live mode.");
         }
 
         var invoiceId = ExtractInvoiceId(order.NoteAttributes, order.SourceIdentifier, order.CheckoutToken);
@@ -1875,7 +1886,7 @@ public partial class ShopPayPaymentProvider(
         }
 
         var labels = host.Split('.');
-        if (labels.Length < 2)
+        if (labels.Length < 3 || !host.EndsWith(".myshopify.com", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }

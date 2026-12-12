@@ -3,6 +3,7 @@ using Merchello.Authorization;
 using Merchello.Core.AddressLookup.Dtos;
 using Merchello.Core.AddressLookup.Providers;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
 using Microsoft.AspNetCore.Authorization;
@@ -17,7 +18,8 @@ namespace Merchello.Controllers;
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class AddressLookupProvidersApiController(
-    IAddressLookupProviderManager providerManager) : MerchelloApiControllerBase
+    IAddressLookupProviderManager providerManager,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get all available address lookup providers.
@@ -28,8 +30,13 @@ public class AddressLookupProvidersApiController(
     public async Task<List<AddressLookupProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
-        return dtos.ToList();
+        var dtos = new List<AddressLookupProviderDto>(providers.Count);
+        foreach (var provider in providers)
+        {
+            dtos.Add(await MapToProviderDtoAsync(provider, cancellationToken));
+        }
+
+        return dtos;
     }
 
     /// <summary>
@@ -142,12 +149,34 @@ public class AddressLookupProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+        var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+        var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
         var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
         var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
-        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-            request.Configuration,
+
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            provider.Setting?.StoreId,
+            storeContext);
+        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+            filteredSubmitted,
             existingValues,
+            fields);
+
+        if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+        {
+            return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+        }
+
+        if (targetChanged &&
+            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+        {
+            return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
+        }
+
+        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+            filteredSubmitted,
+            (crossingGlobalToStore || targetChanged) ? null : existingValues,
             sensitiveKeys);
 
         var success = await providerManager.SaveProviderSettingsAsync(alias, mergedConfiguration, cancellationToken);

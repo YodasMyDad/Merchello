@@ -74,7 +74,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
   private _isLoading = false;
 
   #modalManager?: typeof UMB_MODAL_MANAGER_CONTEXT.TYPE;
-  #isConnected = false;
+  private _isConnected = false;
   #loadingRequestId = 0;
 
   // Sorter for multi-select drag-to-reorder
@@ -106,7 +106,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this.#isConnected = true;
+    this._isConnected = true;
     void getStoreSettings();
     if (this.value) {
       void this.#loadSelectionFromValue(this.value);
@@ -115,7 +115,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.#isConnected = false;
+    this._isConnected = false;
     this._isLoading = false;
   }
 
@@ -156,7 +156,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
 
   public override set value(val: string | undefined) {
     super.value = val;
-    if (this.#isConnected) {
+    if (this._isConnected) {
       void this.#loadSelectionFromValue(val);
     } else if (!val) {
       this._selection = [];
@@ -197,12 +197,12 @@ export class MerchelloPropertyEditorUiProductPickerElement
     try {
       ({ data, error } = await MerchelloApi.getVariantsByIds(ids));
     } finally {
-      if (this.#isConnected && requestId === this.#loadingRequestId) {
+      if (this._isConnected && requestId === this.#loadingRequestId) {
         this._isLoading = false;
       }
     }
 
-    if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
+    if (!this._isConnected || requestId !== this.#loadingRequestId) return;
 
     if (error) {
       // Still try to show the IDs as not found
@@ -293,7 +293,7 @@ export class MerchelloPropertyEditorUiProductPickerElement
       .onSubmit()
       .catch(() => undefined);
 
-    if (!this.#isConnected || !result || result.selections.length === 0) return;
+    if (!this._isConnected || !result || result.selections.length === 0) return;
 
     // Build new selection from result
     const newItems: SelectedProduct[] = result.selections.map((sel) => ({

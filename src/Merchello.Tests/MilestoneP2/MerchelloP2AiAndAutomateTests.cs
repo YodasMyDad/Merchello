@@ -103,6 +103,7 @@ public class MerchelloP2AiAndAutomateTests : IClassFixture<ServiceTestFixture>
         var allowAuth = new Mock<IMerchelloAIToolAuthorizer>();
         allowAuth.Setup(a => a.HasPermission(MerchelloPermissions.Discounts.Read)).Returns(true);
         allowAuth.Setup(a => a.HasPermission(MerchelloPermissions.Orders.Read)).Returns(true);
+        allowAuth.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         var allowScopeFactory = BuildToolScopeFactory(allowAuth.Object, giftCardService, draftOrderService);
 
         var getCardJson = JsonSerializer.Serialize(await ((IAITool)new GetGiftCardTool(allowScopeFactory))

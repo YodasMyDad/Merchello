@@ -28,6 +28,16 @@ public interface ICheckoutPaymentGuardService
     string? ValidateInvoicePayable(Invoice invoice);
 
     /// <summary>
+    /// Validates that an unpaid checkout invoice was priced for the submitted payment provider and method,
+    /// preventing payment-method swaps that evade payment fees or steal payment-method-specific discounts.
+    /// Returns an error message when mismatched, or null when valid.
+    /// </summary>
+    string? ValidateInvoicePaymentMethodParity(
+        Invoice invoice,
+        string providerAlias,
+        string? methodAlias) => null;
+
+    /// <summary>
     /// Validates whether an invoice belongs to the active storefront store context.
     /// </summary>
     bool IsInvoiceInActiveStore(Invoice invoice) => true;

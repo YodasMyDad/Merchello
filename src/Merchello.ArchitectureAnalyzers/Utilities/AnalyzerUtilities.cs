@@ -162,6 +162,32 @@ internal static class AnalyzerUtilities
         return ScalarTypeDisplayNames.Contains(type.ToDisplayString());
     }
 
+    /// <summary>
+    /// True when <paramref name="type"/> is Merchello's <c>IStoreContext</c> interface or implements it.
+    /// </summary>
+    public static bool IsStoreContextType(ITypeSymbol? type)
+        => type is not null && (IsStoreContextInterface(type) || type.AllInterfaces.Any(IsStoreContextInterface));
+
+    /// <summary>
+    /// True when <paramref name="invocation"/> calls a member on an <c>IStoreContext</c> receiver: an instance member
+    /// invoked on a store context, or an extension method whose <c>this</c> parameter is a store context.
+    /// </summary>
+    public static bool HasStoreContextReceiver(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+        if (method.IsExtensionMethod)
+        {
+            return method.Parameters.Length > 0 && IsStoreContextType(method.Parameters[0].Type);
+        }
+
+        return !method.IsStatic && IsStoreContextType(invocation.Instance?.Type ?? method.ContainingType);
+    }
+
+    private static bool IsStoreContextInterface(ITypeSymbol type)
+        => type.TypeKind == TypeKind.Interface &&
+           type.Name == "IStoreContext" &&
+           (type.ContainingNamespace?.ToDisplayString() ?? string.Empty).StartsWith("Merchello", StringComparison.Ordinal);
+
     public static bool IsTestAssembly(Compilation compilation)
         => compilation.AssemblyName?.EndsWith(".Tests", StringComparison.Ordinal) == true;
 

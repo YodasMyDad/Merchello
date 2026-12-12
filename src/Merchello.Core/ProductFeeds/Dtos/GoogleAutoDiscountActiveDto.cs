@@ -9,4 +9,5 @@ public class GoogleAutoDiscountActiveDto
     public string OfferId { get; set; } = string.Empty;
     public DateTime PageExpiryUtc { get; set; }
     public DateTime CheckoutExpiryUtc { get; set; }
+    public Guid? StoreId { get; set; }
 }

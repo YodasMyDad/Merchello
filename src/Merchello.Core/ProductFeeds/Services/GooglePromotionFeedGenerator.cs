@@ -215,14 +215,24 @@ public class GooglePromotionFeedGenerator(
             return appSettingsUrl;
         }
 
+        // Never persist an unvalidated public Host header into shared promotion feed artifacts (S09-09).
         var request = httpContextAccessor.HttpContext?.Request;
-        if (request != null && request.Host.HasValue)
+        if (request != null && request.Host.HasValue && IsTrustedLocalHost(request.Host.Host))
         {
             return $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
         }
 
+        logger.LogWarning(
+            "Store WebsiteUrl is not configured for Google promotions feed generation; refusing to persist untrusted request Host header into shared feed artifacts.");
         return "https://localhost";
     }
+
+    private static bool IsTrustedLocalHost(string? host) =>
+        !string.IsNullOrWhiteSpace(host) &&
+        (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(host, "127.0.0.1", StringComparison.Ordinal) ||
+         string.Equals(host, "::1", StringComparison.Ordinal) ||
+         string.Equals(host, "[::1]", StringComparison.Ordinal));
 
     private async Task<MerchelloSettings> ResolveEffectiveMerchelloSettingsAsync(CancellationToken cancellationToken)
     {

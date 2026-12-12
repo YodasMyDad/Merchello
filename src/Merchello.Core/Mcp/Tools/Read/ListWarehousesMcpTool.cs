@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 
@@ -26,16 +27,10 @@ public class ListWarehousesMcpTool(
         CancellationToken ct = default)
     {
         var warehouses = await warehouseService.GetWarehouseListAsync(ct);
-        if (storeContext != null &&
-            multiStoreService != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+        if (allowedWarehouseIds != null)
         {
-            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
-            if (allowedWarehouseIds != null)
-            {
-                warehouses = warehouses.Where(w => allowedWarehouseIds.Contains(w.Id)).ToList();
-            }
+            warehouses = warehouses.Where(w => allowedWarehouseIds.Contains(w.Id)).ToList();
         }
 
         var details = new List<object>(warehouses.Count);

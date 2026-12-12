@@ -10,8 +10,10 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -191,13 +193,14 @@ public class ProductDataSyncProcessor(
         var websiteUrl = storeSettings.Merchello.Store?.WebsiteUrl;
         var extended = string.Equals(request.SourceAdapterAlias, "merchello-extended-csv", StringComparison.OrdinalIgnoreCase);
         var headers = BuildExportHeaders(extended);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
 
         var rows = new List<Dictionary<string, string?>>();
         var itemCount = 0;
         await foreach (var root in StreamProductRootsForExportAsync(cancellationToken))
         {
             itemCount++;
-            foreach (var row in MapProductRootExportRows(root, websiteUrl, extended))
+            foreach (var row in MapProductRootExportRows(root, websiteUrl, extended, allowedWarehouseIds))
             {
                 rows.Add(row);
             }
@@ -257,10 +260,11 @@ public class ProductDataSyncProcessor(
         int[] itemCounter,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
         await foreach (var root in StreamProductRootsForExportAsync(cancellationToken))
         {
             itemCounter[0]++;
-            foreach (var row in MapProductRootExportRows(root, websiteUrl, extended))
+            foreach (var row in MapProductRootExportRows(root, websiteUrl, extended, allowedWarehouseIds))
             {
                 yield return row;
             }
@@ -337,7 +341,8 @@ public class ProductDataSyncProcessor(
     private IEnumerable<Dictionary<string, string?>> MapProductRootExportRows(
         ProductRoot root,
         string? websiteUrl,
-        bool extended)
+        bool extended,
+        HashSet<Guid>? allowedWarehouseIds = null)
     {
         var handle = root.ExtendedData.TryGetValue(ShopifyHandleKey, out var hObj)
             ? hObj.UnwrapJsonElement()?.ToString()
@@ -426,8 +431,11 @@ public class ProductDataSyncProcessor(
                 }
 
                 var pkg = v.PackageConfigurations.FirstOrDefault() ?? root.DefaultPackageConfigurations.FirstOrDefault();
-                var totalStock = v.ProductWarehouses.Sum(pw => pw.Stock);
-                var tracked = v.ProductWarehouses.Any(pw => pw.TrackStock);
+                var relevantWarehouses = allowedWarehouseIds != null
+                    ? v.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList()
+                    : v.ProductWarehouses.ToList();
+                var totalStock = relevantWarehouses.Sum(pw => pw.Stock);
+                var tracked = relevantWarehouses.Any(pw => pw.TrackStock);
 
                 row["Variant SKU"] = v.Sku;
                 row["Variant Grams"] = pkg is { Weight: > 0 } ? Math.Round(pkg.Weight * 1000m, 2).ToString(CultureInfo.InvariantCulture) : "0";
@@ -670,14 +678,18 @@ public class ProductDataSyncProcessor(
             allowedProductRootIds?.Add(productRootId);
             finalRootUrl = targetUrl;
             result.ItemsCreated++;
-            result.Records.Add(recordFactory.Create(context.Run.Id, "ProductRoot", productRootId, DataSyncRecordAction.Created, handle));
+            var createdRecord = recordFactory.Create(context.Run.Id, "ProductRoot", productRootId, DataSyncRecordAction.Created, handle);
+            result.Records.Add(createdRecord);
+            context.SharedRecords.Add(createdRecord);
         }
         else
         {
             productRootId = existingRoot!.Id;
             finalRootUrl = opts.AllowUrlChangeOnUpdate ? targetUrl : (existingRoot.RootUrl ?? targetUrl);
             result.ItemsUpdated++;
-            result.Records.Add(recordFactory.Create(context.Run.Id, "ProductRoot", productRootId, DataSyncRecordAction.Updated, handle));
+            var updatedRecord = recordFactory.Create(context.Run.Id, "ProductRoot", productRootId, DataSyncRecordAction.Updated, handle);
+            result.Records.Add(updatedRecord);
+            context.SharedRecords.Add(updatedRecord);
         }
 
         // Update root metadata (URL, description, SEO, collections, default packages, images)
@@ -1070,7 +1082,9 @@ public class ProductDataSyncProcessor(
             {
                 Id = existingOpt?.Id,
                 Name = optName,
-                Alias = existingOpt?.Alias ?? optName.ToLowerInvariant().Replace(' ', '-'),
+                Alias = ProductInputValidation.IsValidOptionAlias(existingOpt?.Alias)
+                    ? existingOpt!.Alias!.Trim()
+                    : ProductInputValidation.SlugifyOptionAlias(optName),
                 SortOrder = optIdx - 1,
                 OptionTypeAlias = existingOpt?.OptionTypeAlias ?? optTypeAlias,
                 OptionUiAlias = existingOpt?.OptionUiAlias ?? optUiAlias,
@@ -1207,18 +1221,8 @@ public class ProductDataSyncProcessor(
         return (root, false);
     }
 
-    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct)
-    {
-        if (storeContext == null ||
-            multiStoreService == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-    }
+    private Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
 
     private async Task<ProductType?> ResolveProductTypeAsync(
         string? typeName,

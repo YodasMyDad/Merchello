@@ -117,7 +117,8 @@ public class GoogleProductFeedGenerator(
                 lastProductId,
                 batchSize,
                 cancellationToken,
-                run.AllowedProductRootIds);
+                run.AllowedProductRootIds,
+                run.AllowedWarehouseIds);
 
             if (batch.Count == 0)
             {

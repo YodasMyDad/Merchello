@@ -64,7 +64,7 @@ export default defineConfig({
     },
     outDir: "../wwwroot/App_Plugins/Merchello", // your web component will be saved in this location
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: process.env.MERCHELLO_SOURCEMAPS === "true",
     rollupOptions: {
       external: [/^@umbraco/],
     },

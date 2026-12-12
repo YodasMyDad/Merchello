@@ -6,6 +6,8 @@ import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-h
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
 import { getStoresListHref } from "@shared/utils/navigation.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 const handledProviderHandoffIds = new Set<string>();
@@ -15,6 +17,7 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
   #modalManager?: UmbModalManagerContext;
   #pendingHandoffProposalId: string | null = null;
   #storeController = new MerchelloActiveStoreController(this);
+  #permissions = new MerchelloPermissionsController(this);
 
   constructor() {
     super();
@@ -109,7 +112,7 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
 
     return html`
       <umb-workspace-editor headline=${headline} .enforceNoFooter=${true}>
-        ${isMultiStore
+        ${isMultiStore && this.#permissions.has(MERCHELLO_PERMISSIONS.settingsRead)
           ? html`
               <uui-button
                 slot="action-menu"

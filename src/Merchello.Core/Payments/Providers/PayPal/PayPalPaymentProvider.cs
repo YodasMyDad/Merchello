@@ -940,7 +940,9 @@ public class PayPalPaymentProvider(
                 // Extract capture details
                 var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
                 var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
-                if (capture?.Status is not null && capture.Status != CaptureStatus.Completed)
+                if (capture?.Status is not null &&
+                    capture.Status != CaptureStatus.Completed &&
+                    capture.Status != CaptureStatus.Pending)
                 {
                     return ExpressCheckoutResult.Failed($"PayPal capture status was {capture.Status}.");
                 }
@@ -963,6 +965,11 @@ public class PayPalPaymentProvider(
                 if (postCaptureError != null)
                 {
                     return ExpressCheckoutResult.Failed(postCaptureError, "AMOUNT_MISMATCH");
+                }
+
+                if (capture?.Status == CaptureStatus.Pending)
+                {
+                    return ExpressCheckoutResult.Pending(transactionId, capturedAmount);
                 }
 
                 var (settlementCurrency, settlementAmount, settlementExchangeRate) = ExtractPayPalSettlement(capture?.SellerReceivableBreakdown);
@@ -1576,6 +1583,17 @@ public class PayPalPaymentProvider(
                 string.IsNullOrEmpty(certUrl) ||
                 string.IsNullOrEmpty(authAlgo) ||
                 string.IsNullOrEmpty(transmissionSig))
+            {
+                return false;
+            }
+
+            // Enforce replay freshness window on signed PAYPAL-TRANSMISSION-TIME header (+/- 15 minutes)
+            if (!DateTimeOffset.TryParse(
+                    transmissionTime.Trim(),
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var parsedTransmissionTime) ||
+                Math.Abs((DateTimeOffset.UtcNow - parsedTransmissionTime).TotalMinutes) > 15)
             {
                 return false;
             }
@@ -3509,9 +3527,14 @@ public class PayPalPaymentProvider(
 
         try
         {
-            // Create a setup token for vaulting
+            // Create a setup token bound to the initiating Merchello customer (22-char base64url merchant_customer_id)
+            var merchantCustomerId = BuildMerchantCustomerId(request.CustomerId);
             var setupPayload = JsonSerializer.Serialize(new
             {
+                customer = new
+                {
+                    merchant_customer_id = merchantCustomerId
+                },
                 payment_source = new
                 {
                     paypal = new
@@ -3596,9 +3619,20 @@ public class PayPalPaymentProvider(
         VaultConfirmRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (request.CustomerId == Guid.Empty)
+        {
+            return VaultConfirmResult.Failed("CustomerId is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(request.SetupSessionId))
         {
             return VaultConfirmResult.Failed("SetupSessionId is required.");
+        }
+
+        var trimmedSetupSessionId = request.SetupSessionId.Trim();
+        if (trimmedSetupSessionId.IndexOfAny(['/', '\\', '?', '#', ' ', '\r', '\n']) >= 0)
+        {
+            return VaultConfirmResult.Failed("SetupSessionId format is invalid.");
         }
 
         if (string.IsNullOrEmpty(_clientId))
@@ -3614,6 +3648,48 @@ public class PayPalPaymentProvider(
 
         try
         {
+            // Verify setup token ownership before exchanging for a permanent vault payment token
+            var expectedMerchantCustomerId = BuildMerchantCustomerId(request.CustomerId);
+            var (verifyOk, verifyStatus, verifyContent, verifyAuthErr) = await SendPayPalRestRequestAsync(
+                HttpMethod.Get,
+                $"/v3/vault/setup-tokens/{Uri.EscapeDataString(trimmedSetupSessionId)}",
+                jsonBody: null,
+                cancellationToken: cancellationToken);
+
+            if (verifyAuthErr != null)
+            {
+                return VaultConfirmResult.Failed(verifyAuthErr);
+            }
+
+            if (!verifyOk)
+            {
+                _logger?.LogWarning(
+                    "PayPal vault setup token verification failed ({StatusCode}): {Body}",
+                    (int)verifyStatus,
+                    verifyContent);
+                return VaultConfirmResult.Failed($"Failed to verify PayPal vault setup token ({(int)verifyStatus}).");
+            }
+
+            string? returnedMerchantCustomerId = null;
+            using (var verifyDoc = JsonDocument.Parse(verifyContent))
+            {
+                if (verifyDoc.RootElement.TryGetProperty("customer", out var verifyCustomer) &&
+                    verifyCustomer.TryGetProperty("merchant_customer_id", out var merchantCustomerProp))
+                {
+                    returnedMerchantCustomerId = merchantCustomerProp.GetString()?.Trim();
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(returnedMerchantCustomerId) ||
+                !string.Equals(returnedMerchantCustomerId, expectedMerchantCustomerId, StringComparison.Ordinal))
+            {
+                _logger?.LogWarning(
+                    "PayPal vault setup token ownership mismatch for customer {CustomerId} (SetupSessionId={SetupSessionId}).",
+                    request.CustomerId,
+                    trimmedSetupSessionId);
+                return VaultConfirmResult.Failed("Vault setup session does not belong to this customer.");
+            }
+
             // Create a payment token from the setup token
             var tokenPayload = JsonSerializer.Serialize(new
             {
@@ -3621,7 +3697,7 @@ public class PayPalPaymentProvider(
                 {
                     token = new
                     {
-                        id = request.SetupSessionId,
+                        id = trimmedSetupSessionId,
                         type = "SETUP_TOKEN"
                     }
                 }
@@ -3633,7 +3709,7 @@ public class PayPalPaymentProvider(
                 jsonBody: tokenPayload,
                 extraHeaders: new Dictionary<string, string>
                 {
-                    ["PayPal-Request-Id"] = TruncateRequestId($"vtok-{request.SetupSessionId}-{Guid.NewGuid():N}")
+                    ["PayPal-Request-Id"] = TruncateRequestId($"vtok-{trimmedSetupSessionId}-{Guid.NewGuid():N}")
                 },
                 cancellationToken: cancellationToken);
 
@@ -3685,6 +3761,12 @@ public class PayPalPaymentProvider(
             return VaultConfirmResult.Failed($"PayPal vault confirmation error: {ex.Message}");
         }
     }
+
+    internal static string BuildMerchantCustomerId(Guid customerId) =>
+        Convert.ToBase64String(customerId.ToByteArray())
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
 
     /// <inheritdoc />
     /// <remarks>

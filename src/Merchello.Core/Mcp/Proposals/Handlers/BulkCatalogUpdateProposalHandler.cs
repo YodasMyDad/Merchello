@@ -6,6 +6,7 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
@@ -13,7 +14,9 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 
 public class BulkCatalogUpdateProposalHandler(
     IProductService productService,
-    ITaxService taxService) : IMcpProposalHandler
+    ITaxService taxService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalHandler
 {
     public const int MaxVariantsPerBulkProposal = 100;
 
@@ -135,12 +138,20 @@ public class BulkCatalogUpdateProposalHandler(
             payload.PriceAdjustment.Mode = mode;
         }
 
+        var (allowedRootIds, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
+
         if (payload.StockAdjustment != null)
         {
             var mode = payload.StockAdjustment.Mode?.Trim().ToLowerInvariant();
             if (payload.StockAdjustment.WarehouseId == Guid.Empty)
             {
                 result.AddErrorMessage("stockAdjustment.warehouseId is required.");
+                return result;
+            }
+
+            if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(payload.StockAdjustment.WarehouseId))
+            {
+                result.AddErrorMessage($"Warehouse '{payload.StockAdjustment.WarehouseId}' is not available in the active store.");
                 return result;
             }
 
@@ -160,7 +171,9 @@ public class BulkCatalogUpdateProposalHandler(
         }
 
         var variants = await productService.GetVariantsByIds(distinctIds, ct);
-        var variantLookup = variants.ToDictionary(v => v.Id);
+        var variantLookup = variants
+            .Where(v => allowedRootIds == null || allowedRootIds.Contains(v.ProductRootId))
+            .ToDictionary(v => v.Id);
 
         var changes = new List<McpProposalChangeItem>();
         var skipped = new List<string>();
@@ -313,7 +326,21 @@ public class BulkCatalogUpdateProposalHandler(
             return result;
         }
 
+        var (allowedRootIds, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
+        if (payload.StockAdjustment != null &&
+            allowedWarehouseIds != null &&
+            !allowedWarehouseIds.Contains(payload.StockAdjustment.WarehouseId))
+        {
+            result.AddErrorMessage($"Warehouse '{payload.StockAdjustment.WarehouseId}' is not available in the active store.");
+            return result;
+        }
+
         var variants = await productService.GetVariantsByIds(payload.ProductIds, ct);
+        if (allowedRootIds != null && variants.Any(v => !allowedRootIds.Contains(v.ProductRootId)))
+        {
+            result.AddErrorMessage("One or more target variants are not assigned to the active store.");
+            return result;
+        }
         var updatedRootIds = new HashSet<Guid>();
         var updatedVariantCount = 0;
 
@@ -421,6 +448,22 @@ public class BulkCatalogUpdateProposalHandler(
             updatedRootCount = updatedRootIds.Count
         };
         return result;
+    }
+
+    private async Task<(IReadOnlySet<Guid>? AllowedProductRootIds, IReadOnlySet<Guid>? AllowedWarehouseIds)> ResolveStoreRestrictionsAsync(
+        CancellationToken ct)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return (null, null);
+        }
+
+        var allowedRoots = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+        var allowedWarehouses = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+        return (allowedRoots, allowedWarehouses);
     }
 
     private static decimal ComputeNewPrice(decimal currentPrice, PriceAdjustmentItem adj) =>

@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "فشل تأكيد إعداد الخزنة.",
     "noVaultedMethodAvailable": "لا توجد طريقة محفوظة متاحة.",
     "failedToChargeVaultedMethod": "فشل الخصم من الطريقة المحفوظة.",
-    "failedToDeleteVaultedMethod": "فشل حذف الطريقة المحفوظة"
+    "failedToDeleteVaultedMethod": "فشل حذف الطريقة المحفوظة",
+    "testDisabledLiveMode": "فعّل وضع الاختبار في إعدادات المزود قبل تشغيل اختبارات لوحة التحكم.",
+    "liveModeTestingBlocked": "الاختبار معطّل بينما يكون هذا المزود في الوضع المباشر. فعّل وضع الاختبار في إعدادات المزود لتشغيل عمليات الاختبار."
   },
   "merchelloTax": {
     "loadingProviders": "جارٍ تحميل مزوّدي الضريبة...",

@@ -143,12 +143,19 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<ProductCreatedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
         builder.AddNotificationAsyncHandler<ProductSavedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
         builder.AddNotificationAsyncHandler<ProductDeletedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<StockReservedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<StockAllocatedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<StockReleasedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<StockAdjustedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
 
         // =====================================================
         // Gift Card Purchase & Draft Order Checkout Completion Handlers
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, GiftCardPurchaseFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, GiftCardPurchaseFulfilmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, GiftCardRefundClawbackHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, GiftCardRefundClawbackHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, DraftOrderCheckoutCompletionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, DraftOrderCheckoutCompletionHandler>();
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, DraftOrderCheckoutCompletionHandler>();

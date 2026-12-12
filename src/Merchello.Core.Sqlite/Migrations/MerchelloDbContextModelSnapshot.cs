@@ -401,7 +401,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("DependantLineItemSku")
-                        .HasMaxLength(150)
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ExtendedData")
@@ -456,7 +456,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Sku")
-                        .HasMaxLength(100)
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("TaxGroupId")
@@ -684,7 +684,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("IdempotencyKey")
-                        .HasMaxLength(100)
+                        .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("InvoiceId")
@@ -1023,7 +1023,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("CurrencySymbol")
-                        .HasMaxLength(5)
+                        .HasMaxLength(16)
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("CustomerId")
@@ -2628,6 +2628,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("IsReloadable")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("IssuanceIndex")
+                        .HasColumnType("INTEGER");
+
                     b.Property<Guid?>("IssuedToCustomerId")
                         .HasColumnType("TEXT");
 
@@ -2681,6 +2684,8 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasIndex("PurchasedByCustomerId");
 
+                    b.HasIndex("SourceInvoiceId");
+
                     b.HasIndex("Status");
 
                     b.HasIndex("StoreId");
@@ -2689,6 +2694,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_merchelloGiftCards_StoreId_Code")
                         .HasFilter("[StoreId] IS NOT NULL");
+
+                    b.HasIndex("SourceInvoiceId", "SourceLineItemId", "IssuanceIndex")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloGiftCards_SourceInvoice_LineItem_IssuanceIndex")
+                        .HasFilter("[SourceInvoiceId] IS NOT NULL AND [SourceLineItemId] IS NOT NULL AND [IssuanceIndex] IS NOT NULL");
 
                     b.ToTable("merchelloGiftCards", (string)null);
                 });
@@ -3820,12 +3830,24 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CustomerId");
 
+                    b.HasIndex("StoreId");
+
                     b.HasIndex("CustomerId", "ProviderAlias", "ProviderMethodId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloSavedPaymentMethods_Customer_Provider_Method_Global")
+                        .HasFilter("[StoreId] IS NULL");
+
+                    b.HasIndex("CustomerId", "StoreId", "ProviderAlias", "ProviderMethodId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloSavedPaymentMethods_Customer_Store_Provider_Method")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloSavedPaymentMethods", (string)null);
                 });
@@ -4470,7 +4492,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("OpenGraphImage")
-                        .HasMaxLength(50)
+                        .HasMaxLength(255)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("PageTitle")
@@ -4683,14 +4705,25 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<int>("StatusCode")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CompositeKeyHash")
                         .IsUnique()
-                        .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_CompositeKeyHash");
+                        .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_CompositeKeyHash_Global")
+                        .HasFilter("[StoreId] IS NULL");
 
                     b.HasIndex("ExpiresAtUtc")
                         .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_ExpiresAtUtc");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("StoreId", "CompositeKeyHash")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_StoreId_CompositeKeyHash")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloProtocolIdempotencyRecords", (string)null);
                 });
@@ -5002,7 +5035,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Sku")
-                        .HasMaxLength(100)
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("UnitPrice")
@@ -5503,8 +5536,17 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ProviderShipmentId")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("RequestedDeliveryDate")
                         .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(16)
+                        .HasColumnType("BLOB");
 
                     b.Property<DateTime?>("ShippedDate")
                         .HasColumnType("TEXT");
@@ -5528,6 +5570,11 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("OrderId");
 
                     b.HasIndex("WarehouseId");
+
+                    b.HasIndex("OrderId", "ProviderShipmentId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloShipments_OrderId_ProviderShipmentId")
+                        .HasFilter("[ProviderShipmentId] IS NOT NULL");
 
                     b.ToTable("merchelloShipments", (string)null);
                 });
@@ -6506,7 +6553,7 @@ namespace Merchello.Core.Sqlite.Migrations
                                         .HasColumnName("BillingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
+                                        .HasMaxLength(20)
                                         .HasColumnType("TEXT")
                                         .HasColumnName("BillingCountyStateCode");
 
@@ -6595,7 +6642,7 @@ namespace Merchello.Core.Sqlite.Migrations
                                         .HasColumnName("ShippingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
+                                        .HasMaxLength(20)
                                         .HasColumnType("TEXT")
                                         .HasColumnName("ShippingCountyStateCode");
 

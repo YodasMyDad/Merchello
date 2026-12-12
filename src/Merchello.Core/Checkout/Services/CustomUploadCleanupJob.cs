@@ -27,6 +27,7 @@ public class CustomUploadCleanupJob(
     private static readonly TimeSpan InitialDelay = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan Interval = TimeSpan.FromHours(6);
     private static readonly TimeSpan OrphanMinAge = TimeSpan.FromHours(24);
+    private const int KeysetBatchSize = 500;
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -71,6 +72,10 @@ public class CustomUploadCleanupJob(
                 {
                     break;
                 }
+                catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+                {
+                    logger.LogDebug(ex, "Database not ready yet for custom upload orphan cleanup; will retry on next tick.");
+                }
                 catch (Exception ex)
                 {
                     logger.LogError(ex, "Error running custom upload orphan cleanup cycle.");
@@ -84,7 +89,7 @@ public class CustomUploadCleanupJob(
         }
     }
 
-    private async Task RunCleanupCycleAsync(CancellationToken ct)
+    internal async Task RunCleanupCycleAsync(CancellationToken ct)
     {
         using var scope = serviceScopeFactory.CreateScope();
         var fileService = scope.ServiceProvider.GetService<ICustomLineItemFileService>();
@@ -94,62 +99,125 @@ public class CustomUploadCleanupJob(
             return;
         }
 
+        // Fast-path: skip database scans entirely when no uploaded files on disk exceed OrphanMinAge.
+        var hasCandidatesTask = fileService.HasCandidateOrphanFilesAsync(OrphanMinAge, ct);
+        if (hasCandidatesTask != null && !await hasCandidatesTask)
+        {
+            return;
+        }
+
         var referencedTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        // 1. Keyset-paginated scan of LineItems with non-empty CustomPropertiesJson
+        var lastLineItemId = Guid.Empty;
+        while (true)
         {
-            using var dbScope = efScopeProvider.CreateScope();
-            var rawJsonValues = await dbScope.ExecuteWithContextAsync(async db =>
+            ct.ThrowIfCancellationRequested();
+            var batch = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
-                var lineJson = await db.LineItems
-                    .AsNoTracking()
-                    .Where(li => li.CustomPropertiesJson != null && li.CustomPropertiesJson != string.Empty)
-                    .Select(li => li.CustomPropertiesJson!)
-                    .ToListAsync(ct);
+                using var dbScope = efScopeProvider.CreateScope();
+                var rows = await dbScope.ExecuteWithContextAsync(async db =>
+                    await db.LineItems
+                        .AsNoTracking()
+                        .Where(li => li.Id.CompareTo(lastLineItemId) > 0 &&
+                                     li.CustomPropertiesJson != null &&
+                                     li.CustomPropertiesJson != string.Empty)
+                        .OrderBy(li => li.Id)
+                        .Select(li => new { li.Id, Json = li.CustomPropertiesJson! })
+                        .Take(KeysetBatchSize)
+                        .ToListAsync(ct));
+                dbScope.Complete();
+                return rows;
+            }, logger, nameof(CustomUploadCleanupJob), ct);
 
-                var orderJson = await db.Orders
-                    .AsNoTracking()
-                    .Where(o => o.CustomPropertiesJson != null && o.CustomPropertiesJson != string.Empty)
-                    .Select(o => o.CustomPropertiesJson!)
-                    .ToListAsync(ct);
+            if (batch.Count == 0) break;
+            ExtractReferencedTokens(batch.Select(r => r.Json), fileService, referencedTokens);
+            lastLineItemId = batch[^1].Id;
+            if (batch.Count < KeysetBatchSize) break;
+        }
 
-                var baskets = await db.Baskets
-                    .AsNoTracking()
-                    .Select(b => new { b.CustomPropertiesJson, b.LineItems })
-                    .ToListAsync(ct);
+        // 2. Keyset-paginated scan of Orders with non-empty CustomPropertiesJson
+        var lastOrderId = Guid.Empty;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var batch = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            {
+                using var dbScope = efScopeProvider.CreateScope();
+                var rows = await dbScope.ExecuteWithContextAsync(async db =>
+                    await db.Orders
+                        .AsNoTracking()
+                        .Where(o => o.Id.CompareTo(lastOrderId) > 0 &&
+                                    o.CustomPropertiesJson != null &&
+                                    o.CustomPropertiesJson != string.Empty)
+                        .OrderBy(o => o.Id)
+                        .Select(o => new { o.Id, Json = o.CustomPropertiesJson! })
+                        .Take(KeysetBatchSize)
+                        .ToListAsync(ct));
+                dbScope.Complete();
+                return rows;
+            }, logger, nameof(CustomUploadCleanupJob), ct);
 
-                var basketCustomJson = new List<string>();
-                foreach (var b in baskets)
+            if (batch.Count == 0) break;
+            ExtractReferencedTokens(batch.Select(r => r.Json), fileService, referencedTokens);
+            lastOrderId = batch[^1].Id;
+            if (batch.Count < KeysetBatchSize) break;
+        }
+
+        // 3. Keyset-paginated scan of Baskets (bounded batches in short read scopes to avoid OOM & SQLite contention)
+        var lastBasketId = Guid.Empty;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var batch = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            {
+                using var dbScope = efScopeProvider.CreateScope();
+                var rows = await dbScope.ExecuteWithContextAsync(async db =>
+                    await db.Baskets
+                        .AsNoTracking()
+                        .Where(b => b.Id.CompareTo(lastBasketId) > 0)
+                        .OrderBy(b => b.Id)
+                        .Select(b => new { b.Id, b.CustomPropertiesJson, b.LineItems })
+                        .Take(KeysetBatchSize)
+                        .ToListAsync(ct));
+                dbScope.Complete();
+                return rows;
+            }, logger, nameof(CustomUploadCleanupJob), ct);
+
+            if (batch.Count == 0) break;
+            foreach (var b in batch)
+            {
+                if (!string.IsNullOrWhiteSpace(b.CustomPropertiesJson))
                 {
-                    if (!string.IsNullOrWhiteSpace(b.CustomPropertiesJson))
-                    {
-                        basketCustomJson.Add(b.CustomPropertiesJson);
-                    }
-
-                    foreach (var li in b.LineItems ?? [])
-                    {
-                        if (!string.IsNullOrWhiteSpace(li.CustomPropertiesJson))
-                        {
-                            basketCustomJson.Add(li.CustomPropertiesJson);
-                        }
-                    }
+                    ExtractReferencedTokens([b.CustomPropertiesJson], fileService, referencedTokens);
                 }
 
-                return (lineJson, orderJson, basketCustomJson);
-            });
-            dbScope.Complete();
+                foreach (var li in b.LineItems ?? [])
+                {
+                    if (!string.IsNullOrWhiteSpace(li.CustomPropertiesJson))
+                    {
+                        ExtractReferencedTokens([li.CustomPropertiesJson], fileService, referencedTokens);
+                    }
+                }
+            }
 
-            ExtractReferencedTokens(rawJsonValues.lineJson, fileService, referencedTokens);
-            ExtractReferencedTokens(rawJsonValues.orderJson, fileService, referencedTokens);
-            ExtractReferencedTokens(rawJsonValues.basketCustomJson, fileService, referencedTokens);
-            return true;
-        }, logger, nameof(CustomUploadCleanupJob), ct);
+            lastBasketId = batch[^1].Id;
+            if (batch.Count < KeysetBatchSize) break;
+        }
 
         var deleted = await fileService.CleanupOrphanedUploadsAsync(OrphanMinAge, referencedTokens, ct);
         if (deleted > 0)
         {
             logger.LogInformation("CustomUploadCleanupJob deleted {DeletedCount} orphaned personalization uploads.", deleted);
         }
+    }
+
+    private static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        return ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               ex.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) ||
+               ex.InnerException?.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) == true ||
+               ex.InnerException?.Message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private static void ExtractReferencedTokens(

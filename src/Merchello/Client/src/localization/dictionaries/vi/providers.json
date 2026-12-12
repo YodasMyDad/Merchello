@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Xác nhận thiết lập vault thất bại.",
     "noVaultedMethodAvailable": "Không có phương thức thanh toán đã lưu nào khả dụng.",
     "failedToChargeVaultedMethod": "Thu tiền từ phương thức đã lưu thất bại.",
-    "failedToDeleteVaultedMethod": "Xóa phương thức đã lưu thất bại"
+    "failedToDeleteVaultedMethod": "Xóa phương thức đã lưu thất bại",
+    "testDisabledLiveMode": "Bật chế độ thử nghiệm trong cài đặt nhà cung cấp trước khi chạy kiểm tra.",
+    "liveModeTestingBlocked": "Kiểm tra bị tắt khi nhà cung cấp này đang ở chế độ thực tế. Bật chế độ thử nghiệm trong cài đặt nhà cung cấp để chạy kiểm tra."
   },
   "merchelloTax": {
     "loadingProviders": "Đang tải nhà cung cấp thuế...",

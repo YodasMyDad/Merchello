@@ -45,8 +45,10 @@
   </ItemGroup>
   
   <ItemGroup>
-    <!-- Do not include client source/dev manifests in the package -->
+    <!-- Do not include client source, dev manifests, or .js.map source maps in the package -->
     <Content Remove="Client\**" />
+    <Content Remove="wwwroot\**\*.js.map" />
+    <None Remove="wwwroot\**\*.js.map" />
     <None Remove="Client\package.json" />
     <None Remove="Client\tsconfig.json" />
   </ItemGroup>

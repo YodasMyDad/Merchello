@@ -160,6 +160,8 @@ export interface UpgradeProviderFixSummaryDto {
 
 export interface FixWorldPayWebhookSecretDto {
   webhookSecret: string;
+  /** Targets one WorldPay configuration; required when several stores have one and no single store is in scope. */
+  providerSettingId?: string | null;
 }
 
 export interface ProbeSftpFingerprintDto {

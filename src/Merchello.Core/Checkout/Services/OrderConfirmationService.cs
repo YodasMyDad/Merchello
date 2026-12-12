@@ -1,5 +1,6 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
@@ -242,25 +243,31 @@ public class OrderConfirmationService(
             }
         }
 
-        var isTaxExempt = false;
-        if (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var isTaxExemptValue))
+        var isTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
+        var paymentFee = invoice.PaymentFee ?? 0m;
+        var effectiveSubTotal = invoice.SubTotal;
+        var effectiveDiscount = invoice.Discount;
+        if (isTaxExempt && invoice.PricesIncludeTax && invoice.AdjustedSubTotal < invoice.SubTotal)
         {
-            var rawExempt = isTaxExemptValue.UnwrapJsonElement();
-            if (rawExempt is bool exemptBool)
-            {
-                isTaxExempt = exemptBool;
-            }
-            else if (!string.IsNullOrWhiteSpace(rawExempt?.ToString()) &&
-                     bool.TryParse(rawExempt.ToString(), out var parsedExempt))
-            {
-                isTaxExempt = parsedExempt;
-            }
+            var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
+            var rawShippingDiscount = allInvoiceLines
+                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
+                .Sum(li => Math.Abs(li.Amount));
+            var rawPaymentFeeDiscount = allInvoiceLines
+                .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
+                .Sum(li => Math.Abs(li.Amount));
+            var nonProductDiscount = Math.Min(rawPaymentFeeDiscount, invoice.Discount) +
+                (totalShipping > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoice.Discount - Math.Min(rawPaymentFeeDiscount, invoice.Discount))) : 0m);
+            (effectiveSubTotal, effectiveDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
+                invoice.SubTotal,
+                invoice.Discount,
+                invoice.AdjustedSubTotal,
+                nonProductDiscount,
+                currencyCode,
+                currencyService);
         }
 
-        var paymentFee = invoice.PaymentFee ?? 0m;
-        var effectiveSubTotal = isTaxExempt && invoice.PricesIncludeTax && invoice.Discount == 0m && invoice.AdjustedSubTotal < invoice.SubTotal
-            ? invoice.AdjustedSubTotal
-            : invoice.SubTotal;
+        var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
 
         return new OrderConfirmationDto
         {
@@ -274,8 +281,8 @@ public class OrderConfirmationService(
 
             SubTotal = effectiveSubTotal,
             FormattedSubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
-            Discount = invoice.Discount,
-            FormattedDiscount = currencyService.FormatAmount(invoice.Discount, currencyCode),
+            Discount = effectiveDiscount,
+            FormattedDiscount = currencyService.FormatAmount(effectiveDiscount, currencyCode),
             Shipping = totalShipping,
             FormattedShipping = currencyService.FormatAmount(totalShipping, currencyCode),
             PaymentFee = paymentFee,
@@ -294,8 +301,8 @@ public class OrderConfirmationService(
             ExchangeRate = 1m,
             DisplaySubTotal = effectiveSubTotal,
             FormattedDisplaySubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
-            DisplayDiscount = invoice.Discount,
-            FormattedDisplayDiscount = currencyService.FormatAmount(invoice.Discount, currencyCode),
+            DisplayDiscount = effectiveDiscount,
+            FormattedDisplayDiscount = currencyService.FormatAmount(effectiveDiscount, currencyCode),
             DisplayShipping = totalShipping,
             FormattedDisplayShipping = currencyService.FormatAmount(totalShipping, currencyCode),
             DisplayPaymentFee = paymentFee,
@@ -305,7 +312,7 @@ public class OrderConfirmationService(
             DisplayTotal = invoice.Total,
             FormattedDisplayTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
             PricesIncludeTax = invoice.PricesIncludeTax,
-            ShippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax,
+            ShippingPricesIncludeTax = shippingPricesIncludeTax,
 
             Shipments = shipments,
             PaymentMethod = paymentMethod,

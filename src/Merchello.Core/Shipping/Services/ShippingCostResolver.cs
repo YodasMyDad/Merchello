@@ -163,7 +163,17 @@ public class ShippingCostResolver(
         decimal orderSubTotal,
         decimal orderTax,
         string countryCode,
-        string? regionCode)
+        string? regionCode) =>
+        ResolvePriceTierCost(tiers, orderSubTotal, orderTax, countryCode, regionCode, currencyCode: null);
+
+    /// <inheritdoc />
+    public decimal? ResolvePriceTierCost(
+        IReadOnlyCollection<ShippingPriceTier> tiers,
+        decimal orderSubTotal,
+        decimal orderTax,
+        string countryCode,
+        string? regionCode,
+        string? currencyCode)
     {
         if (tiers.Count == 0 || string.IsNullOrWhiteSpace(countryCode))
         {
@@ -218,12 +228,16 @@ public class ShippingCostResolver(
             return null;
         }
 
+        var effectiveCurrency = !string.IsNullOrWhiteSpace(currencyCode)
+            ? currencyCode
+            : ResolveStoreCurrencyCode();
+
         return matchingTier.RateMode switch
         {
             ShippingPriceTierRateMode.PercentageOfSubtotal =>
                 _currencyService.Round(
                     Math.Max(0m, clampedSubTotal * (Math.Max(0m, matchingTier.Rate) / 100m)),
-                    ResolveStoreCurrencyCode()),
+                    effectiveCurrency),
             _ => Math.Max(0m, matchingTier.Rate)
         };
     }
@@ -403,7 +417,8 @@ public class ShippingCostResolver(
                 parameters.OrderSubTotal.Value,
                 parameters.OrderTax ?? 0m,
                 countryCode,
-                regionCode);
+                regionCode,
+                parameters.CurrencyCode);
         }
 
         if (!tierCost.HasValue && parameters.ItemQuantity.HasValue && quantityTiers.Count > 0)

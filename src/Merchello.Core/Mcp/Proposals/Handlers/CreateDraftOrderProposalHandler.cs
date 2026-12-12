@@ -6,6 +6,7 @@ using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -336,11 +337,6 @@ public class CreateDraftOrderProposalHandler(
         IReadOnlyCollection<CreateDraftOrderLineItemDto> lineItems,
         CancellationToken ct)
     {
-        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
         var productIds = lineItems
             .Where(li => li.ProductId.HasValue && li.ProductId.Value != Guid.Empty)
             .Select(li => li.ProductId!.Value)
@@ -349,7 +345,7 @@ public class CreateDraftOrderProposalHandler(
 
         if (productIds.Count > 0)
         {
-            var allowedRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+            var allowedRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
             if (allowedRootIds != null)
             {
                 if (productService == null)
@@ -377,7 +373,7 @@ public class CreateDraftOrderProposalHandler(
 
         if (warehouseIds.Count > 0)
         {
-            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+            var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
             if (allowedWarehouseIds != null)
             {
                 foreach (var warehouseId in warehouseIds)

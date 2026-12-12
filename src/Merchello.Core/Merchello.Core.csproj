@@ -12,8 +12,9 @@
         <PackageIcon>merchello.png</PackageIcon>
     </PropertyGroup>
 
-  <!-- Allow test project to access internal members -->
+  <!-- Allow web assembly and test project to access internal members -->
   <ItemGroup>
+    <InternalsVisibleTo Include="Merchello" />
     <InternalsVisibleTo Include="Merchello.Tests" />
   </ItemGroup>
 

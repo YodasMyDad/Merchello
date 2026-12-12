@@ -602,6 +602,14 @@ public class StatementServiceTests : IDisposable
             {
                 var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
 
+                // Generic fallback for any value-returning ExecuteWithContextAsync<T> (tuples, DTOs, lists, etc.)
+                scopeMock.Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<It.IsAnyType>>>()))
+                    .Returns(new InvocationFunc(invocation =>
+                    {
+                        var del = (Delegate)invocation.Arguments[0]!;
+                        return del.DynamicInvoke(db)!;
+                    }));
+
                 // Register all return types used by StatementService
                 scopeMock.Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<CustomerStatementDto>>>()))
                     .Returns((Func<MerchelloDbContext, Task<CustomerStatementDto>> func) => func(db));

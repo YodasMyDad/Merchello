@@ -1666,19 +1666,146 @@ public class DiscountService(
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
-            var usage = await db.DiscountUsages
-                .FirstOrDefaultAsync(u => u.DiscountId == discountId && u.InvoiceId == invoiceId, ct);
-
-            if (usage != null)
-            {
-                db.DiscountUsages.Remove(usage);
-                await db.SaveChangesAsync(ct);
-                logger.LogInformation("Removed usage of discount {DiscountId} from invoice {InvoiceId}", discountId, invoiceId);
-            }
-
+            await RemoveUsageAndReleaseBulkCouponInDbContextAsync(db, discountId, invoiceId, logger, ct);
             return true;
         });
         scope.Complete();
+    }
+
+    /// <summary>
+    /// Removes the <see cref="DiscountUsage"/> row for (<paramref name="discountId"/>, <paramref name="invoiceId"/>)
+    /// and atomically decrements any linked <see cref="DiscountCouponCode.RedemptionCount"/> inside the caller's
+    /// active <see cref="MerchelloDbContext"/> transaction.
+    /// </summary>
+    internal static async Task RemoveUsageAndReleaseBulkCouponInDbContextAsync(
+        MerchelloDbContext db,
+        Guid discountId,
+        Guid invoiceId,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var usages = await db.DiscountUsages
+            .AsNoTracking()
+            .Where(u => u.DiscountId == discountId && u.InvoiceId == invoiceId)
+            .Select(u => new { u.Id, u.DiscountCouponCodeId })
+            .ToListAsync(ct);
+
+        var handledCodeIds = new HashSet<Guid>();
+        foreach (var group in usages
+                     .Where(u => u.DiscountCouponCodeId.HasValue)
+                     .GroupBy(u => u.DiscountCouponCodeId!.Value))
+        {
+            var couponCodeId = group.Key;
+            var decrement = group.Count();
+            handledCodeIds.Add(couponCodeId);
+
+            await db.DiscountCouponCodes
+                .Where(c => c.Id == couponCodeId && c.RedemptionCount > 0)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(
+                        c => c.RedemptionCount,
+                        c => c.RedemptionCount > decrement ? c.RedemptionCount - decrement : 0)
+                    .SetProperty(
+                        c => c.RedeemedInvoiceId,
+                        c => c.RedeemedInvoiceId == invoiceId ? (Guid?)null : c.RedeemedInvoiceId)
+                    .SetProperty(
+                        c => c.RedeemedByCustomerId,
+                        c => c.RedemptionCount <= decrement ? (Guid?)null : c.RedeemedByCustomerId)
+                    .SetProperty(
+                        c => c.RedeemedAtUtc,
+                        c => c.RedemptionCount <= decrement ? (DateTime?)null : c.RedeemedAtUtc),
+                    ct);
+        }
+
+        // Fallback for legacy usages without DiscountCouponCodeId populated
+        var legacyQuery = db.DiscountCouponCodes
+            .Where(c => c.DiscountId == discountId &&
+                        c.RedeemedInvoiceId == invoiceId &&
+                        c.RedemptionCount > 0);
+        if (handledCodeIds.Count > 0)
+        {
+            legacyQuery = legacyQuery.Where(c => !handledCodeIds.Contains(c.Id));
+        }
+
+        await legacyQuery.ExecuteUpdateAsync(setters => setters
+            .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount > 1 ? c.RedemptionCount - 1 : 0)
+            .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null)
+            .SetProperty(c => c.RedeemedByCustomerId, c => c.RedemptionCount <= 1 ? (Guid?)null : c.RedeemedByCustomerId)
+            .SetProperty(c => c.RedeemedAtUtc, c => c.RedemptionCount <= 1 ? (DateTime?)null : c.RedeemedAtUtc),
+            ct);
+
+        if (usages.Count > 0)
+        {
+            await db.DiscountUsages
+                .Where(u => u.DiscountId == discountId && u.InvoiceId == invoiceId)
+                .ExecuteDeleteAsync(ct);
+
+            logger.LogInformation("Removed usage of discount {DiscountId} from invoice {InvoiceId}", discountId, invoiceId);
+        }
+    }
+
+    /// <summary>
+    /// Releases all bulk coupon code redemptions linked to the specified cancelled/expired/superseded invoices
+    /// by joining <c>DiscountUsages.DiscountCouponCodeId</c> (with legacy <c>RedeemedInvoiceId</c> fallback).
+    /// </summary>
+    internal static async Task ReleaseBulkCouponCodesForInvoicesAsync(
+        MerchelloDbContext db,
+        IReadOnlyCollection<Guid> invoiceIds,
+        CancellationToken cancellationToken)
+    {
+        if (invoiceIds.Count == 0)
+        {
+            return;
+        }
+
+        var couponUsageCounts = await db.DiscountUsages
+            .AsNoTracking()
+            .Where(u => invoiceIds.Contains(u.InvoiceId) && u.DiscountCouponCodeId.HasValue)
+            .GroupBy(u => u.DiscountCouponCodeId!.Value)
+            .Select(g => new { CouponCodeId = g.Key, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+
+        var handledCodeIds = new HashSet<Guid>();
+        foreach (var item in couponUsageCounts)
+        {
+            handledCodeIds.Add(item.CouponCodeId);
+            var decrement = item.Count;
+            await db.DiscountCouponCodes
+                .Where(c => c.Id == item.CouponCodeId && c.RedemptionCount > 0)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(
+                        c => c.RedemptionCount,
+                        c => c.RedemptionCount > decrement ? c.RedemptionCount - decrement : 0)
+                    .SetProperty(
+                        c => c.RedeemedInvoiceId,
+                        c => c.RedeemedInvoiceId.HasValue && invoiceIds.Contains(c.RedeemedInvoiceId.Value)
+                            ? (Guid?)null
+                            : c.RedeemedInvoiceId)
+                    .SetProperty(
+                        c => c.RedeemedByCustomerId,
+                        c => c.RedemptionCount <= decrement ? (Guid?)null : c.RedeemedByCustomerId)
+                    .SetProperty(
+                        c => c.RedeemedAtUtc,
+                        c => c.RedemptionCount <= decrement ? (DateTime?)null : c.RedeemedAtUtc),
+                    cancellationToken);
+        }
+
+        // Legacy fallback for pre-migration usages without DiscountCouponCodeId populated
+        var legacyQuery = db.DiscountCouponCodes
+            .Where(c => c.RedeemedInvoiceId.HasValue &&
+                        invoiceIds.Contains(c.RedeemedInvoiceId.Value) &&
+                        c.RedemptionCount > 0);
+        if (handledCodeIds.Count > 0)
+        {
+            legacyQuery = legacyQuery.Where(c => !handledCodeIds.Contains(c.Id));
+        }
+
+        await legacyQuery.ExecuteUpdateAsync(setters => setters
+            .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount > 1 ? c.RedemptionCount - 1 : 0)
+            .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null)
+            .SetProperty(c => c.RedeemedByCustomerId, c => c.RedemptionCount <= 1 ? (Guid?)null : c.RedeemedByCustomerId)
+            .SetProperty(c => c.RedeemedAtUtc, c => c.RedemptionCount <= 1 ? (DateTime?)null : c.RedeemedAtUtc),
+            cancellationToken);
     }
 
     #endregion
@@ -1707,67 +1834,36 @@ public class DiscountService(
             var effectiveEndDate = parameters.EndDate ?? DateTime.UtcNow;
             var effectiveStartDate = parameters.StartDate ?? effectiveEndDate.AddDays(-30);
 
-            // Lightweight no-tracking projection of discount line items from valid invoices
-            var discountLineItems = await db.LineItems
+            // Aggregate directly in SQL over indexed DiscountUsages joined to store-scoped active invoices.
+            // Uses double sums and OrderBy/FirstOrDefault for SQLite compatibility (avoids ef_sum/ef_min/ef_max).
+            var scopedInvoices = db.Invoices
                 .AsNoTracking()
-                .Where(li => li.LineItemType == LineItemType.Discount)
-                .Where(li => li.Order != null && li.Order.Invoice != null)
-                .Where(li => !li.Order!.Invoice!.IsDeleted && !li.Order.Invoice.IsCancelled)
-                .Select(li => new
-                {
-                    li.ExtendedData,
-                    li.Amount,
-                    li.AmountInStoreCurrency,
-                    li.Quantity,
-                    InvoiceId = li.Order!.InvoiceId,
-                    CustomerId = li.Order.Invoice!.CustomerId,
-                    InvoiceTotal = li.Order.Invoice.TotalInStoreCurrency ?? li.Order.Invoice.Total,
-                    InvoiceDateCreated = li.Order.Invoice.DateCreated
-                })
-                .ToListAsync(ct);
+                .ApplyStoreScope(storeContext, i => i.StoreId);
 
-            var usageByInvoiceMap = discountLineItems
-                .Where(li => TryExtractDiscountId(li.ExtendedData, out var id) && id == parameters.DiscountId)
-                .GroupBy(li => li.InvoiceId)
-                .ToDictionary(
-                    g => g.Key,
-                    g => (
-                        CustomerId: g.First().CustomerId,
-                        DiscountAmount: Math.Abs(g.Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity)),
-                        InvoiceTotal: g.First().InvoiceTotal,
-                        DateUsed: g.First().InvoiceDateCreated
-                    ));
-
-            // Reconcile with DiscountUsages (e.g., shipping discounts without discount line items)
-            var recordedUsages = await (
+            var usageQuery =
                 from u in db.DiscountUsages.AsNoTracking()
-                join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
+                join i in scopedInvoices on u.InvoiceId equals i.Id
                 where u.DiscountId == parameters.DiscountId && !i.IsDeleted && !i.IsCancelled
                 select new
                 {
                     u.InvoiceId,
                     CustomerId = u.CustomerId ?? i.CustomerId,
-                    u.Amount,
-                    InvoiceTotal = i.TotalInStoreCurrency ?? i.Total,
+                    DiscountAmount = (double)(u.Amount < 0m ? -u.Amount : u.Amount),
+                    InvoiceTotal = (double)(i.TotalInStoreCurrency ?? i.Total),
                     DateUsed = i.DateCreated
-                }
-            ).ToListAsync(ct);
+                };
 
-            foreach (var usage in recordedUsages)
-            {
-                usageByInvoiceMap.TryAdd(
-                    usage.InvoiceId,
-                    (usage.CustomerId, Math.Abs(usage.Amount), usage.InvoiceTotal, usage.DateUsed));
-            }
-
-            var usageByInvoice = usageByInvoiceMap.Values.ToList();
-            var totalUsageCount = usageByInvoice.Count;
-            var uniqueCustomers = usageByInvoice
-                .Where(u => u.CustomerId != Guid.Empty)
-                .Select(u => u.CustomerId)
-                .Distinct()
-                .Count();
-            var totalDiscountAmount = usageByInvoice.Sum(u => u.DiscountAmount);
+            var totalUsageCount = await usageQuery.CountAsync(ct);
+            var uniqueCustomers = totalUsageCount > 0
+                ? await usageQuery
+                    .Where(u => u.CustomerId != Guid.Empty)
+                    .Select(u => u.CustomerId)
+                    .Distinct()
+                    .CountAsync(ct)
+                : 0;
+            var totalDiscountAmount = totalUsageCount > 0
+                ? Math.Round((decimal)(await usageQuery.SumAsync(u => (double?)u.DiscountAmount, ct) ?? 0d), 4, MidpointRounding.AwayFromZero)
+                : 0m;
 
             var averageDiscountPerUse = totalUsageCount > 0
                 ? totalDiscountAmount / totalUsageCount
@@ -1779,27 +1875,48 @@ public class DiscountService(
                 remainingUses = Math.Max(0, discount.TotalUsageLimit.Value - totalUsageCount);
             }
 
-            var totalOrderRevenue = usageByInvoice.Sum(u => u.InvoiceTotal);
+            var totalOrderRevenue = totalUsageCount > 0
+                ? Math.Round((decimal)(await usageQuery.SumAsync(u => (double?)u.InvoiceTotal, ct) ?? 0d), 4, MidpointRounding.AwayFromZero)
+                : 0m;
             var averageOrderValue = totalUsageCount > 0
                 ? totalOrderRevenue / totalUsageCount
                 : 0m;
 
-            DateTime? firstUsed = usageByInvoice.Count > 0
-                ? usageByInvoice.Min(u => u.DateUsed)
+            DateTime? firstUsed = totalUsageCount > 0
+                ? await usageQuery
+                    .OrderBy(u => u.DateUsed)
+                    .Select(u => (DateTime?)u.DateUsed)
+                    .FirstOrDefaultAsync(ct)
                 : null;
 
-            DateTime? lastUsed = usageByInvoice.Count > 0
-                ? usageByInvoice.Max(u => u.DateUsed)
+            DateTime? lastUsed = totalUsageCount > 0
+                ? await usageQuery
+                    .OrderByDescending(u => u.DateUsed)
+                    .Select(u => (DateTime?)u.DateUsed)
+                    .FirstOrDefaultAsync(ct)
                 : null;
 
-            var usageByDate = usageByInvoice
-                .Where(u => u.DateUsed >= effectiveStartDate && u.DateUsed <= effectiveEndDate)
-                .GroupBy(u => u.DateUsed.Date)
-                .Select(g => new Dtos.UsageByDateDto
+            var usageByDateRows = totalUsageCount > 0
+                ? await usageQuery
+                    .Where(u => u.DateUsed >= effectiveStartDate && u.DateUsed <= effectiveEndDate)
+                    .GroupBy(u => new { u.DateUsed.Year, u.DateUsed.Month, u.DateUsed.Day })
+                    .Select(g => new
+                    {
+                        g.Key.Year,
+                        g.Key.Month,
+                        g.Key.Day,
+                        UsageCount = g.Count(),
+                        DiscountAmount = g.Sum(x => x.DiscountAmount)
+                    })
+                    .ToListAsync(ct)
+                : [];
+
+            var usageByDate = usageByDateRows
+                .Select(r => new Dtos.UsageByDateDto
                 {
-                    Date = g.Key,
-                    UsageCount = g.Count(),
-                    DiscountAmount = g.Sum(u => u.DiscountAmount)
+                    Date = new DateTime(r.Year, r.Month, r.Day, 0, 0, 0, DateTimeKind.Utc),
+                    UsageCount = r.UsageCount,
+                    DiscountAmount = Math.Round((decimal)r.DiscountAmount, 4, MidpointRounding.AwayFromZero)
                 })
                 .OrderBy(d => d.Date)
                 .ToList();
@@ -1863,70 +1980,25 @@ public class DiscountService(
                 return [];
             }
 
-            // Lightweight no-tracking projection of discount line items
-            var lineItemQuery = db.LineItems
+            // Aggregate directly in SQL over indexed DiscountUsages joined to store-scoped active invoices.
+            var scopedInvoices = db.Invoices
                 .AsNoTracking()
-                .Where(li => li.LineItemType == LineItemType.Discount)
-                .Where(li => li.Order != null && li.Order.Invoice != null)
-                .Where(li => !li.Order!.Invoice!.IsDeleted && !li.Order.Invoice.IsCancelled);
+                .ApplyStoreScope(storeContext, i => i.StoreId);
 
-            if (parameters.StartDate.HasValue)
-            {
-                lineItemQuery = lineItemQuery.Where(li => li.Order!.Invoice!.DateCreated >= parameters.StartDate.Value);
-            }
-
-            if (parameters.EndDate.HasValue)
-            {
-                lineItemQuery = lineItemQuery.Where(li => li.Order!.Invoice!.DateCreated <= parameters.EndDate.Value);
-            }
-
-            var projectedLineItems = await lineItemQuery
-                .Select(li => new
-                {
-                    li.ExtendedData,
-                    li.Amount,
-                    li.AmountInStoreCurrency,
-                    li.Quantity,
-                    InvoiceId = li.Order!.InvoiceId,
-                    CustomerId = li.Order.Invoice!.CustomerId,
-                    DateUsed = li.Order.Invoice.DateCreated
-                })
-                .ToListAsync(ct);
-
-            var usagesByDiscount = new Dictionary<Guid, Dictionary<Guid, (Guid CustomerId, decimal DiscountAmount, DateTime DateUsed)>>();
-
-            foreach (var group in projectedLineItems
-                .Select(li => (HasId: TryExtractDiscountId(li.ExtendedData, out var id), DiscountId: id, Item: li))
-                .Where(x => x.HasId && discountIdSet.Contains(x.DiscountId))
-                .GroupBy(x => x.DiscountId))
-            {
-                var invoiceMap = group
-                    .GroupBy(x => x.Item.InvoiceId)
-                    .ToDictionary(
-                        ig => ig.Key,
-                        ig => (
-                            CustomerId: ig.First().Item.CustomerId,
-                            DiscountAmount: Math.Abs(ig.Sum(x => (x.Item.AmountInStoreCurrency ?? x.Item.Amount) * x.Item.Quantity)),
-                            DateUsed: ig.First().Item.DateUsed
-                        ));
-                usagesByDiscount[group.Key] = invoiceMap;
-            }
-
-            // Reconcile with DiscountUsages for shipping discounts and any usages without discount line items
+            var usageStatsByDiscount = new Dictionary<Guid, (int UsageCount, int UniqueCustomers, decimal TotalDiscountAmount, DateTime? FirstUsed, DateTime? LastUsed)>();
             var discountIdList = discountIdSet.ToList();
             foreach (var chunk in discountIdList.Chunk(QueryChunkSize))
             {
                 var chunkList = chunk.ToList();
                 var usageQuery =
                     from u in db.DiscountUsages.AsNoTracking()
-                    join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
+                    join i in scopedInvoices on u.InvoiceId equals i.Id
                     where chunkList.Contains(u.DiscountId) && !i.IsDeleted && !i.IsCancelled
                     select new
                     {
                         u.DiscountId,
-                        u.InvoiceId,
                         CustomerId = u.CustomerId ?? i.CustomerId,
-                        u.Amount,
+                        DiscountAmount = (double)(u.Amount < 0m ? -u.Amount : u.Amount),
                         DateUsed = i.DateCreated
                     };
 
@@ -1940,30 +2012,51 @@ public class DiscountService(
                     usageQuery = usageQuery.Where(x => x.DateUsed <= parameters.EndDate.Value);
                 }
 
-                var recordedRows = await usageQuery.ToListAsync(ct);
-                foreach (var row in recordedRows)
-                {
-                    if (!usagesByDiscount.TryGetValue(row.DiscountId, out var invoiceMap))
+                var aggregateRows = await usageQuery
+                    .GroupBy(x => x.DiscountId)
+                    .Select(g => new
                     {
-                        invoiceMap = [];
-                        usagesByDiscount[row.DiscountId] = invoiceMap;
-                    }
+                        DiscountId = g.Key,
+                        UsageCount = g.Count(),
+                        TotalDiscountAmount = g.Sum(x => x.DiscountAmount),
+                        FirstUsed = usageQuery
+                            .Where(x => x.DiscountId == g.Key)
+                            .OrderBy(x => x.DateUsed)
+                            .Select(x => (DateTime?)x.DateUsed)
+                            .FirstOrDefault(),
+                        LastUsed = usageQuery
+                            .Where(x => x.DiscountId == g.Key)
+                            .OrderByDescending(x => x.DateUsed)
+                            .Select(x => (DateTime?)x.DateUsed)
+                            .FirstOrDefault()
+                    })
+                    .ToListAsync(ct);
 
-                    invoiceMap.TryAdd(row.InvoiceId, (row.CustomerId, Math.Abs(row.Amount), row.DateUsed));
+                var uniqueCustomerCounts = await usageQuery
+                    .Where(x => x.CustomerId != Guid.Empty)
+                    .Select(x => new { x.DiscountId, x.CustomerId })
+                    .Distinct()
+                    .GroupBy(x => x.DiscountId)
+                    .Select(g => new { DiscountId = g.Key, UniqueCustomers = g.Count() })
+                    .ToDictionaryAsync(x => x.DiscountId, x => x.UniqueCustomers, ct);
+
+                foreach (var row in aggregateRows)
+                {
+                    usageStatsByDiscount[row.DiscountId] = (
+                        row.UsageCount,
+                        uniqueCustomerCounts.GetValueOrDefault(row.DiscountId),
+                        Math.Round((decimal)row.TotalDiscountAmount, 4, MidpointRounding.AwayFromZero),
+                        row.FirstUsed,
+                        row.LastUsed);
                 }
             }
 
             var summaries = discounts.Select(d =>
             {
-                var hasUsage = usagesByDiscount.TryGetValue(d.Id, out var invoiceMap) && invoiceMap.Count > 0;
-                var usageValues = hasUsage ? invoiceMap!.Values.ToList() : [];
-                var usageCount = usageValues.Count;
-                var totalAmount = usageValues.Sum(u => u.DiscountAmount);
-                var uniqueCustomers = usageValues
-                    .Where(u => u.CustomerId != Guid.Empty)
-                    .Select(u => u.CustomerId)
-                    .Distinct()
-                    .Count();
+                var hasUsage = usageStatsByDiscount.TryGetValue(d.Id, out var stats) && stats.UsageCount > 0;
+                var usageCount = hasUsage ? stats.UsageCount : 0;
+                var totalAmount = hasUsage ? stats.TotalDiscountAmount : 0m;
+                var uniqueCustomers = hasUsage ? stats.UniqueCustomers : 0;
 
                 return new Dtos.DiscountUsageSummaryDto
                 {
@@ -1976,8 +2069,8 @@ public class DiscountService(
                     UniqueCustomersCount = uniqueCustomers,
                     TotalDiscountAmount = totalAmount,
                     AverageDiscountPerUse = usageCount > 0 ? totalAmount / usageCount : 0m,
-                    FirstUsed = hasUsage ? usageValues.Min(u => u.DateUsed) : null,
-                    LastUsed = hasUsage ? usageValues.Max(u => u.DateUsed) : null
+                    FirstUsed = hasUsage ? stats.FirstUsed : null,
+                    LastUsed = hasUsage ? stats.LastUsed : null
                 };
             }).ToList();
 
@@ -2010,24 +2103,6 @@ public class DiscountService(
 
         scope.Complete();
         return result;
-    }
-
-    private static bool TryExtractDiscountId(Dictionary<string, object> extendedData, out Guid discountId)
-    {
-        discountId = Guid.Empty;
-        if (!extendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var rawValue) || rawValue == null)
-        {
-            return false;
-        }
-
-        var unwrapped = rawValue.UnwrapJsonElement();
-        if (unwrapped is Guid guidValue)
-        {
-            discountId = guidValue;
-            return guidValue != Guid.Empty;
-        }
-
-        return Guid.TryParse(unwrapped?.ToString(), out discountId) && discountId != Guid.Empty;
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException ex)

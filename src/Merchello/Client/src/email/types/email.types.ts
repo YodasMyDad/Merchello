@@ -76,14 +76,14 @@ export interface SendTestEmailDto {
   recipient: string;
 }
 
-// Paginated response for email configurations
+// Paginated response for email configurations (mirrors C# PaginatedList<EmailConfigurationDto>)
 export interface EmailConfigurationPageDto {
   items: EmailConfigurationDto[];
-  page?: number;
   pageIndex?: number;
-  pageSize?: number;
   totalItems: number;
   totalPages: number;
+  hasPreviousPage?: boolean;
+  hasNextPage?: boolean;
 }
 
 // Query parameters for email configuration list

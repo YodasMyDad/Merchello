@@ -674,14 +674,18 @@ public class ProductServiceTests
         colourOption.Values.Add(new SaveOptionValueDto { Name = "Green", SortOrder = 2 });
         var result = await _productService.SaveProductOptions(productRootId, [sizeOption, colourOption]);
 
-        // Assert: options save succeeds but variant update reports SKU conflict as a warning
-        result.Success.ShouldBeTrue();
+        // Assert: atomic save fails cleanly with SKU conflict error and rolls back options + variants
+        result.Success.ShouldBeFalse();
         result.Messages.ShouldContain(m => (m.Message ?? "").Contains("SKU"));
 
-        // Only the original 6 variants should remain (no new Green variants created)
+        // Only the original 6 variants should remain (no new Green variants created and no orphaned Green option value)
         var variantsAfter = await GetVariants(productRootId);
         variantsAfter.Count.ShouldBe(6);
         variantsAfter.ShouldNotContain(v => v.Name!.Contains("Green"));
+
+        var rootAfter = await _productService.GetProductRoot(productRootId);
+        rootAfter.ShouldNotBeNull();
+        rootAfter!.ProductOptions.Single(o => o.Name == "Colour").ProductOptionValues.ShouldNotContain(v => v.Name == "Green");
     }
 
     [Fact]

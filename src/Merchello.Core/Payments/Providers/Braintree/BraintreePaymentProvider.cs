@@ -60,6 +60,11 @@ public class BraintreePaymentProvider(
     internal const string BraintreeWebSdkVersion = "3.148.0";
 
     /// <summary>
+    /// Clock-skew allowance for the far-future sanity check on a signed webhook notification's timestamp.
+    /// </summary>
+    private static readonly TimeSpan MaxWebhookTimestampFutureSkew = TimeSpan.FromMinutes(15);
+
+    /// <summary>
     /// Local payment method aliases that use the local payment SDK.
     /// </summary>
     private static readonly HashSet<string> LocalPaymentAliases = new(StringComparer.OrdinalIgnoreCase)
@@ -1326,7 +1331,21 @@ public class BraintreePaymentProvider(
             }
 
             // Parse validates the signature - throws if invalid
-            _gateway.WebhookNotification.Parse(signature, payload);
+            var notification = _gateway.WebhookNotification.Parse(signature, payload);
+
+            // The signed timestamp is when the webhook was first triggered and never changes across Braintree's
+            // hourly resends (up to 24 hours), so its age is deliberately not limited: replays are stopped by
+            // event-id dedupe. Only an implausibly future-dated notification is rejected.
+            if (notification?.Timestamp is { } ts)
+            {
+                var utcTs = ts.Kind == DateTimeKind.Utc ? ts : DateTime.SpecifyKind(ts, DateTimeKind.Utc);
+                if (utcTs - DateTime.UtcNow > MaxWebhookTimestampFutureSkew)
+                {
+                    logger.LogWarning("Rejected future-dated Braintree webhook with timestamp {Timestamp:O}.", utcTs);
+                    return Task.FromResult(false);
+                }
+            }
+
             return Task.FromResult(true);
         }
         catch (InvalidSignatureException)

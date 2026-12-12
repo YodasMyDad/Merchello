@@ -103,9 +103,17 @@ public class WebhookService(
             return AddError(result, $"Target URL is not allowed: {urlError}");
         }
 
-        if (parameters.FilterExpression is { Length: > MaxFilterExpressionLength })
+        var normalizedFilterExpression = string.IsNullOrWhiteSpace(parameters.FilterExpression)
+            ? null
+            : parameters.FilterExpression.Trim();
+        if (normalizedFilterExpression is { Length: > MaxFilterExpressionLength })
         {
             return AddError(result, $"Filter expression must be {MaxFilterExpressionLength} characters or fewer.");
+        }
+
+        if (!WebhookFilterExpressionEvaluator.TryParse(normalizedFilterExpression, out _, out var filterError))
+        {
+            return AddError(result, filterError ?? "Invalid filter expression.");
         }
 
         if (!Enum.IsDefined(parameters.AuthType))
@@ -168,7 +176,7 @@ public class WebhookService(
                 parameters.TimeoutSeconds > 0
                     ? parameters.TimeoutSeconds
                     : _settings.DefaultTimeoutSeconds),
-            FilterExpression = parameters.FilterExpression,
+            FilterExpression = normalizedFilterExpression,
             Headers = protectedHeaders,
             IsActive = true,
             DateCreated = DateTime.UtcNow,
@@ -231,6 +239,7 @@ public class WebhookService(
                     subscription.Name = trimmedName;
                 }
 
+                var originalTargetUrl = subscription.TargetUrl;
                 if (parameters.TargetUrl != null)
                 {
                     var trimmedUrl = parameters.TargetUrl.Trim();
@@ -255,10 +264,26 @@ public class WebhookService(
                     subscription.TargetUrl = trimmedUrl;
                 }
 
-                if (parameters.FilterExpression is { Length: > MaxFilterExpressionLength })
+                var isTargetUrlChanged = !IsSameTargetUrl(originalTargetUrl, subscription.TargetUrl);
+
+                string? normalizedFilterExpression = null;
+                var hasFilterExpressionUpdate = parameters.FilterExpression != null;
+                if (hasFilterExpressionUpdate)
                 {
-                    errorMessage = $"Filter expression must be {MaxFilterExpressionLength} characters or fewer.";
-                    return false;
+                    normalizedFilterExpression = string.IsNullOrWhiteSpace(parameters.FilterExpression)
+                        ? null
+                        : parameters.FilterExpression!.Trim();
+                    if (normalizedFilterExpression is { Length: > MaxFilterExpressionLength })
+                    {
+                        errorMessage = $"Filter expression must be {MaxFilterExpressionLength} characters or fewer.";
+                        return false;
+                    }
+
+                    if (!WebhookFilterExpressionEvaluator.TryParse(normalizedFilterExpression, out _, out var filterError))
+                    {
+                        errorMessage = filterError ?? "Invalid filter expression.";
+                        return false;
+                    }
                 }
 
                 if (parameters.AuthType.HasValue && !Enum.IsDefined(parameters.AuthType.Value))
@@ -278,12 +303,14 @@ public class WebhookService(
                         candidateAuthHeaderName,
                         parameters.AuthHeaderValue,
                         existingPlaintextAuthValue,
-                        isAuthTypeChanged,
+                        isAuthTypeChanged || isTargetUrlChanged,
                         out var normalizedAuthHeaderName,
                         out var effectiveAuthHeaderValue,
                         out var authError))
                 {
-                    errorMessage = authError;
+                    errorMessage = isTargetUrlChanged && !isAuthTypeChanged
+                        ? "Authentication credential must be re-entered when changing the webhook target URL."
+                        : authError;
                     return false;
                 }
 
@@ -297,19 +324,28 @@ public class WebhookService(
                 Dictionary<string, string>? protectedHeadersToSave = null;
                 if (parameters.Headers != null)
                 {
-                    var existingPlaintextHeaders = UnprotectHeaders(subscription.Headers);
+                    var existingPlaintextHeaders = isTargetUrlChanged
+                        ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                        : UnprotectHeaders(subscription.Headers);
                     var resolvedHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var (headerKey, headerValue) in parameters.Headers)
                     {
-                        if (string.Equals(headerValue, MaskedHeaderValuePlaceholder, StringComparison.Ordinal) &&
-                            existingPlaintextHeaders.TryGetValue(headerKey, out var preservedValue))
+                        if (string.Equals(headerValue, MaskedHeaderValuePlaceholder, StringComparison.Ordinal))
                         {
-                            resolvedHeaders[headerKey] = preservedValue;
+                            if (isTargetUrlChanged)
+                            {
+                                errorMessage = "Custom header values must be re-entered when changing the webhook target URL.";
+                                return false;
+                            }
+
+                            if (existingPlaintextHeaders.TryGetValue(headerKey, out var preservedValue))
+                            {
+                                resolvedHeaders[headerKey] = preservedValue;
+                                continue;
+                            }
                         }
-                        else
-                        {
-                            resolvedHeaders[headerKey] = headerValue;
-                        }
+
+                        resolvedHeaders[headerKey] = headerValue;
                     }
 
                     if (!TryValidateAndNormalizeHeaders(resolvedHeaders, out var normalizedHeaders, out var headersError))
@@ -325,6 +361,11 @@ public class WebhookService(
                         return false;
                     }
                 }
+                else if (isTargetUrlChanged && subscription.Headers.Count > 0)
+                {
+                    // Never carry over existing secret custom headers onto a different destination origin
+                    protectedHeadersToSave = new Dictionary<string, string>();
+                }
 
                 if (parameters.IsActive.HasValue) subscription.IsActive = parameters.IsActive.Value;
                 subscription.AuthType = effectiveAuthType;
@@ -336,7 +377,7 @@ public class WebhookService(
                     subscription.TimeoutSeconds = ClampTimeoutSeconds(parameters.TimeoutSeconds.Value);
                 }
 
-                if (parameters.FilterExpression != null) subscription.FilterExpression = parameters.FilterExpression;
+                if (hasFilterExpressionUpdate) subscription.FilterExpression = normalizedFilterExpression;
                 if (protectedHeadersToSave != null) subscription.Headers = protectedHeadersToSave;
 
                 if (!string.IsNullOrEmpty(subscription.Secret) && !_settingsProtector.IsProtected(subscription.Secret))
@@ -530,7 +571,7 @@ public class WebhookService(
         var maxPayloadBytes = Math.Max(1, _settings.MaxPayloadSizeBytes);
         var queuedDeliveries = new List<(OutboundDelivery Delivery, WebhookSubscription Subscription, bool IsRejected)>(subscriptions.Count);
 
-        // Build all delivery rows first
+        // Build all delivery rows first (evaluating FilterExpression per subscription before persisting)
         foreach (var subscription in subscriptions)
         {
             var envelope = new
@@ -543,6 +584,39 @@ public class WebhookService(
             };
 
             var requestBody = JsonSerializer.Serialize(envelope, WebhookJsonOptions);
+
+            if (!string.IsNullOrWhiteSpace(subscription.FilterExpression))
+            {
+                var matches = WebhookFilterExpressionEvaluator.Evaluate(
+                    subscription.FilterExpression,
+                    requestBody,
+                    out var parseError);
+
+                if (parseError != null)
+                {
+                    // A stored filter that no longer parses (e.g. legacy free text) must never drop events silently:
+                    // record a failed delivery so it shows in the delivery log and on the subscription's failure count.
+                    queuedDeliveries.Add((
+                        CreateRejectedWebhookDelivery(
+                            subscription.Id,
+                            topic,
+                            subscription.TargetUrl,
+                            requestBody,
+                            $"Not delivered: the subscription's filter expression could not be parsed ({parseError}). Fix or clear the filter expression.",
+                            entityId,
+                            entityType,
+                            subscription.StoreId ?? storeContext?.GetStampStoreId()),
+                        subscription,
+                        true));
+                    continue;
+                }
+
+                if (!matches)
+                {
+                    continue;
+                }
+            }
+
             var payloadSizeBytes = Encoding.UTF8.GetByteCount(requestBody);
             var isPayloadTooLarge = payloadSizeBytes > maxPayloadBytes;
 
@@ -568,13 +642,18 @@ public class WebhookService(
             queuedDeliveries.Add((delivery, subscription, isPayloadTooLarge));
         }
 
+        if (queuedDeliveries.Count == 0)
+        {
+            return Guid.Empty;
+        }
+
         // Persist ALL deliveries before attempting any outbound HTTP calls so slow/failing subscribers
         // or caller cancellation can never prevent other subscribers from receiving their queued rows.
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var subscriptionIds = subscriptions.Select(s => s.Id).Distinct().ToList();
+                var subscriptionIds = queuedDeliveries.Select(x => x.Subscription.Id).Distinct().ToList();
                 var dbSubscriptions = await db.WebhookSubscriptions
                     .Where(s => subscriptionIds.Contains(s.Id))
                     .ToDictionaryAsync(s => s.Id, ct);
@@ -1272,6 +1351,31 @@ public class WebhookService(
         }
 
         return existingValue;
+    }
+
+    /// <summary>
+    /// True when both URLs address the same recipient: scheme, host, port, path and query must match
+    /// (scheme/host case, a trailing host dot and a trailing path slash are ignored). On path-routed
+    /// multi-tenant hosts a different path or query is a different recipient.
+    /// </summary>
+    private static bool IsSameTargetUrl(string? firstUrl, string? secondUrl)
+    {
+        if (string.Equals(firstUrl?.Trim(), secondUrl?.Trim(), StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!Uri.TryCreate(firstUrl?.Trim(), UriKind.Absolute, out var firstUri) ||
+            !Uri.TryCreate(secondUrl?.Trim(), UriKind.Absolute, out var secondUri))
+        {
+            return false;
+        }
+
+        return string.Equals(firstUri.Scheme, secondUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(firstUri.DnsSafeHost.TrimEnd('.'), secondUri.DnsSafeHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase) &&
+               firstUri.Port == secondUri.Port &&
+               string.Equals(firstUri.AbsolutePath.TrimEnd('/'), secondUri.AbsolutePath.TrimEnd('/'), StringComparison.Ordinal) &&
+               string.Equals(firstUri.Query, secondUri.Query, StringComparison.Ordinal);
     }
 
     private static bool TryValidateAndNormalizeHeaders(

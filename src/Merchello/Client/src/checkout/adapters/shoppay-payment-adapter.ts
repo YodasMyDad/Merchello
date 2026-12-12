@@ -14,6 +14,7 @@ import {
   getCustomerContext,
   getVaultSettings,
   renderAdapterError,
+  resolveAdapterCheckoutPath,
   safeAdapterRedirect,
 } from "./_shared.js";
 
@@ -396,8 +397,10 @@ async function handlePaymentConfirmationRequested(
       } else {
         const resolvedInvoiceId = result.invoiceId || session.invoiceId || "";
         const fallbackUrl = isPending
-          ? `/checkout/return?invoiceId=${encodeURIComponent(resolvedInvoiceId)}&provider=${encodeURIComponent(providerAlias)}`
-          : `/checkout/confirmation/${resolvedInvoiceId}`;
+          ? resolveAdapterCheckoutPath(
+              `return?invoiceId=${encodeURIComponent(resolvedInvoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
+            )
+          : resolveAdapterCheckoutPath(`confirmation/${resolvedInvoiceId}`);
         safeAdapterRedirect(result.redirectUrl || fallbackUrl);
       }
       return;

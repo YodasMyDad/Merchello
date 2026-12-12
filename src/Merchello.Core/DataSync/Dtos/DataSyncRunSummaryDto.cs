@@ -15,5 +15,11 @@ public class DataSyncRunSummaryDto
     public int LineItemsHistoricalSnapshotCount { get; set; }
     public int RedirectEntriesCount { get; set; }
     public int RevertedRecordCount { get; set; }
+
+    /// <summary>
+    /// Records of a reverted import that could NOT be rolled back (updates without a stored before-image,
+    /// or created records that were kept because they gained history after the import).
+    /// </summary>
+    public int NotRevertedRecordCount { get; set; }
     public string? VerificationMessage { get; set; }
 }

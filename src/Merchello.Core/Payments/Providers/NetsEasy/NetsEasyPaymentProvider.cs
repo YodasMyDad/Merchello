@@ -250,6 +250,10 @@ public partial class NetsEasyPaymentProvider(
             var invoiceRef = request.InvoiceId.ToString("N");
             var orderItems = BuildOrderItems(request, invoiceRef, currency, minorAmount);
 
+            var returnUrl = BuildReturnUrl(request.ReturnUrl, request.InvoiceId);
+            var rawCancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
+            var cancelUrl = BuildReturnUrl(rawCancelUrl, request.InvoiceId);
+
             var body = new Dictionary<string, object?>
             {
                 ["myReference"] = invoiceRef,
@@ -263,8 +267,8 @@ public partial class NetsEasyPaymentProvider(
                 ["checkout"] = new
                 {
                     integrationType = "HostedPaymentPage",
-                    returnUrl = request.ReturnUrl,
-                    cancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl,
+                    returnUrl,
+                    cancelUrl,
                     termsUrl = string.IsNullOrWhiteSpace(config.TermsUrl) ? request.ReturnUrl : config.TermsUrl,
                     charge = config.AutoCharge
                 }
@@ -1372,6 +1376,42 @@ public partial class NetsEasyPaymentProvider(
         }
 
         return null;
+    }
+
+    private string BuildReturnUrl(string url, Guid invoiceId)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return url;
+        }
+
+        var fragment = string.Empty;
+        var basePart = url;
+        var hashIndex = url.IndexOf('#');
+        if (hashIndex >= 0 && url.IndexOf('?', hashIndex) < 0)
+        {
+            basePart = url[..hashIndex];
+            fragment = url[hashIndex..];
+        }
+
+        var queryParts = new List<string>(2);
+        if (!basePart.Contains("invoiceId=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"invoiceId={invoiceId}");
+        }
+
+        if (!basePart.Contains("provider=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"provider={Uri.EscapeDataString(Metadata.Alias)}");
+        }
+
+        if (queryParts.Count == 0)
+        {
+            return url;
+        }
+
+        var separator = basePart.Contains('?') ? "&" : "?";
+        return $"{basePart}{separator}{string.Join("&", queryParts)}{fragment}";
     }
 
     private static bool TryGetHeader(IDictionary<string, string> headers, string name, out string value)

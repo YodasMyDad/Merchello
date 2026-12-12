@@ -15,6 +15,9 @@ public class ProtocolIdempotencyRecordDbMapping : IEntityTypeConfiguration<Proto
 
         builder.HasKey(x => x.Id);
 
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+
         builder.Property(x => x.CompositeKeyHash)
             .IsRequired()
             .HasMaxLength(64);
@@ -52,7 +55,13 @@ public class ProtocolIdempotencyRecordDbMapping : IEntityTypeConfiguration<Proto
 
         builder.HasIndex(x => x.CompositeKeyHash)
             .IsUnique()
-            .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_CompositeKeyHash");
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_CompositeKeyHash_Global");
+
+        builder.HasIndex(x => new { x.StoreId, x.CompositeKeyHash })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_StoreId_CompositeKeyHash");
 
         builder.HasIndex(x => x.ExpiresAtUtc)
             .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_ExpiresAtUtc");

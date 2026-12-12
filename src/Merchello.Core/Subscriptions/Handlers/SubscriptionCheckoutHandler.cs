@@ -6,6 +6,7 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -39,7 +40,8 @@ public class SubscriptionCheckoutHandler(
     ITaxService? taxService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null)
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IPaymentService? paymentService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>
 {
@@ -63,8 +65,8 @@ public class SubscriptionCheckoutHandler(
             return;
         }
 
-        // Never provision live subscriptions on uncaptured pre-authorizations; wait for PaymentCapturedNotification
-        if (payment.CaptureStatus == PaymentCaptureStatus.Authorized)
+        // Only provision subscriptions on settled, captured primary payments (never refunds, pre-auths, pending, or voided)
+        if (payment.PaymentType != PaymentType.Payment || payment.CaptureStatus != PaymentCaptureStatus.Captured)
         {
             return;
         }
@@ -139,6 +141,16 @@ public class SubscriptionCheckoutHandler(
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
         if (invoice == null || invoice.IsDeleted || invoice.IsCancelled || invoice.CustomerId == Guid.Empty)
         {
+            return;
+        }
+
+        // Verify the invoice is actually settled (InvoicePaymentStatus.Paid) before provisioning recurring billing.
+        // Never provision subscriptions on partial payments or split-tender invoices whose balance is still unpaid.
+        if (!IsInvoiceSettledAsPaid(invoice, payment))
+        {
+            logger.LogDebug(
+                "Skipping subscription provisioning for invoice {InvoiceId}: invoice is not fully Paid yet.",
+                invoiceId);
             return;
         }
 
@@ -408,6 +420,41 @@ public class SubscriptionCheckoutHandler(
             HeldProvisioningStripes.Value = previous;
             semaphore.Release();
         }
+    }
+
+    private bool IsInvoiceSettledAsPaid(Invoice invoice, Payment triggeringPayment)
+    {
+        var effectivePayments = (invoice.Payments ?? []).ToList();
+        if (triggeringPayment.Id == Guid.Empty || !effectivePayments.Any(p => p.Id == triggeringPayment.Id))
+        {
+            effectivePayments.Add(triggeringPayment);
+        }
+
+        if (paymentService != null)
+        {
+            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = effectivePayments,
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode
+            });
+            return paymentStatus.Status == InvoicePaymentStatus.Paid;
+        }
+
+        // Fallback when optional IPaymentService is not supplied in lightweight unit tests
+        var totalPaid = effectivePayments
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Payment &&
+                        p.CaptureStatus == PaymentCaptureStatus.Captured)
+            .Sum(p => p.Amount);
+        var totalRefunded = effectivePayments
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+            .Sum(p => Math.Abs(p.Amount));
+
+        var netPaid = RoundCurrency(totalPaid - totalRefunded, invoice.CurrencyCode);
+        var roundedTotal = RoundCurrency(invoice.Total, invoice.CurrencyCode);
+        return roundedTotal <= 0m || netPaid >= roundedTotal;
     }
 
     private decimal RoundCurrency(decimal amount, string currencyCode) =>

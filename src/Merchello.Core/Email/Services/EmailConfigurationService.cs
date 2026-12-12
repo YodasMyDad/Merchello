@@ -379,6 +379,10 @@ public class EmailConfigurationService(
                 delivery.DateCompleted = now;
                 delivery.NextRetryUtc = null;
                 delivery.ErrorMessage = "Email configuration deleted";
+                if (EmailService.IsSensitiveBodyTopic(delivery.Topic))
+                {
+                    delivery.EmailBody = EmailService.RedactedBodyPlaceholder;
+                }
                 abandonedDeliveryIds.Add(delivery.Id);
             }
 

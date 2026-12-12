@@ -46,8 +46,11 @@ public static class CsvAttachmentHelper
         if (string.IsNullOrEmpty(value))
             return string.Empty;
 
-        // Neutralize spreadsheet formula injection (CWE-1236)
-        var safeValue = value[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
+        // Neutralize spreadsheet formula injection (CWE-1236), including payloads with leading whitespace before formula characters
+        var trimmedStart = value.TrimStart();
+        var startsWithFormula = (trimmedStart.Length > 0 && trimmedStart[0] is '=' or '+' or '-' or '@') ||
+                                value[0] is '\t' or '\r';
+        var safeValue = startsWithFormula
             ? $"'{value}"
             : value;
 

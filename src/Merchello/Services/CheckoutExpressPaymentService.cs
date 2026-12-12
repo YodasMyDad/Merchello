@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -39,6 +40,7 @@ using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Tax.Services.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -76,7 +78,8 @@ public class CheckoutExpressPaymentService(
     IGiftCardService? giftCardService = null,
     ITaxService? taxService = null,
     ITaxOrchestrationService? taxOrchestrationService = null,
-    IWarehouseService? warehouseService = null) : ICheckoutExpressPaymentService
+    IWarehouseService? warehouseService = null,
+    ICheckoutDiscountService? checkoutDiscountService = null) : ICheckoutExpressPaymentService
 {
     private static readonly Regex PayPalOrderIdRegex = new(
         @"^[A-Za-z0-9_-]{8,64}$",
@@ -916,6 +919,10 @@ public class CheckoutExpressPaymentService(
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
             trackedInvoice = invoice;
 
+            // Express pricing never carries a standard method fee and the session selection was cleared above, so record
+            // the express provider/method on the invoice: invoice-id payment paths then cannot pay it with another method.
+            await StampExpressPaymentMethodAsync(invoice, request.ProviderAlias, authorizedExpressMethod.Alias, cancellationToken);
+
             var expressChargeAmount = invoice.Total;
             if (giftCardService != null && session.AppliedGiftCards.Count > 0)
             {
@@ -973,7 +980,7 @@ public class CheckoutExpressPaymentService(
                     {
                         Success = true,
                         InvoiceId = invoice.Id,
-                        RedirectUrl = $"/checkout/confirmation/{invoice.Id}"
+                        RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}")
                     });
                 }
             }
@@ -1066,9 +1073,20 @@ public class CheckoutExpressPaymentService(
             if (result.Status != PaymentResultStatus.Completed &&
                 result.Status != PaymentResultStatus.Authorized)
             {
-                if (result.Status != PaymentResultStatus.Pending &&
-                    giftCardService != null &&
-                    expressRedeemedGiftCards.Count > 0)
+                if (result.Status == PaymentResultStatus.Pending)
+                {
+                    var markPendingTask = paymentService.MarkInvoicePendingPaymentAsync(
+                        invoice.Id,
+                        request.ProviderAlias,
+                        result.TransactionId,
+                        CancellationToken.None);
+                    if (markPendingTask != null)
+                    {
+                        await markPendingTask;
+                    }
+                }
+                else if (giftCardService != null &&
+                         expressRedeemedGiftCards.Count > 0)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
                         giftCardService,
@@ -1258,7 +1276,7 @@ public class CheckoutExpressPaymentService(
             catch (Exception ppEx)
             {
                 logger.LogWarning(ppEx, "Failed to resolve post-purchase redirect after express checkout for invoice {InvoiceId}. Falling back to confirmation.", invoice.Id);
-                redirectUrl = $"/checkout/confirmation/{invoice.Id}";
+                redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
             }
 
             return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
@@ -1908,7 +1926,63 @@ public class CheckoutExpressPaymentService(
                 }, cancellationToken);
             }
 
+            // Ensure server-side payment fee and payment-method discounts reflect the submitted widget provider/method
+            var widgetMethodAlias = authorizedWidgetMethod.Alias;
+            if (!string.Equals(session.SelectedPaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(session.SelectedPaymentMethodAlias, widgetMethodAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                session.SelectedPaymentProviderAlias = providerAlias;
+                session.SelectedPaymentMethodAlias = widgetMethodAlias;
+                await checkoutSessionService.SaveSelectedPaymentMethodAsync(
+                    basket.Id,
+                    providerAlias,
+                    widgetMethodAlias,
+                    cancellationToken);
+
+                var widgetShippingOverride = basket.Shipping > 0m || !guardService.BasketRequiresShipping(basket)
+                    ? basket.Shipping
+                    : (decimal?)null;
+                var widgetCalcCountry = session.ShippingAddress.CountryCode ?? basket.ShippingAddress.CountryCode;
+                var widgetCalcRegion = session.ShippingAddress.CountyState?.RegionCode ?? basket.ShippingAddress.CountyState?.RegionCode;
+
+                await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = basket,
+                    CountryCode = widgetCalcCountry,
+                    RegionCode = widgetCalcRegion,
+                    ShippingAmountOverride = widgetShippingOverride,
+                    SelectedPaymentProviderAlias = providerAlias,
+                    SelectedPaymentMethodAlias = widgetMethodAlias
+                }, cancellationToken);
+
+                if (checkoutDiscountService != null)
+                {
+                    await checkoutDiscountService.RefreshPromotionalDiscountsAsync(
+                        basket,
+                        widgetCalcCountry,
+                        cancellationToken);
+
+                    await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                    {
+                        Basket = basket,
+                        CountryCode = widgetCalcCountry,
+                        RegionCode = widgetCalcRegion,
+                        ShippingAmountOverride = widgetShippingOverride,
+                        SelectedPaymentProviderAlias = providerAlias,
+                        SelectedPaymentMethodAlias = widgetMethodAlias
+                    }, cancellationToken);
+                }
+
+                basket.DateUpdated = DateTime.UtcNow;
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+            }
+
             var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+            if (existingInvoice != null &&
+                guardService.ValidateInvoicePaymentMethodParity(existingInvoice, providerAlias, widgetMethodAlias) != null)
+            {
+                existingInvoice = null;
+            }
             Invoice invoice;
             if (existingInvoice != null)
             {
@@ -2179,6 +2253,20 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
+            var captureMethodParityError = guardService.ValidateInvoicePaymentMethodParity(
+                invoice,
+                providerAlias,
+                methodAlias);
+            if (captureMethodParityError != null)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = captureMethodParityError
+                });
+            }
+
             var isCaptureSubscription = guardService.BasketHasSubscriptionProducts(currentBasket) ||
                                         guardService.InvoiceHasSubscriptionProducts(invoice);
             if (isCaptureSubscription && !guardService.ProviderSupportsSubscriptions(provider))
@@ -2271,7 +2359,7 @@ public class CheckoutExpressPaymentService(
                         InvoiceId = invoice.Id,
                         PaymentId = widgetRedeemedGiftCards.FirstOrDefault()?.PaymentId,
                         TransactionId = $"gc-full-{invoice.Id:N}",
-                        RedirectUrl = $"/checkout/confirmation/{invoice.Id}",
+                        RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
                         HasPostPurchaseOffers = false
                     });
                 }
@@ -2377,8 +2465,9 @@ public class CheckoutExpressPaymentService(
             if (payment.PaymentResult?.Status == PaymentResultStatus.Pending)
             {
                 primaryWidgetPaymentCommitted = true;
-                var pendingReturnUrl =
-                    $"/checkout/return?invoiceId={invoice.Id}&provider={Uri.EscapeDataString(providerAlias)}&transactionId={Uri.EscapeDataString(payment.PaymentResult.TransactionId ?? request.OrderId)}";
+                var pendingReturnUrl = StoreRoutingHelper.BuildCheckoutUrl(
+                    httpContextAccessor.HttpContext,
+                    $"return?invoiceId={invoice.Id}&provider={Uri.EscapeDataString(providerAlias)}&transactionId={Uri.EscapeDataString(payment.PaymentResult.TransactionId ?? request.OrderId)}");
 
                 logger.LogInformation(
                     "Widget order ({Provider}) {OrderId} accepted asynchronously (Pending) for invoice {InvoiceId}, TransactionId: {TransactionId}",
@@ -2515,7 +2604,7 @@ public class CheckoutExpressPaymentService(
                     releaseProvisionalHold: true,
                     CancellationToken.None);
                 preparedPendingVault = false;
-                redirectUrl = $"/checkout/confirmation/{invoice.Id}";
+                redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
             }
             else
             {
@@ -2530,7 +2619,7 @@ public class CheckoutExpressPaymentService(
                 catch (Exception ppEx)
                 {
                     logger.LogWarning(ppEx, "Failed to resolve post-purchase redirect after widget capture for invoice {InvoiceId}. Falling back to confirmation.", invoice.Id);
-                    redirectUrl = $"/checkout/confirmation/{invoice.Id}";
+                    redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
                 }
             }
 
@@ -2948,7 +3037,9 @@ public class CheckoutExpressPaymentService(
             var sameCurrencySettings = (storeSettingsService != null
                 ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))?.Merchello
                 : null) ?? settings.Value;
-            if (sameCurrencySettings.ShippingPricesIncludeTax &&
+            var sameCurrencyShippingPricesIncludeTax =
+                InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, sameCurrencySettings);
+            if (sameCurrencyShippingPricesIncludeTax &&
                 !basket.IsTaxExempt &&
                 sameCurrencyNetShipping > 0m)
             {
@@ -3012,7 +3103,7 @@ public class CheckoutExpressPaymentService(
         var pricesIncludeTax = basket.MarketId.HasValue
             ? basket.PricesIncludeTax
             : (basket.PricesIncludeTax || effectiveSettings.PricesIncludeTax);
-        var shippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax;
+        var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, effectiveSettings);
         var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
         var (isTaxExempt, taxExemptionNumber) = await ResolveExpressTaxExemptionAsync(basket, cancellationToken);
 
@@ -3087,13 +3178,10 @@ public class CheckoutExpressPaymentService(
             if (shippingPricesIncludeTax && taxProviderManager != null)
             {
                 var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, cancellationToken);
-                if (homeShipConfig is { Mode: ShippingTaxMode.NotTaxed })
+                var configuredHomeShippingRate = HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(homeShipConfig);
+                if (configuredHomeShippingRate.HasValue)
                 {
-                    homeTaxRate = 0m;
-                }
-                else if (homeShipConfig is { Mode: ShippingTaxMode.FixedRate, Rate: > 0m })
-                {
-                    homeTaxRate = homeShipConfig.Rate;
+                    homeTaxRate = configuredHomeShippingRate;
                 }
                 else if (homeShipConfig is { Mode: ShippingTaxMode.Proportional } && homeTaxRatesByGroup != null)
                 {
@@ -3408,6 +3496,49 @@ public class CheckoutExpressPaymentService(
         return (true, string.IsNullOrWhiteSpace(customer.TaxExemptionNumber)
             ? null
             : customer.TaxExemptionNumber.Trim());
+    }
+
+    /// <summary>
+    /// Records the express provider/method on the invoice (the same extended-data keys checkout invoice creation
+    /// stamps from the session selection) so payment-method parity holds on every later invoice-id payment path.
+    /// A failed stamp is logged; the unstamped-invoice pricing comparison then remains the backstop.
+    /// </summary>
+    private async Task StampExpressPaymentMethodAsync(
+        Invoice invoice,
+        string providerAlias,
+        string methodAlias,
+        CancellationToken cancellationToken)
+    {
+        (string Key, string Value)[] stamps =
+        [
+            (Constants.ExtendedDataKeys.CheckoutPaymentProviderAlias, providerAlias.Trim()),
+            (Constants.ExtendedDataKeys.CheckoutPaymentMethodAlias, methodAlias.Trim())
+        ];
+
+        foreach (var (key, value) in stamps)
+        {
+            var recorded = invoice.ExtendedData != null && invoice.ExtendedData.TryGetValue(key, out var raw)
+                ? raw.UnwrapJsonElement()?.ToString()?.Trim()
+                : null;
+            if (string.Equals(recorded, value, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var stampResult = await invoiceService.UpdateExtendedDataPropertyAsync(invoice.Id, key, value, cancellationToken);
+            if (stampResult is not { Success: true })
+            {
+                logger.LogWarning(
+                    "Express checkout: failed to record {Key} on invoice {InvoiceId}: {Error}",
+                    key,
+                    invoice.Id,
+                    stampResult?.Messages.FirstOrDefault()?.Message);
+                continue;
+            }
+
+            invoice.ExtendedData ??= [];
+            invoice.ExtendedData[key] = value;
+        }
     }
 
     private static bool IsPreConfirmedExpressToken(string providerAlias, string? paymentToken) =>
@@ -3943,6 +4074,5 @@ public class CheckoutExpressPaymentService(
     }
 
     private static bool IsPostPurchaseRedirect(string? redirectUrl) =>
-        !string.IsNullOrWhiteSpace(redirectUrl) &&
-        redirectUrl.StartsWith("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase);
+        StoreRoutingHelper.IsPostPurchaseRedirect(redirectUrl);
 }

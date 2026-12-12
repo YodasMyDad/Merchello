@@ -52,8 +52,9 @@ public class UcpHttpMessageSignerTests
         var contentDigest = $"sha-256=:{digestBase64}:";
         const string ucpAgent = "profile=\"https://agent.example.com/ucp\"";
         const string contentType = "application/json";
-        // Per UCP v2026-08-25 signatures.md, alg and created are optional on default UCP signatures (key kty/crv determines ES384).
-        const string sigParams = "(\"@method\" \"@authority\" \"@path\" \"ucp-agent\" \"content-digest\" \"content-type\");keyid=\"es384-k1\"";
+        // alg is optional on default UCP signatures (key kty/crv determines ES384), while created is mandatory to prevent replay.
+        var created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var sigParams = $"(\"@method\" \"@authority\" \"@path\" \"ucp-agent\" \"content-digest\" \"content-type\");created={created};keyid=\"es384-k1\"";
         var signatureBase =
             "\"@method\": POST\n" +
             "\"@authority\": shop.example.com\n" +

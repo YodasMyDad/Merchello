@@ -168,7 +168,7 @@ public partial class CustomOrderStatusService(
             }
 
             var duplicate = await db.CustomOrderStatuses
-                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .Where(s => s.StoreId == entity.StoreId)
                 .AnyAsync(s => s.Alias == normalizedAlias && s.Id != parameters.Id, ct);
             if (duplicate)
             {

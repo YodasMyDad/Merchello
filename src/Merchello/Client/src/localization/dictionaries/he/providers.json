@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "אישור הגדרת ה-Vault נכשל.",
     "noVaultedMethodAvailable": "אין אמצעי תשלום שמור זמין.",
     "failedToChargeVaultedMethod": "החיוב של אמצעי התשלום השמור נכשל.",
-    "failedToDeleteVaultedMethod": "מחיקת אמצעי התשלום השמור נכשלה"
+    "failedToDeleteVaultedMethod": "מחיקת אמצעי התשלום השמור נכשלה",
+    "testDisabledLiveMode": "הפעל מצב בדיקה בהגדרות הספק לפני הרצת בדיקות.",
+    "liveModeTestingBlocked": "הבדיקה מושבתת בזמן שהספק פועל במצב חי. הפעל מצב בדיקה בהגדרות הספק כדי להריץ פעולות בדיקה."
   },
   "merchelloTax": {
     "loadingProviders": "טוען ספקי מס...",

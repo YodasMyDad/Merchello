@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Providers.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -298,10 +299,55 @@ public class BasketCalculationService(
         basket.IsTaxExempt = isTaxExempt;
         var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
         var roundingMode = effectiveSettings.OrderRoundingMode;
+        // Resolve active Market first; discard deactivated/deleted bound markets and fall back to active country market / store defaults.
+        Market? activeMarket = null;
+        var boundMarketWasDeactivated = false;
+        if (marketService != null)
+        {
+            if (basket.MarketId.HasValue)
+            {
+                var boundMarket = await marketService.GetMarketByIdAsync(basket.MarketId.Value, cancellationToken);
+                if (boundMarket is { IsActive: true })
+                {
+                    activeMarket = boundMarket;
+                }
+                else
+                {
+                    boundMarketWasDeactivated = true;
+                }
+            }
+
+            if (activeMarket == null && !string.IsNullOrWhiteSpace(providerCountryCode))
+            {
+                activeMarket = await marketService.ResolveMarketForCountryAsync(providerCountryCode, cancellationToken);
+            }
+        }
+
         // Let Market-specific or PriceList-specific PricesIncludeTax override store-level gross pricing
-        var protectedBasketData = basket.GetProtectedExtendedData();
+        // Reuse the single protectedData dictionary loaded above so later SetProtectedExtendedData calls
+        // (payment method selection / PersistRawShippingMetadata) never clobber ShippingPricesIncludeTaxOverride.
+        if (boundMarketWasDeactivated)
+        {
+            basket.MarketId = activeMarket?.Id;
+            if (activeMarket?.PricesIncludeTax.HasValue == true)
+            {
+                basket.PricesIncludeTax = activeMarket.PricesIncludeTax.Value;
+                protectedData[Constants.ExtendedDataKeys.PricesIncludeTaxOverride] =
+                    activeMarket.PricesIncludeTax.Value ? "true" : "false";
+                basket.SetProtectedExtendedData(protectedData);
+            }
+            else
+            {
+                basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+                if (protectedData.Remove(Constants.ExtendedDataKeys.PricesIncludeTaxOverride))
+                {
+                    basket.SetProtectedExtendedData(protectedData);
+                }
+            }
+        }
+
         var parsedPricesIncludeTaxOverride = false;
-        var hasPricesIncludeTaxOverride = protectedBasketData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesIncludeTaxOverride) &&
+        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesIncludeTaxOverride) &&
             bool.TryParse(rawPricesIncludeTaxOverride, out parsedPricesIncludeTaxOverride);
         var pricesIncludeTax = hasPricesIncludeTaxOverride
             ? parsedPricesIncludeTaxOverride
@@ -309,33 +355,23 @@ public class BasketCalculationService(
                 ? basket.PricesIncludeTax
                 : effectiveSettings.PricesIncludeTax);
 
-        // Honor Market.ShippingPricesIncludeTax when a Market is bound (or matches shipping country) and snapshot onto basket
+        // Honor active Market.ShippingPricesIncludeTax and snapshot onto basket
         var shippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax;
         if (marketService != null)
         {
-            Market? activeMarket = null;
-            if (basket.MarketId.HasValue)
-            {
-                activeMarket = await marketService.GetMarketByIdAsync(basket.MarketId.Value, cancellationToken);
-            }
-            else if (!string.IsNullOrWhiteSpace(providerCountryCode))
-            {
-                activeMarket = await marketService.ResolveMarketForCountryAsync(providerCountryCode, cancellationToken);
-            }
-
             if (activeMarket?.ShippingPricesIncludeTax.HasValue == true)
             {
                 shippingPricesIncludeTax = activeMarket.ShippingPricesIncludeTax.Value;
-                protectedBasketData[Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride] =
+                protectedData[Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride] =
                     shippingPricesIncludeTax ? "true" : "false";
-                basket.SetProtectedExtendedData(protectedBasketData);
+                basket.SetProtectedExtendedData(protectedData);
             }
-            else if (protectedBasketData.Remove(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride))
+            else if (protectedData.Remove(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride))
             {
-                basket.SetProtectedExtendedData(protectedBasketData);
+                basket.SetProtectedExtendedData(protectedData);
             }
         }
-        else if (protectedBasketData.TryGetValue(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride, out var rawShippingPricesIncludeTaxOverride) &&
+        else if (protectedData.TryGetValue(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride, out var rawShippingPricesIncludeTaxOverride) &&
                  bool.TryParse(rawShippingPricesIncludeTaxOverride, out var parsedShippingPricesIncludeTaxOverride))
         {
             shippingPricesIncludeTax = parsedShippingPricesIncludeTaxOverride;
@@ -373,15 +409,8 @@ public class BasketCalculationService(
             if (shippingPricesIncludeTax && taxProviderManager != null)
             {
                 var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, cancellationToken);
-                if (homeShipConfig is { Mode: ShippingTaxMode.FixedRate, Rate: > 0m })
-                {
-                    homeTaxRate = homeShipConfig.Rate;
-                }
-                else if (homeShipConfig is { Mode: ShippingTaxMode.NotTaxed })
-                {
-                    homeTaxRate = 0m;
-                }
-                // For Proportional mode, leave homeTaxRate = null so TaxCalculationService computes the net-weighted home rate
+                // For Proportional mode this stays null so TaxCalculationService computes the net-weighted home rate
+                homeTaxRate = HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(homeShipConfig);
             }
         }
 
@@ -765,9 +794,20 @@ public class BasketCalculationService(
 
             if (effectiveDelta != 0m)
             {
-                // Recalculate tax impact of pre-tax price adjustment using basket's weighted product tax rate
+                // Recalculate tax impact strictly from pre-tax adjustments marked IsTaxable == true.
+                var rawTaxableDelta = currencyService.Round(
+                    priceAdjustments.Where(a => a.IsTaxable).Sum(a => a.Amount),
+                    currencyCode);
+                var taxableEffectiveDelta = rawTaxableDelta;
+                if (netPriceDelta < 0m && Math.Abs(netPriceDelta) > Math.Abs(effectiveDelta) && netPriceDelta != 0m)
+                {
+                    taxableEffectiveDelta = currencyService.Round(
+                        rawTaxableDelta * (Math.Abs(effectiveDelta) / Math.Abs(netPriceDelta)),
+                        currencyCode);
+                }
+
                 decimal taxDelta = 0m;
-                if (!isTaxExempt)
+                if (!isTaxExempt && taxableEffectiveDelta != 0m)
                 {
                     var taxableLines = basket.LineItems
                         .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
@@ -783,8 +823,8 @@ public class BasketCalculationService(
                         if (weightedRate > 0m)
                         {
                             taxDelta = pricesIncludeTax
-                                ? currencyService.Round(effectiveDelta - (effectiveDelta / (1m + (weightedRate / 100m))), currencyCode)
-                                : currencyService.Round(effectiveDelta * (weightedRate / 100m), currencyCode);
+                                ? currencyService.Round(taxableEffectiveDelta - (taxableEffectiveDelta / (1m + (weightedRate / 100m))), currencyCode)
+                                : currencyService.Round(taxableEffectiveDelta * (weightedRate / 100m), currencyCode);
                         }
                     }
                 }
@@ -811,8 +851,22 @@ public class BasketCalculationService(
         var amountAdjustments = await priceAdjusterPipeline.ApplyAmountAdjustersAsync(amountContext, cancellationToken);
         if (amountAdjustments.Count > 0)
         {
-            basket.AppliedPriceAdjustments.AddRange(amountAdjustments);
-            var netAmountDelta = currencyService.Round(amountAdjustments.Sum(a => a.Amount), currencyCode);
+            var normalizedPostTax = amountAdjustments
+                .Select(a => a.IsPostTax
+                    ? a
+                    : new PriceAdjustment
+                    {
+                        AdjusterAlias = a.AdjusterAlias,
+                        Name = a.Name,
+                        Amount = a.Amount,
+                        LineItemId = a.LineItemId,
+                        IsTaxable = false,
+                        IsPostTax = true,
+                        Metadata = a.Metadata
+                    })
+                .ToList();
+            basket.AppliedPriceAdjustments.AddRange(normalizedPostTax);
+            var netAmountDelta = currencyService.Round(normalizedPostTax.Sum(a => a.Amount), currencyCode);
             basket.Total = Math.Max(0m, currencyService.Round(basket.Total + netAmountDelta, currencyCode));
         }
     }

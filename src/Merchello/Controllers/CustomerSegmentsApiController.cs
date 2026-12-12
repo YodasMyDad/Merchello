@@ -25,7 +25,7 @@ public class CustomerSegmentsApiController(
     /// Get all customer segments
     /// </summary>
     [HttpGet("customer-segments")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersReadOrDiscountsWrite)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersReadOrDiscountsWriteOrCatalogRead)]
     [ProducesResponseType<List<CustomerSegmentListItemDto>>(StatusCodes.Status200OK)]
     public async Task<List<CustomerSegmentListItemDto>> GetSegments(CancellationToken ct)
     {

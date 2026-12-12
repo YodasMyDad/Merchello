@@ -5,6 +5,7 @@ import {
   hasAllPermissions,
   hasAnyPermission,
   hasPermission,
+  isCurrentUserAdmin,
   subscribePermissions,
 } from "@permissions/services/permissions.store.js";
 
@@ -47,5 +48,9 @@ export class MerchelloPermissionsController implements ReactiveController {
 
   hasAll(verbs: readonly string[]): boolean {
     return hasAllPermissions(verbs);
+  }
+
+  isAdmin(): boolean {
+    return isCurrentUserAdmin();
   }
 }

@@ -96,4 +96,15 @@ public class Shipment
     /// Date the shipment was handed to the carrier (set when status transitions to Shipped)
     /// </summary>
     public DateTime? ShippedDate { get; set; }
+
+    /// <summary>
+    /// Optional external 3PL / fulfilment provider shipment identifier used to enforce unique
+    /// <c>(OrderId, ProviderShipmentId)</c> deduplication under concurrent webhooks.
+    /// </summary>
+    public string? ProviderShipmentId { get; set; }
+
+    /// <summary>
+    /// Cross-database optimistic concurrency token updated on every save.
+    /// </summary>
+    public byte[]? RowVersion { get; set; } = Guid.NewGuid().ToByteArray();
 }

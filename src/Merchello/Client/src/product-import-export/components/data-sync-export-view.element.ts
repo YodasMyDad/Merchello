@@ -19,7 +19,11 @@ import {
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+
+/** Consecutive failed status polls tolerated before polling gives up (transient 5xx / network blips). */
+const MAX_CONSECUTIVE_POLL_FAILURES = 5;
 
 @customElement("merchello-data-sync-export-view")
 export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitElement) {
@@ -33,7 +37,19 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #pollTimer?: ReturnType<typeof setInterval>;
+  #pollRunId?: string;
+  #pollFailureCount = 0;
   #isConnected = false;
+  #loadGeneration = 0;
+
+  #handleStoreChanged = (): void => {
+    if (!this.#isConnected) return;
+    this.#loadGeneration++;
+    this._stopPolling();
+    this._activeExportRun = null;
+    this._isStarting = false;
+    this._errorMessage = null;
+  };
 
   private _canExport(entityType: DataSyncEntityType): boolean {
     return canExportDataSyncEntity(this.#permissions, entityType);
@@ -64,11 +80,13 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._stopPolling();
   }
 
@@ -77,6 +95,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
       clearInterval(this.#pollTimer);
       this.#pollTimer = undefined;
     }
+    this.#pollRunId = undefined;
   }
 
   private async _startExport(): Promise<void> {
@@ -84,6 +103,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
       return;
     }
 
+    const generation = this.#loadGeneration;
     this._isStarting = true;
     this._errorMessage = null;
 
@@ -92,7 +112,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
       sourceAdapterAlias: this._formatAlias,
     });
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
     this._isStarting = false;
 
     if (error || !data) {
@@ -101,20 +121,48 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
     }
 
     this._activeExportRun = data;
+    this.#studioContext?.setActiveRun(data);
     this._startPolling(data.id);
   }
 
   private _startPolling(runId: string): void {
     this._stopPolling();
+    this.#pollFailureCount = 0;
+    this.#pollRunId = runId;
     this.#pollTimer = setInterval(() => {
-      this._refreshExportRun(runId);
+      void this._refreshExportRun(runId);
     }, 1500);
   }
 
   private async _refreshExportRun(runId: string): Promise<void> {
-    const { data } = await MerchelloApi.getDataSyncRun(runId);
-    if (!this.#isConnected || !data) return;
+    const generation = this.#loadGeneration;
+    const { data, error, statusCode } = await MerchelloApi.getDataSyncRun(runId);
+    // Disconnecting and store switches stop polling themselves.
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
 
+    if (this._activeExportRun?.id !== runId) {
+      // Stale response for a run that is no longer active. Stop only a timer that is still polling that
+      // run; a newer run's timer must keep going.
+      if (this.#pollRunId === runId) {
+        this._stopPolling();
+      }
+      return;
+    }
+
+    if (error || !data) {
+      // Keep polling through transient failures; give up only when the run is definitively unreachable
+      // (403/404) or the failures persist.
+      this.#pollFailureCount++;
+      if (statusCode === 403 || statusCode === 404 || this.#pollFailureCount >= MAX_CONSECUTIVE_POLL_FAILURES) {
+        this._stopPolling();
+        this._errorMessage =
+          error?.message ??
+          localizeTerm(this, "merchelloImportExport_unableToLoadRunHistory", "Unable to load run history.");
+      }
+      return;
+    }
+
+    this.#pollFailureCount = 0;
     this._activeExportRun = data;
     if (data.status !== DataSyncRunStatus.Queued && data.status !== DataSyncRunStatus.Running) {
       this._stopPolling();

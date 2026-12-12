@@ -85,6 +85,11 @@ public interface IDataSyncService
 
     (byte[] Bytes, string FileName) GenerateTemplateCsv(DataSyncEntityType entityType);
 
+    Task<(byte[] Bytes, string FileName)> GenerateTemplateCsvAsync(
+        DataSyncEntityType entityType,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(GenerateTemplateCsv(entityType));
+
     Task<bool> TryProcessNextQueuedRunAsync(CancellationToken cancellationToken = default);
 
     Task<int> RecoverStaleRunsAsync(bool recoverAllRunning = false, CancellationToken cancellationToken = default);

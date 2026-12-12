@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- Imported after each csproj body (and before NuGet's pack targets), so GeneratePackageOnBuild is already set here.
+       Keep this out of Directory.Build.props: there the condition is always false and no .snupkg is produced,
+       which fails the symbol-package gate in .github/workflows/release.yml. -->
+  <PropertyGroup Condition="'$(GeneratePackageOnBuild)' == 'true'">
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+</Project>

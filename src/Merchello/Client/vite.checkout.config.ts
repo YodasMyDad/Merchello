@@ -19,7 +19,7 @@ export default defineConfig({
     },
     outDir: "../wwwroot/App_Plugins/Merchello/js/checkout",
     emptyOutDir: false,
-    sourcemap: true,
+    sourcemap: process.env.MERCHELLO_SOURCEMAPS === "true",
     minify: "esbuild",
     rollupOptions: {
       // Self-contained bundle: bundles Lit + DOMPurify, zero @umbraco/* or CDN dependencies.

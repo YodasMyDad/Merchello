@@ -43,18 +43,10 @@ public sealed class MerchelloRefundCapPermissionMapper(
 
         // Collapse multiple entries on the same group using the standard resolver semantics.
         var cap = Core.Authorization.Services.MerchelloPermissionEvaluator.ResolveRefundCapFromGranularPermissions(list);
-        var token = MerchelloRefundCapGranularPermission.FormatPermission(
-            cap.IsUnlimited,
-            cap.MaxRefundAmount,
-            cap.EnforcePerInvoiceCumulative);
-
-        yield return new MerchelloRefundCapPermissionPresentationModel
+        foreach (var model in CreatePresentationModels(cap))
         {
-            IsUnlimited = cap.IsUnlimited,
-            MaxRefundAmount = cap.MaxRefundAmount,
-            EnforcePerInvoiceCumulative = cap.EnforcePerInvoiceCumulative,
-            Verbs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { token }
-        };
+            yield return model;
+        }
     }
 
     /// <inheritdoc />
@@ -68,7 +60,8 @@ public sealed class MerchelloRefundCapPermissionMapper(
         var token = MerchelloRefundCapGranularPermission.FormatPermission(
             model.IsUnlimited,
             model.MaxRefundAmount,
-            model.EnforcePerInvoiceCumulative);
+            model.EnforcePerInvoiceCumulative,
+            model.CurrencyCode);
 
         yield return new MerchelloRefundCapGranularPermission
         {
@@ -87,17 +80,36 @@ public sealed class MerchelloRefundCapPermissionMapper(
             yield break;
         }
 
-        var token = MerchelloRefundCapGranularPermission.FormatPermission(
-            effectiveCap.IsUnlimited,
-            effectiveCap.MaxRefundAmount,
-            effectiveCap.EnforcePerInvoiceCumulative);
-
-        yield return new MerchelloRefundCapPermissionPresentationModel
+        foreach (var model in CreatePresentationModels(effectiveCap))
         {
-            IsUnlimited = effectiveCap.IsUnlimited,
-            MaxRefundAmount = effectiveCap.MaxRefundAmount,
-            EnforcePerInvoiceCumulative = effectiveCap.EnforcePerInvoiceCumulative,
-            Verbs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { token }
-        };
+            yield return model;
+        }
+    }
+
+    /// <summary>
+    /// One presentation model per currency bucket (carrying its <see cref="EffectiveRefundCap.CurrencyCode"/>), so
+    /// currency-qualified caps such as <c>cap:10000@JPY</c> and multi-currency groups survive a backoffice save unchanged.
+    /// </summary>
+    private static IEnumerable<MerchelloRefundCapPermissionPresentationModel> CreatePresentationModels(EffectiveRefundCap cap)
+    {
+        IReadOnlyList<EffectiveRefundCap> buckets = !cap.IsUnlimited && cap.GroupCaps is { Count: > 0 } groupCaps
+            ? groupCaps
+            : [cap];
+
+        return buckets.Select(bucket => new MerchelloRefundCapPermissionPresentationModel
+        {
+            IsUnlimited = bucket.IsUnlimited,
+            MaxRefundAmount = bucket.MaxRefundAmount,
+            EnforcePerInvoiceCumulative = bucket.EnforcePerInvoiceCumulative,
+            CurrencyCode = bucket.CurrencyCode,
+            Verbs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                MerchelloRefundCapGranularPermission.FormatPermission(
+                    bucket.IsUnlimited,
+                    bucket.MaxRefundAmount,
+                    bucket.EnforcePerInvoiceCumulative,
+                    bucket.CurrencyCode)
+            }
+        });
     }
 }

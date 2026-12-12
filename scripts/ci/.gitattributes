@@ -1,0 +1,3 @@
+# These scripts run under bash on Linux CI runners: always check them out with LF line endings,
+# even on Windows clones with core.autocrlf=true (a CRLF shebang/line breaks bash).
+*.sh text eol=lf

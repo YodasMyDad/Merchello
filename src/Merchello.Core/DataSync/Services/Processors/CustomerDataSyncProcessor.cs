@@ -24,7 +24,8 @@ public class CustomerDataSyncProcessor(
     DataSyncIssueFactory issueFactory,
     DataSyncRunRecordFactory recordFactory,
     ILogger<CustomerDataSyncProcessor> logger,
-    IStoreContext? storeContext = null) : IDataSyncEntityProcessor
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
 {
     private const int BatchSize = 100;
     private const string ShopifyCustomerIdKey = "Shopify:CustomerId";
@@ -46,15 +47,20 @@ public class CustomerDataSyncProcessor(
             .Select(r => new DataSyncMappedRow(r, context.TargetToSourceMap))
             .ToList();
 
-        // Preload lookup indexes for existing customers (by Email and by Shopify:CustomerId)
+        var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
+
+        // Preload lookup indexes for existing non-anonymized customers (by Email and by Shopify:CustomerId)
         Dictionary<string, Guid> emailToCustomerId;
         Dictionary<string, Guid> externalIdToCustomerId;
+        HashSet<Guid> currentStoreCustomerIds;
+        HashSet<Guid> otherStoreCustomerIds;
 
         using (var preloadScope = efCoreScopeProvider.CreateScope())
         {
-            (emailToCustomerId, externalIdToCustomerId) = await preloadScope.ExecuteWithContextAsync(async db =>
+            (emailToCustomerId, externalIdToCustomerId, currentStoreCustomerIds, otherStoreCustomerIds) = await preloadScope.ExecuteWithContextAsync(async db =>
             {
                 var existing = await db.Customers.AsNoTracking()
+                    .Where(c => !c.IsAnonymized)
                     .Select(c => new { c.Id, c.Email, c.ExtendedData })
                     .ToListAsync(ct);
 
@@ -78,7 +84,48 @@ public class CustomerDataSyncProcessor(
                     }
                 }
 
-                return (byEmail, byExtId);
+                var inCurrentStore = new HashSet<Guid>();
+                var inOtherStore = new HashSet<Guid>();
+                if (isRestrictedStoreScope && storeContext != null)
+                {
+                    var scopeFilter = storeContext.GetScopeFilter();
+                    var invoicePairs = await db.Invoices.AsNoTracking()
+                        .Select(i => new { i.CustomerId, i.StoreId })
+                        .Distinct()
+                        .ToListAsync(ct);
+                    foreach (var pair in invoicePairs)
+                    {
+                        if (pair.StoreId.MatchesStoreScope(scopeFilter))
+                        {
+                            inCurrentStore.Add(pair.CustomerId);
+                        }
+                        else
+                        {
+                            inOtherStore.Add(pair.CustomerId);
+                        }
+                    }
+
+                    var runStorePairs = await (
+                        from rec in db.DataSyncRunRecords.AsNoTracking()
+                        join run in db.DataSyncRuns.AsNoTracking() on rec.RunId equals run.Id
+                        where rec.EntityKind == "Customer" && rec.Action == DataSyncRecordAction.Created
+                        select new { rec.EntityId, run.StoreId })
+                        .Distinct()
+                        .ToListAsync(ct);
+                    foreach (var pair in runStorePairs)
+                    {
+                        if (pair.StoreId.MatchesStoreScope(scopeFilter))
+                        {
+                            inCurrentStore.Add(pair.EntityId);
+                        }
+                        else
+                        {
+                            inOtherStore.Add(pair.EntityId);
+                        }
+                    }
+                }
+
+                return (byEmail, byExtId, inCurrentStore, inOtherStore);
             });
             preloadScope.Complete();
         }
@@ -208,7 +255,7 @@ public class CustomerDataSyncProcessor(
                                 DataSyncIssueSeverity.Error,
                                 DataSyncStage.Validation,
                                 "invalid_customer_email",
-                                $"Row {row.RowNumber} skipped: invalid email '{normalizedEmail}'.",
+                                $"Row {row.RowNumber} skipped: invalid customer email address.",
                                 row.RowNumber,
                                 externalId ?? normalizedEmail,
                                 field: "Email",
@@ -229,10 +276,12 @@ public class CustomerDataSyncProcessor(
 
                         var tags = ParseTags(row.Get("Tags"));
                         var notes = truncateEnabled ? DataSyncHelpers.Truncate(row.Get("Notes"), 2000) : row.Get("Notes");
-                        var acceptsEmail = row.GetBool("AcceptsEmailMarketing") ?? false;
+                        var acceptsEmailRaw = row.GetBool("AcceptsEmailMarketing");
+                        var acceptsEmail = acceptsEmailRaw ?? false;
                         var acceptsSms = row.GetBool("AcceptsSmsMarketing");
                         var acceptsWhatsApp = row.GetBool("AcceptsWhatsAppMarketing");
-                        var taxExempt = row.GetBool("TaxExempt") ?? false;
+                        var taxExemptRaw = row.GetBool("TaxExempt");
+                        var taxExempt = taxExemptRaw ?? false;
                         var taxExemptionNumber = truncateEnabled
                             ? DataSyncHelpers.Truncate(row.Get("TaxExemptionNumber"), 100)
                             : row.Get("TaxExemptionNumber");
@@ -246,9 +295,26 @@ public class CustomerDataSyncProcessor(
                                 continue;
                             }
 
+                            if (isRestrictedStoreScope &&
+                                !currentStoreCustomerIds.Contains(existingId.Value) &&
+                                otherStoreCustomerIds.Contains(existingId.Value))
+                            {
+                                result.ItemsSkipped++;
+                                result.Issues.Add(issueFactory.Create(
+                                    context.Run.Id,
+                                    DataSyncIssueSeverity.Error,
+                                    DataSyncStage.Validation,
+                                    "cross_store_customer_denied",
+                                    $"Row {row.RowNumber} skipped: customer belongs to another store and cannot be modified from this store scope.",
+                                    row.RowNumber,
+                                    externalId ?? $"Row {row.RowNumber}",
+                                    field: "Email"));
+                                continue;
+                            }
+
                             if (!scopeCustomersById.TryGetValue(existingId.Value, out var existingCustomer))
                             {
-                                existingCustomer = await db.Customers.FirstOrDefaultAsync(c => c.Id == existingId.Value, ct);
+                                existingCustomer = await db.Customers.FirstOrDefaultAsync(c => c.Id == existingId.Value && !c.IsAnonymized, ct);
                                 if (existingCustomer == null)
                                 {
                                     result.ItemsSkipped++;
@@ -263,9 +329,31 @@ public class CustomerDataSyncProcessor(
                             if (!string.IsNullOrWhiteSpace(lastName)) targetCustomer.LastName = lastName;
                             if (!string.IsNullOrWhiteSpace(phone)) targetCustomer.Phone = DataSyncHelpers.Truncate(phone, 50);
                             if (!string.IsNullOrWhiteSpace(notes)) targetCustomer.Notes = DataSyncHelpers.Truncate(notes, 2000);
-                            targetCustomer.TaxExempt = taxExempt;
+                            if (taxExemptRaw.HasValue)
+                            {
+                                if (isRestrictedStoreScope &&
+                                    taxExemptRaw.Value &&
+                                    !targetCustomer.TaxExempt &&
+                                    (otherStoreCustomerIds.Contains(targetCustomer.Id) || targetCustomer.MemberKey.HasValue))
+                                {
+                                    result.Issues.Add(issueFactory.Create(
+                                        context.Run.Id,
+                                        DataSyncIssueSeverity.Warning,
+                                        DataSyncStage.Validation,
+                                        "tax_exempt_escalation_blocked",
+                                        $"Row {row.RowNumber}: TaxExempt elevation ignored in restricted store scope for a shared or member-linked customer.",
+                                        row.RowNumber,
+                                        externalId ?? $"Row {row.RowNumber}",
+                                        field: "TaxExempt"));
+                                }
+                                else
+                                {
+                                    targetCustomer.TaxExempt = taxExemptRaw.Value;
+                                }
+                            }
+
                             if (!string.IsNullOrWhiteSpace(taxExemptionNumber)) targetCustomer.TaxExemptionNumber = taxExemptionNumber;
-                            targetCustomer.AcceptsMarketing = acceptsEmail;
+                            if (acceptsEmailRaw.HasValue) targetCustomer.AcceptsMarketing = acceptsEmailRaw.Value;
                             if (tags.Count > 0)
                             {
                                 var mergedTags = targetCustomer.Tags.Concat(tags).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -277,7 +365,9 @@ public class CustomerDataSyncProcessor(
                             db.Entry(targetCustomer).Property(c => c.ExtendedData).IsModified = true;
 
                             result.ItemsUpdated++;
-                            result.Records.Add(recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Updated, normalizedEmail));
+                            var updatedRecord = recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Updated, normalizedEmail);
+                            result.Records.Add(updatedRecord);
+                            context.SharedRecords.Add(updatedRecord);
                         }
                         else
                         {
@@ -301,13 +391,16 @@ public class CustomerDataSyncProcessor(
                             db.Customers.Add(targetCustomer);
                             scopeCustomersById[targetCustomer.Id] = targetCustomer;
                             emailToCustomerId[normalizedEmail] = targetCustomer.Id;
+                            currentStoreCustomerIds.Add(targetCustomer.Id);
                             if (!string.IsNullOrWhiteSpace(externalId))
                             {
                                 externalIdToCustomerId[externalId] = targetCustomer.Id;
                             }
 
                             result.ItemsCreated++;
-                            result.Records.Add(recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Created, normalizedEmail));
+                            var createdRecord = recordFactory.Create(context.Run.Id, "Customer", targetCustomer.Id, DataSyncRecordAction.Created, normalizedEmail);
+                            result.Records.Add(createdRecord);
+                            context.SharedRecords.Add(createdRecord);
                         }
 
                         // Persist default address + any API additional addresses cleanly with deduplication
@@ -405,6 +498,7 @@ public class CustomerDataSyncProcessor(
     {
         var batchSize = Math.Max(1, ExportBatchSize);
         Guid? lastId = null;
+        var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, cancellationToken);
 
         while (true)
         {
@@ -418,8 +512,7 @@ public class CustomerDataSyncProcessor(
                 (customers, defaultAddresses) = await scope.ExecuteWithContextAsync(async db =>
                 {
                     var query = db.Customers.AsNoTracking().Where(c => !c.IsAnonymized);
-                    if (storeContext is { IsMultiStoreActive: true } &&
-                        !storeContext.GetScopeFilter().IsUnrestrictedAllStores)
+                    if (isRestrictedStoreScope && storeContext != null)
                     {
                         var storeInvoiceCustomerIds = db.Invoices
                             .AsNoTracking()
@@ -431,7 +524,9 @@ public class CustomerDataSyncProcessor(
                             .Select(r => r.Id);
                         var storeImportedCustomerIds = db.DataSyncRunRecords
                             .AsNoTracking()
-                            .Where(r => r.EntityKind == "Customer" && storeRunIds.Contains(r.RunId))
+                            .Where(r => r.EntityKind == "Customer" &&
+                                        r.Action == DataSyncRecordAction.Created &&
+                                        storeRunIds.Contains(r.RunId))
                             .Select(r => r.EntityId);
                         query = query.Where(c =>
                             storeInvoiceCustomerIds.Contains(c.Id) ||

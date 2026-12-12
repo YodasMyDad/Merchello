@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Dtos;
@@ -8,6 +9,7 @@ using Merchello.Core.Notifications.Warehouse;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -42,23 +44,22 @@ public class WarehouseService(
     private const int MaxInClauseBatchSize = 500;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
 
-    private async Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken ct)
-    {
-        if (multiStoreService == null ||
-            storeContext == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
+    private Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
 
-        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
-    }
+    private Task<HashSet<Guid>?> GetActiveStoreAllowedProductRootIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
 
     private async Task<bool> IsWarehouseAllowedInActiveStoreAsync(Guid warehouseId, CancellationToken ct)
     {
         var allowed = await GetActiveStoreAllowedWarehouseIdsAsync(ct);
         return allowed == null || allowed.Contains(warehouseId);
+    }
+
+    private async Task<bool> IsProductRootAllowedInActiveStoreAsync(Guid productRootId, CancellationToken ct)
+    {
+        var allowed = await GetActiveStoreAllowedProductRootIdsAsync(ct);
+        return allowed == null || allowed.Contains(productRootId);
     }
     /// <summary>
     /// Selects the best warehouse for a product based on priority, region serviceability, and stock availability.
@@ -115,18 +116,12 @@ public class WarehouseService(
             .Where(w => w != null)
             .ToList() ?? [];
 
-        if (multiStoreService != null &&
-            storeContext != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null)
         {
-            var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
-            if (allowedWarehouseIds != null)
-            {
-                eligibleWarehouses = eligibleWarehouses
-                    .Where(w => w != null && allowedWarehouseIds.Contains(w.Id))
-                    .ToList();
-            }
+            eligibleWarehouses = eligibleWarehouses
+                .Where(w => w != null && allowedWarehouseIds.Contains(w.Id))
+                .ToList();
         }
 
         if (eligibleWarehouses.Count == 0)
@@ -551,8 +546,39 @@ public class WarehouseService(
             return result;
         }
 
-        Warehouse? warehouse = null;
+        // Phase 1 (short read scope): Load detached warehouse and apply proposed mutations
+        Warehouse? candidateWarehouse = null;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            candidateWarehouse = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Warehouses
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(w => w.Id == parameters.WarehouseId, cancellationToken));
+            readScope.Complete();
+        }
 
+        if (candidateWarehouse == null)
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
+        ApplyWarehouseUpdateFields(candidateWarehouse, parameters);
+
+        // Phase 2 (OUTSIDE any EFCoreScope): Publish cancelable WarehouseSavingNotification
+        var savingNotification = new WarehouseSavingNotification(candidateWarehouse);
+        if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(savingNotification.CancelReason ?? "Warehouse update was cancelled by a notification handler");
+            return result;
+        }
+
+        // Phase 3 (short write scope): Re-load tracked warehouse, apply final properties (including handler edits), save
+        Warehouse? warehouse = null;
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -571,41 +597,14 @@ public class WarehouseService(
                     return false;
                 }
 
-                // Apply mutations BEFORE publishing Saving notification so handlers see the proposed state
-                if (parameters.Name != null)
-                    warehouse.Name = parameters.Name;
-
-                if (parameters.Code != null)
-                    warehouse.Code = parameters.Code;
-
-                if (parameters.ShouldClearSupplierId)
-                    warehouse.SupplierId = null;
-                else if (parameters.SupplierId.HasValue)
-                    warehouse.SupplierId = parameters.SupplierId;
-
-                if (parameters.Address != null)
-                    warehouse.Address = parameters.Address;
-
-                if (parameters.AutomationMethod != null)
-                    warehouse.AutomationMethod = parameters.AutomationMethod;
-
-                if (parameters.ExtendedData != null)
-                    warehouse.ExtendedData = parameters.ExtendedData;
-
-                if (parameters.ShouldClearFulfilmentProviderId)
-                    warehouse.FulfilmentProviderConfigurationId = null;
-                else if (parameters.FulfilmentProviderConfigurationId.HasValue)
-                    warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
-
+                warehouse.Name = candidateWarehouse.Name;
+                warehouse.Code = candidateWarehouse.Code;
+                warehouse.SupplierId = candidateWarehouse.SupplierId;
+                warehouse.Address = candidateWarehouse.Address;
+                warehouse.AutomationMethod = candidateWarehouse.AutomationMethod;
+                warehouse.ExtendedData = candidateWarehouse.ExtendedData;
+                warehouse.FulfilmentProviderConfigurationId = candidateWarehouse.FulfilmentProviderConfigurationId;
                 warehouse.DateUpdated = DateTime.UtcNow;
-
-                // Publish saving notification (cancelable)
-                var savingNotification = new WarehouseSavingNotification(warehouse);
-                if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
-                {
-                    result.AddErrorMessage(savingNotification.CancelReason ?? "Warehouse update was cancelled by a notification handler");
-                    return false;
-                }
 
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
                 return result.Success;
@@ -632,6 +631,36 @@ public class WarehouseService(
         return result;
     }
 
+    private static void ApplyWarehouseUpdateFields(Warehouse warehouse, UpdateWarehouseParameters parameters)
+    {
+        if (parameters.Name != null)
+            warehouse.Name = parameters.Name;
+
+        if (parameters.Code != null)
+            warehouse.Code = parameters.Code;
+
+        if (parameters.ShouldClearSupplierId)
+            warehouse.SupplierId = null;
+        else if (parameters.SupplierId.HasValue)
+            warehouse.SupplierId = parameters.SupplierId;
+
+        if (parameters.Address != null)
+            warehouse.Address = parameters.Address;
+
+        if (parameters.AutomationMethod != null)
+            warehouse.AutomationMethod = parameters.AutomationMethod;
+
+        if (parameters.ExtendedData != null)
+            warehouse.ExtendedData = parameters.ExtendedData;
+
+        if (parameters.ShouldClearFulfilmentProviderId)
+            warehouse.FulfilmentProviderConfigurationId = null;
+        else if (parameters.FulfilmentProviderConfigurationId.HasValue)
+            warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
+
+        warehouse.DateUpdated = DateTime.UtcNow;
+    }
+
     /// <summary>
     /// Deletes a warehouse with validation
     /// </summary>
@@ -651,6 +680,123 @@ public class WarehouseService(
             return result;
         }
 
+        // Phase 1 (short read scope): Load detached snapshot and validate pre-conditions before cancelable notification
+        Warehouse? candidateWarehouse = null;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            var canProceed = await readScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                candidateWarehouse = await db.Warehouses
+                    .AsNoTracking()
+                    .Include(w => w.ProductRootWarehouses)
+                    .Include(w => w.ProductWarehouses)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
+
+                if (candidateWarehouse == null)
+                {
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Warehouse not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                // Preserve historical shipment records: never delete a warehouse referenced by shipments
+                var shipmentCount = await db.Shipments
+                    .AsNoTracking()
+                    .CountAsync(s => s.WarehouseId == warehouseId, cancellationToken);
+
+                if (shipmentCount > 0)
+                {
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = $"Cannot delete warehouse: it is referenced by {shipmentCount} historical shipment(s).",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                // Never orphan active orders referencing this warehouse
+                var activeOrderCount = await db.Orders
+                    .AsNoTracking()
+                    .CountAsync(
+                        o => o.WarehouseId == warehouseId &&
+                             o.Status != OrderStatus.Cancelled &&
+                             o.Status != OrderStatus.Completed &&
+                             (o.Invoice == null || (!o.Invoice.IsCancelled && !o.Invoice.IsDeleted)),
+                        cancellationToken);
+
+                if (activeOrderCount > 0)
+                {
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = $"Cannot delete warehouse: it is referenced by {activeOrderCount} active order(s).",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                var reservedStockRecords = candidateWarehouse.ProductWarehouses
+                    .Where(pw => pw.ReservedStock > 0)
+                    .ToList();
+                if (reservedStockRecords.Count > 0)
+                {
+                    var totalReserved = reservedStockRecords.Sum(pw => pw.ReservedStock);
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = $"Cannot delete warehouse: {reservedStockRecords.Count} stock record(s) have active reserved stock ({totalReserved} reserved unit(s)).",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                var hasProductRootReferences = candidateWarehouse.ProductRootWarehouses.Any();
+                var hasStockRecords = candidateWarehouse.ProductWarehouses.Any();
+
+                if (!force && (hasProductRootReferences || hasStockRecords))
+                {
+                    if (hasProductRootReferences)
+                    {
+                        result.Messages.Add(new Shared.Models.ResultMessage
+                        {
+                            Message = $"Warehouse is assigned to {candidateWarehouse.ProductRootWarehouses.Count} product(s). Use force=true to delete anyway.",
+                            ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                        });
+                    }
+
+                    if (hasStockRecords)
+                    {
+                        result.Messages.Add(new Shared.Models.ResultMessage
+                        {
+                            Message = $"Warehouse has {candidateWarehouse.ProductWarehouses.Count} stock record(s). Use force=true to delete anyway.",
+                            ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                        });
+                    }
+
+                    return false;
+                }
+
+                return true;
+            });
+            readScope.Complete();
+
+            if (!canProceed || candidateWarehouse == null)
+            {
+                return result;
+            }
+        }
+
+        // Phase 2 (OUTSIDE any EFCoreScope): Publish cancelable WarehouseDeletingNotification
+        var deletingNotification = new WarehouseDeletingNotification(candidateWarehouse);
+        if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(deletingNotification.CancelReason ?? "Warehouse deletion was cancelled by a notification handler");
+            return result;
+        }
+
+        // Phase 3 (short write scope): Re-verify & delete warehouse
         string? warehouseName = null;
 
         bool deleted;
@@ -689,6 +835,40 @@ public class WarehouseService(
                     return false;
                 }
 
+                // Never orphan active orders referencing this warehouse
+                var activeOrderCount = await db.Orders
+                    .AsNoTracking()
+                    .CountAsync(
+                        o => o.WarehouseId == warehouseId &&
+                             o.Status != OrderStatus.Cancelled &&
+                             o.Status != OrderStatus.Completed &&
+                             (o.Invoice == null || (!o.Invoice.IsCancelled && !o.Invoice.IsDeleted)),
+                        cancellationToken);
+
+                if (activeOrderCount > 0)
+                {
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = $"Cannot delete warehouse: it is referenced by {activeOrderCount} active order(s).",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                var reservedStockRecords = warehouse.ProductWarehouses
+                    .Where(pw => pw.ReservedStock > 0)
+                    .ToList();
+                if (reservedStockRecords.Count > 0)
+                {
+                    var totalReserved = reservedStockRecords.Sum(pw => pw.ReservedStock);
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = $"Cannot delete warehouse: {reservedStockRecords.Count} stock record(s) have active reserved stock ({totalReserved} reserved unit(s)).",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
                 // Check for dependencies
                 var hasProductRootReferences = warehouse.ProductRootWarehouses.Any();
                 var hasStockRecords = warehouse.ProductWarehouses.Any();
@@ -713,14 +893,6 @@ public class WarehouseService(
                         });
                     }
 
-                    return false;
-                }
-
-                // Publish deleting notification (cancelable)
-                var deletingNotification = new WarehouseDeletingNotification(warehouse);
-                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
-                {
-                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Warehouse deletion was cancelled by a notification handler");
                     return false;
                 }
 
@@ -797,6 +969,16 @@ public class WarehouseService(
             result.Messages.Add(new Shared.Models.ResultMessage
             {
                 Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Product root not found",
                 ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
             });
             return result;
@@ -884,6 +1066,16 @@ public class WarehouseService(
             return result;
         }
 
+        if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Product root not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -913,8 +1105,34 @@ public class WarehouseService(
                 .Where(pw => productIds.Contains(pw.ProductId) && pw.WarehouseId == warehouseId)
                 .ToListAsync(cancellationToken);
 
+            var reservedRecords = stockRecords.Where(pw => pw.ReservedStock > 0).ToList();
+            if (reservedRecords.Count > 0)
+            {
+                var totalReserved = reservedRecords.Sum(pw => pw.ReservedStock);
+                result.Messages.Add(new Shared.Models.ResultMessage
+                {
+                    Message = $"Cannot remove warehouse from product: {reservedRecords.Count} variant(s) have active reserved stock ({totalReserved} reserved unit(s)).",
+                    ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                });
+                return false;
+            }
+
             if (stockRecords.Any())
             {
+                foreach (var pw in stockRecords.Where(s => s.Stock > 0))
+                {
+                    db.InventoryMovements.Add(_movementFactory.Create(
+                        pw.ProductId,
+                        warehouseId,
+                        InventoryMovementType.ManualAdjustment,
+                        stockBefore: pw.Stock,
+                        stockAfter: 0,
+                        reservedBefore: pw.ReservedStock,
+                        reservedAfter: 0,
+                        reason: "Product removed from warehouse",
+                        actorName: "System"));
+                }
+
                 db.ProductWarehouses.RemoveRange(stockRecords);
                 logger.LogInformation(
                     "Removing warehouse {WarehouseId} from product root {ProductRootId} - deleted {Count} stock records",
@@ -948,6 +1166,16 @@ public class WarehouseService(
             result.Messages.Add(new Shared.Models.ResultMessage
             {
                 Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
+        if (!await IsProductRootAllowedInActiveStoreAsync(parameters.ProductRootId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Product root not found",
                 ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
             });
             return result;
@@ -1007,6 +1235,13 @@ public class WarehouseService(
         if (uniqueProductRootIds.Count == 0)
         {
             result.ResultObject = 0;
+            return result;
+        }
+
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds != null && uniqueProductRootIds.Any(id => !allowedProductRootIds.Contains(id)))
+        {
+            result.AddErrorMessage("One or more products are not available in the active store.");
             return result;
         }
 
@@ -1117,6 +1352,13 @@ public class WarehouseService(
         }
 
         var uniqueProductRootIds = productRootIds.Distinct().ToList();
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds != null && uniqueProductRootIds.Any(id => !allowedProductRootIds.Contains(id)))
+        {
+            result.AddErrorMessage("One or more products are not available in the active store.");
+            return result;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -1161,8 +1403,31 @@ public class WarehouseService(
                         .ToListAsync(cancellationToken));
                 }
 
+                var reservedRecords = stockRecords.Where(pw => pw.ReservedStock > 0).ToList();
+                if (reservedRecords.Count > 0)
+                {
+                    var totalReserved = reservedRecords.Sum(pw => pw.ReservedStock);
+                    result.AddErrorMessage(
+                        $"Cannot remove products from warehouse: {reservedRecords.Count} stock record(s) have active reserved stock ({totalReserved} reserved unit(s)).");
+                    return false;
+                }
+
                 if (stockRecords.Count > 0)
                 {
+                    foreach (var pw in stockRecords.Where(s => s.Stock > 0))
+                    {
+                        db.InventoryMovements.Add(_movementFactory.Create(
+                            pw.ProductId,
+                            warehouseId,
+                            InventoryMovementType.ManualAdjustment,
+                            stockBefore: pw.Stock,
+                            stockAfter: 0,
+                            reservedBefore: pw.ReservedStock,
+                            reservedAfter: 0,
+                            reason: "Product removed from warehouse",
+                            actorName: "System"));
+                    }
+
                     db.ProductWarehouses.RemoveRange(stockRecords);
                     logger.LogInformation(
                         "Removing {ProductCount} products from warehouse {WarehouseId} - deleted {StockCount} stock records",
@@ -1225,6 +1490,8 @@ public class WarehouseService(
             return result;
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+
         var shouldCheckDefaultReassignment = false;
         Guid? productRootId = null;
         var previousStock = 0;
@@ -1254,7 +1521,8 @@ public class WarehouseService(
                         var product = await db.Products
                             .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
 
-                        if (product == null)
+                        if (product == null ||
+                            (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
                         {
                             result.Messages.Add(new Shared.Models.ResultMessage
                             {
@@ -1470,6 +1738,8 @@ public class WarehouseService(
             return result;
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+
         var shouldCheckDefaultReassignment = false;
         Guid? productRootId = null;
         var previousStock = 0;
@@ -1501,7 +1771,9 @@ public class WarehouseService(
                                 pw => pw.ProductId == parameters.ProductId && pw.WarehouseId == parameters.WarehouseId,
                                 cancellationToken);
 
-                        if (productWarehouse == null)
+                        if (productWarehouse == null ||
+                            (allowedProductRootIds != null &&
+                             (productWarehouse.Product == null || !allowedProductRootIds.Contains(productWarehouse.Product.ProductRootId))))
                         {
                             result.Messages.Add(new Shared.Models.ResultMessage
                             {
@@ -1682,6 +1954,8 @@ public class WarehouseService(
             return result;
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+
         var fromStockBefore = 0;
         var fromStockAfter = 0;
         var toStockBefore = 0;
@@ -1714,7 +1988,9 @@ public class WarehouseService(
                                 pw => pw.ProductId == productId && pw.WarehouseId == fromWarehouseId,
                                 cancellationToken);
 
-                        if (fromStock == null)
+                        if (fromStock == null ||
+                            (allowedProductRootIds != null &&
+                             (fromStock.Product == null || !allowedProductRootIds.Contains(fromStock.Product.ProductRootId))))
                         {
                             result.Messages.Add(new Shared.Models.ResultMessage
                             {
@@ -1926,17 +2202,10 @@ public class WarehouseService(
     /// </summary>
     public async Task<List<Warehouse>> GetWarehouses(CancellationToken cancellationToken = default)
     {
-        HashSet<Guid>? allowedWarehouseIds = null;
-        if (multiStoreService != null &&
-            storeContext != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds is { Count: 0 })
         {
-            allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
-            if (allowedWarehouseIds != null && allowedWarehouseIds.Count == 0)
-            {
-                return [];
-            }
+            return [];
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -1967,6 +2236,12 @@ public class WarehouseService(
             return [];
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return [];
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -1977,6 +2252,11 @@ public class WarehouseService(
             if (allowedWarehouseIds != null)
             {
                 query = query.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
+            }
+
+            if (allowedProductRootIds != null)
+            {
+                query = query.Where(pw => pw.Product != null && allowedProductRootIds.Contains(pw.Product.ProductRootId));
             }
 
             return await query
@@ -2011,11 +2291,17 @@ public class WarehouseService(
             return [];
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return [];
+        }
+
         var fallbackLowStockThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await QueryWarehouseInventoryAsync(db, warehouseId, allowedWarehouseIds: null, lowStockOnly, fallbackLowStockThreshold, cancellationToken));
+            await QueryWarehouseInventoryAsync(db, warehouseId, allowedWarehouseIds: null, allowedProductRootIds, lowStockOnly, fallbackLowStockThreshold, cancellationToken));
         scope.Complete();
         return result;
     }
@@ -2036,11 +2322,17 @@ public class WarehouseService(
             }
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return [];
+        }
+
         var fallbackLowStockThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await QueryWarehouseInventoryAsync(db, warehouseId, allowedWarehouseIds, lowStockOnly: true, fallbackLowStockThreshold, cancellationToken));
+            await QueryWarehouseInventoryAsync(db, warehouseId, allowedWarehouseIds, allowedProductRootIds, lowStockOnly: true, fallbackLowStockThreshold, cancellationToken));
         scope.Complete();
         return result;
     }
@@ -2061,6 +2353,7 @@ public class WarehouseService(
         MerchelloDbContext db,
         Guid? warehouseId,
         HashSet<Guid>? allowedWarehouseIds,
+        HashSet<Guid>? allowedProductRootIds,
         bool lowStockOnly,
         int? fallbackLowStockThreshold,
         CancellationToken cancellationToken)
@@ -2075,6 +2368,11 @@ public class WarehouseService(
         else if (allowedWarehouseIds != null)
         {
             query = query.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
+        }
+
+        if (allowedProductRootIds != null)
+        {
+            query = query.Where(pw => pw.Product != null && allowedProductRootIds.Contains(pw.Product.ProductRootId));
         }
 
         if (lowStockOnly)
@@ -2619,6 +2917,19 @@ public class WarehouseService(
             };
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new WarehouseInventoryPageDto
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0
+            };
+        }
+
         var fallbackThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -2628,6 +2939,11 @@ public class WarehouseService(
                 .AsNoTracking()
                 .Include(pw => pw.Product)
                 .Where(pw => pw.WarehouseId == parameters.WarehouseId);
+
+            if (allowedProductRootIds != null)
+            {
+                query = query.Where(pw => pw.Product != null && allowedProductRootIds.Contains(pw.Product.ProductRootId));
+            }
 
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
@@ -2730,6 +3046,19 @@ public class WarehouseService(
             };
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new InventoryMovementPageDto
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0
+            };
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -2738,6 +3067,11 @@ public class WarehouseService(
                 .Include(m => m.Product)
                 .Include(m => m.Warehouse)
                 .AsQueryable();
+
+            if (allowedProductRootIds != null)
+            {
+                query = query.Where(m => m.Product != null && allowedProductRootIds.Contains(m.Product.ProductRootId));
+            }
 
             if (parameters.WarehouseId.HasValue)
             {

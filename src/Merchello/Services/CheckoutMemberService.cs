@@ -6,6 +6,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -279,7 +280,7 @@ public class CheckoutMemberService(
             websiteUrl = runtimeSettings.Merchello.Store.WebsiteUrl ?? websiteUrl;
         }
 
-        var defaultBaseUrl = $"{websiteUrl.TrimEnd('/')}/checkout/reset-password";
+        var defaultBaseUrl = StoreUrlHelper.BuildStorefrontUrl(websiteUrl, "/checkout/reset-password");
 
         if (string.IsNullOrWhiteSpace(requestedBaseUrl))
         {
@@ -374,17 +375,8 @@ public class CheckoutMemberService(
         ResetPasswordParameters parameters,
         CancellationToken ct = default)
     {
-        var member = await memberManager.FindByEmailAsync(parameters.Email);
-        if (member == null)
-        {
-            return new ResetPasswordResultDto
-            {
-                Success = false,
-                ErrorMessage = "Invalid or expired reset link."
-            };
-        }
-
-        // Validate new password against requirements
+        // Validate password complexity BEFORE checking member existence so responses never reveal
+        // whether an email address corresponds to a registered member account.
         var passwordValidation = await memberManager.ValidatePasswordAsync(parameters.NewPassword);
         if (!passwordValidation.Succeeded)
         {
@@ -393,6 +385,16 @@ public class CheckoutMemberService(
                 Success = false,
                 ErrorMessage = "Password does not meet requirements.",
                 ValidationErrors = passwordValidation.Errors.Select(e => e.Description).ToList()
+            };
+        }
+
+        var member = await memberManager.FindByEmailAsync(parameters.Email);
+        if (member == null)
+        {
+            return new ResetPasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "Invalid or expired reset link."
             };
         }
 

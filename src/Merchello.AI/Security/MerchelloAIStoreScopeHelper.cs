@@ -1,6 +1,7 @@
 using Merchello.AI.Tools;
 using Merchello.Core.Data;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
@@ -18,19 +19,19 @@ namespace Merchello.AI.Security;
 /// </summary>
 internal static class MerchelloAIStoreScopeHelper
 {
-    internal readonly struct StoreScopeLease(IDisposable? scope, object? errorResult) : IDisposable
-    {
-        public object? ErrorResult { get; } = errorResult;
-
-        public void Dispose() => scope?.Dispose();
-    }
+    internal readonly record struct ResolvedStoreScope(
+        MerchelloStore? Store,
+        bool IsMultiStoreActive,
+        object? ErrorResult);
 
     /// <summary>
     /// Validates store access for either the active ambient store (when <paramref name="requestedStoreKey"/>
-    /// is empty) or an explicitly requested store key / store GUID, pushing an <see cref="IStoreContext.BeginScope"/>
-    /// lease for the duration of the tool invocation.
+    /// is empty) or an explicitly requested store key / store GUID.
+    /// IMPORTANT: Never call <see cref="IStoreContext.BeginScope"/> inside an <c>async</c> method —
+    /// await this method and then synchronously bind the scope via <see cref="BeginResolvedStoreScope"/>
+    /// in the caller's execution frame so <see cref="AsyncLocal{T}"/> flows to nested DI scopes.
     /// </summary>
-    internal static async Task<StoreScopeLease> EnterStoreScopeAsync(
+    internal static async Task<ResolvedStoreScope> ResolveStoreScopeAsync(
         IServiceProvider scopedServices,
         IMerchelloAIToolAuthorizer authorizer,
         string? requestedStoreKey,
@@ -42,12 +43,11 @@ internal static class MerchelloAIStoreScopeHelper
                 scopedServices,
                 authorizer,
                 cancellationToken);
-            return new StoreScopeLease(null, activeDenied);
+            return new ResolvedStoreScope(null, false, activeDenied);
         }
 
         var trimmed = requestedStoreKey.Trim();
         var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
-        var storeContext = scopedServices.GetService<IStoreContext>();
 
         if (multiStoreService is null)
         {
@@ -57,11 +57,12 @@ internal static class MerchelloAIStoreScopeHelper
                     scopedServices,
                     authorizer,
                     cancellationToken);
-                return new StoreScopeLease(null, defaultDenied);
+                return new ResolvedStoreScope(null, false, defaultDenied);
             }
 
-            return new StoreScopeLease(
+            return new ResolvedStoreScope(
                 null,
+                false,
                 MerchelloAIToolResults.NotFound($"Merchello store '{trimmed}' was not found."));
         }
 
@@ -71,46 +72,59 @@ internal static class MerchelloAIStoreScopeHelper
 
         if (store is null || !store.IsActive)
         {
-            return new StoreScopeLease(
+            return new ResolvedStoreScope(
                 null,
+                false,
                 MerchelloAIToolResults.NotFound($"Merchello store '{trimmed}' was not found."));
         }
 
         if (!await authorizer.HasStoreAccessAsync(store.Id, cancellationToken))
         {
-            return new StoreScopeLease(null, MerchelloAIToolResults.UnauthorizedStore());
+            return new ResolvedStoreScope(null, false, MerchelloAIToolResults.UnauthorizedStore());
         }
 
-        var scopeDisposable = storeContext?.BeginScope(store.Id, store.StoreKey, store.IsDefault);
-        return new StoreScopeLease(scopeDisposable, null);
+        var isMultiStoreActive = !store.IsDefault ||
+                                 await multiStoreService.GetActiveStoreCountAsync(cancellationToken) > 1;
+        return new ResolvedStoreScope(store, isMultiStoreActive, null);
     }
 
-    internal static async Task<HashSet<Guid>?> GetAllowedProductRootIdsAsync(
+    /// <summary>
+    /// Synchronously pushes the resolved <see cref="IStoreContext"/> scope in the caller's execution context
+    /// so <see cref="AsyncLocal{T}"/> flows reliably into nested <see cref="IServiceScopeFactory"/> scopes.
+    /// </summary>
+    internal static IDisposable? BeginResolvedStoreScope(
+        IServiceProvider scopedServices,
+        ResolvedStoreScope resolved)
+    {
+        if (resolved.Store is null)
+        {
+            return null;
+        }
+
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        return storeContext?.BeginScope(
+            resolved.Store.Id,
+            resolved.Store.StoreKey,
+            resolved.Store.IsDefault,
+            resolved.IsMultiStoreActive);
+    }
+
+    internal static Task<HashSet<Guid>?> GetAllowedProductRootIdsAsync(
         IServiceProvider scopedServices,
         CancellationToken cancellationToken)
     {
         var storeContext = scopedServices.GetService<IStoreContext>();
         var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
-        if (storeContext is null || multiStoreService is null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+        return storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
     }
 
-    internal static async Task<HashSet<Guid>?> GetAllowedWarehouseIdsAsync(
+    internal static Task<HashSet<Guid>?> GetAllowedWarehouseIdsAsync(
         IServiceProvider scopedServices,
         CancellationToken cancellationToken)
     {
         var storeContext = scopedServices.GetService<IStoreContext>();
         var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
-        if (storeContext is null || multiStoreService is null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
+        return storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
     }
 
     internal static async Task<int> GetScopedProductCountAsync(

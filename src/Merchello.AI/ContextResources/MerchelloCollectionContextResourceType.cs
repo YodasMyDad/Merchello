@@ -43,15 +43,19 @@ public sealed class MerchelloCollectionContextResourceType(
             return null;
         }
 
-        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+        var resolvedStore = await MerchelloAIStoreScopeHelper.ResolveStoreScopeAsync(
             scope.ServiceProvider,
             authorizer,
-            requestedStoreKey: null,
+            requestedStoreKey: settings.StoreId,
             cancellationToken);
-        if (storeLease.ErrorResult is not null)
+        if (resolvedStore.ErrorResult is not null)
         {
             return null;
         }
+
+        using var storeScope = MerchelloAIStoreScopeHelper.BeginResolvedStoreScope(
+            scope.ServiceProvider,
+            resolvedStore);
 
         var collectionService = scope.ServiceProvider.GetRequiredService<IProductCollectionService>();
         var productService = scope.ServiceProvider.GetRequiredService<IProductService>();

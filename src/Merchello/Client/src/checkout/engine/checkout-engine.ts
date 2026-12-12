@@ -240,6 +240,7 @@ export class CheckoutEngine extends EventTarget {
   private _isExpressProcessing = false;
   private _isExpressRequestInFlight = false;
   private _isDisposed = false;
+  private _savedPaymentAttempt: { fingerprint: string; key: string } | null = null;
   private readonly _defaultCountry: string;
   private readonly _defaultRegion: string;
 
@@ -2628,11 +2629,12 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
-      // 3. Saved Payment Method flow (fresh idempotency key per submit attempt!)
+      // 3. Saved Payment Method flow (stable idempotency key across network timeouts; rotates on explicit decline or basket/method change)
       inPaymentStage = true;
       const savedMethod = this.selectedSavedMethod;
       if (savedMethod) {
-        const idempotencyKey = createIdempotencyKey("saved");
+        const attemptFingerprint = this._buildSavedPaymentAttemptFingerprint(savedMethod.id);
+        const idempotencyKey = this._getOrCreateSavedPaymentAttemptKey(attemptFingerprint);
         let savedResult = await this._api.processSavedPayment({
           invoiceId: this._state.invoiceId ?? undefined,
           savedPaymentMethodId: savedMethod.id,
@@ -2677,9 +2679,16 @@ export class CheckoutEngine extends EventTarget {
         }
 
         if (!savedResult.success) {
+          // Only a well-formed server rejection (e.g., card declined) is definitive: clear the attempt key so a
+          // subsequent edit/retry gets a fresh key. An ambiguous failure (5xx, 408, 429, non-JSON or unparseable
+          // body) may have charged the card before the response was lost, so the retry must reuse the same key.
+          if (!savedResult.isAmbiguousFailure) {
+            this._clearSavedPaymentAttemptKey();
+          }
           throw new Error(savedResult.errorMessage || savedResult.error || this.t("checkout.paymentFailedMessage", "Payment failed."));
         }
 
+        this._clearSavedPaymentAttemptKey();
         const resolvedInvoiceId = savedResult.invoiceId || this._state.invoiceId || "";
         this._patch({ phase: "redirecting" });
         safeRedirect(resolveCheckoutRedirectUrl(savedResult.redirectUrl, getConfirmationUrl(resolvedInvoiceId)));
@@ -3584,6 +3593,63 @@ export class CheckoutEngine extends EventTarget {
         quantity: li.quantity,
       })),
     });
+  }
+
+  private static readonly SAVED_ATTEMPT_STORAGE_KEY = "merchello_saved_payment_attempt";
+
+  private _buildSavedPaymentAttemptFingerprint(savedPaymentMethodId: string): string {
+    const b = this._state.basket;
+    const itemSig = (b?.lineItems ?? [])
+      .map((li) => `${li.id}:${li.quantity}:${li.unitPrice}`)
+      .sort()
+      .join(",");
+    return `${savedPaymentMethodId}|${this._state.invoiceId ?? ""}|${b?.total ?? 0}|${b?.currency ?? ""}|${itemSig}`;
+  }
+
+  private _getOrCreateSavedPaymentAttemptKey(fingerprint: string): string {
+    if (this._savedPaymentAttempt && this._savedPaymentAttempt.fingerprint === fingerprint) {
+      return this._savedPaymentAttempt.key;
+    }
+
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        const raw = sessionStorage.getItem(CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { fingerprint?: string; key?: string };
+          if (parsed?.fingerprint === fingerprint && typeof parsed.key === "string" && parsed.key.length > 0) {
+            this._savedPaymentAttempt = { fingerprint, key: parsed.key };
+            return parsed.key;
+          }
+        }
+      }
+    } catch {
+      // Ignore storage access errors in restricted/private contexts
+    }
+
+    const key = createIdempotencyKey("saved");
+    this._savedPaymentAttempt = { fingerprint, key };
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(
+          CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY,
+          JSON.stringify(this._savedPaymentAttempt),
+        );
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+    return key;
+  }
+
+  private _clearSavedPaymentAttemptKey(): void {
+    this._savedPaymentAttempt = null;
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.removeItem(CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage removal errors
+    }
   }
 
   private _setError(field: string, message: string): void {

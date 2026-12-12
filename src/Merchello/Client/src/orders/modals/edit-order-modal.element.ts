@@ -537,6 +537,8 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         storeCurrencySymbol: this._invoice.storeCurrencySymbol,
         pricingExchangeRate: this._invoice.pricingExchangeRate,
         taxGroups: this._taxGroups,
+        pricesIncludeTax: this._invoice.pricesIncludeTax,
+        isTaxExempt: this._taxRemoved,
         shippingDestination: this._invoice.shippingCountryCode
           ? {
               countryCode: this._invoice.shippingCountryCode,

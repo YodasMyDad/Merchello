@@ -1,5 +1,6 @@
 using Merchello.Core.Data;
 using Merchello.Core.HealthChecks.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -8,8 +9,11 @@ namespace Merchello.Core.HealthChecks.BuiltIn;
 
 public class ProductsMissingWarehousesHealthCheck(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IHealthCheck
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IHealthCheck
 {
+    private const int MaxInClauseBatchSize = 500;
     public HealthCheckMetadata Metadata => new()
     {
         Alias = "products-missing-warehouses",
@@ -21,16 +25,59 @@ public class ProductsMissingWarehousesHealthCheck(
 
     public async Task<HealthCheckResult> ExecuteAsync(CancellationToken ct = default)
     {
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+
         int count;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        if (allowedProductRootIds is { Count: 0 })
         {
-            count = await scope.ExecuteWithContextAsync(async db =>
-                await db.RootProducts
-                    .AsNoTracking()
-                    .Where(pr => !pr.IsDigitalProduct)
-                    .Where(pr => !pr.ProductRootWarehouses.Any())
-                    .CountAsync(ct));
-            scope.Complete();
+            count = 0;
+        }
+        else
+        {
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                count = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    if ((allowedProductRootIds == null || allowedProductRootIds.Count <= MaxInClauseBatchSize) &&
+                        (allowedWarehouseIds == null || allowedWarehouseIds.Count <= MaxInClauseBatchSize))
+                    {
+                        var query = db.RootProducts
+                            .AsNoTracking()
+                            .Where(pr => !pr.IsDigitalProduct);
+
+                        if (allowedProductRootIds != null)
+                        {
+                            query = query.Where(pr => allowedProductRootIds.Contains(pr.Id));
+                        }
+
+                        query = allowedWarehouseIds == null
+                            ? query.Where(pr => !pr.ProductRootWarehouses.Any())
+                            : allowedWarehouseIds.Count == 0
+                                ? query
+                                : query.Where(pr => !pr.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)));
+
+                        return await query.CountAsync(ct);
+                    }
+
+                    var rows = await db.RootProducts
+                        .AsNoTracking()
+                        .Where(pr => !pr.IsDigitalProduct)
+                        .Select(pr => new
+                        {
+                            pr.Id,
+                            WarehouseIds = pr.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToList(),
+                        })
+                        .ToListAsync(ct);
+
+                    return rows.Count(r =>
+                        (allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id)) &&
+                        (allowedWarehouseIds == null
+                            ? r.WarehouseIds.Count == 0
+                            : !r.WarehouseIds.Any(allowedWarehouseIds.Contains)));
+                });
+                scope.Complete();
+            }
         }
 
         var isSimpleMode = storeSettingsService != null &&
@@ -63,23 +110,94 @@ public class ProductsMissingWarehousesHealthCheck(
         pageSize = Math.Clamp(pageSize, 1, 200);
         var skipLong = (long)(page - 1) * pageSize;
 
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new HealthCheckDetailPage
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0,
+            };
+        }
+
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.RootProducts
-                .AsNoTracking()
-                .Where(pr => !pr.IsDigitalProduct)
-                .Where(pr => !pr.ProductRootWarehouses.Any())
-                .OrderBy(pr => pr.RootName)
-                .ThenBy(pr => pr.Id);
-
-            var total = await query.CountAsync(ct);
-            if (skipLong >= total)
+            if ((allowedProductRootIds == null || allowedProductRootIds.Count <= MaxInClauseBatchSize) &&
+                (allowedWarehouseIds == null || allowedWarehouseIds.Count <= MaxInClauseBatchSize))
             {
-                return (new List<HealthCheckDetailItem>(), total);
+                var query = db.RootProducts
+                    .AsNoTracking()
+                    .Where(pr => !pr.IsDigitalProduct);
+
+                if (allowedProductRootIds != null)
+                {
+                    query = query.Where(pr => allowedProductRootIds.Contains(pr.Id));
+                }
+
+                query = allowedWarehouseIds == null
+                    ? query.Where(pr => !pr.ProductRootWarehouses.Any())
+                    : allowedWarehouseIds.Count == 0
+                        ? query
+                        : query.Where(pr => !pr.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)));
+
+                var ordered = query
+                    .OrderBy(pr => pr.RootName)
+                    .ThenBy(pr => pr.Id);
+
+                var total = await ordered.CountAsync(ct);
+                if (skipLong >= total)
+                {
+                    return (new List<HealthCheckDetailItem>(), total);
+                }
+
+                var results = await ordered
+                    .Skip((int)skipLong)
+                    .Take(pageSize)
+                    .Select(pr => new HealthCheckDetailItem
+                    {
+                        Id = pr.Id.ToString(),
+                        Name = pr.RootName ?? "Unnamed product",
+                        EditPath = $"section/merchello/workspace/merchello-products/edit/products/{pr.Id}",
+                    })
+                    .ToListAsync(ct);
+
+                return (results, total);
             }
 
-            var results = await query
+            var allRows = await db.RootProducts
+                .AsNoTracking()
+                .Where(pr => !pr.IsDigitalProduct)
+                .Select(pr => new
+                {
+                    pr.Id,
+                    pr.RootName,
+                    WarehouseIds = pr.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToList(),
+                })
+                .ToListAsync(ct);
+
+            var filtered = allRows
+                .Where(r =>
+                    (allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id)) &&
+                    (allowedWarehouseIds == null
+                        ? r.WarehouseIds.Count == 0
+                        : !r.WarehouseIds.Any(allowedWarehouseIds.Contains)))
+                .OrderBy(r => r.RootName)
+                .ThenBy(r => r.Id)
+                .ToList();
+
+            var filteredTotal = filtered.Count;
+            if (skipLong >= filteredTotal)
+            {
+                return (new List<HealthCheckDetailItem>(), filteredTotal);
+            }
+
+            var paged = filtered
                 .Skip((int)skipLong)
                 .Take(pageSize)
                 .Select(pr => new HealthCheckDetailItem
@@ -88,9 +206,9 @@ public class ProductsMissingWarehousesHealthCheck(
                     Name = pr.RootName ?? "Unnamed product",
                     EditPath = $"section/merchello/workspace/merchello-products/edit/products/{pr.Id}",
                 })
-                .ToListAsync(ct);
+                .ToList();
 
-            return (results, total);
+            return (paged, filteredTotal);
         });
         scope.Complete();
 

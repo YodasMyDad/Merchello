@@ -76,7 +76,7 @@ namespace Merchello.Core.Shared.Reflection
 
       foreach (var assembly in GetAssemblies(predicate))
       {
-        if (assembly == null)
+        if (assembly == null || assembly.IsDynamic)
           continue;
 
         Type[] exportedTypes;
