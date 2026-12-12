@@ -2,6 +2,7 @@ using System;
 using System.Collections.Immutable;
 using System.Linq;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
+using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -12,12 +13,15 @@ namespace Merchello.ArchitectureAnalyzers.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ShippingTaxSingleSourceOfTruthAnalyzer : DiagnosticAnalyzer
 {
-    private static readonly string[] TargetClassNames =
-    [
+    private static readonly ImmutableHashSet<string> TargetClassNames = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
         "CheckoutService",
+        "BasketCalculationService",
         "InvoiceService",
-        "StorefrontContextService"
-    ];
+        "InvoiceEditService",
+        "DraftOrderService",
+        "LineItemService",
+        "StorefrontContextService");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [DiagnosticDescriptors.ShippingTaxSingleSourceOfTruth];
@@ -26,10 +30,21 @@ public sealed class ShippingTaxSingleSourceOfTruthAnalyzer : DiagnosticAnalyzer
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
-        context.RegisterOperationAction(AnalyzeBinaryOperation, OperationKind.Binary);
+        context.RegisterCompilationStartAction(compilationContext =>
+        {
+            var controllerBaseType = AnalyzerUtilities.GetType(
+                compilationContext.Compilation,
+                "Microsoft.AspNetCore.Mvc.ControllerBase");
+
+            compilationContext.RegisterOperationAction(
+                operationContext => AnalyzeBinaryOperation(operationContext, controllerBaseType),
+                OperationKind.Binary);
+        });
     }
 
-    private static void AnalyzeBinaryOperation(OperationAnalysisContext context)
+    private static void AnalyzeBinaryOperation(
+        OperationAnalysisContext context,
+        INamedTypeSymbol? controllerBaseType)
     {
         if (context.Operation is not IBinaryOperation binaryOperation)
         {
@@ -42,14 +57,26 @@ public sealed class ShippingTaxSingleSourceOfTruthAnalyzer : DiagnosticAnalyzer
         }
 
         if (context.ContainingSymbol is not IMethodSymbol containingMethod
-            || containingMethod.ContainingType is not INamedTypeSymbol containingType
-            || !TargetClassNames.Contains(containingType.Name, StringComparer.Ordinal))
+            || containingMethod.ContainingType is not INamedTypeSymbol containingType)
+        {
+            return;
+        }
+
+        var isTargetClass = TargetClassNames.Contains(containingType.Name) ||
+                            AnalyzerUtilities.IsControllerType(containingType, controllerBaseType);
+        if (!isTargetClass)
         {
             return;
         }
 
         var methodSyntax = containingMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as MethodDeclarationSyntax;
-        if (methodSyntax is null || !ContainsShippingTaxIdentifier(binaryOperation.Syntax.ToString()))
+        if (methodSyntax is null)
+        {
+            return;
+        }
+
+        var combinedContextText = GetExpressionWithAssignmentTargetText(binaryOperation);
+        if (!ContainsShippingTaxIdentifier(combinedContextText))
         {
             return;
         }
@@ -68,6 +95,33 @@ public sealed class ShippingTaxSingleSourceOfTruthAnalyzer : DiagnosticAnalyzer
             DiagnosticDescriptors.ShippingTaxSingleSourceOfTruth,
             binaryOperation.Syntax.GetLocation(),
             containingMethod.ToDisplayString()));
+    }
+
+    private static string GetExpressionWithAssignmentTargetText(IBinaryOperation binaryOperation)
+    {
+        var expressionText = binaryOperation.Syntax.ToString();
+        var parent = binaryOperation.Parent;
+        for (var depth = 0; depth < 8 && parent is not null; depth++)
+        {
+            if (parent is ISimpleAssignmentOperation assignment)
+            {
+                return $"{assignment.Target.Syntax} {expressionText}";
+            }
+
+            if (parent is IVariableInitializerOperation && parent.Parent is IVariableDeclaratorOperation declarator)
+            {
+                return $"{declarator.Symbol.Name} {expressionText}";
+            }
+
+            if (parent is IReturnOperation or IExpressionStatementOperation)
+            {
+                break;
+            }
+
+            parent = parent.Parent;
+        }
+
+        return expressionText;
     }
 
     private static bool ContainsShippingTaxIdentifier(string expression)

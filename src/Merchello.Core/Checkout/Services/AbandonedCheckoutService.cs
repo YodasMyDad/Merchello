@@ -15,6 +15,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -36,7 +37,8 @@ public class AbandonedCheckoutService(
     ICurrencyService? currencyService = null,
     IExchangeRateCache? exchangeRateCache = null,
     IDataProtectionProvider? dataProtectionProvider = null,
-    IStoreContext? storeContext = null) : IAbandonedCheckoutService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IAbandonedCheckoutService
 {
     public const string LineItemsSnapshotExtendedDataKey = "LineItemsSnapshotJson";
     private const string UnsubscribeProtectorPurpose = "Merchello.AbandonedCheckout.Unsubscribe.v1";
@@ -655,17 +657,24 @@ public class AbandonedCheckoutService(
     public async Task<CrudResult<ResendRecoveryEmailResultDto>> ResendRecoveryEmailAsync(Guid id, CancellationToken ct = default)
     {
         var result = new CrudResult<ResendRecoveryEmailResultDto>();
-        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
-        var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
-        var (storeCode, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
-        var maxRecoveryEmails = Math.Clamp(abandonedSettings.MaxRecoveryEmails, 0, 3);
 
+        // Authorize the lookup under the caller's scope first (a restricted All Stores user must not reach other stores).
         var checkout = await GetDetailByIdAsync(id, ct);
         if (checkout == null)
         {
             result.AddErrorMessage("Abandoned checkout not found.");
             return result;
         }
+
+        // Then enter the checkout's own store scope (synchronously, in this method) so settings, currency,
+        // the email configuration check and the recovery/unsubscribe links never come from the All Stores anchor store.
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(checkout.StoreId, multiStoreService, ct);
+        using var checkoutStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
+        var (storeCode, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
+        var maxRecoveryEmails = Math.Clamp(abandonedSettings.MaxRecoveryEmails, 0, 3);
 
         if (checkout.Status != AbandonedCheckoutStatus.Abandoned)
         {
@@ -749,11 +758,112 @@ public class AbandonedCheckoutService(
     // Recovery & Unsubscribe
     // =====================================================
 
+    public async Task<(bool Found, Guid? StoreId)> TryGetStoreIdAsync(Guid id, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var match = await scope.ExecuteWithContextAsync(async db =>
+            await db.AbandonedCheckouts
+                .AsNoTracking()
+                .Where(ac => ac.Id == id)
+                .Select(ac => new { ac.StoreId })
+                .FirstOrDefaultAsync(ct));
+        scope.Complete();
+
+        return match != null ? (true, match.StoreId) : (false, null);
+    }
+
+    /// <summary>
+    /// Resolves the owning store of an abandoned checkout the CALLER is allowed to see
+    /// (unlike <see cref="TryGetStoreIdAsync"/>, this applies the ambient store scope filter).
+    /// </summary>
+    private async Task<(bool Found, Guid? StoreId)> TryGetScopedStoreIdAsync(Guid id, CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var match = await scope.ExecuteWithContextAsync(async db =>
+            await db.AbandonedCheckouts
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                .Where(ac => ac.Id == id)
+                .Select(ac => new { ac.StoreId })
+                .FirstOrDefaultAsync(ct));
+        scope.Complete();
+
+        return match != null ? (true, match.StoreId) : (false, null);
+    }
+
+    public async Task<string?> GetExistingRecoveryLinkAsync(Guid id, CancellationToken ct = default)
+    {
+        string? token;
+        Guid? checkoutStoreId;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (token, checkoutStoreId) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var record = await db.AbandonedCheckouts
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                    .Where(ac => ac.Id == id)
+                    .Select(ac => new
+                    {
+                        ac.StoreId,
+                        ac.Status,
+                        ac.BasketId,
+                        ac.RecoveryToken,
+                        ac.RecoveryTokenExpiresUtc
+                    })
+                    .FirstOrDefaultAsync(ct);
+
+                if (record == null ||
+                    record.Status is AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired ||
+                    !record.BasketId.HasValue ||
+                    string.IsNullOrWhiteSpace(record.RecoveryToken) ||
+                    !record.RecoveryTokenExpiresUtc.HasValue ||
+                    record.RecoveryTokenExpiresUtc.Value <= DateTime.UtcNow)
+                {
+                    return ((string?)null, (Guid?)null);
+                }
+
+                return (record.RecoveryToken, record.StoreId);
+            });
+            scope.Complete();
+        }
+
+        if (string.IsNullOrEmpty(token))
+        {
+            return null;
+        }
+
+        // Build the link on the checkout's own store (All Stores mode anchors the ambient context on another store).
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(checkoutStoreId, multiStoreService, ct);
+        using var checkoutStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+        var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
+        var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
+        return BuildRecoveryLink(token, abandonedSettings, storeSettings);
+    }
+
     public Task<string> GenerateRecoveryLinkAsync(Guid id, CancellationToken ct = default)
         => GenerateRecoveryLinkAsync(id, forceRegenerate: false, ct);
 
     public async Task<string> GenerateRecoveryLinkAsync(Guid id, bool forceRegenerate, CancellationToken ct = default)
     {
+        // In All Stores mode, authorize the lookup under the caller's scope first, then enter the checkout's own store
+        // scope (synchronously, in this method) so the expiry, URL base and website URL are that store's. A single-store
+        // scope already is the checkout's store (the scoped query below cannot see any other store's checkout).
+        (Guid StoreId, string? StoreKey, bool IsDefault)? storeScopeTarget = null;
+        if (storeContext?.IsAllStoresScope == true)
+        {
+            var (found, checkoutStoreId) = await TryGetScopedStoreIdAsync(id, ct);
+            if (!found)
+            {
+                throw new InvalidOperationException($"Abandoned checkout {id} not found");
+            }
+
+            storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(checkoutStoreId, multiStoreService, ct);
+        }
+
+        using var checkoutStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
         var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
         var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
 
@@ -1771,14 +1881,7 @@ public class AbandonedCheckoutService(
         var protector = dataProtectionProvider.CreateProtector(UnsubscribeProtectorPurpose);
         var protectedToken = protector.Protect(payload);
         var relativePath = $"/checkout/recovery/unsubscribe?token={Uri.EscapeDataString(protectedToken)}";
-
-        if (Uri.TryCreate(storeSettings.WebsiteUrl, UriKind.Absolute, out var websiteUri) &&
-            websiteUri.Scheme is "http" or "https")
-        {
-            return new Uri(websiteUri, relativePath).ToString();
-        }
-
-        return relativePath;
+        return StoreUrlHelper.BuildStorefrontUrl(storeSettings.WebsiteUrl, relativePath);
     }
 
     private Task PublishRecoveryNotificationAsync(
@@ -2177,13 +2280,7 @@ public class AbandonedCheckoutService(
             return absolute.ToString();
         }
 
-        if (Uri.TryCreate(storeSettings.WebsiteUrl, UriKind.Absolute, out var websiteUri))
-        {
-            var relative = tokenPath.StartsWith('/') ? tokenPath : $"/{tokenPath}";
-            return new Uri(websiteUri, relative).ToString();
-        }
-
-        return tokenPath;
+        return StoreUrlHelper.BuildStorefrontUrl(storeSettings.WebsiteUrl, tokenPath);
     }
 
     private static void StoreAddressSnapshots(AbandonedCheckout abandonedCheckout, Basket basket)

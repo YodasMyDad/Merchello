@@ -33,4 +33,14 @@ public interface ISigningKeyStore
     /// Returns true when a rotation occurred.
     /// </summary>
     Task<bool> RotateKeysIfDueAsync(int rotationDays, CancellationToken ct = default);
+
+    /// <summary>
+    /// Asynchronously clears in-memory cached key material so subsequent operations reload from the database.
+    /// </summary>
+    Task ClearCacheAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Synchronously clears in-memory cached key material without blocking on active signing operations.
+    /// </summary>
+    void ClearCache() { }
 }

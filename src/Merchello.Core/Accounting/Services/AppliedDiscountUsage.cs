@@ -6,4 +6,6 @@ internal sealed record AppliedDiscountUsage(
     int? TotalUsageLimit,
     int? PerCustomerUsageLimit,
     string? Code,
-    bool IsBulkCodePool = false);
+    bool IsBulkCodePool = false,
+    bool RequiresPoolCodeRedemption = false,
+    string? DiscountName = null);

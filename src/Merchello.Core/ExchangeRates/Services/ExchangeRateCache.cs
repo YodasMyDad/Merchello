@@ -100,6 +100,10 @@ public class ExchangeRateCache(
         var storeCurrency = await GetStoreCurrencyCodeAsync(cancellationToken);
         var cacheKey = BuildCacheKey(storeCurrency);
         var ttl = TimeSpan.FromMinutes(Math.Max(1, _options.CacheTtlMinutes));
+        var maxSnapshotAgeMinutes = Math.Max(1, Math.Max(_options.RefreshIntervalMinutes, _options.CacheTtlMinutes));
+        var maxSnapshotAge = TimeSpan.FromMinutes(maxSnapshotAgeMinutes);
+        var usedStaleFallback = false;
+
         var snapshot = await cache.GetOrCreateAsync(
             cacheKey,
             async ct =>
@@ -107,7 +111,11 @@ public class ExchangeRateCache(
                 var fromDb = await TryLoadSnapshotFromDatabaseAsync(storeCurrency, ct);
                 if (fromDb != null)
                 {
-                    if (!string.Equals(fromDb.BaseCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                    var baseMismatch = !string.Equals(fromDb.Value.Snapshot.BaseCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase);
+                    var isStale = !fromDb.Value.LastFetchedAtUtc.HasValue ||
+                                  (DateTime.UtcNow - fromDb.Value.LastFetchedAtUtc.Value) > maxSnapshotAge;
+
+                    if (baseMismatch || isStale)
                     {
                         var refreshed = await RefreshAsync(ct);
                         if (refreshed)
@@ -115,16 +123,27 @@ public class ExchangeRateCache(
                             var updated = await TryLoadSnapshotFromDatabaseAsync(storeCurrency, ct);
                             if (updated != null)
                             {
-                                return updated;
+                                return updated.Value.Snapshot;
                             }
+                        }
+
+                        if (isStale)
+                        {
+                            usedStaleFallback = true;
+                            logger.LogWarning(
+                                "Exchange rate snapshot for {StoreCurrency} is stale (LastFetchedAt={LastFetchedAt:O}, MaxAgeMinutes={MaxAgeMinutes}); provider refresh failed, falling back to stale rates temporarily.",
+                                storeCurrency,
+                                fromDb.Value.LastFetchedAtUtc,
+                                maxSnapshotAgeMinutes);
                         }
                     }
 
-                    return fromDb;
+                    return fromDb.Value.Snapshot;
                 }
 
                 await RefreshAsync(ct);
-                return await TryLoadSnapshotFromDatabaseAsync(storeCurrency, ct)
+                var loaded = await TryLoadSnapshotFromDatabaseAsync(storeCurrency, ct);
+                return loaded?.Snapshot
                        ?? new ExchangeRateSnapshot(
                            "none",
                            storeCurrency,
@@ -142,6 +161,22 @@ public class ExchangeRateCache(
             // Do not keep an empty fallback snapshot cached for the full TTL
             await cache.RemoveAsync(cacheKey, cancellationToken);
             return null;
+        }
+
+        if (usedStaleFallback)
+        {
+            // Short-cache stale fallback (max 5 minutes) so recovery is prompt once upstream is reachable again.
+            var fallbackTtl = TimeSpan.FromMinutes(Math.Min(Math.Max(1, _options.CacheTtlMinutes), 5));
+            if (fallbackTtl < ttl)
+            {
+                await cache.RemoveAsync(cacheKey, cancellationToken);
+                await cache.GetOrCreateAsync(
+                    cacheKey,
+                    _ => Task.FromResult(snapshot),
+                    fallbackTtl,
+                    tags: [Constants.CacheTags.ExchangeRates],
+                    cancellationToken: cancellationToken);
+            }
         }
 
         return NormalizeSnapshot(snapshot);
@@ -306,7 +341,7 @@ public class ExchangeRateCache(
         return map;
     }
 
-    private async Task<ExchangeRateSnapshot?> TryLoadSnapshotFromDatabaseAsync(
+    private async Task<(ExchangeRateSnapshot Snapshot, DateTime? LastFetchedAtUtc)?> TryLoadSnapshotFromDatabaseAsync(
         string? preferredBaseCurrency,
         CancellationToken cancellationToken)
     {
@@ -337,10 +372,11 @@ public class ExchangeRateCache(
         if (!string.IsNullOrWhiteSpace(preferredBaseCurrency) &&
             map.TryGetValue(preferredBaseCurrency.Trim().ToUpperInvariant(), out var exact))
         {
-            return exact;
+            return (exact, setting.LastFetchedAt);
         }
 
-        return map.Values.OrderByDescending(s => s.TimestampUtc).FirstOrDefault();
+        var latest = map.Values.OrderByDescending(s => s.TimestampUtc).FirstOrDefault();
+        return latest != null ? (latest, setting.LastFetchedAt) : null;
     }
 
     private async Task PersistSnapshotToDatabaseAsync(ExchangeRateSnapshot snapshot, CancellationToken cancellationToken)

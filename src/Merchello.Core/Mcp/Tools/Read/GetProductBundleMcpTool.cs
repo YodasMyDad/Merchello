@@ -3,6 +3,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Tools.Read;
@@ -34,32 +35,28 @@ public class GetProductBundleMcpTool(
 
         var warehouseId = McpToolJsonHelper.GetOptionalGuid(arguments, "warehouseId");
 
-        HashSet<Guid>? allowedRootIds = null;
-        if (multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty)
+        if (warehouseId.HasValue)
         {
-            if (warehouseId.HasValue)
+            var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+            if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(warehouseId.Value))
             {
-                var allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
-                if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(warehouseId.Value))
-                {
-                    return McpToolResult.Error("not_found", $"Warehouse '{warehouseId}' was not found.");
-                }
+                return McpToolResult.Error("not_found", $"Warehouse '{warehouseId}' was not found.");
+            }
+        }
+
+        var allowedRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedRootIds != null)
+        {
+            if (productService == null)
+            {
+                return McpToolResult.Error("not_found", $"Product '{productId}' was not found.");
             }
 
-            allowedRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-            if (allowedRootIds != null)
+            var targetVariants = await productService.GetVariantsByIds([productId.Value], ct);
+            var targetVariant = targetVariants.FirstOrDefault(v => v.Id == productId.Value);
+            if (targetVariant == null || !allowedRootIds.Contains(targetVariant.ProductRootId))
             {
-                if (productService == null)
-                {
-                    return McpToolResult.Error("not_found", $"Product '{productId}' was not found.");
-                }
-
-                var targetVariants = await productService.GetVariantsByIds([productId.Value], ct);
-                var targetVariant = targetVariants.FirstOrDefault(v => v.Id == productId.Value);
-                if (targetVariant == null || !allowedRootIds.Contains(targetVariant.ProductRootId))
-                {
-                    return McpToolResult.Error("not_found", $"Product '{productId}' was not found.");
-                }
+                return McpToolResult.Error("not_found", $"Product '{productId}' was not found.");
             }
         }
 

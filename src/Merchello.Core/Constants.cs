@@ -185,9 +185,16 @@ public static class Constants
         public const string PendingPaymentInitiatedUtc = "PendingPaymentInitiatedUtc";
         public const string PendingPaymentProviderAlias = "PendingPaymentProviderAlias";
         public const string PendingPaymentTransactionId = "PendingPaymentTransactionId";
+        public const string CheckoutPaymentProviderAlias = "CheckoutPaymentProviderAlias";
+        public const string CheckoutPaymentMethodAlias = "CheckoutPaymentMethodAlias";
         public const string CancelledByExpirationJob = "CancelledByExpirationJob";
         public const string LatePaymentAfterExpiration = "LatePaymentAfterExpiration";
         public const string LatePaymentReceivedUtc = "LatePaymentReceivedUtc";
+
+        // Saved payment methods (stored in SavedPaymentMethod.ExtendedData): marks SavedPaymentMethod.StoreId as
+        // authoritative, even when null (= vaulted under the Global provider configuration). A row with a null
+        // StoreId and no marker pre-dates the StoreId column, so the store scope it was vaulted under is unknown.
+        public const string SavedPaymentMethodStoreScopeStamped = "merchello:storeScopeStamped";
 
         // Basket raw shipping quote metadata (stored in Basket.ProtectedExtendedDataJson)
         public const string RawQuotedShippingAmount = "RawQuotedShippingAmount";
@@ -195,6 +202,10 @@ public static class Constants
         public const string RawQuotedShippingAdjustedAmount = "RawQuotedShippingAdjustedAmount";
         public const string RawQuotedShippingContextSignature = "RawQuotedShippingContextSignature";
         public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
+
+        // Order raw pre-VAT-adjusted shipping metadata (stored in Order.ExtendedData so invoice recalculations never double-strip VAT)
+        public const string RawOrderShippingCost = "RawOrderShippingCost";
+        public const string AdjustedOrderShippingCost = "AdjustedOrderShippingCost";
     }
 
     /// <summary>

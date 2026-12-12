@@ -248,10 +248,20 @@
         </script>
     }
 
-    @if (!string.IsNullOrEmpty(settings.CustomScriptUrl))
+    @if (!string.IsNullOrWhiteSpace(settings.CustomScriptUrl))
     {
-        <!-- Custom analytics/tracking script -->
-        <script src="@settings.CustomScriptUrl"></script>
+        var customScript = settings.CustomScriptUrl.Trim();
+        var isSafeRelativeScript = customScript.StartsWith('/') &&
+            !customScript.StartsWith("//", StringComparison.Ordinal) &&
+            !customScript.StartsWith("/\\", StringComparison.Ordinal);
+        var isSafeHttpsScript = Uri.TryCreate(customScript, UriKind.Absolute, out var scriptUri) &&
+            scriptUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(scriptUri.UserInfo);
+        if (isSafeRelativeScript || isSafeHttpsScript)
+        {
+            <!-- Custom analytics/tracking script -->
+            <script src="@customScript"></script>
+        }
     }
 
     @await RenderSectionAsync("Scripts", required: false)

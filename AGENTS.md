@@ -43,7 +43,7 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
 ## Critical Invariants (Read First)
 
 1. **Trace real code before editing.** Never assume docs are right; trace Controller → Service → Factory/Provider first.
-2. **Architecture boundaries (enforced by 29 Roslyn analyzers in `src/Merchello.ArchitectureAnalyzers/`):**
+2. **Architecture boundaries (enforced by 40 Roslyn analyzers `MERCH001`–`MERCH040` in `src/Merchello.ArchitectureAnalyzers/`):**
    - **Controllers:** HTTP orchestration only; no business logic; no `DbContext`.
    - **Services:** business logic and data access; RORO parameter models; return `CrudResult<T>` for mutations that can fail, entities directly for queries; `async/await` + `CancellationToken`.
    - **Factories:** all domain object creation; never `new Entity {}` directly.

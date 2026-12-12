@@ -71,4 +71,9 @@ public interface ICommerceProtocolManager
         string alias,
         AgentIdentity? agent,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Asynchronously clears the adapter cache, forcing rediscovery on next access.
+    /// </summary>
+    Task ClearCacheAsync(CancellationToken ct = default) => Task.CompletedTask;
 }

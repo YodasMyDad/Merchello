@@ -115,7 +115,17 @@ public class CustomerService(
             var customer = await db.Customers
                 .AsNoTracking()
                 .Where(c => c.Id == customerId)
-                .Select(c => new { c.TaxExempt, c.Email })
+                .Select(c => new
+                {
+                    c.TaxExempt,
+                    c.HasAccountTerms,
+                    c.PaymentTermsDays,
+                    c.CreditLimit,
+                    c.IsFlagged,
+                    c.Notes,
+                    c.TagsJson,
+                    c.Email
+                })
                 .FirstOrDefaultAsync(ct);
 
             if (customer == null)
@@ -123,12 +133,21 @@ public class CustomerService(
                 return false;
             }
 
-            if (customer.TaxExempt)
+            var hasTags = !string.IsNullOrWhiteSpace(customer.TagsJson) &&
+                          !string.Equals(customer.TagsJson.Trim(), "[]", StringComparison.Ordinal);
+
+            if (customer.TaxExempt ||
+                customer.HasAccountTerms ||
+                customer.PaymentTermsDays.HasValue ||
+                customer.CreditLimit.HasValue ||
+                customer.IsFlagged ||
+                !string.IsNullOrWhiteSpace(customer.Notes) ||
+                hasTags)
             {
                 return true;
             }
 
-            if (await db.Invoices.AsNoTracking().AnyAsync(i => i.CustomerId == customerId && !i.IsDeleted, ct))
+            if (await db.Invoices.AsNoTracking().AnyAsync(i => i.CustomerId == customerId, ct))
             {
                 return true;
             }
@@ -144,6 +163,16 @@ public class CustomerService(
             }
 
             if (await db.Subscriptions.AsNoTracking().AnyAsync(s => s.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            if (await db.CustomerSegmentMembers.AsNoTracking().AnyAsync(m => m.CustomerId == customerId, ct))
+            {
+                return true;
+            }
+
+            if (await db.DownloadLinks.AsNoTracking().AnyAsync(dl => dl.CustomerId == customerId, ct))
             {
                 return true;
             }
@@ -169,6 +198,36 @@ public class CustomerService(
                     ct))
             {
                 return true;
+            }
+
+            var customerIdLower = customerId.ToString("D").ToLowerInvariant();
+            var candidateDiscountRules = await db.Discounts
+                .AsNoTracking()
+                .Where(d => d.EligibilityRulesJson != null && d.EligibilityRulesJson.ToLower().Contains(customerIdLower))
+                .Select(d => d.EligibilityRulesJson)
+                .ToListAsync(ct);
+
+            foreach (var rulesJson in candidateDiscountRules)
+            {
+                if (string.IsNullOrWhiteSpace(rulesJson))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var rules = System.Text.Json.JsonSerializer.Deserialize<List<Discounts.Models.DiscountEligibilityRule>>(rulesJson);
+                    if (rules?.Any(r =>
+                            r.EligibilityType == Discounts.Models.DiscountEligibilityType.SpecificCustomers &&
+                            r.GetEligibilityIdsList().Contains(customerId)) == true)
+                    {
+                        return true;
+                    }
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Ignore malformed legacy JSON; fail open only for unparseable unrelated rules
+                }
             }
 
             return false;

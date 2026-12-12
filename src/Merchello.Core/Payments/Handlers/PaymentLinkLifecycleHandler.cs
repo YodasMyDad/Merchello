@@ -57,8 +57,22 @@ public class PaymentLinkLifecycleHandler(
             }
 
             var invoiceId = payment.InvoiceId;
-            var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
-            if (status != InvoicePaymentStatus.Paid)
+            var detailsTask = paymentService.GetInvoicePaymentStatusDetailsAsync(invoiceId, cancellationToken);
+            var details = detailsTask != null ? await detailsTask : null;
+
+            bool shouldDeactivate;
+            if (details != null)
+            {
+                shouldDeactivate = details.Status == InvoicePaymentStatus.Paid ||
+                                   (details.TotalAuthorized > 0m && details.TotalAuthorized >= details.BalanceDue);
+            }
+            else
+            {
+                var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
+                shouldDeactivate = status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Authorized;
+            }
+
+            if (!shouldDeactivate)
             {
                 return;
             }

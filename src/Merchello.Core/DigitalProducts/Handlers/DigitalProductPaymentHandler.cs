@@ -13,6 +13,8 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
 
@@ -30,7 +32,9 @@ public class DigitalProductPaymentHandler(
     IPaymentService paymentService,
     IProductService productService,
     IMerchelloNotificationPublisher notificationPublisher,
-    ILogger<DigitalProductPaymentHandler> logger)
+    ILogger<DigitalProductPaymentHandler> logger,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>
 {
@@ -51,6 +55,16 @@ public class DigitalProductPaymentHandler(
         try
         {
             var invoiceId = payment.InvoiceId;
+
+            var invoiceStoreId = payment.Invoice?.StoreId;
+            if (!invoiceStoreId.HasValue && invoiceId != Guid.Empty)
+            {
+                var preloadedInvoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
+                invoiceStoreId = preloadedInvoice?.StoreId;
+            }
+
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
             // Only process when invoice is fully paid
             var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct);

@@ -37,4 +37,7 @@ internal sealed class ShopPayWebhookOrder
 
     [JsonPropertyName("note_attributes")]
     public List<ShopPayNoteAttribute>? NoteAttributes { get; init; }
+
+    [JsonPropertyName("test")]
+    public bool Test { get; init; }
 }

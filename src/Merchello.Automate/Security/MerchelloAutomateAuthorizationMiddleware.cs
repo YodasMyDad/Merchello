@@ -76,11 +76,22 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
             }
         }
 
-        Guid? entityStoreId = null;
+        List<Guid> entityStoreIds = [];
         if (serviceScopeFactory is not null)
         {
-            entityStoreId = await ResolveTargetEntityStoreIdAsync(context.Settings, cancellationToken);
+            entityStoreIds = await ResolveTargetEntityStoreIdsAsync(context.Settings, cancellationToken);
         }
+
+        if (entityStoreIds.Count > 1)
+        {
+            const string reason = "Target entities belong to different stores; cross-store action execution is not allowed.";
+            context.LogError(reason);
+            return ActionResult.Failed(
+                new UnauthorizedAccessException(reason),
+                StepRunErrorCategory.Authentication);
+        }
+
+        Guid? entityStoreId = entityStoreIds.Count == 1 ? entityStoreIds[0] : null;
 
         if (requestedStoreId.HasValue &&
             entityStoreId.HasValue &&
@@ -193,11 +204,11 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
         return defaultStore?.Id;
     }
 
-    private async Task<Guid?> ResolveTargetEntityStoreIdAsync(object? settings, CancellationToken cancellationToken)
+    private async Task<List<Guid>> ResolveTargetEntityStoreIdsAsync(object? settings, CancellationToken cancellationToken)
     {
         if (serviceScopeFactory is null || settings is null)
         {
-            return null;
+            return [];
         }
 
         using var scope = serviceScopeFactory.CreateScope();
@@ -205,26 +216,59 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
         var multiStoreService = sp.GetService<IMerchelloMultiStoreService>();
         if (multiStoreService is null)
         {
-            return null;
+            return [];
         }
 
-        // Lookup the entity's owning store across all stores so store-scoped services don't hide secondary-store IDs during RBAC resolution
+        // Lookup each supplied entity's owning store across all stores so store-scoped services don't hide secondary-store IDs during RBAC resolution.
         using var allStoresLookupScope = sp.GetService<IStoreContext>()?.BeginAllStoresScope();
 
-        Guid? entityStoreId = null;
+        var resolvedStores = new HashSet<Guid>();
+        Guid? cachedDefaultStoreId = null;
+        var defaultStoreLoaded = false;
+
+        async Task RecordFoundEntityStoreAsync(Guid? rawStoreId)
+        {
+            if (rawStoreId.HasValue && rawStoreId.Value != Guid.Empty)
+            {
+                resolvedStores.Add(rawStoreId.Value);
+                return;
+            }
+
+            if (!defaultStoreLoaded)
+            {
+                defaultStoreLoaded = true;
+                var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+                cachedDefaultStoreId = defaultStore?.Id;
+            }
+
+            if (cachedDefaultStoreId.HasValue && cachedDefaultStoreId.Value != Guid.Empty)
+            {
+                resolvedStores.Add(cachedDefaultStoreId.Value);
+            }
+        }
+
+        // Evaluate EVERY supplied entity ID independently (never else-if) so dual-ID settings cannot smuggle a cross-store entity.
         if (TryExtractGuidSetting(settings, "InvoiceId", out var invoiceId))
         {
             var invService = sp.GetService<IInvoiceService>();
             var inv = invService is not null ? await invService.GetInvoiceAsync(invoiceId, cancellationToken) : null;
-            entityStoreId = inv?.StoreId;
+            if (inv is not null)
+            {
+                await RecordFoundEntityStoreAsync(inv.StoreId);
+            }
         }
-        else if (TryExtractGuidSetting(settings, "OrderId", out var orderId))
+
+        if (TryExtractGuidSetting(settings, "OrderId", out var orderId))
         {
             var invService = sp.GetService<IInvoiceService>();
             var order = invService is not null ? await invService.GetOrderWithDetailsAsync(orderId, cancellationToken) : null;
-            entityStoreId = order?.StoreId ?? order?.Invoice?.StoreId;
+            if (order is not null)
+            {
+                await RecordFoundEntityStoreAsync(order.StoreId ?? order.Invoice?.StoreId);
+            }
         }
-        else if (TryExtractGuidSetting(settings, "PaymentId", out var paymentId))
+
+        if (TryExtractGuidSetting(settings, "PaymentId", out var paymentId))
         {
             var payService = sp.GetService<IPaymentService>();
             var invService = sp.GetService<IInvoiceService>();
@@ -232,55 +276,91 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
             if (payment is not null)
             {
                 var inv = payment.Invoice ?? (invService is not null ? await invService.GetInvoiceAsync(payment.InvoiceId, cancellationToken) : null);
-                entityStoreId = inv?.StoreId;
-            }
-        }
-        else if (TryExtractGuidSetting(settings, "DraftOrderId", out var draftId))
-        {
-            var draftService = sp.GetService<IDraftOrderService>();
-            var draft = draftService is not null ? await draftService.GetByIdAsync(draftId, cancellationToken) : null;
-            entityStoreId = draft?.StoreId;
-        }
-        else if (TryExtractGuidSetting(settings, "SubscriptionId", out var subId))
-        {
-            var subService = sp.GetService<ISubscriptionService>();
-            var sub = subService is not null ? await subService.GetByIdAsync(subId, cancellationToken) : null;
-            entityStoreId = sub?.StoreId;
-        }
-        else if (TryExtractGuidSetting(settings, "ShipmentId", out var shipmentId))
-        {
-            var efScopeProvider = sp.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
-            if (efScopeProvider is not null)
-            {
-                using var efScope = efScopeProvider.CreateScope();
-                entityStoreId = await efScope.ExecuteWithContextAsync(async db =>
-                    await db.Shipments
-                        .AsNoTracking()
-                        .Where(s => s.Id == shipmentId)
-                        .Select(s => s.Order.StoreId ?? (s.Order.Invoice != null ? s.Order.Invoice.StoreId : null))
-                        .FirstOrDefaultAsync(cancellationToken));
-                efScope.Complete();
-            }
-        }
-        else if (TryExtractGuidSetting(settings, "FeedId", out var feedId))
-        {
-            var efScopeProvider = sp.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
-            if (efScopeProvider is not null)
-            {
-                using var efScope = efScopeProvider.CreateScope();
-                entityStoreId = await efScope.ExecuteWithContextAsync(async db =>
-                    await db.ProductFeeds
-                        .AsNoTracking()
-                        .Where(f => f.Id == feedId)
-                        .Select(f => f.StoreId)
-                        .FirstOrDefaultAsync(cancellationToken));
-                efScope.Complete();
+                if (inv is not null)
+                {
+                    await RecordFoundEntityStoreAsync(inv.StoreId);
+                }
             }
         }
 
-        return entityStoreId.HasValue && entityStoreId.Value != Guid.Empty
-            ? entityStoreId.Value
-            : null;
+        if (TryExtractGuidSetting(settings, "DraftOrderId", out var draftId))
+        {
+            var draftService = sp.GetService<IDraftOrderService>();
+            var draft = draftService is not null ? await draftService.GetByIdAsync(draftId, cancellationToken) : null;
+            if (draft is not null)
+            {
+                await RecordFoundEntityStoreAsync(draft.StoreId);
+            }
+        }
+
+        if (TryExtractGuidSetting(settings, "SubscriptionId", out var subId))
+        {
+            var subService = sp.GetService<ISubscriptionService>();
+            var sub = subService is not null ? await subService.GetByIdAsync(subId, cancellationToken) : null;
+            if (sub is not null)
+            {
+                await RecordFoundEntityStoreAsync(sub.StoreId);
+            }
+        }
+
+        if (TryExtractGuidSetting(settings, "ShipmentId", out var shipmentId))
+        {
+            var efScopeProvider = sp.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+            if (efScopeProvider is not null)
+            {
+                Guid? shipmentStoreId;
+                bool shipmentFound;
+                using (var efScope = efScopeProvider.CreateScope())
+                {
+                    var shipmentInfo = await efScope.ExecuteWithContextAsync(async db =>
+                        await db.Shipments
+                            .AsNoTracking()
+                            .Where(s => s.Id == shipmentId)
+                            .Select(s => new
+                            {
+                                StoreId = s.Order.StoreId ?? (s.Order.Invoice != null ? s.Order.Invoice.StoreId : null)
+                            })
+                            .FirstOrDefaultAsync(cancellationToken));
+                    efScope.Complete();
+                    shipmentFound = shipmentInfo is not null;
+                    shipmentStoreId = shipmentInfo?.StoreId;
+                }
+
+                if (shipmentFound)
+                {
+                    await RecordFoundEntityStoreAsync(shipmentStoreId);
+                }
+            }
+        }
+
+        if (TryExtractGuidSetting(settings, "FeedId", out var feedId))
+        {
+            var efScopeProvider = sp.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+            if (efScopeProvider is not null)
+            {
+                Guid? feedStoreId;
+                bool feedFound;
+                using (var efScope = efScopeProvider.CreateScope())
+                {
+                    var feedInfo = await efScope.ExecuteWithContextAsync(async db =>
+                        await db.ProductFeeds
+                            .AsNoTracking()
+                            .Where(f => f.Id == feedId)
+                            .Select(f => new { f.StoreId })
+                            .FirstOrDefaultAsync(cancellationToken));
+                    efScope.Complete();
+                    feedFound = feedInfo is not null;
+                    feedStoreId = feedInfo?.StoreId;
+                }
+
+                if (feedFound)
+                {
+                    await RecordFoundEntityStoreAsync(feedStoreId);
+                }
+            }
+        }
+
+        return resolvedStores.ToList();
     }
 
     private async Task<string?> ValidateCatalogAndWarehouseAllowlistsAsync(

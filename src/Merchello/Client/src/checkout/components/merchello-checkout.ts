@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { CheckoutInitialPayload, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency } from "../utils/formatting.js";
-import { buildUpsellElementStyle } from "../utils/security.js";
+import { buildUpsellElementStyle, isValidRedirectUrl } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 import "./merchello-address-form.js";
 import "./merchello-contact-section.js";
@@ -149,12 +149,22 @@ export class MerchelloCheckoutElement extends LightDomElement {
     }
   }
 
+  private _resolveStoreHomeUrl(): string {
+    const candidate =
+      this.engine?.paymentHost.storeHomeUrl?.trim() ||
+      window.MerchelloPayment?.storeHomeUrl?.trim() ||
+      "/";
+    return isValidRedirectUrl(candidate, { allowExternal: false }) ? candidate : "/";
+  }
+
   protected override render(): TemplateResult {
+    const storeHomeUrl = this._resolveStoreHomeUrl();
+
     if (this._bootError) {
       return html`
         <div role="alert" class="w-full max-w-lg mx-auto my-12 rounded-xl border border-red-200 bg-red-50 p-6 text-center">
           <p class="text-sm font-medium text-red-800">${this._bootError}</p>
-          <a href="/" class="mt-4 inline-block text-sm text-accent underline">Return to store</a>
+          <a href=${storeHomeUrl} class="mt-4 inline-block text-sm text-accent underline">Return to store</a>
         </div>
       `;
     }
@@ -179,7 +189,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
           <p class="mt-2 text-sm text-gray-600">
             ${this.engine.t("checkout.emptyBasketMessage", "Add items to your basket before checking out.")}
           </p>
-          <a href="/" class="mt-5 inline-flex items-center justify-center checkout-button-primary px-6 py-2.5 text-sm font-medium">
+          <a href=${storeHomeUrl} class="mt-5 inline-flex items-center justify-center checkout-button-primary px-6 py-2.5 text-sm font-medium">
             ${this.engine.t("checkout.returnToStore", "Return to store")}
           </a>
         </div>

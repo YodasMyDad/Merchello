@@ -19,6 +19,7 @@ using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shipping.Providers.Interfaces;
@@ -27,6 +28,7 @@ using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Upgrade.Dtos;
 using Merchello.Core.Upgrade.Services.Interfaces;
 using Merchello.Core.Webhooks.Models.Enums;
+using Merchello.Core.Webhooks.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -56,7 +58,8 @@ public sealed class UpgradeAssistantService(
     IOptionsMonitor<CheckoutSettings> checkoutOptions,
     IConfiguration configuration,
     ILogger<UpgradeAssistantService> logger,
-    IProviderSettingsProtector? providerSettingsProtector = null) : IUpgradeAssistantService
+    IProviderSettingsProtector? providerSettingsProtector = null,
+    IStoreContext? storeContext = null) : IUpgradeAssistantService
 {
     private const int MinDownloadSecretLength = 32;
     private const string NotificationsPublishedKey = "NotificationsPublished";
@@ -180,6 +183,7 @@ public sealed class UpgradeAssistantService(
                         Secret = w.Secret,
                         AuthHeaderValue = w.AuthHeaderValue,
                         Headers = w.Headers,
+                        FilterExpression = w.FilterExpression,
                     })
                     .ToListAsync(ct);
 
@@ -703,24 +707,87 @@ public sealed class UpgradeAssistantService(
             return result;
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var explicitSettingId = request?.ProviderSettingId is { } settingId && settingId != Guid.Empty
+            ? settingId
+            : (Guid?)null;
+
         PaymentProviderSetting? worldPaySetting;
+        var isAmbiguousAllStores = false;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             worldPaySetting = await scope.ExecuteWithContextAsync(async db =>
-                await db.ProviderConfigurations
+            {
+                var query = db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(p => p.ProviderKey.ToLower() == "worldpay", ct));
+                    .Where(p => p.ProviderKey.ToLower() == "worldpay");
+
+                if (explicitSettingId.HasValue)
+                {
+                    var candidate = await query.FirstOrDefaultAsync(p => p.Id == explicitSettingId.Value, ct);
+                    if (candidate == null)
+                    {
+                        return null;
+                    }
+
+                    if (targetStoreId.HasValue)
+                    {
+                        // Secondary store scope may only target its own store override row (never global or another store's row).
+                        return candidate.StoreId == targetStoreId.Value ? candidate : null;
+                    }
+
+                    if (storeContext != null && !storeContext.IsAllStoresScope)
+                    {
+                        return candidate.StoreId == null || candidate.StoreId == storeContext.CurrentStoreId
+                            ? candidate
+                            : null;
+                    }
+
+                    return candidate;
+                }
+
+                if (targetStoreId.HasValue)
+                {
+                    // Never fall back to StoreId == null (Global) from a secondary store scope, which would copy Global credentials into a store override.
+                    return await query.FirstOrDefaultAsync(p => p.StoreId == targetStoreId.Value, ct);
+                }
+
+                if (storeContext is { IsAllStoresScope: true })
+                {
+                    var allRows = await query.ToListAsync(ct);
+                    if (allRows.Count > 1)
+                    {
+                        isAmbiguousAllStores = true;
+                        return null;
+                    }
+
+                    return allRows.FirstOrDefault();
+                }
+
+                return await query.FirstOrDefaultAsync(p => p.StoreId == null, ct);
+            });
             scope.Complete();
+        }
+
+        if (isAmbiguousAllStores)
+        {
+            result.AddErrorMessage("Multiple WorldPay provider configurations exist across stores. Select a specific store or specify ProviderSettingId.");
+            return result;
         }
 
         if (worldPaySetting == null)
         {
-            result.AddErrorMessage("WorldPay payment provider configuration was not found.");
+            result.AddErrorMessage("WorldPay payment provider configuration was not found for the active store.");
             return result;
         }
 
-        var configDict = ParseUnprotectedSettingsDictionary(worldPaySetting.SettingsJson);
+        if (!TryUnprotectAndParseSettingsDictionary(worldPaySetting.SettingsJson, out var configDict, out var parseError))
+        {
+            result.AddErrorMessage(parseError!);
+            return result;
+        }
+
         configDict["webhookSecret"] = secret;
 
         worldPaySetting.SettingsJson = JsonSerializer.Serialize(configDict);
@@ -735,7 +802,7 @@ public sealed class UpgradeAssistantService(
             return result;
         }
 
-        logger.LogInformation("Updated WorldPay webhookSecret from Upgrade Assistant.");
+        logger.LogInformation("Updated WorldPay webhookSecret for provider setting {ProviderSettingId} from Upgrade Assistant.", worldPaySetting.Id);
         result.ResultObject = true;
         return result;
     }
@@ -780,6 +847,20 @@ public sealed class UpgradeAssistantService(
             return result;
         }
 
+        var (isHostValid, resolvedAddress, hostValidationError) =
+            await UrlSecurityValidator.TryResolveAndValidatePublicHostAsync(host, port, ct);
+        if (!isHostValid || resolvedAddress == null)
+        {
+            logger.LogWarning(
+                "Blocked SFTP fingerprint probe for supplier {SupplierId} ({Host}:{Port}): {Reason}",
+                supplier.Id,
+                host,
+                port,
+                hostValidationError);
+            result.AddErrorMessage("SFTP host is not allowed for security reasons.");
+            return result;
+        }
+
         string? sha256 = null;
         string? md5 = null;
         string? algorithm = null;
@@ -789,8 +870,9 @@ public sealed class UpgradeAssistantService(
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(SftpProbeTimeout);
 
+            // Connect directly to the validated IP address to prevent DNS rebinding between check and handshake
             var connectionInfo = new ConnectionInfo(
-                host,
+                resolvedAddress.ToString(),
                 port,
                 "probe",
                 new NoneAuthenticationMethod("probe"))
@@ -819,13 +901,13 @@ public sealed class UpgradeAssistantService(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            result.AddErrorMessage($"Timed out connecting to SFTP server '{host}:{port}' after {SftpProbeTimeout.TotalSeconds:0}s.");
+            result.AddErrorMessage("Timed out connecting to SFTP server. Check application logs for details.");
             return result;
         }
         catch (Exception ex) when (string.IsNullOrWhiteSpace(sha256))
         {
             logger.LogWarning(ex, "Failed to probe SFTP host key fingerprint for supplier {SupplierId} ({Host}:{Port}).", supplier.Id, host, port);
-            result.AddErrorMessage($"Could not connect to SFTP server '{host}:{port}': {ex.Message}");
+            result.AddErrorMessage("Could not connect to SFTP server or retrieve host key fingerprint. Check application logs for details.");
             return result;
         }
 
@@ -1458,6 +1540,11 @@ public sealed class UpgradeAssistantService(
                 issues.Add("Uses FormUrlEncoded — v2 computes HMAC signatures over the serialized form body rather than raw JSON.");
             }
 
+            if (!WebhookFilterExpressionEvaluator.TryParse(sub.FilterExpression, out _, out var filterError))
+            {
+                issues.Add($"Filter expression cannot be parsed ({filterError}) — v2 evaluates filters on every dispatch, so this subscription's events are logged as failed deliveries instead of being sent until the filter is fixed or cleared.");
+            }
+
             if (issues.Count > 0)
             {
                 flagged.Add(new UpgradeAffectedItemDto
@@ -1489,7 +1576,7 @@ public sealed class UpgradeAssistantService(
             Key = "outbound-webhooks-ssrf",
             Category = "security",
             Title = $"{flagged.Count} Webhook Subscription(s) Affected by v2 Hardening",
-            Description = "v2 blocks loopback/private/local IPs, disables HTTP 301/302 auto-redirects, and signs FormUrlEncoded webhooks over the form body.",
+            Description = "v2 blocks loopback/private/local IPs, disables HTTP 301/302 auto-redirects, signs FormUrlEncoded webhooks over the form body, and evaluates filter expressions on every dispatch.",
             Severity = "warning",
             Status = "manual_review",
             CanAutoFix = false,
@@ -1500,6 +1587,7 @@ public sealed class UpgradeAssistantService(
                 "Update any http:// webhook URL to its final https:// destination (no redirects).",
                 "Replace localhost/private LAN webhook targets with public HTTPS endpoints.",
                 "If using FormUrlEncoded webhooks, verify the receiver computes HMAC over the exact form-encoded body.",
+                "Fix or clear filter expressions that no longer parse (syntax: path == 'value' clauses joined with &&).",
             ],
             ActionLabel = "Open Webhooks",
             ActionTarget = "webhooks",
@@ -2047,6 +2135,58 @@ public sealed class UpgradeAssistantService(
         }
     }
 
+    private bool TryUnprotectAndParseSettingsDictionary(
+        string? rawSettingsJson,
+        out Dictionary<string, string> settings,
+        out string? errorMessage)
+    {
+        settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(rawSettingsJson))
+        {
+            return true;
+        }
+
+        string unprotected;
+        try
+        {
+            unprotected = _settingsProtector.IsProtected(rawSettingsJson)
+                ? _settingsProtector.Unprotect(rawSettingsJson)
+                : rawSettingsJson;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not decrypt existing WorldPay provider settings JSON; aborting webhook secret update to protect existing credentials.");
+            errorMessage = "Existing WorldPay credentials could not be decrypted with the current Data Protection keys. Re-enter your WorldPay credentials in Payment Providers so existing settings are not overwritten.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(unprotected))
+        {
+            return true;
+        }
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(unprotected);
+            if (parsed == null)
+            {
+                errorMessage = "Existing WorldPay settings JSON could not be parsed. Re-enter your WorldPay credentials in Payment Providers so existing settings are not overwritten.";
+                return false;
+            }
+
+            settings = new Dictionary<string, string>(parsed, StringComparer.OrdinalIgnoreCase);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not parse existing WorldPay provider settings JSON; aborting webhook secret update to protect existing credentials.");
+            errorMessage = "Existing WorldPay settings JSON is invalid and could not be parsed. Re-enter your WorldPay credentials in Payment Providers so existing settings are not overwritten.";
+            return false;
+        }
+    }
+
     private Dictionary<string, string> ParseUnprotectedSettingsDictionary(string? rawSettingsJson) =>
         ParseSettingsDictionary(UnprotectSettingsJson(rawSettingsJson));
 
@@ -2238,6 +2378,7 @@ public sealed class UpgradeAssistantService(
         public string Secret { get; init; } = string.Empty;
         public string? AuthHeaderValue { get; init; }
         public Dictionary<string, string> Headers { get; init; } = [];
+        public string? FilterExpression { get; init; }
     }
 
     private sealed class SupplierProjection

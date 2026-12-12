@@ -169,6 +169,31 @@ internal static class StoreRoutingHelper
     }
 
     /// <summary>
+    /// Returns <c>true</c> when <paramref name="redirectUrl"/> targets the checkout post-purchase step,
+    /// matching both default (<c>/checkout/post-purchase/...</c>) and path-prefixed
+    /// (<c>/{prefix}/checkout/post-purchase/...</c>) local routes.
+    /// </summary>
+    public static bool IsPostPurchaseRedirect(string? redirectUrl)
+    {
+        if (string.IsNullOrWhiteSpace(redirectUrl))
+        {
+            return false;
+        }
+
+        var trimmed = redirectUrl.Trim();
+        if (!trimmed.StartsWith("/", StringComparison.Ordinal) ||
+            trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            trimmed.StartsWith("/\\", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var pathOnly = trimmed.Split(['?', '#'], 2)[0];
+        return pathOnly.StartsWith("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase) ||
+               pathOnly.Contains("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Applies the active store's stashed path prefix (e.g. "/uk") to relative Merchello checkout paths
     /// such as "/checkout/confirmation/{id}" or "/checkout/post-purchase/{id}" while leaving external URLs
     /// and already-prefixed paths untouched.

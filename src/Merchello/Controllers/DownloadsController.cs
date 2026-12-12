@@ -64,7 +64,8 @@ public class DownloadsController(
         {
             var errorMessage = validationResult.Messages.FirstOrDefault()?.Message ?? "Invalid download token";
 
-            if (errorMessage.Contains("limit reached", StringComparison.OrdinalIgnoreCase))
+            if (errorMessage.Contains("limit reached", StringComparison.OrdinalIgnoreCase) ||
+                errorMessage.Contains("revoked", StringComparison.OrdinalIgnoreCase))
             {
                 return StatusCode(StatusCodes.Status403Forbidden, new { error = errorMessage });
             }
@@ -157,7 +158,8 @@ public class DownloadsController(
         if (!recordResult.Success)
         {
             var recordError = recordResult.Messages.FirstOrDefault()?.Message ?? "Download limit reached";
-            if (recordError.Contains("limit reached", StringComparison.OrdinalIgnoreCase))
+            if (recordError.Contains("limit reached", StringComparison.OrdinalIgnoreCase) ||
+                recordError.Contains("revoked", StringComparison.OrdinalIgnoreCase))
             {
                 return StatusCode(StatusCodes.Status403Forbidden, new { error = recordError });
             }

@@ -1,5 +1,8 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
+using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -16,43 +19,182 @@ public sealed class RequireUnwrapJsonElementAnalyzer : DiagnosticAnalyzer
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
-        context.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation);
+        context.RegisterOperationBlockAction(AnalyzeOperationBlock);
     }
 
-    private static void AnalyzeInvocation(OperationAnalysisContext context)
+    private static void AnalyzeOperationBlock(OperationBlockAnalysisContext context)
     {
-        if (context.Operation is not IInvocationOperation invocation)
+        if (context.OwningSymbol is IMethodSymbol owningMethod)
         {
-            return;
+            if (owningMethod.Name == "UnwrapJsonElement" ||
+                owningMethod.ContainingType?.Name is "JsonElementExtensions" or "ExtendedDataExtensions")
+            {
+                return;
+            }
         }
 
-        var targetMethod = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-        if (targetMethod.ContainingType.ToDisplayString() != "System.Convert"
-            || !targetMethod.Name.StartsWith("To", System.StringComparison.Ordinal))
+        var rawDictionaryLocals = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var manuallyHandledJsonLocals = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+
+        // Pass 1: Collect locals populated from Dictionary<string, object> without UnwrapJsonElement
+        // and locals that are explicitly unwrapped or type-tested against JsonElement.
+        foreach (var block in context.OperationBlocks)
         {
-            return;
+            foreach (var op in block.DescendantsAndSelf())
+            {
+                // Track `dict.TryGetValue(key, out var raw)`
+                if (op is IInvocationOperation invocation &&
+                    invocation.TargetMethod.Name == "TryGetValue" &&
+                    invocation.Instance?.Type is INamedTypeSymbol receiverType &&
+                    HasDictionaryObjectValueType(receiverType) &&
+                    invocation.Arguments.Length >= 2)
+                {
+                    var outLocal = ExtractOutLocalSymbol(invocation.Arguments[1].Value);
+                    if (outLocal is not null && outLocal.Type.SpecialType == SpecialType.System_Object)
+                    {
+                        rawDictionaryLocals.Add(outLocal);
+                    }
+                }
+
+                // Track `var raw = dict["key"]`
+                if (op is IVariableDeclaratorOperation declarator &&
+                    declarator.Initializer?.Value is { } initValue &&
+                    !ContainsUnwrapJsonElementCall(initValue) &&
+                    IsDictionaryObjectIndexerAccess(initValue))
+                {
+                    rawDictionaryLocals.Add(declarator.Symbol);
+                }
+
+                // Track `raw = dict["key"]` or `raw = raw.UnwrapJsonElement()`
+                if (op is ISimpleAssignmentOperation assignment &&
+                    assignment.Target is ILocalReferenceOperation assignedLocal)
+                {
+                    if (ContainsUnwrapJsonElementCall(assignment.Value))
+                    {
+                        manuallyHandledJsonLocals.Add(assignedLocal.Local);
+                    }
+                    else if (IsDictionaryObjectIndexerAccess(assignment.Value))
+                    {
+                        rawDictionaryLocals.Add(assignedLocal.Local);
+                    }
+                }
+
+                // Track explicit `raw is JsonElement` / `raw is not JsonElement` handling
+                if (op is IIsTypeOperation isType &&
+                    isType.TypeOperand.Name == "JsonElement" &&
+                    AnalyzerUtilities.UnwrapConversions(isType.ValueOperand) is ILocalReferenceOperation isLocal)
+                {
+                    manuallyHandledJsonLocals.Add(isLocal.Local);
+                }
+
+                if (op is IIsPatternOperation isPattern &&
+                    PatternMentionsJsonElement(isPattern.Pattern) &&
+                    AnalyzerUtilities.UnwrapConversions(isPattern.Value) is ILocalReferenceOperation patternLocal)
+                {
+                    manuallyHandledJsonLocals.Add(patternLocal.Local);
+                }
+            }
         }
 
-        if (invocation.Arguments.Length == 0)
+        rawDictionaryLocals.ExceptWith(manuallyHandledJsonLocals);
+
+        // Pass 2: Flag unsafe Convert.To*(...) and explicit value-type unboxing casts. `.ToString()` on a raw value is not
+        // flagged: JsonElement.ToString() yields the element's text, so it does not throw like Convert.To*/unboxing.
+        foreach (var block in context.OperationBlocks)
         {
-            return;
+            foreach (var op in block.DescendantsAndSelf())
+            {
+                if (op is IInvocationOperation invocation)
+                {
+                    var targetMethod = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+
+                    // Case 1: Convert.To*(dict["k"]) or Convert.To*(rawLocal)
+                    if (targetMethod.ContainingType.ToDisplayString() == "System.Convert"
+                        && targetMethod.Name.StartsWith("To", StringComparison.Ordinal)
+                        && invocation.Arguments.Length > 0)
+                    {
+                        var argument = invocation.Arguments[0].Value;
+                        if (!ContainsUnwrapJsonElementCall(argument) &&
+                            IsRawDictionaryObjectValue(argument, rawDictionaryLocals))
+                        {
+                            context.ReportDiagnostic(Diagnostic.Create(
+                                DiagnosticDescriptors.RequireUnwrapJsonElement,
+                                invocation.Syntax.GetLocation(),
+                                targetMethod.Name));
+                        }
+                    }
+
+                    continue;
+                }
+
+                // Case 2: Explicit unboxing cast `(decimal)dict["k"]` or `(int)raw`
+                if (op is IConversionOperation conversion &&
+                    !conversion.IsImplicit &&
+                    !conversion.Conversion.IsImplicit &&
+                    conversion.Type is { IsValueType: true } targetType &&
+                    targetType.Name != "JsonElement" &&
+                    !ContainsUnwrapJsonElementCall(conversion.Operand) &&
+                    IsRawDictionaryObjectValue(conversion.Operand, rawDictionaryLocals))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        DiagnosticDescriptors.RequireUnwrapJsonElement,
+                        conversion.Syntax.GetLocation(),
+                        $"({targetType.Name})"));
+                }
+            }
+        }
+    }
+
+    private static bool IsRawDictionaryObjectValue(
+        IOperation operation,
+        HashSet<ILocalSymbol> rawDictionaryLocals)
+    {
+        if (IsDictionaryObjectIndexerAccess(operation))
+        {
+            return true;
         }
 
-        var argument = invocation.Arguments[0].Value;
-        if (ContainsUnwrapJsonElementCall(argument))
+        var unwrapped = AnalyzerUtilities.UnwrapConversions(operation);
+        if (unwrapped is ILocalReferenceOperation localRef &&
+            rawDictionaryLocals.Contains(localRef.Local))
         {
-            return;
+            return true;
         }
 
-        if (!IsDictionaryObjectIndexerAccess(argument))
+        return false;
+    }
+
+    private static ILocalSymbol? ExtractOutLocalSymbol(IOperation op)
+    {
+        return op switch
         {
-            return;
+            IDeclarationExpressionOperation declExpr when declExpr.Expression is ILocalReferenceOperation localRef => localRef.Local,
+            ILocalReferenceOperation localRef => localRef.Local,
+            _ => null
+        };
+    }
+
+    private static bool PatternMentionsJsonElement(IPatternOperation pattern)
+    {
+        if (pattern is IDeclarationPatternOperation declPattern && declPattern.MatchedType?.Name == "JsonElement")
+        {
+            return true;
         }
 
-        context.ReportDiagnostic(Diagnostic.Create(
-            DiagnosticDescriptors.RequireUnwrapJsonElement,
-            invocation.Syntax.GetLocation(),
-            targetMethod.Name));
+        if (pattern is ITypePatternOperation typePattern && typePattern.MatchedType.Name == "JsonElement")
+        {
+            return true;
+        }
+
+        foreach (var child in pattern.ChildOperations)
+        {
+            if (child is IPatternOperation childPattern && PatternMentionsJsonElement(childPattern))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool ContainsUnwrapJsonElementCall(IOperation operation)
@@ -75,12 +217,23 @@ public sealed class RequireUnwrapJsonElementAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
+    // A raw `object` value read from a Dictionary<string, object>: `dict["k"]` or `dict.GetValueOrDefault("k")`.
     private static bool IsDictionaryObjectIndexerAccess(IOperation operation)
     {
         var current = operation;
         while (current is IConversionOperation conversion)
         {
             current = conversion.Operand;
+        }
+
+        if (current is IInvocationOperation { TargetMethod.Name: "GetValueOrDefault" } getValueOrDefault)
+        {
+            var receiver = getValueOrDefault.Instance ??
+                           (getValueOrDefault.Arguments.Length > 0 ? getValueOrDefault.Arguments[0].Value : null);
+            return getValueOrDefault.Type?.SpecialType == SpecialType.System_Object &&
+                   receiver is not null &&
+                   AnalyzerUtilities.UnwrapConversions(receiver).Type is INamedTypeSymbol receiverType &&
+                   HasDictionaryObjectValueType(receiverType);
         }
 
         if (current is not IPropertyReferenceOperation propertyReference || !propertyReference.Property.IsIndexer)

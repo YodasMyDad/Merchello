@@ -174,21 +174,23 @@ export interface OutboundDeliveryQueryParams {
   pageSize?: number;
 }
 
-// Paginated Response
+// Paginated Response (mirrors C# PaginatedList<T>)
 export interface WebhookSubscriptionPageDto {
   items: WebhookSubscriptionDto[];
+  pageIndex?: number;
   totalItems: number;
-  page: number;
-  pageSize: number;
   totalPages: number;
+  hasPreviousPage?: boolean;
+  hasNextPage?: boolean;
 }
 
 export interface OutboundDeliveryPageDto {
   items: OutboundDeliveryDto[];
+  pageIndex?: number;
   totalItems: number;
-  page: number;
-  pageSize: number;
   totalPages: number;
+  hasPreviousPage?: boolean;
+  hasNextPage?: boolean;
 }
 
 // Modal Data Types

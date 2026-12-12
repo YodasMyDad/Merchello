@@ -5,6 +5,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Models;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -17,6 +18,8 @@ namespace Merchello.Controllers;
 /// Disabled automatically when <see cref="MerchelloSettings.EnableCheckout"/> is false.
 /// </summary>
 [Route("checkout/reset-password")]
+[Route("{storePrefix}/checkout/reset-password")]
+[Route("{storePrefix1}/{storePrefix2}/checkout/reset-password")]
 public class CheckoutPasswordResetController(
     ICheckoutMemberService checkoutMemberService,
     IOptions<MerchelloSettings>? merchelloSettings = null,
@@ -65,7 +68,9 @@ public class CheckoutPasswordResetController(
             CheckoutSettings = runtimeSettings?.Checkout,
             StoreSettings = runtimeSettings?.Merchello.Store ?? merchelloSettings?.Value.Store,
             Culture = culture,
-            LocalizedStrings = localizedStrings
+            LocalizedStrings = localizedStrings,
+            CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext),
+            StoreHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext)
         };
 
         if (rateLimiter != null)

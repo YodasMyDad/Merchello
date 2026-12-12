@@ -23,6 +23,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Security;
@@ -54,7 +55,8 @@ public class CheckoutPaymentsOrchestrationService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
     ICurrencyService? currencyService = null,
-    IBasketCalculationService? basketCalculationService = null) : ICheckoutPaymentsOrchestrationService
+    IBasketCalculationService? basketCalculationService = null,
+    IStatementService? statementService = null) : ICheckoutPaymentsOrchestrationService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -185,6 +187,26 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         var resolvedMethodAlias = authorizedMethod.Alias;
+
+        var sessionMethodParityError = guardService.ValidateInvoicePaymentMethodParity(
+            invoice,
+            request.ProviderAlias,
+            resolvedMethodAlias);
+        if (sessionMethodParityError != null)
+        {
+            return CheckoutApiResult.BadRequest(sessionMethodParityError);
+        }
+
+        var sessionPricingError = await ValidateUnstampedInvoicePricingAsync(
+            invoice,
+            currentBasket,
+            request.ProviderAlias,
+            resolvedMethodAlias,
+            cancellationToken);
+        if (sessionPricingError != null)
+        {
+            return CheckoutApiResult.BadRequest(sessionPricingError);
+        }
 
         var isSubscriptionOrder = guardService.BasketHasSubscriptionProducts(currentBasket) ||
                                   guardService.InvoiceHasSubscriptionProducts(invoice);
@@ -979,6 +1001,11 @@ public class CheckoutPaymentsOrchestrationService(
         Invoice? existingUnpaidInvoice = !isDirectForm
             ? await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken)
             : null;
+        if (existingUnpaidInvoice != null &&
+            guardService.ValidateInvoicePaymentMethodParity(existingUnpaidInvoice, request.ProviderAlias, resolvedMethodAlias) != null)
+        {
+            existingUnpaidInvoice = null;
+        }
 
         // Re-validate stock availability before creating a new order (skip for DirectForm field preview and
         // skip when reusing an invoice whose reservations already cover this basket's exact items).
@@ -1142,7 +1169,7 @@ public class CheckoutPaymentsOrchestrationService(
                         InvoiceId = invoice.Id,
                         SessionId = $"gc-full-{invoice.Id:N}",
                         IntegrationType = PaymentIntegrationType.Redirect,
-                        RedirectUrl = $"/checkout/confirmation/{invoice.Id}",
+                        RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
                         ProviderAlias = Core.Constants.PaymentProviders.Aliases.GiftCard,
                         MethodAlias = Core.Constants.PaymentProviders.Aliases.GiftCard
                     });
@@ -1403,6 +1430,36 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
+        var processMethodParityError = guardService.ValidateInvoicePaymentMethodParity(
+            invoice,
+            request.ProviderAlias,
+            authorizedMethod.Alias);
+        if (processMethodParityError != null)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = processMethodParityError
+            });
+        }
+
+        var processPricingError = await ValidateUnstampedInvoicePricingAsync(
+            invoice,
+            currentBasket,
+            request.ProviderAlias,
+            authorizedMethod.Alias,
+            cancellationToken);
+        if (processPricingError != null)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = processPricingError
+            });
+        }
+
         // Check if vaulting is available and requested (or required for subscription renewals)
         var vaultingEnabled = provider.Metadata.SupportsVaultedPayments
             && provider.Setting?.IsVaultingEnabled == true;
@@ -1439,15 +1496,61 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
-        // Merge client metadata (e.g., WorldPay 3DS device data / challengeReference) and attach client IP if missing
+        // Sanitize untrusted client Metadata/FormData so attackers cannot spoof EMV 3DSv2 client IP
+        // or hijack 3DS ACS callback URLs (WorldPay Challenge.ReturnUrl / Opayo notificationURL).
         Dictionary<string, string>? metadata = request.Metadata != null
             ? new Dictionary<string, string>(request.Metadata, StringComparer.OrdinalIgnoreCase)
             : null;
+        Dictionary<string, string>? formData = request.FormData != null
+            ? new Dictionary<string, string>(request.FormData, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        // The adapter-supplied 3DS bridge URL (WorldPay metadata.returnUrl / Opayo formData.notificationURL) is only
+        // a candidate: it is re-validated against the bridge path and trusted hosts before use.
+        string? threeDsUrlKey = null;
+        string? threeDsBridgePath = null;
+        if (string.Equals(request.ProviderAlias, "worldpay", StringComparison.OrdinalIgnoreCase))
+        {
+            threeDsUrlKey = "returnUrl";
+            threeDsBridgePath = "/api/merchello/checkout/worldpay/3ds-return";
+        }
+        else if (string.Equals(request.ProviderAlias, Core.Constants.PaymentProviders.Aliases.Opayo, StringComparison.OrdinalIgnoreCase))
+        {
+            threeDsUrlKey = "notificationURL";
+            threeDsBridgePath = "/api/merchello/checkout/opayo/3ds-return";
+        }
+
+        string? clientThreeDsUrl = null;
+        if (threeDsUrlKey != null &&
+            metadata?.TryGetValue(threeDsUrlKey, out clientThreeDsUrl) != true)
+        {
+            formData?.TryGetValue(threeDsUrlKey, out clientThreeDsUrl);
+        }
+
+        metadata?.Remove("ipAddress");
+        metadata?.Remove("browserIP");
+        metadata?.Remove("returnUrl");
+        metadata?.Remove("notificationURL");
+        formData?.Remove("ipAddress");
+        formData?.Remove("browserIP");
+        formData?.Remove("returnUrl");
+        formData?.Remove("notificationURL");
+
         var remoteIp = CurrentHttpContext.Connection.RemoteIpAddress?.ToString();
         if (!string.IsNullOrWhiteSpace(remoteIp))
         {
             metadata ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            metadata.TryAdd("ipAddress", remoteIp);
+            metadata["ipAddress"] = remoteIp;
+        }
+
+        if (threeDsUrlKey != null && threeDsBridgePath != null)
+        {
+            var threeDsUrl = await ResolveThreeDsBridgeUrlAsync(clientThreeDsUrl, threeDsBridgePath, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(threeDsUrl))
+            {
+                metadata ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                metadata[threeDsUrlKey] = threeDsUrl;
+            }
         }
 
         // Apply any session gift cards first for split-tender checkout and charge only remaining balance due
@@ -1512,7 +1615,7 @@ public class CheckoutPaymentsOrchestrationService(
                     InvoiceId = invoice.Id,
                     PaymentId = redeemedGiftCards.FirstOrDefault()?.PaymentId,
                     TransactionId = $"gc-full-{invoice.Id:N}",
-                    RedirectUrl = $"/checkout/confirmation/{invoice.Id}",
+                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
                     HasPostPurchaseOffers = false
                 });
             }
@@ -1537,7 +1640,7 @@ public class CheckoutPaymentsOrchestrationService(
             MethodAlias = authorizedMethod.Alias,
             PaymentMethodToken = request.PaymentMethodToken,
             Amount = chargeAmount,
-            FormData = request.FormData,
+            FormData = formData,
             Metadata = metadata,
             IdempotencyKey = request.IdempotencyKey,
             // Vault fields
@@ -1658,7 +1761,9 @@ public class CheckoutPaymentsOrchestrationService(
                 request.ProviderAlias,
                 paymentResult.TransactionId);
 
-            var pendingReturnUrl = $"/checkout/return?invoiceId={request.InvoiceId}&provider={Uri.EscapeDataString(request.ProviderAlias)}";
+            var pendingReturnUrl = StoreRoutingHelper.BuildCheckoutUrl(
+                httpContextAccessor.HttpContext,
+                $"return?invoiceId={request.InvoiceId}&provider={Uri.EscapeDataString(request.ProviderAlias)}");
             if (!string.IsNullOrWhiteSpace(paymentResult.TransactionId))
             {
                 pendingReturnUrl += $"&transactionId={Uri.EscapeDataString(paymentResult.TransactionId)}";
@@ -1828,7 +1933,7 @@ public class CheckoutPaymentsOrchestrationService(
                 releaseProvisionalHold: true,
                 CancellationToken.None);
             preparedPendingVault = false;
-            redirectUrl = $"/checkout/confirmation/{request.InvoiceId}";
+            redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{request.InvoiceId}");
         }
         else
         {
@@ -2003,6 +2108,54 @@ public class CheckoutPaymentsOrchestrationService(
             session.ShippingAddress = currentBasket.ShippingAddress;
         }
 
+        // Enforce authenticated ownership & server-side credit limit on Purchase Order submissions
+        if (string.Equals(request.ProviderAlias, Core.Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(resolvedMethodAlias, Core.Constants.PaymentProviders.Aliases.PurchaseOrder, StringComparison.OrdinalIgnoreCase))
+        {
+            var poBillingEmail = !string.IsNullOrWhiteSpace(session.BillingAddress?.Email)
+                ? session.BillingAddress.Email.Trim()
+                : currentBasket.BillingAddress?.Email?.Trim();
+
+            if (!string.IsNullOrWhiteSpace(poBillingEmail))
+            {
+                var poCustomer = await customerService.GetByEmailAsync(poBillingEmail, cancellationToken);
+                if (poCustomer != null && (poCustomer.MemberKey.HasValue || poCustomer.HasAccountTerms))
+                {
+                    var currentMember = await memberManager.GetCurrentMemberAsync();
+                    var isVerifiedPoOwner = currentMember != null &&
+                        poCustomer.MemberKey.HasValue &&
+                        poCustomer.MemberKey.Value == currentMember.Key &&
+                        currentBasket.CustomerId == poCustomer.Id;
+
+                    if (!isVerifiedPoOwner)
+                    {
+                        logger.LogWarning(
+                            "Blocked unauthenticated or mismatched Purchase Order attempt for B2B/member customer {CustomerId}.",
+                            poCustomer.Id);
+                        return CheckoutApiResult.Forbidden(new ProcessPaymentResultDto
+                        {
+                            Success = false,
+                            ErrorMessage = "Please sign in to your account to submit a purchase order for this email address."
+                        });
+                    }
+
+                    if (poCustomer is { HasAccountTerms: true, CreditLimit: not null } && statementService != null)
+                    {
+                        var balance = await statementService.GetOutstandingBalanceAsync(poCustomer.Id, cancellationToken);
+                        if (balance.CreditLimitExceeded ||
+                            balance.TotalOutstanding + currentBasket.Total > poCustomer.CreditLimit.Value)
+                        {
+                            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                            {
+                                Success = false,
+                                ErrorMessage = "This order exceeds your account credit limit. Please contact accounts or choose another payment method."
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         // Enforce shipping selection requirement when physical items require shipping
         if (guardService.BasketRequiresShipping(currentBasket) && session.SelectedShippingOptions.Count == 0)
         {
@@ -2041,10 +2194,43 @@ public class CheckoutPaymentsOrchestrationService(
         if (request.InvoiceId.HasValue && request.InvoiceId.Value != Guid.Empty)
         {
             invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId.Value, cancellationToken);
+            if (invoice != null)
+            {
+                var directMethodParityError = guardService.ValidateInvoicePaymentMethodParity(
+                    invoice,
+                    request.ProviderAlias,
+                    resolvedMethodAlias);
+                if (directMethodParityError != null)
+                {
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = directMethodParityError
+                    });
+                }
+
+                // Guard legacy/unstamped invoices whose payment fee or discount differs from the synced DirectForm basket
+                var directPricingError = CheckoutInvoicePricingParityHelper.ValidateUnstampedInvoicePricing(invoice, currentBasket);
+                if (directPricingError != null)
+                {
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = directPricingError
+                    });
+                }
+            }
         }
         else
         {
             invoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+            if (invoice != null &&
+                guardService.ValidateInvoicePaymentMethodParity(invoice, request.ProviderAlias, resolvedMethodAlias) != null)
+            {
+                invoice = null;
+            }
             if (invoice != null)
             {
                 logger.LogInformation(
@@ -2224,7 +2410,7 @@ public class CheckoutPaymentsOrchestrationService(
                     InvoiceId = invoice.Id,
                     PaymentId = directRedeemedGiftCards.FirstOrDefault()?.PaymentId,
                     TransactionId = $"gc-full-{invoice.Id:N}",
-                    RedirectUrl = $"/checkout/confirmation/{invoice.Id}",
+                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
                     HasPostPurchaseOffers = false
                 });
             }
@@ -2321,7 +2507,7 @@ public class CheckoutPaymentsOrchestrationService(
                 InvoiceId = invoice.Id,
                 PaymentId = null,
                 TransactionId = null,
-                RedirectUrl = "/checkout/confirmation/" + invoice.Id
+                RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}")
             });
         }
 
@@ -2360,7 +2546,9 @@ public class CheckoutPaymentsOrchestrationService(
                 request.ProviderAlias,
                 result.ResultObject.TransactionId);
 
-            var pendingReturnUrl = $"/checkout/return?invoiceId={invoice.Id}&provider={Uri.EscapeDataString(request.ProviderAlias)}";
+            var pendingReturnUrl = StoreRoutingHelper.BuildCheckoutUrl(
+                httpContextAccessor.HttpContext,
+                $"return?invoiceId={invoice.Id}&provider={Uri.EscapeDataString(request.ProviderAlias)}");
             if (!string.IsNullOrWhiteSpace(result.ResultObject.TransactionId))
             {
                 pendingReturnUrl += $"&transactionId={Uri.EscapeDataString(result.ResultObject.TransactionId)}";
@@ -2856,7 +3044,7 @@ public class CheckoutPaymentsOrchestrationService(
                 InvoiceId = invoice.Id,
                 PaymentId = redeemed.FirstOrDefault()?.PaymentId,
                 TransactionId = $"gc-full-{invoice.Id:N}",
-                RedirectUrl = $"/checkout/confirmation/{invoice.Id}",
+                RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
                 HasPostPurchaseOffers = false
             });
         }
@@ -2908,7 +3096,7 @@ public class CheckoutPaymentsOrchestrationService(
         guardService.SetConfirmationToken(invoice.Id);
         guardService.ClearBasketCookieAndSession();
 
-        var redirectUrl = $"/checkout/confirmation/{invoice.Id}";
+        var redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
         return CheckoutApiResult.Ok(new ProcessPaymentResultDto
         {
             Success = true,
@@ -3070,8 +3258,7 @@ public class CheckoutPaymentsOrchestrationService(
     }
 
     private static bool IsPostPurchaseRedirect(string? redirectUrl) =>
-        !string.IsNullOrWhiteSpace(redirectUrl) &&
-        redirectUrl.StartsWith("/checkout/post-purchase/", StringComparison.OrdinalIgnoreCase);
+        StoreRoutingHelper.IsPostPurchaseRedirect(redirectUrl);
 
     private async Task<bool> IsSafeRedirectUrlAsync(string? candidate, CancellationToken cancellationToken)
     {
@@ -3133,6 +3320,88 @@ public class CheckoutPaymentsOrchestrationService(
         string.Equals(candidate.Host, allowedOrigin.Host, StringComparison.OrdinalIgnoreCase) &&
         candidate.Port == allowedOrigin.Port;
 
+    /// <summary>
+    /// Origin of the host serving the checkout bridge endpoints: the current request origin (the Store Website URL may
+    /// be a split-origin SPA, a www/apex variant or a production URL on a staging clone, none of which serve the bridge),
+    /// falling back to the Store Website URL origin only when there is no request to derive it from.
+    /// </summary>
+    private async Task<string?> ResolveTrustedOriginAsync(CancellationToken ct)
+    {
+        var httpContext = httpContextAccessor.HttpContext;
+        if (httpContext?.Request.Host.HasValue == true &&
+            !string.IsNullOrWhiteSpace(httpContext.Request.Scheme))
+        {
+            return $"{httpContext.Request.Scheme}://{httpContext.Request.Host}".TrimEnd('/');
+        }
+
+        var configuredUri = await GetStoreWebsiteUriAsync(ct);
+        if (configuredUri != null &&
+            (configuredUri.Scheme == Uri.UriSchemeHttps ||
+             (configuredUri.Scheme == Uri.UriSchemeHttp && configuredUri.IsLoopback)))
+        {
+            return configuredUri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Resolves the 3DS ACS return URL for a checkout bridge endpoint. The client-supplied URL is used only when it is
+    /// an absolute https (http for loopback) URL without user-info, query or fragment, whose path is exactly
+    /// <paramref name="bridgePath"/> and whose host[:port] is the current request host or the Store Website URL host.
+    /// Otherwise the URL is built from <see cref="ResolveTrustedOriginAsync"/>.
+    /// </summary>
+    private async Task<string?> ResolveThreeDsBridgeUrlAsync(
+        string? clientSuppliedUrl,
+        string bridgePath,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(clientSuppliedUrl) &&
+            Uri.TryCreate(clientSuppliedUrl.Trim(), UriKind.Absolute, out var candidate) &&
+            (candidate.Scheme == Uri.UriSchemeHttps ||
+             (candidate.Scheme == Uri.UriSchemeHttp && candidate.IsLoopback)) &&
+            string.IsNullOrEmpty(candidate.UserInfo) &&
+            string.IsNullOrEmpty(candidate.Query) &&
+            string.IsNullOrEmpty(candidate.Fragment) &&
+            string.Equals(candidate.AbsolutePath, bridgePath, StringComparison.Ordinal))
+        {
+            var requestHost = httpContextAccessor.HttpContext?.Request.Host ?? default;
+            if (requestHost.HasValue && HostMatches(candidate, requestHost.Host, requestHost.Port))
+            {
+                return candidate.AbsoluteUri;
+            }
+
+            var websiteUri = await GetStoreWebsiteUriAsync(ct);
+            if (websiteUri != null &&
+                HostMatches(candidate, websiteUri.Host, websiteUri.IsDefaultPort ? null : websiteUri.Port))
+            {
+                return candidate.AbsoluteUri;
+            }
+        }
+
+        var trustedOrigin = await ResolveTrustedOriginAsync(ct);
+        return string.IsNullOrWhiteSpace(trustedOrigin) ? null : $"{trustedOrigin}{bridgePath}";
+    }
+
+    private static bool HostMatches(Uri candidate, string host, int? explicitPort) =>
+        string.Equals(candidate.Host, host, StringComparison.OrdinalIgnoreCase) &&
+        (explicitPort.HasValue ? candidate.Port == explicitPort.Value : candidate.IsDefaultPort);
+
+    private async Task<Uri?> GetStoreWebsiteUriAsync(CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return null;
+        }
+
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var websiteUrl = runtime?.Merchello?.Store?.WebsiteUrl;
+        return !string.IsNullOrWhiteSpace(websiteUrl) &&
+               Uri.TryCreate(websiteUrl.Trim(), UriKind.Absolute, out var websiteUri)
+            ? websiteUri
+            : null;
+    }
+
     private async Task<string?> ResolveTrustedWebhookUrlAsync(string? webhookPath, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(webhookPath))
@@ -3166,6 +3435,33 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         return $"{httpContext.Request.Scheme}://{httpContext.Request.Host}{normalizedPath}";
+    }
+
+    /// <summary>
+    /// Unstamped basket invoices carry no record of the payment method they were priced for: price the current
+    /// basket for the submitted method and require the invoice fee/discount to match before paying it by id.
+    /// </summary>
+    private async Task<string?> ValidateUnstampedInvoicePricingAsync(
+        Invoice invoice,
+        Basket? currentBasket,
+        string providerAlias,
+        string? methodAlias,
+        CancellationToken cancellationToken)
+    {
+        if (currentBasket == null || !CheckoutInvoicePricingParityHelper.IsUnstampedBasketInvoice(invoice, currentBasket))
+        {
+            return null;
+        }
+
+        var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken)
+                      ?? new CheckoutSession
+                      {
+                          BasketId = currentBasket.Id,
+                          BillingAddress = currentBasket.BillingAddress,
+                          ShippingAddress = currentBasket.ShippingAddress
+                      };
+        await SyncSubmittedPaymentMethodAsync(currentBasket, session, providerAlias, methodAlias, cancellationToken);
+        return CheckoutInvoicePricingParityHelper.ValidateUnstampedInvoicePricing(invoice, currentBasket);
     }
 
     private async Task SyncSubmittedPaymentMethodAsync(
@@ -3314,7 +3610,7 @@ public class CheckoutPaymentsOrchestrationService(
                 ex,
                 "Failed to resolve post-purchase redirect for invoice {InvoiceId}. Falling back to confirmation page.",
                 invoiceId);
-            return $"/checkout/confirmation/{invoiceId}";
+            return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoiceId}");
         }
     }
 

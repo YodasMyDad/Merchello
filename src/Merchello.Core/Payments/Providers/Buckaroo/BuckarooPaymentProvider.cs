@@ -149,6 +149,42 @@ public class BuckarooPaymentProvider(
             ShowInCheckoutByDefault = false,
             DefaultSortOrder = 15,
             MethodType = PaymentMethodTypes.Cards
+        },
+        new PaymentMethodDefinition
+        {
+            Alias = "visa",
+            DisplayName = "Visa (Buckaroo)",
+            Icon = "icon-credit-card",
+            IconHtml = ProviderBrandLogoCatalog.Buckaroo,
+            Description = "Pay with Visa via Buckaroo (supports Manual Authorize/Capture).",
+            IntegrationType = PaymentIntegrationType.Redirect,
+            ShowInCheckoutByDefault = false,
+            DefaultSortOrder = 16,
+            MethodType = PaymentMethodTypes.Cards
+        },
+        new PaymentMethodDefinition
+        {
+            Alias = "mastercard",
+            DisplayName = "Mastercard (Buckaroo)",
+            Icon = "icon-credit-card",
+            IconHtml = ProviderBrandLogoCatalog.Buckaroo,
+            Description = "Pay with Mastercard via Buckaroo (supports Manual Authorize/Capture).",
+            IntegrationType = PaymentIntegrationType.Redirect,
+            ShowInCheckoutByDefault = false,
+            DefaultSortOrder = 17,
+            MethodType = PaymentMethodTypes.Cards
+        },
+        new PaymentMethodDefinition
+        {
+            Alias = "amex",
+            DisplayName = "American Express (Buckaroo)",
+            Icon = "icon-credit-card",
+            IconHtml = ProviderBrandLogoCatalog.Buckaroo,
+            Description = "Pay with American Express via Buckaroo (supports Manual Authorize/Capture).",
+            IntegrationType = PaymentIntegrationType.Redirect,
+            ShowInCheckoutByDefault = false,
+            DefaultSortOrder = 18,
+            MethodType = PaymentMethodTypes.Cards
         }
     ];
 
@@ -190,7 +226,7 @@ public class BuckarooPaymentProvider(
             {
                 Key = "captureMode",
                 Label = "Capture Mode",
-                Description = "Choose whether supported methods (Credit/Debit Card, Riverty/AfterPay) charge immediately (Pay) or reserve funds for later capture (Authorize)",
+                Description = "Choose whether supported methods (Visa, Mastercard, American Express, Riverty/AfterPay) charge immediately (Pay) or reserve funds for later capture (Authorize). Multi-brand Credit/Debit Card hosted selection uses immediate Pay per Buckaroo's API; enable individual Visa/Mastercard/Amex methods for manual card capture.",
                 FieldType = ConfigurationFieldType.Select,
                 IsRequired = false,
                 DefaultValue = "automatic",
@@ -253,14 +289,18 @@ public class BuckarooPaymentProvider(
             var amount = currencyService.Round(request.Amount, currency);
             var normalizedMethod = request.MethodAlias?.Trim().ToLowerInvariant();
 
+            var returnUrl = BuildReturnUrl(request.ReturnUrl, request.InvoiceId);
+            var rawCancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
+            var cancelUrl = BuildReturnUrl(rawCancelUrl, request.InvoiceId);
+
             var payload = new Dictionary<string, object?>
             {
                 ["Currency"] = currency,
                 ["AmountDebit"] = amount,
                 ["Invoice"] = request.InvoiceId.ToString("N"),
                 ["Description"] = request.Description ?? $"Invoice {request.InvoiceId:N}",
-                ["ReturnURL"] = request.ReturnUrl,
-                ["ReturnURLCancel"] = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl,
+                ["ReturnURL"] = returnUrl,
+                ["ReturnURLCancel"] = cancelUrl,
                 ["ContinueOnIncomplete"] = 1
             };
 
@@ -280,7 +320,8 @@ public class BuckarooPaymentProvider(
                 var serviceName = MapServiceName(normalizedMethod);
                 if (!string.IsNullOrWhiteSpace(serviceName))
                 {
-                    var action = config.IsManualCapture && string.Equals(normalizedMethod, "afterpay", StringComparison.Ordinal)
+                    var supportsAuthorize = normalizedMethod is "afterpay" or "visa" or "mastercard" or "amex";
+                    var action = config.IsManualCapture && supportsAuthorize
                         ? "Authorize"
                         : "Pay";
 
@@ -1106,8 +1147,48 @@ public class BuckarooPaymentProvider(
         "bancontact" => "bancontactmrcash",
         "sepadirectdebit" => "sepadirectdebit",
         "afterpay" => "afterpay",
+        "visa" => "visa",
+        "mastercard" => "mastercard",
+        "amex" => "amex",
+        "maestro" => "maestro",
         _ => null
     };
+
+    private string BuildReturnUrl(string url, Guid invoiceId)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return url;
+        }
+
+        var fragment = string.Empty;
+        var basePart = url;
+        var hashIndex = url.IndexOf('#');
+        if (hashIndex >= 0 && url.IndexOf('?', hashIndex) < 0)
+        {
+            basePart = url[..hashIndex];
+            fragment = url[hashIndex..];
+        }
+
+        var queryParts = new List<string>(2);
+        if (!basePart.Contains("invoiceId=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"invoiceId={invoiceId}");
+        }
+
+        if (!basePart.Contains("provider=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"provider={Uri.EscapeDataString(Metadata.Alias)}");
+        }
+
+        if (queryParts.Count == 0)
+        {
+            return url;
+        }
+
+        var separator = basePart.Contains('?') ? "&" : "?";
+        return $"{basePart}{separator}{string.Join("&", queryParts)}{fragment}";
+    }
 
     private static bool IsAuthorizeTransaction(JsonElement txNode)
     {

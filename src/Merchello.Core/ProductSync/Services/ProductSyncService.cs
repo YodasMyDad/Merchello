@@ -13,11 +13,13 @@ using Merchello.Core.ProductSync.Factories;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Security;
 using Microsoft.EntityFrameworkCore;
@@ -2116,7 +2118,9 @@ public class ProductSyncService(
             {
                 Id = existingOption?.Id,
                 Name = optionName,
-                Alias = existingOption?.Alias ?? optionName.ToLowerInvariant().Replace(" ", "-"),
+                Alias = ProductInputValidation.IsValidOptionAlias(existingOption?.Alias)
+                    ? existingOption!.Alias!.Trim()
+                    : ProductInputValidation.SlugifyOptionAlias(optionName),
                 SortOrder = optionIndex - 1,
                 OptionTypeAlias = existingOption?.OptionTypeAlias ?? optionTypeAlias,
                 OptionUiAlias = existingOption?.OptionUiAlias ?? optionUiAlias,
@@ -2774,22 +2778,22 @@ public class ProductSyncService(
             return null;
         }
 
-        if (Uri.TryCreate(pathOrUrl, UriKind.Absolute, out var absolute))
+        var trimmed = pathOrUrl.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absolute))
         {
             return absolute.ToString();
         }
 
         if (string.IsNullOrWhiteSpace(websiteUrl) ||
-            !Uri.TryCreate(websiteUrl, UriKind.Absolute, out var baseUri))
+            !Uri.TryCreate(websiteUrl, UriKind.Absolute, out _))
         {
             return pathOrUrl;
         }
 
-        var relative = pathOrUrl.StartsWith('/')
-            ? pathOrUrl
-            : "/" + pathOrUrl;
-
-        return new Uri(baseUri, relative).ToString();
+        // Umbraco media paths (/media/...) are host-rooted; storefront paths preserve store path prefixes (e.g. /eu).
+        return trimmed.StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
+            ? StoreUrlHelper.BuildOriginRootUrl(websiteUrl, trimmed)
+            : StoreUrlHelper.BuildStorefrontUrl(websiteUrl, trimmed);
     }
 
     private async Task<string?> ResolveStoreWebsiteUrlAsync(CancellationToken ct)

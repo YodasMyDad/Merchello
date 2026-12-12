@@ -2461,6 +2461,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     const providerName =
       this.data?.setting.displayName ??
       localizeTerm(this, "merchelloProviders_providerFallback", "Provider");
+    const isTestMode = this.data?.setting.isTestMode === true;
 
     return html`
       <umb-body-layout
@@ -2472,29 +2473,44 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
         )}
       >
         <div id="main">
-          ${this._errorMessage ? html`
-            <div class="error-banner">
-              <uui-icon name="icon-alert"></uui-icon>
-              <span>${this._errorMessage}</span>
-              <uui-button
-                look="secondary"
-                compact
-                label=${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
-                @click=${() => (this._errorMessage = null)}
-              >
-                ${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
-              </uui-button>
-            </div>
-          ` : nothing}
+          ${!isTestMode
+            ? html`
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloPayments_liveModeTestingBlocked",
+                      "Testing is disabled while this provider is in Live mode. Switch the provider to Test mode in Configure to run test actions.",
+                    )}
+                  </span>
+                </div>
+              `
+            : html`
+                ${this._errorMessage ? html`
+                  <div class="error-banner">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>${this._errorMessage}</span>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
+                      @click=${() => (this._errorMessage = null)}
+                    >
+                      ${localizeTerm(this, "merchelloProviders_dismiss", "Dismiss")}
+                    </uui-button>
+                  </div>
+                ` : nothing}
 
-          ${this._renderTabs()}
+                ${this._renderTabs()}
 
-          ${this._activeTab === 'session' ? this._renderSessionTab() : nothing}
-          ${this._activeTab === 'payment' ? this._renderPaymentFormTab() : nothing}
-          ${this._activeTab === 'express' ? this._renderExpressCheckoutTab() : nothing}
-          ${this._activeTab === 'webhooks' ? this._renderWebhooksTab() : nothing}
-          ${this._activeTab === 'paymentlinks' ? this._renderPaymentLinksTab() : nothing}
-          ${this._activeTab === 'vault' ? this._renderVaultTab() : nothing}
+                ${this._activeTab === 'session' ? this._renderSessionTab() : nothing}
+                ${this._activeTab === 'payment' ? this._renderPaymentFormTab() : nothing}
+                ${this._activeTab === 'express' ? this._renderExpressCheckoutTab() : nothing}
+                ${this._activeTab === 'webhooks' ? this._renderWebhooksTab() : nothing}
+                ${this._activeTab === 'paymentlinks' ? this._renderPaymentLinksTab() : nothing}
+                ${this._activeTab === 'vault' ? this._renderVaultTab() : nothing}
+              `}
         </div>
 
         <div slot="actions">

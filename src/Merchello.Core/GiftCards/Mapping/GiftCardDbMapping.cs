@@ -62,5 +62,10 @@ public class GiftCardDbMapping : IEntityTypeConfiguration<GiftCard>
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.PurchasedByCustomerId);
         builder.HasIndex(x => x.IssuedToCustomerId);
+        builder.HasIndex(x => x.SourceInvoiceId);
+        builder.HasIndex(x => new { x.SourceInvoiceId, x.SourceLineItemId, x.IssuanceIndex })
+            .IsUnique()
+            .HasFilter("[SourceInvoiceId] IS NOT NULL AND [SourceLineItemId] IS NOT NULL AND [IssuanceIndex] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloGiftCards_SourceInvoice_LineItem_IssuanceIndex");
     }
 }

@@ -160,6 +160,7 @@ public class MilestoneP1AutomateAndAiTests : IClassFixture<ServiceTestFixture>
 
         var authorizer = new Mock<IMerchelloAIToolAuthorizer>();
         authorizer.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(true);
+        authorizer.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var sc = new ServiceCollection();
         sc.AddScoped(_ => authorizer.Object);

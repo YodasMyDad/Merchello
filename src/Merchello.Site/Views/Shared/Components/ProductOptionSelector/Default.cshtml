@@ -1,4 +1,5 @@
 @model Merchello.Site.Shared.Components.ProductOptionSelector.ProductOptionSelectorViewModel
+@using Merchello.Site.Shared.Helpers
 @{
     var selectId = $"product-option-{Model.OptionId}";
     var isSelectUi = Model.UiType != "colour" && Model.UiType != "image" && Model.UiType != "radiobutton";
@@ -10,12 +11,14 @@
         <label class="option-label"
                for="@selectId"
                data-option-name="@Model.Name"
-               x-text="typeof getOptionLabel === 'function' ? getOptionLabel('@Model.OptionAlias', $el.dataset.optionName) : $el.dataset.optionName">@Model.Name</label>
+               data-option-alias="@Model.OptionAlias"
+               x-text="typeof getOptionLabel === 'function' ? getOptionLabel($el.dataset.optionAlias, $el.dataset.optionName) : $el.dataset.optionName">@Model.Name</label>
 
         <select id="@selectId"
                 class="form-select option-select"
-                x-model="selectedOptions['@Model.OptionAlias']"
-                @@change="selectOption('@Model.OptionAlias', $event.target.value)">
+                data-option-alias="@Model.OptionAlias"
+                :value="selectedOptions[$el.dataset.optionAlias]"
+                @@change="selectOption($el.dataset.optionAlias, $event.target.value)">
             @foreach (var value in Model.Values)
             {
                 <option value="@value.Id">@value.Name</option>
@@ -28,7 +31,8 @@ else
     <fieldset class="option-group">
         <legend class="option-label"
                 data-option-name="@Model.Name"
-                x-text="typeof getOptionLabel === 'function' ? getOptionLabel('@Model.OptionAlias', $el.dataset.optionName) : $el.dataset.optionName">@Model.Name</legend>
+                data-option-alias="@Model.OptionAlias"
+                x-text="typeof getOptionLabel === 'function' ? getOptionLabel($el.dataset.optionAlias, $el.dataset.optionName) : $el.dataset.optionName">@Model.Name</legend>
 
         @if (Model.UiType == "colour")
         {
@@ -38,15 +42,17 @@ else
                     <div class="swiper-wrapper">
                         @foreach (var value in Model.Values)
                         {
+                            var safeHex = StorefrontSiteHelper.SanitizeCssHexColor(value.HexValue);
                             <div class="swiper-slide" style="width: auto;">
                                 <button type="button"
                                         class="color-swatch"
-                                        :class="{ 'selected': selectedOptions['@Model.OptionAlias'] === '@value.Id' }"
-                                        :aria-pressed="selectedOptions['@Model.OptionAlias'] === '@value.Id'"
+                                        data-option-alias="@Model.OptionAlias"
+                                        :class="{ 'selected': selectedOptions[$el.dataset.optionAlias] === '@value.Id' }"
+                                        :aria-pressed="selectedOptions[$el.dataset.optionAlias] === '@value.Id'"
                                         aria-label="@Model.Name: @value.Name"
                                         title="@value.Name"
-                                        style="background-color: @(value.HexValue ?? "#ccc");"
-                                        @@click="selectOption('@Model.OptionAlias', '@value.Id')">
+                                        style="background-color: @safeHex;"
+                                        @@click="selectOption($el.dataset.optionAlias, '@value.Id')">
                                     <span class="visually-hidden">@value.Name</span>
                                 </button>
                             </div>
@@ -61,14 +67,16 @@ else
                 <div class="color-swatch-grid">
                     @foreach (var value in Model.Values)
                     {
+                        var safeHex = StorefrontSiteHelper.SanitizeCssHexColor(value.HexValue);
                         <button type="button"
                                 class="color-swatch"
-                                :class="{ 'selected': selectedOptions['@Model.OptionAlias'] === '@value.Id' }"
-                                :aria-pressed="selectedOptions['@Model.OptionAlias'] === '@value.Id'"
+                                data-option-alias="@Model.OptionAlias"
+                                :class="{ 'selected': selectedOptions[$el.dataset.optionAlias] === '@value.Id' }"
+                                :aria-pressed="selectedOptions[$el.dataset.optionAlias] === '@value.Id'"
                                 aria-label="@Model.Name: @value.Name"
                                 title="@value.Name"
-                                style="background-color: @(value.HexValue ?? "#ccc");"
-                                @@click="selectOption('@Model.OptionAlias', '@value.Id')">
+                                style="background-color: @safeHex;"
+                                @@click="selectOption($el.dataset.optionAlias, '@value.Id')">
                             <span class="visually-hidden">@value.Name</span>
                         </button>
                     }
@@ -86,11 +94,12 @@ else
                             <div class="swiper-slide" style="width: auto;">
                                 <button type="button"
                                         class="image-swatch"
-                                        :class="{ 'selected': selectedOptions['@Model.OptionAlias'] === '@value.Id' }"
-                                        :aria-pressed="selectedOptions['@Model.OptionAlias'] === '@value.Id'"
+                                        data-option-alias="@Model.OptionAlias"
+                                        :class="{ 'selected': selectedOptions[$el.dataset.optionAlias] === '@value.Id' }"
+                                        :aria-pressed="selectedOptions[$el.dataset.optionAlias] === '@value.Id'"
                                         aria-label="@Model.Name: @value.Name"
                                         title="@value.Name"
-                                        @@click="selectOption('@Model.OptionAlias', '@value.Id')">
+                                        @@click="selectOption($el.dataset.optionAlias, '@value.Id')">
                                     @if (!string.IsNullOrEmpty(value.MediaUrl))
                                     {
                                         <img src="@value.MediaUrl" alt="" aria-hidden="true" />
@@ -114,11 +123,12 @@ else
                     {
                         <button type="button"
                                 class="image-swatch"
-                                :class="{ 'selected': selectedOptions['@Model.OptionAlias'] === '@value.Id' }"
-                                :aria-pressed="selectedOptions['@Model.OptionAlias'] === '@value.Id'"
+                                data-option-alias="@Model.OptionAlias"
+                                :class="{ 'selected': selectedOptions[$el.dataset.optionAlias] === '@value.Id' }"
+                                :aria-pressed="selectedOptions[$el.dataset.optionAlias] === '@value.Id'"
                                 aria-label="@Model.Name: @value.Name"
                                 title="@value.Name"
-                                @@click="selectOption('@Model.OptionAlias', '@value.Id')">
+                                @@click="selectOption($el.dataset.optionAlias, '@value.Id')">
                             @if (!string.IsNullOrEmpty(value.MediaUrl))
                             {
                                 <img src="@value.MediaUrl" alt="" aria-hidden="true" />
@@ -139,12 +149,13 @@ else
                 {
                     <input type="radio"
                            class="btn-check"
-                           name="option-@Model.OptionAlias"
-                           id="option-@Model.OptionAlias-@value.Id"
+                           name="option-@Model.OptionId"
+                           id="option-@Model.OptionId-@value.Id"
                            value="@value.Id"
-                           :checked="selectedOptions['@Model.OptionAlias'] === '@value.Id'"
-                           @@change="selectOption('@Model.OptionAlias', '@value.Id')" />
-                    <label class="option-pill" for="option-@Model.OptionAlias-@value.Id">
+                           data-option-alias="@Model.OptionAlias"
+                           :checked="selectedOptions[$el.dataset.optionAlias] === '@value.Id'"
+                           @@change="selectOption($el.dataset.optionAlias, '@value.Id')" />
+                    <label class="option-pill" for="option-@Model.OptionId-@value.Id">
                         @value.Name
                     </label>
                 }

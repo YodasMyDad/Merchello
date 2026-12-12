@@ -1,8 +1,14 @@
+using Merchello.Core;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -12,14 +18,27 @@ namespace Merchello.Core.Products.Services;
 
 public class ProductBundleService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ProductBundleFactory bundleFactory) : IProductBundleService
+    ProductBundleFactory bundleFactory,
+    IMerchelloNotificationPublisher? notificationPublisher = null,
+    ICacheService? cacheService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IProductBundleService
 {
+    internal const int MaxBundleNestingDepth = 16;
+    private const int MaxGraphNodes = 2048;
     public async Task<ProductBundleConfigDto?> GetBundleConfigAsync(
         Guid productId,
         Guid? warehouseId = null,
         CancellationToken ct = default)
     {
         if (productId == Guid.Empty) return null;
+
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds is { Count: 0 }) return null;
+
+        HashSet<Guid>? allowedWarehouseIds = warehouseId.HasValue
+            ? await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct)
+            : null;
 
         Product? product;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -34,9 +53,19 @@ public class ProductBundleService(
             scope.Complete();
         }
 
-        if (product == null) return null;
+        if (product == null ||
+            (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
+        {
+            return null;
+        }
 
-        var components = product.BundleComponents
+        var visibleComponents = allowedProductRootIds == null
+            ? product.BundleComponents
+            : product.BundleComponents
+                .Where(c => c.ComponentProduct != null && allowedProductRootIds.Contains(c.ComponentProduct.ProductRootId))
+                .ToList();
+
+        var components = visibleComponents
             .OrderBy(c => c.SortOrder)
             .ThenBy(c => c.ComponentProduct?.Sku)
             .Select(c => new ProductBundleComponentDto
@@ -62,7 +91,10 @@ public class ProductBundleService(
                 .Sum(c => c.ComponentCostOfGoods * c.Quantity);
 
         int? computedStock = null;
-        if (product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents && warehouseId.HasValue)
+        if (product.IsBundle &&
+            product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+            warehouseId.HasValue &&
+            (allowedWarehouseIds == null || allowedWarehouseIds.Contains(warehouseId.Value)))
         {
             computedStock = await CalculateBundleAvailableStockAsync(productId, warehouseId.Value, ct);
         }
@@ -90,22 +122,37 @@ public class ProductBundleService(
             return result;
         }
 
-        var normalizedInputs = (dto.Components ?? [])
-            .Where(c => c.ComponentProductId != Guid.Empty && c.Quantity > 0)
-            .GroupBy(c => c.ComponentProductId)
-            .Select((g, idx) =>
-            {
-                var first = g.First();
-                return new ProductBundleComponentInputDto
+        List<ProductBundleComponentInputDto> normalizedInputs;
+        try
+        {
+            normalizedInputs = (dto.Components ?? [])
+                .Where(c => c.ComponentProductId != Guid.Empty && c.Quantity > 0)
+                .GroupBy(c => c.ComponentProductId)
+                .Select((g, idx) =>
                 {
-                    ComponentProductId = g.Key,
-                    Quantity = g.Sum(x => x.Quantity),
-                    IsOptional = first.IsOptional,
-                    PriceAdjustment = first.PriceAdjustment,
-                    SortOrder = first.SortOrder != 0 ? first.SortOrder : idx
-                };
-            })
-            .ToList();
+                    var first = g.First();
+                    var summedQty = 0L;
+                    foreach (var item in g)
+                    {
+                        summedQty = checked(summedQty + item.Quantity);
+                    }
+
+                    return new ProductBundleComponentInputDto
+                    {
+                        ComponentProductId = g.Key,
+                        Quantity = checked((int)summedQty),
+                        IsOptional = first.IsOptional,
+                        PriceAdjustment = first.PriceAdjustment,
+                        SortOrder = first.SortOrder != 0 ? first.SortOrder : idx
+                    };
+                })
+                .ToList();
+        }
+        catch (OverflowException)
+        {
+            result.AddErrorMessage("Bundle component quantity exceeds the maximum supported integer value.");
+            return result;
+        }
 
         if (normalizedInputs.Any(c => c.ComponentProductId == productId))
         {
@@ -113,14 +160,24 @@ public class ProductBundleService(
             return result;
         }
 
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            result.AddErrorMessage("Product not found.");
+            return result;
+        }
+
+        ProductRoot? savedProductRoot = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var ok = await scope.ExecuteWithContextAsync(async db =>
             {
                 var product = await db.Products
+                    .Include(p => p.ProductRoot)
                     .Include(p => p.BundleComponents)
                     .FirstOrDefaultAsync(p => p.Id == productId, ct);
-                if (product == null)
+                if (product == null ||
+                    (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
                 {
                     result.AddErrorMessage("Product not found.");
                     return false;
@@ -134,7 +191,8 @@ public class ProductBundleService(
                         .Where(p => componentIds.Contains(p.Id))
                         .ToListAsync(ct);
 
-                    if (existingComponents.Count != componentIds.Count)
+                    if (existingComponents.Count != componentIds.Count ||
+                        (allowedProductRootIds != null && existingComponents.Any(c => !allowedProductRootIds.Contains(c.ProductRootId))))
                     {
                         result.AddErrorMessage("One or more bundle component products were not found.");
                         return false;
@@ -171,9 +229,25 @@ public class ProductBundleService(
                 await db.SaveChangesAsync(ct);
 
                 // Roll up recursive leaf component COGS onto bundle when ExplodeComponents is active
+                // (also validates DAG depth & overflow before committing the transaction)
                 if (dto.IsBundle && dto.FulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                 {
-                    var leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, productId, 1, ct);
+                    Dictionary<Guid, int> leafQuantities;
+                    try
+                    {
+                        leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, productId, 1, ct);
+                    }
+                    catch (OverflowException)
+                    {
+                        result.AddErrorMessage("Nested bundle component quantities overflow the maximum supported quantity.");
+                        return false;
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        result.AddErrorMessage(ex.Message);
+                        return false;
+                    }
+
                     if (leafQuantities.Count > 0)
                     {
                         var leafIds = leafQuantities.Keys.ToList();
@@ -191,11 +265,23 @@ public class ProductBundleService(
                     await db.SaveChangesAsync(ct);
                 }
 
+                savedProductRoot = product.ProductRoot;
                 return true;
             });
 
             if (!ok) return result;
             scope.Complete();
+        }
+
+        if (cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+        }
+
+        if (notificationPublisher != null && savedProductRoot != null)
+        {
+            await notificationPublisher.PublishAsync(new ProductSavedNotification(savedProductRoot), ct);
         }
 
         result.ResultObject = await GetBundleConfigAsync(productId, ct: ct);
@@ -341,13 +427,14 @@ public class ProductBundleService(
                 {
                     var prod = leafProducts[kvp.Key];
                     var perBundle = Math.Max(1, kvp.Value);
+                    var totalQuantity = checked(perBundle * bundleQuantity);
                     return new BundleExplosionLine(
                         BundleProductId: bundleProductId,
                         ComponentProductId: prod.Id,
                         ComponentSku: prod.Sku ?? string.Empty,
                         ComponentName: prod.Name ?? string.Empty,
                         ComponentQuantityPerBundle: perBundle,
-                        TotalQuantity: perBundle * bundleQuantity,
+                        TotalQuantity: totalQuantity,
                         UnitCostOfGoods: prod.CostOfGoods);
                 })
                 .ToList();
@@ -356,23 +443,35 @@ public class ProductBundleService(
         return lines;
     }
 
-    private static async Task<Dictionary<Guid, int>> ResolveLeafComponentQuantitiesAsync(
+    /// <summary>
+    /// Memoized DAG leaf resolution: visits each distinct bundle node at most once so diamond DAGs
+    /// never suffer exponential path explosion or silent truncation, and uses checked arithmetic
+    /// to reject integer overflows explicitly.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, int>> ResolveLeafComponentQuantitiesAsync(
         MerchelloDbContext db,
         Guid bundleProductId,
         int multiplier,
         CancellationToken ct)
     {
-        var leafTotals = new Dictionary<Guid, int>();
-        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
-        queue.Enqueue((bundleProductId, Math.Max(1, multiplier), [bundleProductId]));
+        // Step 1: Discover all reachable ExplodeComponents bundle nodes via BFS (unique nodes only)
+        var adjacency = new Dictionary<Guid, List<(Guid ComponentProductId, int Quantity, bool IsExplodedSubBundle)>>();
+        var discovered = new HashSet<Guid> { bundleProductId };
+        var frontier = new Queue<(Guid NodeId, int Depth)>();
+        frontier.Enqueue((bundleProductId, 0));
 
-        const int maxDepthNodes = 256;
-        var expandedCount = 0;
-
-        while (queue.Count > 0 && expandedCount < maxDepthNodes)
+        while (frontier.Count > 0)
         {
-            var (currentId, currentMultiplier, path) = queue.Dequeue();
-            expandedCount++;
+            var (currentId, depth) = frontier.Dequeue();
+            if (depth > MaxBundleNestingDepth)
+            {
+                throw new InvalidOperationException($"Bundle nesting depth exceeds the maximum allowed depth of {MaxBundleNestingDepth}.");
+            }
+
+            if (adjacency.Count >= MaxGraphNodes)
+            {
+                throw new InvalidOperationException($"Bundle graph exceeds the maximum supported size of {MaxGraphNodes} unique nodes.");
+            }
 
             var comps = await db.ProductBundleComponents
                 .AsNoTracking()
@@ -381,23 +480,77 @@ public class ProductBundleService(
                 .OrderBy(c => c.SortOrder)
                 .ToListAsync(ct);
 
+            var edges = new List<(Guid ComponentProductId, int Quantity, bool IsExplodedSubBundle)>(comps.Count);
             foreach (var comp in comps)
             {
-                var nextQty = Math.Max(1, comp.Quantity) * currentMultiplier;
-                if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
-                    !path.Contains(comp.ComponentProductId))
+                var isExplodedSubBundle = comp.ComponentProduct is
                 {
-                    var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
-                    queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
-                }
-                else
+                    IsBundle: true,
+                    BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents
+                };
+
+                edges.Add((comp.ComponentProductId, Math.Max(1, comp.Quantity), isExplodedSubBundle));
+                if (isExplodedSubBundle && discovered.Add(comp.ComponentProductId))
                 {
-                    leafTotals[comp.ComponentProductId] = leafTotals.GetValueOrDefault(comp.ComponentProductId) + nextQty;
+                    frontier.Enqueue((comp.ComponentProductId, depth + 1));
                 }
             }
+
+            adjacency[currentId] = edges;
         }
 
-        return leafTotals;
+        // Step 2: Memoized DFS aggregation with cycle protection and checked arithmetic
+        var memo = new Dictionary<Guid, Dictionary<Guid, long>>();
+        var visiting = new HashSet<Guid>();
+
+        Dictionary<Guid, long> ComputeLeaves(Guid nodeId)
+        {
+            if (memo.TryGetValue(nodeId, out var cached))
+            {
+                return cached;
+            }
+
+            if (!visiting.Add(nodeId))
+            {
+                throw new InvalidOperationException("Circular bundle dependency detected during bundle expansion.");
+            }
+
+            var leaves = new Dictionary<Guid, long>();
+            if (adjacency.TryGetValue(nodeId, out var edges))
+            {
+                foreach (var (compId, qty, isExplodedSubBundle) in edges)
+                {
+                    if (isExplodedSubBundle)
+                    {
+                        var childLeaves = ComputeLeaves(compId);
+                        foreach (var (leafId, leafQty) in childLeaves)
+                        {
+                            var added = checked(leafQty * qty);
+                            leaves[leafId] = checked(leaves.GetValueOrDefault(leafId) + added);
+                        }
+                    }
+                    else
+                    {
+                        leaves[compId] = checked(leaves.GetValueOrDefault(compId) + qty);
+                    }
+                }
+            }
+
+            visiting.Remove(nodeId);
+            memo[nodeId] = leaves;
+            return leaves;
+        }
+
+        var rawLeaves = ComputeLeaves(bundleProductId);
+        var scale = Math.Max(1, multiplier);
+        var result = new Dictionary<Guid, int>(rawLeaves.Count);
+        foreach (var (leafId, qty) in rawLeaves)
+        {
+            var scaled = checked(qty * scale);
+            result[leafId] = checked((int)scaled);
+        }
+
+        return result;
     }
 
     private static async Task<bool> WouldCreateCycleAsync(

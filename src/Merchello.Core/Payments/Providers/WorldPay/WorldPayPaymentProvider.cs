@@ -37,7 +37,10 @@ namespace Merchello.Core.Payments.Providers.WorldPay;
 /// </remarks>
 public class WorldPayPaymentProvider : PaymentProviderBase
 {
-    private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient
+    private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
     {
         Timeout = TimeSpan.FromSeconds(30)
     });
@@ -48,6 +51,9 @@ public class WorldPayPaymentProvider : PaymentProviderBase
     private const string WorldPayExpressAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/worldpay-express-adapter.js";
     private const string ApiVersion = "2024-06-01";
     private const int MaxNarrativeLength = 25;
+
+    // Clock-skew allowance for the far-future sanity check on a signed webhook's eventTimestamp.
+    private static readonly TimeSpan MaxWebhookTimestampFutureSkew = TimeSpan.FromMinutes(15);
 
     private const string CardIconSvg = """<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="5" width="20" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M2 9h20" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="13" width="5" height="2" rx="0.5" fill="currentColor" opacity="0.5"/></svg>""";
 
@@ -769,7 +775,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             {
                 WindowSize = request.Metadata?.GetValueOrDefault("challengeWindowSize") ?? "390x400",
                 Preference = "noPreference",
-                ReturnUrl = request.Metadata?.GetValueOrDefault("returnUrl") ?? ""
+                ReturnUrl = SanitizeThreeDsReturnUrl(request.Metadata?.GetValueOrDefault("returnUrl") ?? request.ReturnUrl)
             },
             RiskData = new WorldPay3DSRiskData
             {
@@ -900,6 +906,24 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         }
 
         return selected.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string SanitizeThreeDsReturnUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = rawUrl.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return string.Empty;
+        }
+
+        return uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)
+            ? uri.AbsoluteUri
+            : string.Empty;
     }
 
     private static WorldPay3DSBillingAddress? ExtractBillingAddress(ProcessPaymentRequest request)
@@ -1607,7 +1631,29 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
             var webhookEvent = JsonSerializer.Deserialize<WorldPayWebhookEvent>(payload, WorldPayJsonOptions.Default);
             var rawEventType = webhookEvent?.EventDetails?.Type ?? webhookEvent?.EventType;
-            return Task.FromResult(!string.IsNullOrWhiteSpace(rawEventType));
+            if (string.IsNullOrWhiteSpace(rawEventType))
+            {
+                return Task.FromResult(false);
+            }
+
+            // Sanity-check eventTimestamp when supplied: it must parse and must not be implausibly far in the future.
+            // It is the event's own date and never changes across Worldpay's retries (growing intervals for up to
+            // a week), so its age is deliberately not limited: replays are stopped by event-id dedupe.
+            if (!string.IsNullOrWhiteSpace(webhookEvent?.EventTimestamp))
+            {
+                if (!DateTimeOffset.TryParse(
+                        webhookEvent.EventTimestamp.Trim(),
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                        out var parsedEventTs) ||
+                    parsedEventTs - DateTimeOffset.UtcNow > MaxWebhookTimestampFutureSkew)
+                {
+                    _logger.LogWarning("WorldPay webhook validation failed: future-dated or invalid eventTimestamp '{EventTimestamp}'.", webhookEvent.EventTimestamp);
+                    return Task.FromResult(false);
+                }
+            }
+
+            return Task.FromResult(true);
         }
         catch (JsonException ex)
         {

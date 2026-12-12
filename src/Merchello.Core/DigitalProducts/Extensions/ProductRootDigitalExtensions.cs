@@ -89,6 +89,13 @@ public static class ProductRootDigitalExtensions
     /// Gets the maximum number of downloads allowed per link. 0 means unlimited.
     /// </summary>
     public static int GetMaxDownloadsPerLink(this ProductRoot product)
+        => product.GetConfiguredMaxDownloadsPerLink() ?? 0;
+
+    /// <summary>
+    /// Gets the explicitly configured maximum number of downloads allowed per link, or null when unset
+    /// (allowing fallback to <c>DefaultMaxDownloadsPerLink</c>). Returns <c>0</c> when explicitly configured as unlimited.
+    /// </summary>
+    public static int? GetConfiguredMaxDownloadsPerLink(this ProductRoot product)
     {
         if (product.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.MaxDownloadsPerLink, out var value) &&
             int.TryParse(
@@ -99,7 +106,7 @@ public static class ProductRootDigitalExtensions
         {
             return max;
         }
-        return 0;  // 0 = unlimited
+        return null;
     }
 
     /// <summary>

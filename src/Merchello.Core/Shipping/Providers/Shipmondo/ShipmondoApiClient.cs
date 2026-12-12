@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Merchello.Core.Shared.Security;
 using Merchello.Core.Shipping.Providers.Shipmondo.Models;
 
 namespace Merchello.Core.Shipping.Providers.Shipmondo;
@@ -33,10 +34,8 @@ public class ShipmondoApiClient : IDisposable
         _basicAuthCredentials = EncodeBasicCredentials(apiUser, apiKey);
         _useSandbox = useSandbox;
 
-        var handler = new HttpClientHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        };
+        var handler = UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli);
         _httpClient = new HttpClient(handler);
         _ownsHttpClient = true;
     }

@@ -52,7 +52,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
   private _allFilterGroups: ProductFilterGroupDto[] = [];
 
   #modalManager?: typeof UMB_MODAL_MANAGER_CONTEXT.TYPE;
-  #isConnected = false;
+  private _isConnected = false;
   #loadingRequestId = 0;
 
   // Sorter for multi-select drag-to-reorder
@@ -79,7 +79,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this.#isConnected = true;
+    this._isConnected = true;
     if (this.value) {
       void this.#loadSelectionFromValue(this.value);
     }
@@ -87,7 +87,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.#isConnected = false;
+    this._isConnected = false;
     this._isLoading = false;
   }
 
@@ -116,7 +116,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
 
   public override set value(val: string | undefined) {
     super.value = val;
-    if (this.#isConnected) {
+    if (this._isConnected) {
       void this.#loadSelectionFromValue(val);
     } else if (!val) {
       this._selection = [];
@@ -156,11 +156,11 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
       try {
         const { data } = await MerchelloApi.getFilterGroups();
 
-        if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
+        if (!this._isConnected || requestId !== this.#loadingRequestId) return;
 
         this._allFilterGroups = data ?? [];
       } finally {
-        if (this.#isConnected && requestId === this.#loadingRequestId) {
+        if (this._isConnected && requestId === this.#loadingRequestId) {
           this._isLoading = false;
         }
       }
@@ -168,7 +168,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
       this._isLoading = false;
     }
 
-    if (!this.#isConnected || requestId !== this.#loadingRequestId) return;
+    if (!this._isConnected || requestId !== this.#loadingRequestId) return;
 
     // Map IDs to full filter group info, marking missing items as notFound
     const selection: SelectedFilterGroup[] = [];
@@ -216,10 +216,10 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
       this._isLoading = true;
       try {
         const { data } = await MerchelloApi.getFilterGroups();
-        if (!this.#isConnected) return;
+        if (!this._isConnected) return;
         this._allFilterGroups = data ?? [];
       } finally {
-        if (this.#isConnected) {
+        if (this._isConnected) {
           this._isLoading = false;
         }
       }
@@ -238,7 +238,7 @@ export class MerchelloPropertyEditorUiFilterGroupPickerElement
       .onSubmit()
       .catch(() => undefined);
 
-    if (!this.#isConnected || !result || result.selectedIds.length === 0) return;
+    if (!this._isConnected || !result || result.selectedIds.length === 0) return;
 
     // Build new selection from result
     const newItems: SelectedFilterGroup[] = result.selectedIds.map((id, index) => {

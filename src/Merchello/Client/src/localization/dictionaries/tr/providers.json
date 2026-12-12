@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Kasa kurulumu onaylanamadı.",
     "noVaultedMethodAvailable": "Kullanılabilir kayıtlı yöntem yok.",
     "failedToChargeVaultedMethod": "Kayıtlı yöntemden tahsilat yapılamadı.",
-    "failedToDeleteVaultedMethod": "Kayıtlı yöntem silinemedi"
+    "failedToDeleteVaultedMethod": "Kayıtlı yöntem silinemedi",
+    "testDisabledLiveMode": "Testleri çalıştırmadan önce sağlayıcı ayarlarından test modunu etkinleştirin.",
+    "liveModeTestingBlocked": "Bu sağlayıcı canlı moddayken test devre dışıdır. Test işlemlerini çalıştırmak için sağlayıcı ayarlarından test modunu etkinleştirin."
   },
   "merchelloTax": {
     "loadingProviders": "Vergi sağlayıcıları yükleniyor...",

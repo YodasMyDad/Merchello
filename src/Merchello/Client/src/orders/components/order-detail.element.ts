@@ -1,8 +1,7 @@
-import { LitElement, html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import type { TemplateResult } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { renderSafeMarkdownFragment } from "@shared/utils/sanitize-markdown.js";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_WORKSPACE_CONTEXT } from "@umbraco-cms/backoffice/workspace";
 import type { UmbRoute, UmbRouterSlotChangeEvent, UmbRouterSlotInitEvent } from "@umbraco-cms/backoffice/router";
@@ -610,6 +609,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
   private async _openCustomerEditModal(): Promise<void> {
     if (!this._order || !this._hasValidCustomerId() || !this.#modalManager) return;
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead)) return;
 
     const { data: customer, error } = await MerchelloApi.getCustomer(this._order.customerId);
     if (!this.#isConnected) return;
@@ -676,14 +676,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     );
   }
 
-  private _renderMarkdown(text: string): unknown {
-    const parsed = marked.parse(text, { breaks: true, gfm: true, async: false }) as string;
-    const sanitized = DOMPurify.sanitize(parsed, { FORBID_ATTR: ["target", "rel"] });
-    const hardened = sanitized.replace(
-      /<a\s+([^>]*href=[^>]*)>/gi,
-      '<a $1 target="_blank" rel="noopener noreferrer">'
-    );
-    return unsafeHTML(hardened);
+  private _renderMarkdown(text: string): DocumentFragment {
+    return renderSafeMarkdownFragment(text, { openLinksInNewTab: true });
   }
 
   private _getGoogleMapsUrl(address: AddressDto | null): string {
@@ -2424,9 +2418,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <div class="card sidebar-card">
               <h3>${localizeTerm(this, "merchelloOrders_customer", "Customer")}</h3>
               <div class="customer-info">
-                ${this._hasValidCustomerId()
+                ${this._hasValidCustomerId() && this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead)
                   ? html`<button type="button" class="customer-name-link" @click=${this._openCustomerEditModal}>${order.billingAddress?.name || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</button>`
-                  : html`<span class="customer-name">${order.billingAddress?.name || localizeTerm(this, "merchelloOrders_guest", "Guest")}</span>`
+                  : html`<span class="customer-name">${order.billingAddress?.name || (this._hasValidCustomerId() ? localizeTerm(this, "merchelloCommon_unknown", "Unknown") : localizeTerm(this, "merchelloOrders_guest", "Guest"))}</span>`
                 }
                 ${(() => {
                   const orderCountText =
@@ -2583,6 +2577,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               invoiceId=${order.id}
               .extendedData=${order.extendedData ?? {}}
               .protectedExtendedData=${order.protectedExtendedData ?? {}}
+              ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)}
               @merchello-order-property-change=${(e: CustomEvent<{ invoiceId: string; alias: string; value: string }>) =>
                 void this._handleOrderPropertyChange(e)}>
             </merchello-order-properties-slot>

@@ -1,5 +1,6 @@
 @model MerchelloProductViewModel
 @using System.Text.Json
+@using Merchello.Core.Products.Extensions
 @using Merchello.Extensions
 @using Merchello.Site.Shared.Helpers
 @using Merchello.Site.Shared.Services
@@ -77,7 +78,9 @@
     var displayContext = await StorefrontContext.GetDisplayContextAsync(Context.RequestAborted);
 
     decimal taxRate = 0m;
-    if (displayContext.DisplayPricesIncTax && productRoot.TaxGroupId is Guid taxGroupId && taxGroupId != Guid.Empty)
+    if ((displayContext.DisplayPricesIncTax || displayContext.CatalogPricesIncludeTax) &&
+        productRoot.TaxGroupId is Guid taxGroupId &&
+        taxGroupId != Guid.Empty)
     {
         taxRate = await TaxService.GetApplicableRateAsync(
             taxGroupId,
@@ -86,14 +89,19 @@
             Context.RequestAborted);
     }
 
-    var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
     var includesTax = displayContext.DisplayPricesIncTax && taxRate > 0;
 
     var variantAvailability = new Dictionary<Guid, Merchello.Core.Storefront.Models.ProductLocationAvailability>();
+    var variantDisplayPrices = new Dictionary<Guid, Merchello.Core.Products.Models.ProductDisplayPrice>();
     foreach (var variant in viewModel.AllVariants)
     {
         var availability = await StorefrontContext.GetProductAvailabilityAsync(variant, 1, Context.RequestAborted);
         variantAvailability[variant.Id] = availability;
+        variantDisplayPrices[variant.Id] = await variant.GetDisplayPriceAsync(
+            displayContext,
+            TaxService,
+            CurrencyService,
+            Context.RequestAborted);
     }
 
     var selectedAvailability = variantAvailability.GetValueOrDefault(viewModel.SelectedVariant.Id);
@@ -121,16 +129,14 @@
         }
     }
 
-    decimal CalculateDisplayPrice(decimal netPrice)
-    {
-        var priceWithTax = netPrice * taxMultiplier;
-        return CurrencyService.Round(priceWithTax * displayContext.ExchangeRate, displayContext.CurrencyCode);
-    }
-
-    var ssrDisplayPrice = CalculateDisplayPrice(Model.Price);
-    var ssrDisplayPreviousPrice = Model.PreviousPrice.HasValue
-        ? CalculateDisplayPrice(Model.PreviousPrice.Value)
-        : (decimal?)null;
+    var selectedDisplayPrice = variantDisplayPrices.TryGetValue(viewModel.SelectedVariant.Id, out var resolvedSelectedPrice)
+        ? resolvedSelectedPrice
+        : await viewModel.SelectedVariant.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService, Context.RequestAborted);
+    var ssrDisplayPrice = selectedDisplayPrice.Amount;
+    var ssrDisplayPreviousPrice = selectedDisplayPrice.CompareAtAmount
+        ?? (Model.PreviousPrice.HasValue
+            ? DisplayPriceExtensions.GetDisplayPriceAdjustment(Model.PreviousPrice.Value, displayContext, taxRate, CurrencyService)
+            : (decimal?)null);
     var priceFormat = $"N{displayContext.DecimalPlaces}";
 
     // Google Auto Discount - set by GoogleAutoDiscountMiddleware when pv2 param or cookie is present.
@@ -156,8 +162,12 @@
         variants = viewModel.AllVariants.Select(v =>
         {
             var avail = variantAvailability.GetValueOrDefault(v.Id);
-            var variantDisplayPrice = CalculateDisplayPrice(v.Price);
-            var variantDisplayPreviousPrice = v.PreviousPrice.HasValue ? CalculateDisplayPrice(v.PreviousPrice.Value) : (decimal?)null;
+            var variantPrice = variantDisplayPrices[v.Id];
+            var variantDisplayPrice = variantPrice.Amount;
+            var variantDisplayPreviousPrice = variantPrice.CompareAtAmount
+                ?? (v.PreviousPrice.HasValue
+                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(v.PreviousPrice.Value, displayContext, taxRate, CurrencyService)
+                    : (decimal?)null);
             return new
             {
                 id = v.Id.ToString(),
@@ -228,7 +238,11 @@
                 isRequired = o.IsRequired,
                 values = o.ProductOptionValues.OrderBy(v => v.SortOrder).Select(v =>
                 {
-                    var addonDisplayPrice = CalculateDisplayPrice(v.PriceAdjustment);
+                    var addonDisplayPrice = DisplayPriceExtensions.GetDisplayPriceAdjustment(
+                        v.PriceAdjustment,
+                        displayContext,
+                        taxRate,
+                        CurrencyService);
                     return new
                     {
                         id = v.Id.ToString(),

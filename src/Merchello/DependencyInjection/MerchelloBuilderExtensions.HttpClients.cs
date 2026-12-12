@@ -142,7 +142,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient("ShipBob", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
 
         builder.Services.AddHttpClient("Stripe", client =>
         {

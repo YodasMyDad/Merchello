@@ -26,7 +26,8 @@ public sealed class RefundAuthorizationService(
     IOptions<MerchelloSettings> merchelloSettings,
     IOptionsMonitor<MerchelloAuthorizationOptions> authorizationOptions,
     ILogger<RefundAuthorizationService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IRefundAuthorizationService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IRefundAuthorizationService
 {
     public async Task<RefundAuthorizationDecision> AuthorizeRefundAsync(
         AuthorizeRefundParameters parameters,
@@ -161,7 +162,57 @@ public sealed class RefundAuthorizationService(
             {
                 IsAllowed = true,
                 RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
-                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = explicitCap
+            };
+        }
+
+        var defaultCapCurrency = await ResolveDefaultCapCurrencyAsync(defaultStoreCurrency, ct);
+        var resolvedCap = await ResolveEffectiveCapInStoreCurrencyAsync(
+            explicitCap,
+            defaultCapCurrency,
+            storeCurrencyCode,
+            ct);
+
+        if (resolvedCap == null)
+        {
+            var sourceCapCurrency = !string.IsNullOrWhiteSpace(explicitCap.CurrencyCode)
+                ? explicitCap.CurrencyCode.Trim().ToUpperInvariant()
+                : defaultCapCurrency;
+            var capConversionFailure =
+                $"Unable to convert your refund limit from {sourceCapCurrency} to store currency ({storeCurrencyCode}).";
+
+            if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
+            {
+                logger.LogWarning(
+                    "[AuditOnly] User {UserKey} ({UserName}) refund cap currency conversion ({CapCurrency} -> {StoreCurrency}) failed for payment {PaymentId}.",
+                    parameters.User.Key,
+                    parameters.User.Username,
+                    sourceCapCurrency,
+                    storeCurrencyCode,
+                    parameters.PaymentId);
+
+                return new RefundAuthorizationDecision
+                {
+                    IsAllowed = true,
+                    AllowedByAuditMode = true,
+                    DenialReason = capConversionFailure,
+                    RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                    ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
+                    StoreCurrencyCode = storeCurrencyCode,
+                    StoreCurrencySymbol = storeCurrencySymbol,
+                    EffectiveCap = explicitCap
+                };
+            }
+
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = false,
+                DenialReason = capConversionFailure,
+                RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
                 StoreCurrencyCode = storeCurrencyCode,
                 StoreCurrencySymbol = storeCurrencySymbol,
                 EffectiveCap = explicitCap
@@ -188,10 +239,10 @@ public sealed class RefundAuthorizationService(
                     IsAllowed = true,
                     AllowedByAuditMode = true,
                     DenialReason = conversionFailure,
-                    ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency,
+                    ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
                     StoreCurrencyCode = storeCurrencyCode,
                     StoreCurrencySymbol = storeCurrencySymbol,
-                    EffectiveCap = explicitCap
+                    EffectiveCap = resolvedCap
                 };
             }
 
@@ -199,16 +250,56 @@ public sealed class RefundAuthorizationService(
             {
                 IsAllowed = false,
                 DenialReason = conversionFailure,
-                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
                 StoreCurrencyCode = storeCurrencyCode,
                 StoreCurrencySymbol = storeCurrencySymbol,
-                EffectiveCap = explicitCap
+                EffectiveCap = resolvedCap
             };
         }
 
-        var maxCap = currencyService.Round(explicitCap.MaxRefundAmount.Value, storeCurrencyCode);
-        var evaluatedAmount = explicitCap.EnforcePerInvoiceCumulative
-            ? currencyService.Round(existingRefundedInStoreCurrency + requestedAmountInStoreCurrency.Value, storeCurrencyCode)
+        if (resolvedCap.EnforcePerInvoiceCumulative && !existingRefundedInStoreCurrency.HasValue)
+        {
+            const string historicalConversionFailure =
+                "Unable to convert existing refunds on this invoice to store currency to verify your cumulative refund limit.";
+
+            if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
+            {
+                logger.LogWarning(
+                    "[AuditOnly] User {UserKey} ({UserName}) cumulative refund cap check failed converting existing refunds to {StoreCurrency} for payment {PaymentId}.",
+                    parameters.User.Key,
+                    parameters.User.Username,
+                    storeCurrencyCode,
+                    parameters.PaymentId);
+
+                return new RefundAuthorizationDecision
+                {
+                    IsAllowed = true,
+                    AllowedByAuditMode = true,
+                    DenialReason = historicalConversionFailure,
+                    RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                    ExistingRefundedInStoreCurrency = 0m,
+                    StoreCurrencyCode = storeCurrencyCode,
+                    StoreCurrencySymbol = storeCurrencySymbol,
+                    EffectiveCap = resolvedCap
+                };
+            }
+
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = false,
+                DenialReason = historicalConversionFailure,
+                RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                ExistingRefundedInStoreCurrency = 0m,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = resolvedCap
+            };
+        }
+
+        var existingRefundedAmount = existingRefundedInStoreCurrency ?? 0m;
+        var maxCap = currencyService.Round(resolvedCap.MaxRefundAmount!.Value, storeCurrencyCode);
+        var evaluatedAmount = resolvedCap.EnforcePerInvoiceCumulative
+            ? currencyService.Round(existingRefundedAmount + requestedAmountInStoreCurrency.Value, storeCurrencyCode)
             : requestedAmountInStoreCurrency.Value;
 
         if (evaluatedAmount <= maxCap)
@@ -217,17 +308,17 @@ public sealed class RefundAuthorizationService(
             {
                 IsAllowed = true,
                 RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
-                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedAmount,
                 StoreCurrencyCode = storeCurrencyCode,
                 StoreCurrencySymbol = storeCurrencySymbol,
-                EffectiveCap = explicitCap
+                EffectiveCap = resolvedCap
             };
         }
 
         var formattedMaxCap = currencyService.FormatAmount(maxCap, storeCurrencyCode);
         var formattedRequested = currencyService.FormatAmount(requestedAmountInStoreCurrency.Value, storeCurrencyCode);
-        var denialReason = explicitCap.EnforcePerInvoiceCumulative && existingRefundedInStoreCurrency > 0m
-            ? $"Cumulative refunds on this invoice ({currencyService.FormatAmount(evaluatedAmount, storeCurrencyCode)}, including {currencyService.FormatAmount(existingRefundedInStoreCurrency, storeCurrencyCode)} already refunded) exceed your refund limit of {formattedMaxCap} ({storeCurrencyCode})."
+        var denialReason = resolvedCap.EnforcePerInvoiceCumulative && existingRefundedAmount > 0m
+            ? $"Cumulative refunds on this invoice ({currencyService.FormatAmount(evaluatedAmount, storeCurrencyCode)}, including {currencyService.FormatAmount(existingRefundedAmount, storeCurrencyCode)} already refunded) exceed your refund limit of {formattedMaxCap} ({storeCurrencyCode})."
             : $"Requested refund of {formattedRequested} ({storeCurrencyCode}) exceeds your refund limit of {formattedMaxCap} ({storeCurrencyCode}).";
 
         if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
@@ -245,10 +336,10 @@ public sealed class RefundAuthorizationService(
                 AllowedByAuditMode = true,
                 DenialReason = denialReason,
                 RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
-                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedAmount,
                 StoreCurrencyCode = storeCurrencyCode,
                 StoreCurrencySymbol = storeCurrencySymbol,
-                EffectiveCap = explicitCap
+                EffectiveCap = resolvedCap
             };
         }
 
@@ -264,11 +355,87 @@ public sealed class RefundAuthorizationService(
             IsAllowed = false,
             DenialReason = denialReason,
             RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
-            ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency,
+            ExistingRefundedInStoreCurrency = existingRefundedAmount,
             StoreCurrencyCode = storeCurrencyCode,
             StoreCurrencySymbol = storeCurrencySymbol,
-            EffectiveCap = explicitCap
+            EffectiveCap = resolvedCap
         };
+    }
+
+    private async Task<string> ResolveDefaultCapCurrencyAsync(string fallbackCurrency, CancellationToken ct)
+    {
+        if (multiStoreService != null)
+        {
+            var defaultStoreTask = multiStoreService.GetDefaultStoreAsync(ct);
+            var defaultStore = defaultStoreTask != null ? await defaultStoreTask : null;
+            if (!string.IsNullOrWhiteSpace(defaultStore?.StoreCurrencyCode))
+            {
+                return defaultStore.StoreCurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(fallbackCurrency)
+            ? "USD"
+            : fallbackCurrency.Trim().ToUpperInvariant();
+    }
+
+    private async Task<EffectiveRefundCap?> ResolveEffectiveCapInStoreCurrencyAsync(
+        EffectiveRefundCap explicitCap,
+        string defaultCapCurrency,
+        string storeCurrencyCode,
+        CancellationToken ct)
+    {
+        var candidates = explicitCap.GroupCaps is { Count: > 0 }
+            ? explicitCap.GroupCaps
+            : [explicitCap];
+
+        EffectiveRefundCap? best = null;
+        foreach (var candidate in candidates)
+        {
+            if (!candidate.MaxRefundAmount.HasValue)
+            {
+                continue;
+            }
+
+            var capCurrency = !string.IsNullOrWhiteSpace(candidate.CurrencyCode)
+                ? candidate.CurrencyCode.Trim().ToUpperInvariant()
+                : defaultCapCurrency;
+
+            decimal convertedAmount;
+            if (string.Equals(capCurrency, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                convertedAmount = currencyService.Round(candidate.MaxRefundAmount.Value, storeCurrencyCode);
+            }
+            else
+            {
+                var rate = await exchangeRateCache.GetRateAsync(capCurrency, storeCurrencyCode, ct);
+                if (rate is not > 0m)
+                {
+                    continue;
+                }
+
+                convertedAmount = currencyService.Round(candidate.MaxRefundAmount.Value * rate.Value, storeCurrencyCode);
+            }
+
+            if (best == null || convertedAmount > best.MaxRefundAmount.GetValueOrDefault())
+            {
+                best = new EffectiveRefundCap
+                {
+                    CanRefund = true,
+                    IsUnlimited = false,
+                    MaxRefundAmount = convertedAmount,
+                    EnforcePerInvoiceCumulative = candidate.EnforcePerInvoiceCumulative,
+                    CurrencyCode = storeCurrencyCode
+                };
+            }
+            else if (convertedAmount == best.MaxRefundAmount.GetValueOrDefault() &&
+                     !candidate.EnforcePerInvoiceCumulative)
+            {
+                best = best with { EnforcePerInvoiceCumulative = false };
+            }
+        }
+
+        return best;
     }
 
     private async Task<decimal?> CalculateRefundAmountInStoreCurrencyAsync(
@@ -284,12 +451,19 @@ public sealed class RefundAuthorizationService(
             return currencyService.Round(presentmentAmount, storeCurrencyCode);
         }
 
-        if (invoice?.PricingExchangeRate is > 0m)
+        var matchesInvoiceCurrency = invoice != null &&
+            !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
+            string.Equals(paymentCurrency, invoice.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+        if (matchesInvoiceCurrency && invoice!.PricingExchangeRate is > 0m)
         {
             return currencyService.Round(presentmentAmount * invoice.PricingExchangeRate.Value, storeCurrencyCode);
         }
 
-        if (originalPayment.Amount > 0m && originalPayment.AmountInStoreCurrency.HasValue)
+        var matchesOriginalPaymentCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode) &&
+            string.Equals(paymentCurrency, originalPayment.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+        if (matchesOriginalPaymentCurrency && originalPayment.Amount > 0m && originalPayment.AmountInStoreCurrency.HasValue)
         {
             var impliedRate = originalPayment.AmountInStoreCurrency.Value / originalPayment.Amount;
             if (impliedRate > 0m)
@@ -298,7 +472,7 @@ public sealed class RefundAuthorizationService(
             }
         }
 
-        if (invoice is { Total: > 0m, TotalInStoreCurrency: > 0m })
+        if (matchesInvoiceCurrency && invoice is { Total: > 0m, TotalInStoreCurrency: > 0m })
         {
             var impliedInvoiceRate = invoice.TotalInStoreCurrency.Value / invoice.Total;
             if (impliedInvoiceRate > 0m)
@@ -316,7 +490,7 @@ public sealed class RefundAuthorizationService(
         return null;
     }
 
-    private async Task<decimal> CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
+    private async Task<decimal?> CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
         List<Payment> invoiceRefunds,
         string storeCurrencyCode,
         Payment originalPayment,
@@ -348,10 +522,12 @@ public sealed class RefundAuthorizationService(
                 invoice,
                 ct);
 
-            if (converted.HasValue)
+            if (!converted.HasValue)
             {
-                total += converted.Value;
+                return null;
             }
+
+            total += converted.Value;
         }
 
         return currencyService.Round(total, storeCurrencyCode);

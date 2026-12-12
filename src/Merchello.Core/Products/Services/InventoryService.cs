@@ -547,6 +547,8 @@ public class InventoryService(
                                 reservedBefore: reservedBefore,
                                 reservedAfter: productWarehouse.ReservedStock,
                                 reason: "Order stock reservation",
+                                referenceId: referenceLineItemId,
+                                referenceType: referenceLineItemId.HasValue ? "LineItem" : null,
                                 actorName: "System"));
 
                             await db.SaveChangesAsync(cancellationToken);

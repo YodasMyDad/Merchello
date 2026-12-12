@@ -36,9 +36,24 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
   @state() private _paymentMethodOptions: UuiSelectOption[] = [];
 
-  #idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? `manual-pay-${crypto.randomUUID()}`
-    : `manual-pay-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  #idempotencyKey = this.#generateIdempotencyKey();
+  #lastAttemptFingerprint: string | null = null;
+
+  #generateIdempotencyKey(): string {
+    return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? `manual-pay-${crypto.randomUUID()}`
+      : `manual-pay-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  #buildPayloadFingerprint(): string {
+    return JSON.stringify({
+      amount: this._amount,
+      paymentMethod: this._paymentMethod,
+      reference: this._reference.trim() || null,
+      dateReceived: this._dateReceived || null,
+      description: this._description.trim() || undefined,
+    });
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -143,6 +158,12 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
 
     this._isSaving = true;
     this._errorMessage = null;
+
+    const payloadFingerprint = this.#buildPayloadFingerprint();
+    if (this.#lastAttemptFingerprint !== null && this.#lastAttemptFingerprint !== payloadFingerprint) {
+      this.#idempotencyKey = this.#generateIdempotencyKey();
+    }
+    this.#lastAttemptFingerprint = payloadFingerprint;
 
     const { error } = await MerchelloApi.recordManualPayment(invoiceId, {
       amount: this._amount,

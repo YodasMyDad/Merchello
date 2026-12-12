@@ -18,6 +18,7 @@ import {
   getPayPalDecimalPlaces,
   loadScript,
   requestExpressQuote,
+  resolveAdapterCheckoutPath,
   safeAdapterRedirect,
   waitForGlobal,
 } from "./_shared.js";
@@ -736,7 +737,9 @@ async function renderApplePay(
 
         if (result?.success) {
           session.completePayment(ApplePayCtor.STATUS_SUCCESS);
-          safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId}`);
+          safeAdapterRedirect(
+            result.redirectUrl || resolveAdapterCheckoutPath(`confirmation/${result.invoiceId}`),
+          );
         } else {
           session.completePayment(ApplePayCtor.STATUS_FAILURE);
           checkout.error = result?.errorMessage || "Apple Pay failed. Please try again.";

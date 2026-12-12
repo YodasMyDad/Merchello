@@ -28,13 +28,29 @@ public class LocationsService(
         GetAvailableCountriesParameters parameters,
         CancellationToken ct = default)
     {
-        var storeId = storeContext != null && !storeContext.IsAllStoresScope ? storeContext.CurrentStoreId : Guid.Empty;
-        var cacheKey = storeId != Guid.Empty
-            ? StoreCacheKeyHelper.BuildKey(storeId, "locations", "AvailableCountries")
-            : "merchello:AvailableCountries";
-        var tags = storeId != Guid.Empty
-            ? new[] { "locations", StoreCacheKeyHelper.BuildStoreTag(storeId) }
-            : new[] { "locations" };
+        var filter = storeContext?.GetScopeFilter();
+        string cacheKey;
+        string[] tags;
+        if (filter is { IsAllStores: true, AllowedStoreIds: { } subset })
+        {
+            var orderedIds = subset.OrderBy(id => id).ToList();
+            var subsetSegment = orderedIds.Count == 0
+                ? "empty"
+                : string.Join(",", orderedIds.Select(id => id.ToString("N")));
+            cacheKey = $"merchello:AvailableCountries:subset:{subsetSegment}";
+            tags = ["locations", .. orderedIds.Select(StoreCacheKeyHelper.BuildStoreTag)];
+        }
+        else if (filter is { IsAllStores: false } && filter.Value.StoreId != Guid.Empty)
+        {
+            var storeId = filter.Value.StoreId;
+            cacheKey = StoreCacheKeyHelper.BuildKey(storeId, "locations", "AvailableCountries");
+            tags = ["locations", StoreCacheKeyHelper.BuildStoreTag(storeId)];
+        }
+        else
+        {
+            cacheKey = "merchello:AvailableCountries";
+            tags = ["locations"];
+        }
 
         return await cacheService.GetOrCreateAsync(
             cacheKey,
@@ -149,15 +165,8 @@ public class LocationsService(
         return result;
     }
 
-    private async Task<HashSet<Guid>?> ResolveAllowedWarehouseIdsAsync(CancellationToken ct)
-    {
-        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
-    }
+    private Task<HashSet<Guid>?> ResolveAllowedWarehouseIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
 
     public async Task<IReadOnlyCollection<CountryAvailability>> GetAvailableCountriesForWarehouseAsync(
         GetAvailableCountriesForWarehouseParameters parameters,

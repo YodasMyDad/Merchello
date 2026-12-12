@@ -205,6 +205,21 @@ public class MerchelloStoreFactory
         };
     }
 
+    public static MerchelloStore CreateUnpersisted(
+        string storeKey,
+        string displayName,
+        bool isDefault)
+    {
+        return new MerchelloStore
+        {
+            StoreKey = storeKey,
+            DisplayName = displayName,
+            IsDefault = isDefault,
+            IsActive = true,
+            IsPersistedInDatabase = false
+        };
+    }
+
     public static string NormalizeStoreKey(string? storeKey)
     {
         if (string.IsNullOrWhiteSpace(storeKey))

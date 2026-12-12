@@ -5,12 +5,16 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
-public class UpdateProductProposalHandler(IProductService productService) : IMcpProposalHandler
+public class UpdateProductProposalHandler(
+    IProductService productService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -51,6 +55,43 @@ public class UpdateProductProposalHandler(IProductService productService) : IMcp
         {
             result.AddErrorMessage("productRootId is required.");
             return result;
+        }
+
+        var (allowedRootIds, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
+        if (allowedRootIds != null && !allowedRootIds.Contains(payload.ProductRootId))
+        {
+            result.AddErrorMessage($"ProductRoot '{payload.ProductRootId}' was not found.");
+            return result;
+        }
+
+        if (allowedWarehouseIds != null)
+        {
+            if (payload.RootUpdates?.WarehouseIds != null)
+            {
+                foreach (var warehouseId in payload.RootUpdates.WarehouseIds)
+                {
+                    if (!allowedWarehouseIds.Contains(warehouseId))
+                    {
+                        result.AddErrorMessage($"Warehouse '{warehouseId}' is not available in the active store.");
+                        return result;
+                    }
+                }
+            }
+
+            foreach (var vu in payload.VariantUpdates)
+            {
+                if (vu.StockUpdates is { Count: > 0 })
+                {
+                    foreach (var su in vu.StockUpdates)
+                    {
+                        if (!allowedWarehouseIds.Contains(su.WarehouseId))
+                        {
+                            result.AddErrorMessage($"Warehouse '{su.WarehouseId}' is not available in the active store.");
+                            return result;
+                        }
+                    }
+                }
+            }
         }
 
         var root = await productService.GetProductRoot(payload.ProductRootId, includeProducts: true, includeWarehouses: true, ct);
@@ -245,6 +286,33 @@ public class UpdateProductProposalHandler(IProductService productService) : IMcp
             return result;
         }
 
+        var (allowedRootIds, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
+        if (allowedRootIds != null && !allowedRootIds.Contains(payload.ProductRootId))
+        {
+            result.AddErrorMessage($"ProductRoot '{payload.ProductRootId}' was not found.");
+            return result;
+        }
+
+        if (allowedWarehouseIds != null)
+        {
+            if (payload.RootUpdates?.WarehouseIds != null &&
+                payload.RootUpdates.WarehouseIds.Any(wid => !allowedWarehouseIds.Contains(wid)))
+            {
+                result.AddErrorMessage("One or more specified warehouses are not available in the active store.");
+                return result;
+            }
+
+            foreach (var vu in payload.VariantUpdates)
+            {
+                if (vu.StockUpdates is { Count: > 0 } &&
+                    vu.StockUpdates.Any(su => !allowedWarehouseIds.Contains(su.WarehouseId)))
+                {
+                    result.AddErrorMessage("One or more specified stock warehouses are not available in the active store.");
+                    return result;
+                }
+            }
+        }
+
         if (payload.RootUpdates != null)
         {
             var updRoot = await productService.UpdateProductRoot(payload.ProductRootId, payload.RootUpdates, ct);
@@ -319,6 +387,22 @@ public class UpdateProductProposalHandler(IProductService productService) : IMcp
             updatedVariants
         };
         return result;
+    }
+
+    private async Task<(IReadOnlySet<Guid>? AllowedProductRootIds, IReadOnlySet<Guid>? AllowedWarehouseIds)> ResolveStoreRestrictionsAsync(
+        CancellationToken ct)
+    {
+        if (storeContext == null ||
+            multiStoreService == null ||
+            storeContext.IsAllStoresScope ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return (null, null);
+        }
+
+        var allowedRoots = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+        var allowedWarehouses = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+        return (allowedRoots, allowedWarehouses);
     }
 
     private static string? Truncate(string? value) =>

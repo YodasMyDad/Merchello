@@ -15,10 +15,46 @@ public sealed record ShipBobSettings
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    public const string ProductionApiBaseUrl = "https://api.shipbob.com";
+    public const string SandboxApiBaseUrl = "https://sandbox-api.shipbob.com";
+
     /// <summary>
     /// ShipBob API base URL. Defaults to production.
     /// </summary>
-    public string ApiBaseUrl { get; init; } = "https://api.shipbob.com";
+    public string ApiBaseUrl { get; init; } = ProductionApiBaseUrl;
+
+    /// <summary>
+    /// Validates that a ShipBob API base URL targets an official ShipBob HTTPS endpoint.
+    /// </summary>
+    public static bool IsAllowedApiBaseUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !uri.IsDefaultPort ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(uri.AbsolutePath) && uri.AbsolutePath != "/")
+        {
+            return false;
+        }
+
+        return string.Equals(uri.Host, "api.shipbob.com", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(uri.Host, "sandbox-api.shipbob.com", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// API version to use (e.g., "2026-01").
@@ -65,7 +101,8 @@ public sealed record ShipBobSettings
     /// </summary>
     public bool IsValid =>
         !string.IsNullOrWhiteSpace(PersonalAccessToken) &&
-        ChannelId.HasValue;
+        ChannelId.HasValue &&
+        IsAllowedApiBaseUrl(ApiBaseUrl);
 
     /// <summary>
     /// Gets the full base URL including API version.
@@ -92,7 +129,12 @@ public sealed record ShipBobSettings
                 return null;
             }
 
-            var apiBaseUrl = ReadOptionalString(root, nameof(ApiBaseUrl)) ?? "https://api.shipbob.com";
+            var apiBaseUrl = ReadOptionalString(root, nameof(ApiBaseUrl)) ?? ProductionApiBaseUrl;
+            if (!IsAllowedApiBaseUrl(apiBaseUrl))
+            {
+                return null;
+            }
+
             var apiVersion = ReadOptionalString(root, nameof(ApiVersion)) ?? "2026-01";
             var timeoutSeconds = ReadInt(root, nameof(TimeoutSeconds), 30);
 

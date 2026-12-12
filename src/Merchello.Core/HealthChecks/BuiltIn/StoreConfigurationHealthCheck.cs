@@ -1,7 +1,9 @@
 using Merchello.Core.Data;
 using Merchello.Core.HealthChecks.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -21,9 +23,12 @@ public class StoreConfigurationHealthCheck(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IOptions<MerchelloSettings> merchelloOptions,
     IConfiguration? configuration = null,
-    IHostEnvironment? hostEnvironment = null) : IHealthCheck
+    IHostEnvironment? hostEnvironment = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IHealthCheck
 {
     private const int MinDownloadSecretLength = 32;
+    private const int MaxInClauseBatchSize = 500;
 
     public HealthCheckMetadata Metadata => new()
     {
@@ -90,6 +95,8 @@ public class StoreConfigurationHealthCheck(
     {
         var issues = new List<ConfigurationIssue>();
         var settings = merchelloOptions.Value;
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        var scopeFilter = storeContext?.GetScopeFilter();
 
         bool hasPersistedStore;
         bool hasDigitalProducts;
@@ -99,13 +106,104 @@ public class StoreConfigurationHealthCheck(
             (hasPersistedStore, hasDigitalProducts, testModePaymentProviders) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var persistedStore = await db.MerchelloStores.AsNoTracking().AnyAsync(ct);
-                var digitalProducts = await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, ct);
-                var testProviders = await db.ProviderConfigurations
-                    .OfType<PaymentProviderSetting>()
-                    .AsNoTracking()
-                    .Where(p => p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
-                    .Select(p => p.DisplayName ?? p.ProviderKey)
-                    .ToListAsync(ct);
+
+                bool digitalProducts;
+                if (allowedProductRootIds is { Count: 0 })
+                {
+                    digitalProducts = false;
+                }
+                else if (allowedProductRootIds == null)
+                {
+                    digitalProducts = await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, ct);
+                }
+                else if (allowedProductRootIds.Count <= MaxInClauseBatchSize)
+                {
+                    digitalProducts = await db.RootProducts
+                        .AsNoTracking()
+                        .AnyAsync(pr => pr.IsDigitalProduct && allowedProductRootIds.Contains(pr.Id), ct);
+                }
+                else
+                {
+                    var digitalIds = await db.RootProducts
+                        .AsNoTracking()
+                        .Where(pr => pr.IsDigitalProduct)
+                        .Select(pr => pr.Id)
+                        .ToListAsync(ct);
+                    digitalProducts = digitalIds.Any(allowedProductRootIds.Contains);
+                }
+
+                List<string> testProviders;
+                if (scopeFilter == null || scopeFilter.Value.IsUnrestrictedAllStores)
+                {
+                    testProviders = await db.ProviderConfigurations
+                        .OfType<PaymentProviderSetting>()
+                        .AsNoTracking()
+                        .Where(p => p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
+                        .Select(p => p.DisplayName ?? p.ProviderKey)
+                        .ToListAsync(ct);
+                }
+                else if (!scopeFilter.Value.IsAllStores && scopeFilter.Value.StoreId != Guid.Empty)
+                {
+                    var activeStoreId = scopeFilter.Value.StoreId;
+                    var candidates = await db.ProviderConfigurations
+                        .OfType<PaymentProviderSetting>()
+                        .AsNoTracking()
+                        .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
+                                    (p.StoreId == null || p.StoreId == activeStoreId))
+                        .Select(p => new { p.ProviderKey, p.DisplayName, p.StoreId, p.IsEnabled, p.IsTestMode })
+                        .ToListAsync(ct);
+
+                    testProviders = candidates
+                        .GroupBy(p => p.ProviderKey, StringComparer.OrdinalIgnoreCase)
+                        .Select(g => g.FirstOrDefault(p => p.StoreId == activeStoreId) ?? g.FirstOrDefault(p => p.StoreId == null))
+                        .Where(p => p != null && p.IsEnabled && p.IsTestMode)
+                        .Select(p => p!.DisplayName ?? p.ProviderKey)
+                        .ToList();
+                }
+                else if (scopeFilter.Value.IsAllStores && scopeFilter.Value.AllowedStoreIds != null)
+                {
+                    var allowedStoreIds = scopeFilter.Value.AllowedStoreIds.ToList();
+                    if (allowedStoreIds.Count == 0)
+                    {
+                        testProviders = [];
+                    }
+                    else
+                    {
+                        var candidates = await db.ProviderConfigurations
+                            .OfType<PaymentProviderSetting>()
+                            .AsNoTracking()
+                            .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
+                                        (p.StoreId == null || (p.StoreId.HasValue && allowedStoreIds.Contains(p.StoreId.Value))))
+                            .Select(p => new { p.ProviderKey, p.DisplayName, p.StoreId, p.IsEnabled, p.IsTestMode })
+                            .ToListAsync(ct);
+
+                        var effectiveTestNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var storeId in allowedStoreIds)
+                        {
+                            foreach (var group in candidates.GroupBy(p => p.ProviderKey, StringComparer.OrdinalIgnoreCase))
+                            {
+                                var effective = group.FirstOrDefault(p => p.StoreId == storeId) ??
+                                                group.FirstOrDefault(p => p.StoreId == null);
+                                if (effective is { IsEnabled: true, IsTestMode: true })
+                                {
+                                    effectiveTestNames.Add(effective.DisplayName ?? effective.ProviderKey);
+                                }
+                            }
+                        }
+
+                        testProviders = effectiveTestNames.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                    }
+                }
+                else
+                {
+                    testProviders = await db.ProviderConfigurations
+                        .OfType<PaymentProviderSetting>()
+                        .AsNoTracking()
+                        .Where(p => p.StoreId == null && p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
+                        .Select(p => p.DisplayName ?? p.ProviderKey)
+                        .ToListAsync(ct);
+                }
+
                 return (persistedStore, digitalProducts, testProviders);
             });
             scope.Complete();

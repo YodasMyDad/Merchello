@@ -20,11 +20,14 @@ public partial class LuceneSearchProvider(
     IMerchelloMultiStoreService? multiStoreService = null) : SearchProviderBase, IDisposable
 {
     public const string ProviderKey = "lucene";
+    private const int MaxQueryLength = 256;
+    private const int MaxQueryTokens = 16;
 
     private readonly ReaderWriterLockSlim _lock = new();
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly Dictionary<Guid, IndexedProductDoc> _documents = [];
     private readonly Dictionary<string, HashSet<Guid>> _invertedIndex = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SortedSet<string> _sortedTerms = new(StringComparer.Ordinal);
     private bool _initialized;
     private int _disposed;
     private int _rebuildCount;
@@ -50,13 +53,27 @@ public partial class LuceneSearchProvider(
 
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
-        var hasRawQuery = !string.IsNullOrWhiteSpace(query.Query);
-        var queryTokens = Tokenize(query.Query);
+        var rawQuery = query.Query?.Trim();
+        var hasRawQuery = !string.IsNullOrWhiteSpace(rawQuery);
+        if (rawQuery != null && rawQuery.Length > MaxQueryLength)
+        {
+            rawQuery = rawQuery[..MaxQueryLength];
+        }
+
+        var queryTokens = Tokenize(rawQuery)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxQueryTokens)
+            .ToList();
 
         HashSet<Guid>? allowedProductIds = null;
+        HashSet<Guid>? allowedWarehouseIds = null;
         if (multiStoreService != null && query.StoreId.HasValue && query.StoreId.Value != Guid.Empty)
         {
-            allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(query.StoreId.Value, ct);
+            var productTask = multiStoreService.GetAllowedProductRootIdsAsync(query.StoreId.Value, ct);
+            allowedProductIds = productTask != null ? await productTask : null;
+
+            var warehouseTask = multiStoreService.GetAllowedWarehouseIdsAsync(query.StoreId.Value, ct);
+            allowedWarehouseIds = warehouseTask != null ? await warehouseTask : null;
         }
 
         // Non-empty query containing only punctuation/unindexable characters must return 0 hits, never the full catalog
@@ -89,17 +106,30 @@ public partial class LuceneSearchProvider(
             }
             else
             {
-                // Candidate selection: prefix/exact token matches across inverted index
+                // Candidate selection: O(log V + M) sorted prefix range lookup across inverted index
                 HashSet<Guid>? candidateIds = null;
                 foreach (var qToken in queryTokens)
                 {
                     var tokenMatches = new HashSet<Guid>();
-                    foreach (var kvp in _invertedIndex)
+                    if (qToken.Length > 0 && qToken[^1] < char.MaxValue)
                     {
-                        if (kvp.Key.StartsWith(qToken, StringComparison.OrdinalIgnoreCase))
+                        var upperBound = qToken[..^1] + (char)(qToken[^1] + 1);
+                        foreach (var term in _sortedTerms.GetViewBetween(qToken, upperBound))
                         {
-                            tokenMatches.UnionWith(kvp.Value);
+                            if (!term.StartsWith(qToken, StringComparison.Ordinal))
+                            {
+                                break;
+                            }
+
+                            if (_invertedIndex.TryGetValue(term, out var postings))
+                            {
+                                tokenMatches.UnionWith(postings);
+                            }
                         }
+                    }
+                    else if (_invertedIndex.TryGetValue(qToken, out var exactPostings))
+                    {
+                        tokenMatches.UnionWith(exactPostings);
                     }
 
                     if (candidateIds == null)
@@ -125,7 +155,7 @@ public partial class LuceneSearchProvider(
             var docCount = Math.Max(1, _documents.Count);
             foreach (var doc in candidates)
             {
-                if (!MatchesFilters(doc, query, allowedProductIds, nowUtc))
+                if (!MatchesFilters(doc, query, allowedProductIds, allowedWarehouseIds, nowUtc))
                 {
                     continue;
                 }
@@ -169,7 +199,11 @@ public partial class LuceneSearchProvider(
                     ImageUrl = x.Doc.ImageUrl,
                     MinPrice = x.Doc.MinPrice,
                     MaxPrice = x.Doc.MaxPrice,
-                    InStock = x.Doc.InStock,
+                    InStock = SearchBundleAvailabilityHelper.EvaluateInStock(
+                        x.Doc.IsDigitalProduct,
+                        x.Doc.HasNoWarehousesUnrestrictedInStock,
+                        x.Doc.InStockWarehouseIds,
+                        allowedWarehouseIds),
                     Score = Math.Round(x.Score, 4),
                     ProductTypeName = x.Doc.ProductTypeName,
                     CollectionNames = x.Doc.CollectionNames
@@ -210,6 +244,10 @@ public partial class LuceneSearchProvider(
         }
 
         var trimmed = prefix.Trim();
+        if (trimmed.Length > MaxQueryLength)
+        {
+            trimmed = trimmed[..MaxQueryLength];
+        }
         var limit = Math.Clamp(maxResults, 1, 20);
         var nowUtc = DateTime.UtcNow;
         var normalizedCulture = NormalizeCulture(culture);
@@ -239,14 +277,16 @@ public partial class LuceneSearchProvider(
         var nowUtc = DateTime.UtcNow;
         ProductRoot? root;
         List<ProductRootTranslation> translations;
+        Dictionary<Guid, HashSet<Guid>> explodedBundleWarehouses;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (root, translations) = await scope.ExecuteWithContextAsync(async db =>
+            (root, translations, explodedBundleWarehouses) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var found = await db.RootProducts
                     .AsNoTracking()
                     .Include(pr => pr.ProductType)
                     .Include(pr => pr.Collections)
+                    .Include(pr => pr.ProductRootWarehouses)
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.Filters)
                             .ThenInclude(f => f.ParentGroup)
@@ -262,7 +302,18 @@ public partial class LuceneSearchProvider(
                         .ToListAsync(ct)
                     : [];
 
-                return (found, tr);
+                var bundleIds = found != null
+                    ? found.Products
+                        .Where(p => p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                        .Select(p => p.Id)
+                        .ToList()
+                    : [];
+
+                var bundleWarehouses = bundleIds.Count > 0
+                    ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
+                    : new Dictionary<Guid, HashSet<Guid>>();
+
+                return (found, tr, bundleWarehouses);
             });
             scope.Complete();
         }
@@ -273,7 +324,7 @@ public partial class LuceneSearchProvider(
             RemoveDocumentUnlocked(productRootId);
             if (root != null && !root.NoIndex && root.IsCurrentlyPublished(nowUtc) && root.Products.Count > 0)
             {
-                AddDocumentUnlocked(BuildDoc(root, translations));
+                AddDocumentUnlocked(BuildDoc(root, translations, explodedBundleWarehouses));
             }
 
             _lastUpdatedUtc = DateTime.UtcNow;
@@ -325,9 +376,10 @@ public partial class LuceneSearchProvider(
         var nowUtc = DateTime.UtcNow;
         List<ProductRoot> roots;
         Dictionary<Guid, List<ProductRootTranslation>> translationsByRoot;
+        Dictionary<Guid, HashSet<Guid>> explodedBundleWarehouses;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (roots, translationsByRoot) = await scope.ExecuteWithContextAsync(async db =>
+            (roots, translationsByRoot, explodedBundleWarehouses) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var foundRoots = await db.RootProducts
                     .AsNoTracking()
@@ -337,6 +389,7 @@ public partial class LuceneSearchProvider(
                                  (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
                     .Include(pr => pr.ProductType)
                     .Include(pr => pr.Collections)
+                    .Include(pr => pr.ProductRootWarehouses)
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.Filters)
                             .ThenInclude(f => f.ParentGroup)
@@ -353,7 +406,17 @@ public partial class LuceneSearchProvider(
                         .ToListAsync(ct)
                     : [];
 
-                return (foundRoots, allTranslations.GroupBy(t => t.ProductRootId).ToDictionary(g => g.Key, g => g.ToList()));
+                var bundleIds = foundRoots
+                    .SelectMany(r => r.Products)
+                    .Where(p => p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                    .Select(p => p.Id)
+                    .ToList();
+
+                var bundleWarehouses = bundleIds.Count > 0
+                    ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
+                    : new Dictionary<Guid, HashSet<Guid>>();
+
+                return (foundRoots, allTranslations.GroupBy(t => t.ProductRootId).ToDictionary(g => g.Key, g => g.ToList()), bundleWarehouses);
             });
             scope.Complete();
         }
@@ -363,12 +426,13 @@ public partial class LuceneSearchProvider(
         {
             _documents.Clear();
             _invertedIndex.Clear();
+            _sortedTerms.Clear();
             foreach (var root in roots)
             {
                 if (root.Products.Count > 0)
                 {
                     translationsByRoot.TryGetValue(root.Id, out var rootTranslations);
-                    AddDocumentUnlocked(BuildDoc(root, rootTranslations));
+                    AddDocumentUnlocked(BuildDoc(root, rootTranslations, explodedBundleWarehouses));
                 }
             }
 
@@ -444,6 +508,7 @@ public partial class LuceneSearchProvider(
             {
                 set = [];
                 _invertedIndex[token] = set;
+                _sortedTerms.Add(token);
             }
             set.Add(doc.ProductRootId);
         }
@@ -464,6 +529,7 @@ public partial class LuceneSearchProvider(
                 if (set.Count == 0)
                 {
                     _invertedIndex.Remove(token);
+                    _sortedTerms.Remove(token);
                 }
             }
         }
@@ -511,6 +577,7 @@ public partial class LuceneSearchProvider(
         IndexedProductDoc doc,
         SearchQuery query,
         HashSet<Guid>? allowedProductIds,
+        HashSet<Guid>? allowedWarehouseIds,
         DateTime nowUtc)
     {
         if (!IsDocumentPublished(doc, nowUtc))
@@ -548,7 +615,12 @@ public partial class LuceneSearchProvider(
             return false;
         }
 
-        if (query.InStockOnly == true && !doc.InStock)
+        if (query.InStockOnly == true &&
+            !SearchBundleAvailabilityHelper.EvaluateInStock(
+                doc.IsDigitalProduct,
+                doc.HasNoWarehousesUnrestrictedInStock,
+                doc.InStockWarehouseIds,
+                allowedWarehouseIds))
         {
             return false;
         }
@@ -556,15 +628,24 @@ public partial class LuceneSearchProvider(
         return true;
     }
 
-    private static IndexedProductDoc BuildDoc(ProductRoot root, List<ProductRootTranslation>? translations = null)
+    private static IndexedProductDoc BuildDoc(
+        ProductRoot root,
+        List<ProductRootTranslation>? translations,
+        IReadOnlyDictionary<Guid, HashSet<Guid>> explodedBundleWarehouses)
     {
         var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.First();
         var minPrice = root.Products.Min(p => p.Price);
         var maxPrice = root.Products.Max(p => p.Price);
-        var inStock = root.IsDigitalProduct || root.Products.Any(p =>
-            p.AvailableForPurchase && p.CanPurchase &&
-            (!p.ProductWarehouses.Any(pw => pw.TrackStock) ||
-             p.ProductWarehouses.Where(pw => pw.TrackStock).Sum(pw => Math.Max(0, pw.Stock - pw.ReservedStock)) > 0));
+        SearchBundleAvailabilityHelper.CollectRootAvailability(
+            root,
+            explodedBundleWarehouses,
+            out var hasNoWarehousesUnrestrictedInStock,
+            out var inStockWarehouseIds);
+        var inStock = SearchBundleAvailabilityHelper.EvaluateInStock(
+            root.IsDigitalProduct,
+            hasNoWarehousesUnrestrictedInStock,
+            inStockWarehouseIds,
+            allowedWarehouseIds: null);
 
         var weights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         AddFieldTokens(weights, root.RootName, 5.0);
@@ -613,6 +694,9 @@ public partial class LuceneSearchProvider(
             MinPrice = minPrice,
             MaxPrice = maxPrice,
             InStock = inStock,
+            IsDigitalProduct = root.IsDigitalProduct,
+            HasNoWarehousesUnrestrictedInStock = hasNoWarehousesUnrestrictedInStock,
+            InStockWarehouseIds = inStockWarehouseIds,
             PublishAtUtc = root.PublishAtUtc,
             UnpublishAtUtc = root.UnpublishAtUtc,
             ProductTypeId = root.ProductTypeId,
@@ -794,6 +878,9 @@ public partial class LuceneSearchProvider(
         public decimal MinPrice { get; init; }
         public decimal MaxPrice { get; init; }
         public bool InStock { get; init; }
+        public bool IsDigitalProduct { get; init; }
+        public bool HasNoWarehousesUnrestrictedInStock { get; init; }
+        public HashSet<Guid> InStockWarehouseIds { get; init; } = [];
         public DateTime? PublishAtUtc { get; init; }
         public DateTime? UnpublishAtUtc { get; init; }
         public Guid ProductTypeId { get; init; }

@@ -14,6 +14,11 @@ public class ProductSearchService(
     ICacheService? cacheService = null,
     IStoreContext? storeContext = null) : IProductSearchService
 {
+    internal const string SearchDocIndexTagPrefix = "search-doc:index:";
+    internal const string SearchDocRemoveTagPrefix = "search-doc:remove:";
+    internal const string SearchDocRebuildTagPrefix = "search-doc:rebuild:";
+    internal static readonly string CurrentNodeId = Guid.NewGuid().ToString("N");
+
     public async Task<SearchResult> SearchAsync(SearchQuery query, CancellationToken ct = default)
     {
         query.StoreId ??= storeContext?.CurrentStoreId;
@@ -33,32 +38,50 @@ public class ProductSearchService(
 
     public async Task IndexProductAsync(Guid productRootId, CancellationToken ct = default)
     {
+        bool supportsIncremental;
         using (var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct))
         {
+            supportsIncremental = lease.Provider.Metadata.SupportsIncrementalIndexing;
             await lease.Provider.IndexProductAsync(productRootId, ct);
         }
 
         await InvalidateCachesAsync(ct);
+        if (supportsIncremental && cacheService != null && productRootId != Guid.Empty)
+        {
+            await cacheService.RemoveByTagAsync($"{SearchDocIndexTagPrefix}{productRootId:N}:{CurrentNodeId}", ct);
+        }
     }
 
     public async Task RemoveProductAsync(Guid productRootId, CancellationToken ct = default)
     {
+        bool supportsIncremental;
         using (var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct))
         {
+            supportsIncremental = lease.Provider.Metadata.SupportsIncrementalIndexing;
             await lease.Provider.RemoveProductAsync(productRootId, ct);
         }
 
         await InvalidateCachesAsync(ct);
+        if (supportsIncremental && cacheService != null && productRootId != Guid.Empty)
+        {
+            await cacheService.RemoveByTagAsync($"{SearchDocRemoveTagPrefix}{productRootId:N}:{CurrentNodeId}", ct);
+        }
     }
 
     public async Task RebuildIndexAsync(CancellationToken ct = default)
     {
+        bool supportsIncremental;
         using (var lease = await searchProviderManager.AcquireActiveProviderLeaseAsync(ct))
         {
+            supportsIncremental = lease.Provider.Metadata.SupportsIncrementalIndexing;
             await lease.Provider.RebuildIndexAsync(ct);
         }
 
         await InvalidateCachesAsync(ct);
+        if (supportsIncremental && cacheService != null)
+        {
+            await cacheService.RemoveByTagAsync($"{SearchDocRebuildTagPrefix}{CurrentNodeId}", ct);
+        }
     }
 
     public async Task<SearchIndexStats> GetStatsAsync(CancellationToken ct = default)

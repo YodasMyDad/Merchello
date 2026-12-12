@@ -7,6 +7,7 @@ public class StoreDetailDto : StoreSummaryDto
     public string? StoreWebsiteUrl { get; set; }
     public List<StoreDomainDto> Domains { get; set; } = [];
     public List<Guid> AssignedProductRootIds { get; set; } = [];
+    public List<StoreAssignedProductSummaryDto> AssignedProducts { get; set; } = [];
     public List<Guid> AssignedWarehouseIds { get; set; } = [];
     public List<StoreProviderOverrideSummaryDto> ProviderOverrides { get; set; } = [];
 }

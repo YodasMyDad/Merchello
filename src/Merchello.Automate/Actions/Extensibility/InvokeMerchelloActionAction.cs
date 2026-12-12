@@ -1,9 +1,12 @@
 using Merchello.Automate.Actions.Base;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Actions.Interfaces;
 using Merchello.Core.Actions.Models;
 using Merchello.Core.Authorization;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Automate.Core.Actions;
 using AutomateActionContext = Umbraco.Automate.Core.Actions.ActionContext;
@@ -126,6 +129,36 @@ public sealed class InvokeMerchelloActionAction(
                 cancellationToken) is { } accessDenied)
             {
                 return accessDenied;
+            }
+
+            // Defense-in-depth: validate BOTH invoiceId and orderId independently against the active store scope
+            // so combining StoreId/InvoiceId with a cross-store or legacy Default-Store entity cannot bypass store isolation.
+            var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+            if (storeContext is not null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty)
+            {
+                var invoiceService = scope.ServiceProvider.GetService<IInvoiceService>();
+                if (invoiceId.HasValue && invoiceService is not null)
+                {
+                    var invoice = await invoiceService.GetInvoiceAsync(invoiceId.Value, cancellationToken);
+                    if (invoice is not null && !invoice.StoreId.MatchesStoreScope(storeContext))
+                    {
+                        var reason = $"Invoice '{invoiceId.Value}' does not belong to the active store.";
+                        context.LogError(reason);
+                        return FailAuth(reason);
+                    }
+                }
+
+                if (orderId.HasValue && invoiceService is not null)
+                {
+                    var order = await invoiceService.GetOrderWithDetailsAsync(orderId.Value, cancellationToken);
+                    var owningStoreId = order?.StoreId ?? order?.Invoice?.StoreId;
+                    if (order is not null && !owningStoreId.MatchesStoreScope(storeContext))
+                    {
+                        var reason = $"Order '{orderId.Value}' does not belong to the active store.";
+                        context.LogError(reason);
+                        return FailAuth(reason);
+                    }
+                }
             }
 
             var result = await merchelloAction.ExecuteAsync(actionContext, cancellationToken);

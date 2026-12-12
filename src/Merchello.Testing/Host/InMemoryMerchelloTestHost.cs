@@ -30,10 +30,27 @@ public sealed class InMemoryMerchelloTestHost : IDisposable
     private readonly string _connectionString;
     private readonly SqliteConnection _keepAliveConnection;
     private readonly string[] _tableNames;
+    private readonly MaxLengthEnforcingSaveChangesInterceptor? _maxLengthInterceptor;
     private bool _disposed;
 
     public InMemoryMerchelloTestHost(string storeCurrencyCode = "USD", string defaultShippingCountry = "US")
+        : this(storeCurrencyCode, defaultShippingCountry, enforceMaxLengths: true)
     {
+    }
+
+    /// <summary>
+    /// Creates a host and chooses whether <c>HasMaxLength</c> metadata is enforced on save.
+    /// </summary>
+    /// <param name="storeCurrencyCode">Store currency code, for example <c>USD</c>.</param>
+    /// <param name="defaultShippingCountry">Default shipping country code, for example <c>US</c>.</param>
+    /// <param name="enforceMaxLengths">
+    /// <c>true</c> (the default of the other constructor) attaches <see cref="MaxLengthEnforcingSaveChangesInterceptor"/>
+    /// so over-length values fail as they would on SQL Server. Pass <c>false</c> only to keep an existing seed
+    /// with over-length values working on SQLite, which does not enforce column lengths.
+    /// </param>
+    public InMemoryMerchelloTestHost(string storeCurrencyCode, string defaultShippingCountry, bool enforceMaxLengths)
+    {
+        _maxLengthInterceptor = enforceMaxLengths ? new MaxLengthEnforcingSaveChangesInterceptor() : null;
         _databaseFilePath = Path.Combine(Path.GetTempPath(), $"merchello-testing-{Guid.NewGuid():N}.db");
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -102,10 +119,14 @@ public sealed class InMemoryMerchelloTestHost : IDisposable
     /// </summary>
     public MerchelloDbContext CreateDbContext()
     {
-        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
-            .UseSqlite(_connectionString)
-            .Options;
-        return new MerchelloDbContext(options);
+        var optionsBuilder = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(_connectionString);
+        if (_maxLengthInterceptor is not null)
+        {
+            optionsBuilder.AddInterceptors(_maxLengthInterceptor);
+        }
+
+        return new MerchelloDbContext(optionsBuilder.Options);
     }
 
     /// <summary>

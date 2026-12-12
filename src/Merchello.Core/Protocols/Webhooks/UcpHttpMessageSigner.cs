@@ -23,6 +23,8 @@ public class UcpHttpMessageSigner(
     private const string WebBotAuthTag = "web-bot-auth";
     private static readonly TimeSpan MaxSignatureAge = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MaxFutureSkew = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan MaxSignatureLifetime = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan MaxMandateLifetime = TimeSpan.FromHours(24);
 
     public async Task<UcpSignedHttpHeaders> SignRequestAsync(
         HttpRequestMessage request,
@@ -360,13 +362,33 @@ public class UcpHttpMessageSigner(
         }
 
         // SD-JWT+kb format: <issuer-jwt>[~<disclosure>...][~<kb-jwt>]
-        var sdParts = checkoutMandateSdJwt.Split('~', StringSplitOptions.RemoveEmptyEntries);
-        if (sdParts.Length == 0)
+        // Split without removing empty entries so trailing '~' distinguishes absent kb-jwt from a present kb-jwt.
+        var rawSdParts = checkoutMandateSdJwt.Split('~');
+        if (rawSdParts.Length == 0 || string.IsNullOrWhiteSpace(rawSdParts[0]))
         {
             return (false, ProtocolMessageCodes.MandateInvalidSignature, "Malformed AP2 checkout_mandate format.");
         }
 
-        var jwtParts = sdParts[0].Split('.');
+        string? kbJwt = null;
+        string? sdJwtPrefixForHash = null;
+        if (rawSdParts.Length >= 2)
+        {
+            var trailingPart = rawSdParts[^1];
+            if (!string.IsNullOrEmpty(trailingPart))
+            {
+                // Per RFC 9901 (SD-JWT), any non-empty final segment after the last '~' MUST be a 3-part kb-jwt.
+                if (trailingPart.Split('.').Length != 3)
+                {
+                    return (false, ProtocolMessageCodes.MandateInvalidSignature, "Malformed AP2 checkout_mandate SD-JWT key-binding segment.");
+                }
+
+                kbJwt = trailingPart;
+                var lastTildeIndex = checkoutMandateSdJwt.LastIndexOf('~');
+                sdJwtPrefixForHash = checkoutMandateSdJwt[..(lastTildeIndex + 1)];
+            }
+        }
+
+        var jwtParts = rawSdParts[0].Split('.');
         if (jwtParts.Length != 3 ||
             !JwkThumbprintHelper.TryBase64UrlDecode(jwtParts[0], out var headerBytes) ||
             !JwkThumbprintHelper.TryBase64UrlDecode(jwtParts[1], out var payloadBytes) ||
@@ -425,12 +447,31 @@ public class UcpHttpMessageSigner(
                 return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 checkout_mandate payload is not a JSON object.");
             }
 
-            // Validate expiration claim if present
-            if (payloadNode["exp"] is JsonValue expVal && expVal.TryGetValue<long>(out var expUnix))
+            // Require a valid bounded expiration claim (fail closed when exp is absent or unreasonably distant)
+            if (payloadNode["exp"] is not JsonValue expVal || !expVal.TryGetValue<long>(out var expUnix))
             {
-                if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expUnix)
+                return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 checkout_mandate must contain a numeric 'exp' claim.");
+            }
+
+            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (nowUnix > expUnix)
+            {
+                return (false, ProtocolMessageCodes.MandateExpired, "AP2 checkout_mandate has expired.");
+            }
+
+            if (expUnix > nowUnix + (long)MaxMandateLifetime.TotalSeconds)
+            {
+                return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 checkout_mandate 'exp' exceeds the maximum allowed lifetime.");
+            }
+
+            // Verify SD-JWT+kb holder Key Binding JWT when cnf.jwk or a trailing kb-jwt is present
+            var cnfJwkNode = payloadNode["cnf"]?["jwk"] as JsonObject;
+            if (cnfJwkNode != null || kbJwt != null)
+            {
+                var kbResult = VerifySdJwtKeyBinding(kbJwt, sdJwtPrefixForHash, cnfJwkNode, nowUnix);
+                if (!kbResult.IsValid)
                 {
-                    return (false, ProtocolMessageCodes.MandateExpired, "AP2 checkout_mandate has expired.");
+                    return kbResult;
                 }
             }
 
@@ -442,17 +483,18 @@ public class UcpHttpMessageSigner(
                 return (false, ProtocolMessageCodes.MandateScopeMismatch, "AP2 checkout_mandate checkout id does not match this session.");
             }
 
+            // Require matching currency (fail closed when absent)
             var mandateCurrency = checkoutObj["currency"]?.GetValue<string>();
-            if (!string.IsNullOrWhiteSpace(mandateCurrency) &&
+            if (string.IsNullOrWhiteSpace(mandateCurrency) ||
                 !string.Equals(mandateCurrency, expectedCurrency, StringComparison.OrdinalIgnoreCase))
             {
-                return (false, ProtocolMessageCodes.MandateScopeMismatch, "AP2 checkout_mandate currency does not match current checkout.");
+                return (false, ProtocolMessageCodes.MandateScopeMismatch, "AP2 checkout_mandate currency is missing or does not match current checkout.");
             }
 
-            // Verify embedded total matches current checkout total
+            // Require embedded total matching current checkout total (fail closed when absent)
+            long? mandateTotal = null;
             if (checkoutObj["totals"] is JsonArray totalsArray)
             {
-                long? mandateTotal = null;
                 foreach (var entry in totalsArray)
                 {
                     if (entry is JsonObject totalObj &&
@@ -464,11 +506,11 @@ public class UcpHttpMessageSigner(
                         break;
                     }
                 }
+            }
 
-                if (mandateTotal.HasValue && mandateTotal.Value != expectedTotal)
-                {
-                    return (false, ProtocolMessageCodes.MandateScopeMismatch, "AP2 checkout_mandate total does not match current checkout total.");
-                }
+            if (!mandateTotal.HasValue || mandateTotal.Value != expectedTotal)
+            {
+                return (false, ProtocolMessageCodes.MandateScopeMismatch, "AP2 checkout_mandate total is missing or does not match current checkout total.");
             }
 
             // Verify embedded ap2.merchant_authorization against our own merchant public keys
@@ -492,6 +534,128 @@ public class UcpHttpMessageSigner(
             logger.LogWarning(ex, "Error verifying AP2 checkout_mandate");
             return (false, ProtocolMessageCodes.MandateInvalidSignature, "Failed to verify AP2 checkout_mandate.");
         }
+    }
+
+    private static (bool IsValid, string? ErrorCode, string? ErrorMessage) VerifySdJwtKeyBinding(
+        string? kbJwt,
+        string? sdJwtPrefixForHash,
+        JsonObject? cnfJwkNode,
+        long nowUnix)
+    {
+        if (string.IsNullOrWhiteSpace(kbJwt) || string.IsNullOrEmpty(sdJwtPrefixForHash))
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 checkout_mandate with holder confirmation ('cnf.jwk') requires a valid Key Binding JWT.");
+        }
+
+        if (cnfJwkNode == null)
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 checkout_mandate includes a Key Binding JWT but is missing the 'cnf.jwk' holder key claim.");
+        }
+
+        var kbParts = kbJwt.Split('.');
+        if (kbParts.Length != 3 ||
+            !JwkThumbprintHelper.TryBase64UrlDecode(kbParts[0], out var kbHeaderBytes) ||
+            !JwkThumbprintHelper.TryBase64UrlDecode(kbParts[1], out var kbPayloadBytes) ||
+            !JwkThumbprintHelper.TryBase64UrlDecode(kbParts[2], out var kbSigBytes))
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 checkout_mandate Key Binding JWT is malformed.");
+        }
+
+        using var kbHeaderDoc = JsonDocument.Parse(kbHeaderBytes);
+        var kbTyp = kbHeaderDoc.RootElement.TryGetProperty("typ", out var typProp) ? typProp.GetString() : null;
+        var kbAlg = kbHeaderDoc.RootElement.TryGetProperty("alg", out var algProp) ? algProp.GetString() : null;
+        if (!string.Equals(kbTyp, "kb+jwt", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(kbAlg))
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 Key Binding JWT header must specify typ='kb+jwt' and 'alg'.");
+        }
+
+        var holderKey = new UcpSigningKey
+        {
+            Kid = cnfJwkNode["kid"]?.GetValue<string>() ?? "cnf",
+            Kty = cnfJwkNode["kty"]?.GetValue<string>() ?? string.Empty,
+            Crv = cnfJwkNode["crv"]?.GetValue<string>(),
+            X = cnfJwkNode["x"]?.GetValue<string>(),
+            Y = cnfJwkNode["y"]?.GetValue<string>(),
+            Use = cnfJwkNode["use"]?.GetValue<string>() ?? "sig",
+            Alg = cnfJwkNode["alg"]?.GetValue<string>()
+        };
+
+        if (!JwkThumbprintHelper.TryCreateEcdsaPublicKey(
+                holderKey,
+                out var holderEcdsa,
+                out var holderHashAlg,
+                out var expectedHolderJwaAlg,
+                out _,
+                out var expectedHolderRawLen) ||
+            holderEcdsa == null)
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 checkout_mandate 'cnf.jwk' holder key is invalid or unsupported.");
+        }
+
+        using (holderEcdsa)
+        {
+            if (!string.Equals(kbAlg, expectedHolderJwaAlg, StringComparison.Ordinal) ||
+                kbSigBytes.Length != expectedHolderRawLen)
+            {
+                return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 Key Binding JWT algorithm or signature length does not match 'cnf.jwk'.");
+            }
+
+            var kbSigningInput = Encoding.ASCII.GetBytes($"{kbParts[0]}.{kbParts[1]}");
+            if (!holderEcdsa.VerifyData(kbSigningInput, kbSigBytes, holderHashAlg, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+            {
+                return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 Key Binding JWT signature verification failed.");
+            }
+        }
+
+        var kbPayload = JsonNode.Parse(kbPayloadBytes) as JsonObject;
+        if (kbPayload == null)
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 Key Binding JWT payload is not a JSON object.");
+        }
+
+        // Validate sd_hash against SHA-256 of the preceding SD-JWT (including trailing '~')
+        var sdHashClaim = kbPayload["sd_hash"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(sdHashClaim))
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 Key Binding JWT is missing required 'sd_hash' claim.");
+        }
+
+        var expectedSdHash = JwkThumbprintHelper.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(sdJwtPrefixForHash)));
+        var actualSdHashBytes = Encoding.ASCII.GetBytes(sdHashClaim);
+        var expectedSdHashBytes = Encoding.ASCII.GetBytes(expectedSdHash);
+        if (actualSdHashBytes.Length != expectedSdHashBytes.Length ||
+            !CryptographicOperations.FixedTimeEquals(actualSdHashBytes, expectedSdHashBytes))
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 Key Binding JWT 'sd_hash' does not match the presented SD-JWT.");
+        }
+
+        // Validate iat freshness
+        if (kbPayload["iat"] is not JsonValue iatVal || !iatVal.TryGetValue<long>(out var iatUnix))
+        {
+            return (false, ProtocolMessageCodes.MandateInvalidSignature, "AP2 Key Binding JWT must contain a numeric 'iat' claim.");
+        }
+
+        if (iatUnix < nowUnix - (long)MaxSignatureAge.TotalSeconds ||
+            iatUnix > nowUnix + (long)MaxFutureSkew.TotalSeconds)
+        {
+            return (false, ProtocolMessageCodes.MandateExpired, "AP2 Key Binding JWT 'iat' is outside the acceptable freshness window.");
+        }
+
+        if (kbPayload["exp"] is JsonValue kbExpVal &&
+            kbExpVal.TryGetValue<long>(out var kbExpUnix) &&
+            nowUnix > kbExpUnix)
+        {
+            return (false, ProtocolMessageCodes.MandateExpired, "AP2 Key Binding JWT has expired.");
+        }
+
+        // Require non-empty audience binding
+        var aud = kbPayload["aud"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(aud))
+        {
+            return (false, ProtocolMessageCodes.MandateScopeMismatch, "AP2 Key Binding JWT must contain a non-empty 'aud' claim.");
+        }
+
+        return (true, null, null);
     }
 
     public static string ComputeContentDigestHeader(ReadOnlySpan<byte> bodyBytes)
@@ -639,25 +803,38 @@ public class UcpHttpMessageSigner(
             var tagParam = GetStringParameter(parameters, "tag");
             var isWebBotAuth = string.Equals(tagParam, WebBotAuthTag, StringComparison.Ordinal);
 
+            // Require a valid fresh integer 'created' parameter for ALL RFC 9421 signatures to prevent indefinite replay.
             var hasCreated = TryGetLongParameter(parameters, "created", out var createdUnix);
-            if (hasCreated)
+            if (!hasCreated)
             {
-                if (createdUnix < nowUnix - (long)MaxSignatureAge.TotalSeconds ||
-                    createdUnix > nowUnix + (long)MaxFutureSkew.TotalSeconds)
-                {
-                    lastErrorMessage = $"Signature '{label}' timestamp is outside the acceptable freshness window.";
-                    continue;
-                }
+                lastErrorMessage = isWebBotAuth
+                    ? $"Web Bot Auth signature '{label}' is missing required integer 'created' parameter."
+                    : $"Signature '{label}' is missing required integer 'created' parameter.";
+                continue;
             }
-            else if (isWebBotAuth)
+
+            if (createdUnix < nowUnix - (long)MaxSignatureAge.TotalSeconds ||
+                createdUnix > nowUnix + (long)MaxFutureSkew.TotalSeconds)
             {
-                lastErrorMessage = $"Web Bot Auth signature '{label}' is missing required integer 'created' parameter.";
+                lastErrorMessage = $"Signature '{label}' timestamp is outside the acceptable freshness window.";
                 continue;
             }
 
             var hasExpires = TryGetLongParameter(parameters, "expires", out var expiresUnix);
             if (hasExpires)
             {
+                if (expiresUnix <= createdUnix)
+                {
+                    lastErrorMessage = $"Signature '{label}' has an invalid 'expires' timestamp (must be greater than 'created').";
+                    continue;
+                }
+
+                if (expiresUnix - createdUnix > (long)MaxSignatureLifetime.TotalSeconds)
+                {
+                    lastErrorMessage = $"Signature '{label}' lifetime exceeds the maximum allowed window.";
+                    continue;
+                }
+
                 if (nowUnix > expiresUnix)
                 {
                     lastErrorMessage = $"Signature '{label}' has expired.";

@@ -628,11 +628,34 @@ public class AuditBatchB06aPaymentRegressionTests : IClassFixture<ServiceTestFix
         });
         attemptB.Success.ShouldBeFalse();
 
-        capturedKeys.Count.ShouldBe(2);
-        capturedKeys[0].ShouldNotBe(capturedKeys[1]);
-        capturedKeys[0].ShouldContain(methodAId.ToString("N"));
-        capturedKeys[1].ShouldContain(methodBId.ToString("N"));
-        capturedKeys[0].ShouldContain("20");
+        // Retry with methodAId (identical payload) -> deterministic same key
+        var attemptARetry = await upsellService.AddToOrderAsync(new AddPostPurchaseUpsellParameters
+        {
+            InvoiceId = invoice.Id,
+            UpsellRuleId = ruleId,
+            ProductId = product.Id,
+            Quantity = 1,
+            SavedPaymentMethodId = methodAId
+        });
+        attemptARetry.Success.ShouldBeFalse();
+
+        // Retry with methodAId but different quantity/amount -> distinct bounded SHA-256 key
+        var attemptADifferentAmount = await upsellService.AddToOrderAsync(new AddPostPurchaseUpsellParameters
+        {
+            InvoiceId = invoice.Id,
+            UpsellRuleId = ruleId,
+            ProductId = product.Id,
+            Quantity = 2,
+            SavedPaymentMethodId = methodAId
+        });
+        attemptADifferentAmount.Success.ShouldBeFalse();
+
+        capturedKeys.Count.ShouldBe(4);
+        capturedKeys.ShouldAllBe(k => k.StartsWith("pp:", StringComparison.Ordinal) && k.Length <= 51);
+        capturedKeys[0].ShouldNotBe(capturedKeys[1]); // distinct when switching saved cards
+        capturedKeys[2].ShouldBe(capturedKeys[0]);    // deterministic on identical retry
+        capturedKeys[3].ShouldNotBe(capturedKeys[0]); // distinct when amount/quantity changes
+        capturedKeys[3].ShouldNotBe(capturedKeys[1]);
     }
 
     [Fact]

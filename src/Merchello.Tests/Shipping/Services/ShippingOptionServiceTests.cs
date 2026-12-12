@@ -138,14 +138,14 @@ public class ShippingOptionServiceTests
         var result = await _service.CreateAsync(dto);
         _fixture.DbContext.ChangeTracker.Clear();
 
-        // Assert
+        // Assert — null FixedCost is preserved so destination-only/tier-gap options return null for unlisted destinations
         result.Success.ShouldBeTrue();
         result.ResultObject.ShouldNotBeNull();
-        result.ResultObject.FixedCost.ShouldBe(0m);
+        result.ResultObject.FixedCost.ShouldBeNull();
 
         var persisted = await _fixture.DbContext.ShippingOptions.FindAsync(result.ResultObject.Id);
         persisted.ShouldNotBeNull();
-        persisted!.FixedCost.ShouldBe(0m);
+        persisted!.FixedCost.ShouldBeNull();
     }
 
     [Fact]
@@ -450,14 +450,14 @@ public class ShippingOptionServiceTests
         var result = await _service.UpdateAsync(created.ResultObject!.Id, updateDto);
         _fixture.DbContext.ChangeTracker.Clear();
 
-        // Assert
+        // Assert — null FixedCost is preserved on update so unlisted destinations/tier gaps are ineligible
         result.Success.ShouldBeTrue();
         result.ResultObject.ShouldNotBeNull();
-        result.ResultObject.FixedCost.ShouldBe(0m);
+        result.ResultObject.FixedCost.ShouldBeNull();
 
         var persisted = await _fixture.DbContext.ShippingOptions.FindAsync(created.ResultObject.Id);
         persisted.ShouldNotBeNull();
-        persisted!.FixedCost.ShouldBe(0m);
+        persisted!.FixedCost.ShouldBeNull();
     }
 
     [Fact]

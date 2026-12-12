@@ -426,7 +426,7 @@ public class PayPalPaymentProviderTests
         var headers = new Dictionary<string, string>
         {
             ["PAYPAL-TRANSMISSION-ID"] = "tx-id",
-            ["PAYPAL-TRANSMISSION-TIME"] = "2026-01-01T00:00:00Z",
+            ["PAYPAL-TRANSMISSION-TIME"] = DateTimeOffset.UtcNow.ToString("O"),
             ["PAYPAL-CERT-URL"] = "https://api.sandbox.paypal.com/cert",
             ["PAYPAL-AUTH-ALGO"] = "SHA256withRSA",
             ["PAYPAL-TRANSMISSION-SIG"] = "sig-value"

@@ -91,6 +91,136 @@ public static class UrlSecurityValidator
     }
 
     /// <summary>
+    /// Validates that a non-HTTP host and TCP port (such as FTP/SFTP) does not target loopback,
+    /// local/internal hostnames, cloud metadata services, or private/reserved IP ranges.
+    /// </summary>
+    public static bool TryValidatePublicHost(
+        string? host,
+        int port,
+        out string error)
+    {
+        error = string.Empty;
+
+        if (port is < 1 or > 65535)
+        {
+            error = "Port must be between 1 and 65535.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            error = "Host is required.";
+            return false;
+        }
+
+        var trimmed = host.Trim();
+        if (trimmed.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ||
+            trimmed.Contains('/') ||
+            trimmed.Contains('\\') ||
+            trimmed.Contains('@'))
+        {
+            error = "Host contains invalid characters.";
+            return false;
+        }
+
+        if (IsLocalHostName(trimmed))
+        {
+            error = "Loopback, local, internal, and cloud metadata hostnames are not allowed.";
+            return false;
+        }
+
+        var candidate = trimmed.Trim('[', ']');
+        if (IPAddress.TryParse(candidate, out var literalIp))
+        {
+            if (IsPrivateOrReservedAddress(literalIp))
+            {
+                error = "Private, loopback, and link-local IP addresses are not allowed.";
+                return false;
+            }
+
+            return true;
+        }
+
+        var normalizedHost = trimmed.TrimEnd('.');
+        if (Uri.CheckHostName(normalizedHost) != UriHostNameType.Dns)
+        {
+            error = "Host must be a valid DNS hostname or public IP address.";
+            return false;
+        }
+
+        try
+        {
+            var addresses = Dns.GetHostAddresses(normalizedHost);
+            if (addresses.Any(IsPrivateOrReservedAddress))
+            {
+                error = "Host resolves to a private or reserved IP address.";
+                return false;
+            }
+        }
+        catch (SocketException)
+        {
+            // Best-effort static DNS check: connect-time TryResolveAndValidatePublicHostAsync fails closed.
+        }
+        catch (ArgumentException)
+        {
+            error = "Invalid host.";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves and validates a non-HTTP host and port immediately prior to TCP connection,
+    /// returning a safe resolved <see cref="IPAddress"/> to prevent SSRF and DNS rebinding.
+    /// </summary>
+    public static async Task<(bool IsValid, IPAddress? ResolvedAddress, string Error)> TryResolveAndValidatePublicHostAsync(
+        string? host,
+        int port,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryValidatePublicHost(host, port, out var staticError))
+        {
+            return (false, null, staticError);
+        }
+
+        var trimmed = host!.Trim();
+        var candidate = trimmed.Trim('[', ']');
+        if (IPAddress.TryParse(candidate, out var literalIp))
+        {
+            return IsPrivateOrReservedAddress(literalIp)
+                ? (false, null, "Private, loopback, and link-local IP addresses are not allowed.")
+                : (true, literalIp, string.Empty);
+        }
+
+        var normalizedHost = trimmed.TrimEnd('.');
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(normalizedHost, cancellationToken);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            return (false, null, "Host could not be resolved.");
+        }
+
+        if (addresses.Length == 0)
+        {
+            return (false, null, "Host could not be resolved.");
+        }
+
+        foreach (var address in addresses)
+        {
+            if (IsPrivateOrReservedAddress(address))
+            {
+                return (false, null, "Host resolves to a private or reserved IP address.");
+            }
+        }
+
+        return (true, addresses[0], string.Empty);
+    }
+
+    /// <summary>
     /// Creates a <see cref="SocketsHttpHandler"/> that disables automatic redirects and validates every
     /// resolved IP address immediately prior to TCP connection, preventing redirect SSRF and DNS rebinding.
     /// </summary>
@@ -330,6 +460,8 @@ public static class UrlSecurityValidator
         return first == 0 ||                                                                        // 0.0.0.0/8 unspecified
                (first == 169 && second == 254) ||                                                   // 169.254.0.0/16 link-local & AWS/Azure/GCP IMDS
                (first == 100 && second == 100 && bytes4[2] == 100 && bytes4[3] == 200) ||           // 100.100.100.200 Alibaba Cloud IMDS
+               (first == 168 && second == 63 && bytes4[2] == 129 && bytes4[3] == 16) ||             // 168.63.129.16 Azure WireServer
+               (first == 192 && second == 0 && bytes4[2] == 0) ||                                   // 192.0.0.0/24 IETF protocol assignments (incl. Oracle Cloud IMDS 192.0.0.192)
                first >= 224;                                                                        // Multicast/reserved
     }
 
@@ -340,10 +472,17 @@ public static class UrlSecurityValidator
             return true;
         }
 
-        return host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-               host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-               host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
-               host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase);
+        var normalized = host.Trim().TrimEnd('.');
+        if (normalized.Length == 0)
+        {
+            return true;
+        }
+
+        return normalized.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith(".internal", StringComparison.OrdinalIgnoreCase) ||
+               IsCloudMetadataHostName(normalized);
     }
 
     internal static bool IsPrivateOrReservedAddress(IPAddress address)
@@ -443,7 +582,9 @@ public static class UrlSecurityValidator
                first == 0 ||                                       // 0.0.0.0/8
                (first == 100 && second >= 64 && second <= 127) || // 100.64.0.0/10
                (first == 169 && second == 254) ||                 // 169.254.0.0/16
+               (first == 168 && second == 63 && bytes4[2] == 129 && bytes4[3] == 16) || // 168.63.129.16 Azure WireServer
                (first == 172 && second >= 16 && second <= 31) ||  // 172.16.0.0/12
+               (first == 192 && second == 0 && bytes4[2] == 0) || // 192.0.0.0/24 IETF protocol assignments (incl. Oracle Cloud IMDS)
                (first == 192 && second == 168) ||                 // 192.168.0.0/16
                (first == 198 && (second == 18 || second == 19)) ||// 198.18.0.0/15
                first >= 224;                                       // Multicast/reserved

@@ -34,6 +34,17 @@ public sealed class AddCustomerTagActionSettings
     public string Mode { get; set; } = "Add";
 
     [Field(
+        Label = "Store",
+        Description = "Optional Merchello store scope for workspace authorization. Leave as 'Default store' to use the default store.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.StorePicker,
+        EditorConfig = MerchelloAutomateConstants.EditorConfigs.StorePickerActionOptional,
+        SupportsBindings = true,
+        BindingMustResolve = true,
+        Group = "Advanced",
+        SortOrder = 9)]
+    public string? StoreId { get; set; }
+
+    [Field(
         Label = "Suppress Re-Triggering",
         Description = "When checked, suppresses Merchello Automate trigger bridging for this customer tag change.",
         Group = "Advanced",

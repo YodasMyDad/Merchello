@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Bevestigen van setup mislukt.",
     "noVaultedMethodAvailable": "Geen opgeslagen betaalmethode beschikbaar.",
     "failedToChargeVaultedMethod": "Belasten van opgeslagen betaalmethode mislukt.",
-    "failedToDeleteVaultedMethod": "Verwijderen van opgeslagen betaalmethode mislukt"
+    "failedToDeleteVaultedMethod": "Verwijderen van opgeslagen betaalmethode mislukt",
+    "testDisabledLiveMode": "Schakel de testmodus in bij de providerinstellingen voordat u tests uitvoert.",
+    "liveModeTestingBlocked": "Testen is uitgeschakeld zolang deze provider in de live-modus staat. Schakel de testmodus in bij de providerinstellingen."
   },
   "merchelloTax": {
     "loadingProviders": "Belastingproviders laden...",

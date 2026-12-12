@@ -16,6 +16,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
@@ -80,16 +81,17 @@ public class EmailNotificationHandler(
     #region Orders
 
     public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderCreated, notification, notification.Order.Id, "Order", token => BeginOrderStoreScopeAsync(notification.Order, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderCreated, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", token => BeginOrderStoreScopeAsync(notification.Order, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
     {
         try
         {
-            using var storeScope = await BeginOrderStoreScopeAsync(notification.Order, ct);
+            var storeScopeTarget = await ResolveOrderStoreScopeTargetAsync(notification.Order, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.OrderCustomStatusChanged, notification, notification.Order.Id, "Order", ct);
 
@@ -139,9 +141,10 @@ public class EmailNotificationHandler(
 
         try
         {
-            using var storeScope = await BeginPaymentStoreScopeAsync(notification.Payment, ct);
+            var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(notification.Payment, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
-            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.PaymentCreated, notification, notification.Payment.InvoiceId, "Payment", ct);
+            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.PaymentCreated, notification, notification.Payment.Id, "Payment", ct);
 
             // Only dispatch invoice.paid when the invoice is actually fully paid (never for partial payments)
             if (paymentService != null)
@@ -184,6 +187,9 @@ public class EmailNotificationHandler(
                 return;
             }
 
+            var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(notification.Payment, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
             if (paymentService != null)
             {
                 var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(notification.Payment.InvoiceId, ct);
@@ -201,7 +207,6 @@ public class EmailNotificationHandler(
                 paymentNotification.State[key] = value;
             }
 
-            using var storeScope = await BeginPaymentStoreScopeAsync(notification.Payment, ct);
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, notification.Payment.InvoiceId, "Invoice", ct);
 
             if (paymentNotification.State.TryGetValue(EmailsQueuedStateKey, out var emailsQueued))
@@ -229,17 +234,18 @@ public class EmailNotificationHandler(
             notification,
             notification.InvoiceId ?? Guid.Empty,
             "Invoice",
-            token => BeginPaymentFailedStoreScopeAsync(notification, token),
+            token => ResolvePaymentFailedStoreScopeTargetAsync(notification, token),
             ct);
 
     public async Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
     {
         try
         {
-            using var storeScope = await BeginPaymentStoreScopeAsync(notification.RefundPayment, ct);
+            var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(notification.RefundPayment, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
             // Dispatch to both payment and invoice topics so either configuration works
-            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.PaymentRefunded, notification, notification.RefundPayment.InvoiceId, "Payment", ct);
+            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.PaymentRefunded, notification, notification.RefundPayment.Id, "Payment", ct);
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoiceRefunded, notification, notification.RefundPayment.InvoiceId, "Invoice", ct);
         }
         catch (Exception ex)
@@ -272,7 +278,8 @@ public class EmailNotificationHandler(
     {
         try
         {
-            using var storeScope = await BeginShipmentStoreScopeAsync(notification.Shipment, ct);
+            var storeScopeTarget = await ResolveShipmentStoreScopeTargetAsync(notification.Shipment, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.ShipmentCreated, notification, notification.Shipment.Id, "Shipment", ct);
 
@@ -290,7 +297,7 @@ public class EmailNotificationHandler(
     }
 
     public Task HandleAsync(ShipmentSavedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.ShipmentUpdated, notification, notification.Shipment.Id, "Shipment", token => BeginShipmentStoreScopeAsync(notification.Shipment, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.ShipmentUpdated, notification, notification.Shipment.Id, "Shipment", token => ResolveShipmentStoreScopeTargetAsync(notification.Shipment, token), ct);
 
     public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
     {
@@ -305,7 +312,7 @@ public class EmailNotificationHandler(
 
         if (topic != null)
         {
-            await ProcessEmailsScopedAsync(topic, notification, notification.Shipment.Id, "Shipment", token => BeginShipmentStoreScopeAsync(notification.Shipment, token), ct);
+            await ProcessEmailsScopedAsync(topic, notification, notification.Shipment.Id, "Shipment", token => ResolveShipmentStoreScopeTargetAsync(notification.Shipment, token), ct);
         }
     }
 
@@ -321,22 +328,22 @@ public class EmailNotificationHandler(
     #region Checkout
 
     public Task HandleAsync(CheckoutAbandonedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandoned, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandoned, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutAbandonedFirstNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFirst, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFirst, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutAbandonedReminderNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedReminder, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedReminder, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutAbandonedFinalNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFinal, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFinal, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutRecoveredNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutRecovered, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => BeginAbandonedCheckoutStoreScopeAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutRecovered, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
 
     public Task HandleAsync(CheckoutRecoveryConvertedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutConverted, notification, notification.InvoiceId, "Invoice", token => BeginCheckoutRecoveryConvertedStoreScopeAsync(notification.InvoiceId, notification.AbandonedCheckoutId, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutConverted, notification, notification.InvoiceId, "Invoice", token => ResolveCheckoutRecoveryConvertedStoreScopeTargetAsync(notification.InvoiceId, notification.AbandonedCheckoutId, token), ct);
 
     #endregion
 
@@ -350,7 +357,7 @@ public class EmailNotificationHandler(
     #region Fulfilment
 
     public Task HandleAsync(SupplierOrderNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.FulfilmentSupplierOrder, notification, notification.OrderId, "Order", token => BeginOrderIdStoreScopeAsync(notification.OrderId, token), ct);
+        => ProcessEmailsScopedAsync(Constants.EmailTopics.FulfilmentSupplierOrder, notification, notification.OrderId, "Order", token => ResolveOrderIdStoreScopeTargetAsync(notification.OrderId, token), ct);
 
     #endregion
 
@@ -367,7 +374,9 @@ public class EmailNotificationHandler(
 
     #endregion
 
-    private async Task<IDisposable?> BeginEntityStoreScopeAsync(Guid? entityStoreId, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveEntityStoreScopeTargetAsync(
+        Guid? entityStoreId,
+        CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -376,42 +385,40 @@ public class EmailNotificationHandler(
 
         if (entityStoreId.HasValue && entityStoreId.Value != Guid.Empty)
         {
-            if (!storeContext.IsAllStoresScope && storeContext.CurrentStoreId == entityStoreId.Value)
-            {
-                return null;
-            }
-
             var store = multiStoreService != null
                 ? await multiStoreService.GetStoreByIdAsync(entityStoreId.Value, ct)
                 : null;
-            return storeContext.BeginScope(entityStoreId.Value, store?.StoreKey, store?.IsDefault ?? false);
-        }
-
-        if (!storeContext.IsAllStoresScope && storeContext.IsDefaultStore)
-        {
-            return null;
+            return (entityStoreId.Value, store?.StoreKey ?? storeContext.CurrentStoreKey, store?.IsDefault ?? false);
         }
 
         var defaultStore = multiStoreService != null
             ? await multiStoreService.GetDefaultStoreAsync(ct)
             : null;
-        return storeContext.BeginScope(
+        return (
             defaultStore?.Id ?? Guid.Empty,
             defaultStore?.StoreKey ?? StoreContext.DefaultStoreKey,
-            isDefaultStore: true);
+            true);
     }
 
-    private Task<IDisposable?> BeginAmbientOrDefaultStoreScopeAsync(CancellationToken ct)
+    private Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveAmbientOrDefaultStoreScopeTargetAsync(CancellationToken ct)
     {
-        if (storeContext == null || !storeContext.IsAllStoresScope)
+        if (storeContext == null)
         {
-            return Task.FromResult<IDisposable?>(null);
+            return Task.FromResult<(Guid StoreId, string? StoreKey, bool IsDefault)?>(null);
         }
 
-        return BeginEntityStoreScopeAsync(null, ct);
+        if (storeContext.IsAllStoresScope)
+        {
+            return ResolveEntityStoreScopeTargetAsync(null, ct);
+        }
+
+        return Task.FromResult<(Guid StoreId, string? StoreKey, bool IsDefault)?>(
+            (storeContext.CurrentStoreId, storeContext.CurrentStoreKey, storeContext.IsDefaultStore));
     }
 
-    private async Task<IDisposable?> BeginOrderStoreScopeAsync(Accounting.Models.Order order, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveOrderStoreScopeTargetAsync(
+        Accounting.Models.Order order,
+        CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -428,10 +435,12 @@ public class EmailNotificationHandler(
             entityStoreId = invoice?.StoreId;
         }
 
-        return await BeginEntityStoreScopeAsync(entityStoreId, ct);
+        return await ResolveEntityStoreScopeTargetAsync(entityStoreId, ct);
     }
 
-    private async Task<IDisposable?> BeginOrderIdStoreScopeAsync(Guid orderId, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveOrderIdStoreScopeTargetAsync(
+        Guid orderId,
+        CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -443,14 +452,16 @@ public class EmailNotificationHandler(
             var order = await invoiceService.GetOrderWithDetailsAsync(orderId, ct);
             if (order != null)
             {
-                return await BeginEntityStoreScopeAsync(order.StoreId ?? order.Invoice?.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(order.StoreId ?? order.Invoice?.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginPaymentStoreScopeAsync(Accounting.Models.Payment payment, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolvePaymentStoreScopeTargetAsync(
+        Accounting.Models.Payment payment,
+        CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -459,7 +470,7 @@ public class EmailNotificationHandler(
 
         if (payment.Invoice != null)
         {
-            return await BeginEntityStoreScopeAsync(payment.Invoice.StoreId, ct);
+            return await ResolveEntityStoreScopeTargetAsync(payment.Invoice.StoreId, ct);
         }
 
         if (payment.InvoiceId != Guid.Empty && invoiceService != null)
@@ -467,14 +478,16 @@ public class EmailNotificationHandler(
             var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, ct);
             if (invoice != null)
             {
-                return await BeginEntityStoreScopeAsync(invoice.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(invoice.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginPaymentFailedStoreScopeAsync(PaymentFailedNotification notification, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolvePaymentFailedStoreScopeTargetAsync(
+        PaymentFailedNotification notification,
+        CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -483,7 +496,7 @@ public class EmailNotificationHandler(
 
         if (notification.Invoice != null)
         {
-            return await BeginEntityStoreScopeAsync(notification.Invoice.StoreId, ct);
+            return await ResolveEntityStoreScopeTargetAsync(notification.Invoice.StoreId, ct);
         }
 
         if (notification.InvoiceId is Guid invoiceId && invoiceId != Guid.Empty && invoiceService != null)
@@ -491,14 +504,16 @@ public class EmailNotificationHandler(
             var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
             if (invoice != null)
             {
-                return await BeginEntityStoreScopeAsync(invoice.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(invoice.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginShipmentStoreScopeAsync(Shipment shipment, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveShipmentStoreScopeTargetAsync(
+        Shipment shipment,
+        CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -507,7 +522,7 @@ public class EmailNotificationHandler(
 
         if (shipment.Order != null)
         {
-            return await BeginOrderStoreScopeAsync(shipment.Order, ct);
+            return await ResolveOrderStoreScopeTargetAsync(shipment.Order, ct);
         }
 
         if (shipment.OrderId != Guid.Empty && invoiceService != null)
@@ -515,14 +530,16 @@ public class EmailNotificationHandler(
             var order = await invoiceService.GetOrderWithDetailsAsync(shipment.OrderId, ct);
             if (order != null)
             {
-                return await BeginEntityStoreScopeAsync(order.StoreId ?? order.Invoice?.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(order.StoreId ?? order.Invoice?.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginAbandonedCheckoutStoreScopeAsync(Guid abandonedCheckoutId, CancellationToken ct)
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveAbandonedCheckoutStoreScopeTargetAsync(
+        Guid abandonedCheckoutId,
+        CancellationToken ct)
     {
         if (storeContext == null)
         {
@@ -531,17 +548,27 @@ public class EmailNotificationHandler(
 
         if (abandonedCheckoutId != Guid.Empty && abandonedCheckoutService != null)
         {
+            var storeIdTask = abandonedCheckoutService.TryGetStoreIdAsync(abandonedCheckoutId, ct);
+            if (storeIdTask != null)
+            {
+                var (found, storeId) = await storeIdTask;
+                if (found)
+                {
+                    return await ResolveEntityStoreScopeTargetAsync(storeId, ct);
+                }
+            }
+
             var abandoned = await abandonedCheckoutService.GetByIdAsync(abandonedCheckoutId, ct);
             if (abandoned != null)
             {
-                return await BeginEntityStoreScopeAsync(abandoned.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(abandoned.StoreId, ct);
             }
         }
 
-        return await BeginAmbientOrDefaultStoreScopeAsync(ct);
+        return await ResolveAmbientOrDefaultStoreScopeTargetAsync(ct);
     }
 
-    private async Task<IDisposable?> BeginCheckoutRecoveryConvertedStoreScopeAsync(
+    private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveCheckoutRecoveryConvertedStoreScopeTargetAsync(
         Guid invoiceId,
         Guid abandonedCheckoutId,
         CancellationToken ct)
@@ -556,11 +583,11 @@ public class EmailNotificationHandler(
             var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
             if (invoice != null)
             {
-                return await BeginEntityStoreScopeAsync(invoice.StoreId, ct);
+                return await ResolveEntityStoreScopeTargetAsync(invoice.StoreId, ct);
             }
         }
 
-        return await BeginAbandonedCheckoutStoreScopeAsync(abandonedCheckoutId, ct);
+        return await ResolveAbandonedCheckoutStoreScopeTargetAsync(abandonedCheckoutId, ct);
     }
 
     private Task ProcessEmailsForStoreAsync<TNotification>(
@@ -570,7 +597,7 @@ public class EmailNotificationHandler(
         string entityType,
         Guid? entityStoreId,
         CancellationToken ct) where TNotification : MerchelloNotification
-        => ProcessEmailsScopedAsync(topic, notification, entityId, entityType, token => BeginEntityStoreScopeAsync(entityStoreId, token), ct);
+        => ProcessEmailsScopedAsync(topic, notification, entityId, entityType, token => ResolveEntityStoreScopeTargetAsync(entityStoreId, token), ct);
 
     private Task ProcessEmailsAmbientAsync<TNotification>(
         string topic,
@@ -578,19 +605,20 @@ public class EmailNotificationHandler(
         Guid entityId,
         string entityType,
         CancellationToken ct) where TNotification : MerchelloNotification
-        => ProcessEmailsScopedAsync(topic, notification, entityId, entityType, BeginAmbientOrDefaultStoreScopeAsync, ct);
+        => ProcessEmailsScopedAsync(topic, notification, entityId, entityType, ResolveAmbientOrDefaultStoreScopeTargetAsync, ct);
 
     private async Task ProcessEmailsScopedAsync<TNotification>(
         string topic,
         TNotification notification,
         Guid entityId,
         string entityType,
-        Func<CancellationToken, Task<IDisposable?>> beginStoreScopeAsync,
+        Func<CancellationToken, Task<(Guid StoreId, string? StoreKey, bool IsDefault)?>> resolveStoreScopeTargetAsync,
         CancellationToken ct) where TNotification : MerchelloNotification
     {
         try
         {
-            using var storeScope = await beginStoreScopeAsync(ct);
+            var storeScopeTarget = await resolveStoreScopeTargetAsync(ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             await ProcessEmailsInActiveScopeAsync(topic, notification, entityId, entityType, ct);
         }
         catch (Exception ex)

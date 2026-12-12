@@ -70,7 +70,7 @@ public static class CsvSanitizer
             return string.Empty;
         }
 
-        var sanitized = fileName.Trim()
+        var sanitized = StripControlCharacters(fileName.Trim())
             .Replace('\\', '_')
             .Replace('/', '_')
             .Replace("..", "_");
@@ -102,7 +102,7 @@ public static class CsvSanitizer
             return "/";
         }
 
-        var normalized = path.Trim().Replace('\\', '/');
+        var normalized = StripControlCharacters(path.Trim()).Replace('\\', '/');
 
         var safeSegments = normalized
             .Split('/', StringSplitOptions.RemoveEmptyEntries)
@@ -114,6 +114,41 @@ public static class CsvSanitizer
         return safeSegments.Count == 0
             ? "/"
             : "/" + string.Join("/", safeSegments);
+    }
+
+    private static string StripControlCharacters(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        var hasControl = false;
+        foreach (var c in value)
+        {
+            if (c < 0x20 || c == 0x7F)
+            {
+                hasControl = true;
+                break;
+            }
+        }
+
+        if (!hasControl)
+        {
+            return value;
+        }
+
+        Span<char> buffer = value.Length <= 256 ? stackalloc char[value.Length] : new char[value.Length];
+        var writeIndex = 0;
+        foreach (var c in value)
+        {
+            if (c >= 0x20 && c != 0x7F)
+            {
+                buffer[writeIndex++] = c;
+            }
+        }
+
+        return new string(buffer[..writeIndex]);
     }
 
     private static string CollapseRepeatedCharacter(string value, char character)

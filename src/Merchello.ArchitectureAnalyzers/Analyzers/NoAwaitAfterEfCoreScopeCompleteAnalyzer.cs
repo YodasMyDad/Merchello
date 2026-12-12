@@ -100,6 +100,15 @@ public sealed class NoAwaitAfterEfCoreScopeCompleteAnalyzer : DiagnosticAnalyzer
         ImmutableArray<IOperation> statements,
         int startIndex)
     {
+        _ = CheckSequentialStatements(context, scopeSymbol, statements, startIndex);
+    }
+
+    private static bool CheckSequentialStatements(
+        OperationAnalysisContext context,
+        ILocalSymbol scopeSymbol,
+        ImmutableArray<IOperation> statements,
+        int startIndex)
+    {
         var completedAndContinuing = false;
 
         for (var i = startIndex; i < statements.Length; i++)
@@ -108,23 +117,23 @@ public sealed class NoAwaitAfterEfCoreScopeCompleteAnalyzer : DiagnosticAnalyzer
 
             if (!completedAndContinuing)
             {
-                // If this statement is a try/finally, check whether try.Body completes the scope
-                // and either try.Body itself or try.Finally awaits before scope.Dispose()!
-                if (statement is ITryOperation tryOp)
+                if (CheckNestedStatementsForInternalAwaitAfterComplete(context, scopeSymbol, statement))
                 {
-                    if (CheckTryOperationForInternalAwaitAfterComplete(context, scopeSymbol, tryOp))
-                    {
-                        return;
-                    }
+                    return true;
+                }
 
-                    if (ContainsDisposeCallOnScope(tryOp, scopeSymbol))
+                // Stop tracking if this statement unconditionally disposes the scope (or a try/finally disposes it)
+                if (statement is ITryOperation)
+                {
+                    if (ContainsDisposeCallOnScope(statement, scopeSymbol))
                     {
-                        return;
+                        return false;
                     }
                 }
-                else if (ContainsDisposeCallOnScope(statement, scopeSymbol))
+                else if (statement is not (IConditionalOperation or ISwitchOperation or ILoopOperation) &&
+                         ContainsDisposeCallOnScope(statement, scopeSymbol))
                 {
-                    return;
+                    return false;
                 }
 
                 if (StatementCompletesScopeAndFallsThrough(statement, scopeSymbol))
@@ -138,7 +147,7 @@ public sealed class NoAwaitAfterEfCoreScopeCompleteAnalyzer : DiagnosticAnalyzer
             // If this statement disposes the scope synchronously before any await, stop tracking
             if (StatementDisposesScopeBeforeAnyAwait(statement, scopeSymbol))
             {
-                return;
+                return false;
             }
 
             var firstAwait = FindFirstAwaitOutsideNestedFunctions(statement);
@@ -148,9 +157,81 @@ public sealed class NoAwaitAfterEfCoreScopeCompleteAnalyzer : DiagnosticAnalyzer
                     DiagnosticDescriptors.NoAwaitAfterEfCoreScopeComplete,
                     firstAwait.Syntax.GetLocation(),
                     scopeSymbol.Name));
-                return;
+                return true;
             }
         }
+
+        return false;
+    }
+
+    private static bool CheckNestedStatementsForInternalAwaitAfterComplete(
+        OperationAnalysisContext context,
+        ILocalSymbol scopeSymbol,
+        IOperation statement)
+    {
+        if (statement is IAnonymousFunctionOperation or ILocalFunctionOperation)
+        {
+            return false;
+        }
+
+        switch (statement)
+        {
+            case ITryOperation tryOp:
+                return CheckTryOperationForInternalAwaitAfterComplete(context, scopeSymbol, tryOp);
+
+            case IConditionalOperation conditional:
+                if (conditional.WhenTrue is not null &&
+                    CheckOperationBranchForInternalAwaitAfterComplete(context, scopeSymbol, conditional.WhenTrue))
+                {
+                    return true;
+                }
+
+                if (conditional.WhenFalse is not null &&
+                    CheckOperationBranchForInternalAwaitAfterComplete(context, scopeSymbol, conditional.WhenFalse))
+                {
+                    return true;
+                }
+
+                return false;
+
+            case ILoopOperation loop:
+                return loop.Body is not null &&
+                       CheckOperationBranchForInternalAwaitAfterComplete(context, scopeSymbol, loop.Body);
+
+            case ISwitchOperation switchOp:
+                foreach (var switchCase in switchOp.Cases)
+                {
+                    if (CheckSequentialStatements(context, scopeSymbol, switchCase.Body, 0))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+
+            case IUsingOperation innerUsing:
+                return innerUsing.Body is not null &&
+                       CheckOperationBranchForInternalAwaitAfterComplete(context, scopeSymbol, innerUsing.Body);
+
+            case IBlockOperation nestedBlock:
+                return CheckSequentialStatements(context, scopeSymbol, nestedBlock.Operations, 0);
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool CheckOperationBranchForInternalAwaitAfterComplete(
+        OperationAnalysisContext context,
+        ILocalSymbol scopeSymbol,
+        IOperation branch)
+    {
+        if (branch is IBlockOperation block)
+        {
+            return CheckSequentialStatements(context, scopeSymbol, block.Operations, 0);
+        }
+
+        return CheckNestedStatementsForInternalAwaitAfterComplete(context, scopeSymbol, branch);
     }
 
     private static bool CheckTryOperationForInternalAwaitAfterComplete(
@@ -163,38 +244,24 @@ public sealed class NoAwaitAfterEfCoreScopeCompleteAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        // First check sequential statements inside try.Body (e.g. `try { scope.Complete(); await ...; } finally { scope.Dispose(); }`)
-        var completedInTryBody = false;
-        foreach (var bodyStmt in tryOp.Body.Operations)
+        // First check sequential statements (and nested conditionals/loops/switches) inside try.Body
+        if (CheckSequentialStatements(context, scopeSymbol, tryOp.Body.Operations, 0))
         {
-            if (!completedInTryBody)
-            {
-                if (ContainsCompleteCallOnScope(bodyStmt, scopeSymbol))
-                {
-                    completedInTryBody = true;
-                }
+            return true;
+        }
 
-                continue;
-            }
-
-            if (StatementDisposesScopeBeforeAnyAwait(bodyStmt, scopeSymbol))
+        // Check catch clauses for internal await-after-complete as well
+        foreach (var catchClause in tryOp.Catches)
+        {
+            if (catchClause.Handler is not null &&
+                CheckSequentialStatements(context, scopeSymbol, catchClause.Handler.Operations, 0))
             {
-                return false;
-            }
-
-            var bodyAwait = FindFirstAwaitOutsideNestedFunctions(bodyStmt);
-            if (bodyAwait is not null)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    DiagnosticDescriptors.NoAwaitAfterEfCoreScopeComplete,
-                    bodyAwait.Syntax.GetLocation(),
-                    scopeSymbol.Name));
                 return true;
             }
         }
 
         // Next check try.Finally when try.Body completed the scope (even if try.Body returned!)
-        if (completedInTryBody && tryOp.Finally is not null)
+        if (ContainsCompleteCallOnScope(tryOp.Body, scopeSymbol) && tryOp.Finally is not null)
         {
             foreach (var finallyStmt in tryOp.Finally.Operations)
             {

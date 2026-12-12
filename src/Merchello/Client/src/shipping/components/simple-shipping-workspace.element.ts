@@ -22,6 +22,12 @@ import { MERCHELLO_SERVICE_REGION_MODAL } from "@warehouses/modals/service-regio
 import { MERCHELLO_SHIPPING_OPTION_DETAIL_MODAL } from "@shipping/modals/shipping-option-detail-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
+import {
+  ALL_STORES_TOKEN,
+  getActiveStoreId,
+  MERCHELLO_STORE_CHANGED_EVENT,
+} from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 function createEmptyAddress(): AddressDto {
@@ -59,7 +65,24 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
+  #storeController = new MerchelloActiveStoreController(this);
   #isConnected = false;
+  #loadGeneration = 0;
+
+  #handleStoreChanged = (): void => {
+    if (!this.#isConnected) return;
+    this.#loadGeneration++;
+    this._location = null;
+    this._shippingOptions = [];
+    this._addressForm = createEmptyAddress();
+    this._errorMessage = null;
+    void this._loadData();
+  };
+
+  private get _isAllStoresScope(): boolean {
+    const activeId = (this.#storeController.activeStoreId ?? getActiveStoreId() ?? "").toLowerCase();
+    return activeId === ALL_STORES_TOKEN;
+  }
 
   constructor() {
     super();
@@ -74,15 +97,28 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._loadData();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   private async _loadData(): Promise<void> {
+    const generation = ++this.#loadGeneration;
+
+    if (this._isAllStoresScope) {
+      this._location = null;
+      this._shippingOptions = [];
+      this._addressForm = createEmptyAddress();
+      this._errorMessage = null;
+      this._isLoading = false;
+      return;
+    }
+
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -92,7 +128,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       MerchelloApi.getLocalityCountries(),
     ]);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
 
     if (countriesResult.data) {
       this._countries = countriesResult.data;
@@ -122,7 +158,7 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
       MerchelloApi.getShippingOptions(),
     ]);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
 
     if (detailResult.error || !detailResult.data) {
       this._errorMessage =
@@ -385,6 +421,25 @@ export class MerchelloSimpleShippingWorkspaceElement extends UmbElementMixin(Lit
   }
 
   private _renderBody() {
+    if (this._isAllStoresScope) {
+      return html`
+        <uui-box
+          headline=${localizeTerm(
+            this,
+            "merchelloSettings_selectStoreToConfigureHeadline",
+            "Select a Store to Configure",
+          )}>
+          <p class="section-description">
+            ${localizeTerm(
+              this,
+              "merchelloSettings_allStoresIntro",
+              "Store settings — including base currency, store identity, checkout branding, policies, email theme, order statuses, and document templates — are configured individually per store. Choose a store below to edit its settings.",
+            )}
+          </p>
+        </uui-box>
+      `;
+    }
+
     if (this._isLoading) {
       return html`<div class="loading"><uui-loader></uui-loader></div>`;
     }

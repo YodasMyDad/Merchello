@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Merchello.Core.Shared.Security;
 using Merchello.Core.Shipping.Providers.FedEx.Models;
 
 namespace Merchello.Core.Shipping.Providers.FedEx;
@@ -56,10 +57,8 @@ public class FedExApiClient : IDisposable
         _useSandbox = useSandbox;
         _tokenCacheKey = ComputeTokenCacheKey(BaseUrl, clientId, clientSecret, grantType, childKey, childSecret);
 
-        var handler = new HttpClientHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        };
+        var handler = UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli);
         _httpClient = new HttpClient(handler);
         _ownsHttpClient = true;
     }

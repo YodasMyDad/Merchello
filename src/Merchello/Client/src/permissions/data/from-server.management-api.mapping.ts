@@ -112,6 +112,7 @@ export class MerchelloRefundCapPermissionFromManagementApiDataMapping
       isUnlimited,
       maxRefundAmount,
       enforcePerInvoiceCumulative,
+      currencyCode: isUnlimited ? undefined : (data.currencyCode ?? undefined),
       verbs: verbs.length > 0 ? [...verbs] : [normalizedVerb],
     };
   }

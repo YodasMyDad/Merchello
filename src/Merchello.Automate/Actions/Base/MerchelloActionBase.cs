@@ -564,8 +564,10 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
 
     /// <summary>
     /// Enters an explicit <see cref="IStoreContext"/> scope when an Automate action specifies an optional StoreId or StoreKey.
-    /// Prefer <see cref="RunInOptionalStoreScopeAsync"/> when calling code that opens nested DI scopes.
+    /// Prefer <see cref="RunInOptionalStoreScopeAsync"/> — calling <see cref="IStoreContext.BeginScope"/> inside an async method
+    /// causes <see cref="AsyncLocal{T}"/> scope changes to revert on return.
     /// </summary>
+    [Obsolete("Use RunInOptionalStoreScopeAsync instead. Calling BeginScope inside an async method causes AsyncLocal<T> store scope reversion across nested DI scopes.", error: false)]
     protected static async Task<(IDisposable? StoreScope, ActionResult? Failure)> EnterOptionalStoreScopeAsync(
         IServiceProvider scopedServices,
         string? storeIdOrKey,

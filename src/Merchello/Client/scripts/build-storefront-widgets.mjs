@@ -36,7 +36,7 @@ for (const widget of widgets) {
       },
       outDir: resolve(clientRoot, "../wwwroot/App_Plugins/Merchello/js/storefront"),
       emptyOutDir: false,
-      sourcemap: true,
+      sourcemap: process.env.MERCHELLO_SOURCEMAPS === "true",
       minify: "esbuild",
       rollupOptions: {
         external: [],

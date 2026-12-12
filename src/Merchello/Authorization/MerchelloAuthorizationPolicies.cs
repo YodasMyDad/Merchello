@@ -63,6 +63,7 @@ public static class MerchelloAuthorizationPolicies
     public const string OrdersWriteOrCustomersRead = nameof(OrdersWriteOrCustomersRead);
     public const string DiscountsReadOrReportsRead = nameof(DiscountsReadOrReportsRead);
     public const string CustomersReadOrDiscountsWrite = nameof(CustomersReadOrDiscountsWrite);
+    public const string CustomersReadOrDiscountsWriteOrCatalogRead = nameof(CustomersReadOrDiscountsWriteOrCatalogRead);
     public const string SettingsReadOrProvidersManage = nameof(SettingsReadOrProvidersManage);
     public const string SettingsReadOrSettingsWriteOrProvidersManage = nameof(SettingsReadOrSettingsWriteOrProvidersManage);
     public const string SettingsReadOrCatalogReadOrOrdersRead = nameof(SettingsReadOrCatalogReadOrOrdersRead);
@@ -156,6 +157,12 @@ public static class MerchelloAuthorizationPolicies
             options,
             CustomersReadOrDiscountsWrite,
             [MerchelloPermissions.Customers.Read, MerchelloPermissions.Discounts.Write],
+            requireAll: false);
+
+        AddCompositePolicy(
+            options,
+            CustomersReadOrDiscountsWriteOrCatalogRead,
+            [MerchelloPermissions.Customers.Read, MerchelloPermissions.Discounts.Write, MerchelloPermissions.Catalog.Read],
             requireAll: false);
 
         AddCompositePolicy(

@@ -308,10 +308,6 @@ export interface OrderListItemDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
-  /** General-purpose extended data properties bound to Backoffice order property extensions */
-  extendedData?: Record<string, unknown>;
-  /** Server-only protected extended data keys rendered read-only in Backoffice */
-  protectedExtendedData?: Record<string, string>;
 }
 
 /** Invoice source tracking for analytics and auditing */
@@ -425,14 +421,6 @@ export interface OrderDetailDto {
   canFulfill: boolean;
   /** Whether the customer has exceeded their credit limit */
   creditLimitExceeded?: boolean;
-  /** Optional merchant-defined custom order sub-status ID */
-  customOrderStatusId?: string | null;
-  /** Optional merchant-defined custom order sub-status alias */
-  customOrderStatusAlias?: string | null;
-  /** Optional merchant-defined custom order sub-status name */
-  customOrderStatusName?: string | null;
-  /** Optional merchant-defined custom order sub-status color hex */
-  customOrderStatusColorHex?: string | null;
   /** General-purpose extended data properties bound to Backoffice order property extensions */
   extendedData?: Record<string, unknown>;
   /** Server-only protected extended data keys rendered read-only in Backoffice */
@@ -487,10 +475,6 @@ export interface FulfillmentOrderDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
-  /** General-purpose extended data properties bound to Backoffice order property extensions */
-  extendedData?: Record<string, unknown>;
-  /** Server-only protected extended data keys rendered read-only in Backoffice */
-  protectedExtendedData?: Record<string, string>;
 }
 
 export interface CustomOrderStatusDto {
@@ -995,6 +979,8 @@ export interface InvoiceForEditDto {
   creditDue?: number;
   /** Whether invoice is already tax-exempt */
   isTaxExempt?: boolean;
+  /** Whether invoice uses tax-inclusive (gross) catalog pricing */
+  pricesIncludeTax?: boolean;
 }
 
 /** Order data for editing */

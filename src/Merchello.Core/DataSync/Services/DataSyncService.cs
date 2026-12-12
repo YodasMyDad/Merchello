@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Adapters.Interfaces;
@@ -40,7 +43,8 @@ public class DataSyncService(
     IOptions<DataSyncSettings> options,
     ILogger<DataSyncService> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICustomerService? customerService = null) : IDataSyncService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -48,6 +52,17 @@ public class DataSyncService(
         PropertyNameCaseInsensitive = true,
         WriteIndented = false
     };
+
+    private static readonly ConcurrentDictionary<Guid, byte> ActiveReverts = new();
+
+    /// <summary>
+    /// A revert claim (<see cref="DataSyncRun.RevertedAtUtc"/> set while the status never reached
+    /// <see cref="DataSyncRunStatus.Reverted"/>) older than this was abandoned by a crashed process and may be taken over.
+    /// A live revert refreshes its claim every <see cref="RevertClaimHeartbeatInterval"/>.
+    /// </summary>
+    private static readonly TimeSpan StaleRevertClaimThreshold = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan RevertClaimHeartbeatInterval = TimeSpan.FromMinutes(5);
+    private const int StageMessageMaxLength = 500;
 
     private readonly DataSyncSettings _settings = options.Value;
     private readonly List<IImportSourceAdapter> _adapters = adapters.ToList();
@@ -58,8 +73,7 @@ public class DataSyncService(
     {
         var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         var (allowedProductRootIds, allowedWarehouseIds) = await ResolveAllowedCatalogAndWarehouseIdsAsync(cancellationToken);
-        var isRestrictedStoreScope = storeContext is { IsMultiStoreActive: true } &&
-                                     !storeContext.GetScopeFilter().IsUnrestrictedAllStores;
+        var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var overview = await scope.ExecuteWithContextAsync(async db =>
@@ -96,20 +110,30 @@ public class DataSyncService(
             int addressCount;
             if (isRestrictedStoreScope)
             {
-                var storeCustomerIds = scopedInvoices
-                    .Select(i => i.CustomerId)
-                    .Distinct();
+                var storeInvoiceCustomerIds = scopedInvoices
+                    .Select(i => i.CustomerId);
+                var storeRunIdsForCustomers = db.DataSyncRuns.AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .Select(r => r.Id);
+                var storeCreatedCustomerIds = db.DataSyncRunRecords.AsNoTracking()
+                    .Where(r => r.EntityKind == "Customer" &&
+                                r.Action == DataSyncRecordAction.Created &&
+                                storeRunIdsForCustomers.Contains(r.RunId))
+                    .Select(r => r.EntityId);
                 customerCount = await db.Customers.AsNoTracking()
-                    .Where(c => storeCustomerIds.Contains(c.Id))
+                    .Where(c => !c.IsAnonymized &&
+                                (storeInvoiceCustomerIds.Contains(c.Id) ||
+                                 storeCreatedCustomerIds.Contains(c.Id)))
                     .CountAsync(cancellationToken);
                 addressCount = await db.CustomerAddresses.AsNoTracking()
-                    .Where(a => storeCustomerIds.Contains(a.CustomerId))
+                    .Where(a => storeInvoiceCustomerIds.Contains(a.CustomerId) ||
+                                storeCreatedCustomerIds.Contains(a.CustomerId))
                     .CountAsync(cancellationToken);
             }
             else
             {
-                customerCount = await db.Customers.CountAsync(cancellationToken);
-                addressCount = await db.CustomerAddresses.CountAsync(cancellationToken);
+                customerCount = await db.Customers.AsNoTracking().CountAsync(c => !c.IsAnonymized, cancellationToken);
+                addressCount = await db.CustomerAddresses.AsNoTracking().CountAsync(cancellationToken);
             }
 
             var scopedRuns = db.DataSyncRuns.AsNoTracking().ApplyStoreScope(storeContext, r => r.StoreId);
@@ -205,6 +229,7 @@ public class DataSyncService(
             parameters.SourceAdapterAlias,
             parameters.RequestedByUserId,
             parameters.RequestedByUserName,
+            parameters.AllowedEntityTypes,
             cancellationToken);
     }
 
@@ -269,7 +294,8 @@ public class DataSyncService(
             ShopifyAdminApiSourceAdapter.AdapterAlias,
             requestedByUserId,
             requestedByUserName,
-            cancellationToken);
+            allowedEntityTypes: null,
+            cancellationToken: cancellationToken);
     }
 
     public async Task<DataSyncSessionDto?> GetSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
@@ -970,200 +996,602 @@ public class DataSyncService(
     {
         var result = new CrudResult<DataSyncRunDto>();
 
-        List<DataSyncRunRecord> records;
-        DataSyncRun? run;
-
-        using (var scope = efCoreScopeProvider.CreateScope())
+        if (!ActiveReverts.TryAdd(runId, 0))
         {
-            (run, records) = await scope.ExecuteWithContextAsync(async db =>
-            {
-                var r = await db.DataSyncRuns
-                    .ApplyStoreScope(storeContext, x => x.StoreId)
-                    .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken);
-                if (r == null)
-                {
-                    return ((DataSyncRun?)null, new List<DataSyncRunRecord>());
-                }
-
-                var recs = await db.DataSyncRunRecords
-                    .Where(x => x.RunId == runId)
-                    .OrderByDescending(x => x.DateCreatedUtc)
-                    .ToListAsync(cancellationToken);
-                return ((DataSyncRun?)r, recs);
-            });
-            scope.Complete();
-        }
-
-        if (run == null)
-        {
-            result.AddErrorMessage("Run not found.");
+            result.AddErrorMessage("A revert operation is already in progress for this run.");
             return result;
         }
 
-        if (run.Direction != DataSyncDirection.Import ||
-            run.Status is not (DataSyncRunStatus.Completed or DataSyncRunStatus.CompletedWithErrors or DataSyncRunStatus.Cancelled or DataSyncRunStatus.Failed))
+        var revertClaimedInDb = false;
+        try
         {
-            result.AddErrorMessage("Only completed, failed, or cancelled import runs can be reverted.");
-            return result;
-        }
+            List<DataSyncRunRecord> records;
+            DataSyncRun? run;
 
-        var revertStoreTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, cancellationToken);
-        using var revertStoreScope = storeContext.BeginResolvedStoreScope(revertStoreTarget);
-
-        var revertedCount = 0;
-
-        // 1. Revert created Invoices first (cascades Orders, LineItems, Payments, Shipments)
-        var createdInvoiceIds = records
-            .Where(r => r.EntityKind == "Invoice" && r.Action == DataSyncRecordAction.Created)
-            .Select(r => r.EntityId)
-            .Distinct()
-            .ToList();
-
-        if (createdInvoiceIds.Count > 0)
-        {
-            using var scope = efCoreScopeProvider.CreateScope();
-            revertedCount += await scope.ExecuteWithContextAsync(async db =>
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var count = 0;
-                foreach (var chunk in createdInvoiceIds.Chunk(100))
+                (run, records, revertClaimedInDb) = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    var invoices = await db.Invoices
-                        .ApplyStoreScope(storeContext, i => i.StoreId)
-                        .AsSplitQuery()
-                        .Include(i => i.Orders!)
-                            .ThenInclude(o => o.LineItems)
-                        .Include(i => i.Orders!)
-                            .ThenInclude(o => o.Shipments)
-                        .Include(i => i.Payments)
-                        .Where(i => chunk.Contains(i.Id))
-                        .ToListAsync(cancellationToken);
-
-                    db.Invoices.RemoveRange(invoices);
-                    count += invoices.Count;
-                }
-
-                await db.SaveChangesAsync(cancellationToken);
-                return count;
-            });
-            scope.Complete();
-        }
-
-        // 2. Revert created Customers (only if they have no remaining invoices)
-        var createdCustomerIds = records
-            .Where(r => r.EntityKind == "Customer" && r.Action == DataSyncRecordAction.Created)
-            .Select(r => r.EntityId)
-            .Distinct()
-            .ToList();
-
-        if (createdCustomerIds.Count > 0)
-        {
-            using var scope = efCoreScopeProvider.CreateScope();
-            revertedCount += await scope.ExecuteWithContextAsync(async db =>
-            {
-                var count = 0;
-                foreach (var chunk in createdCustomerIds.Chunk(100))
-                {
-                    var referencedCustomerIds = await db.Invoices.AsNoTracking()
-                        .Where(i => chunk.Contains(i.CustomerId))
-                        .Select(i => i.CustomerId)
-                        .Distinct()
-                        .ToListAsync(cancellationToken);
-
-                    var deletableIds = chunk.Except(referencedCustomerIds).ToList();
-                    if (deletableIds.Count == 0)
+                    var r = await db.DataSyncRuns
+                        .ApplyStoreScope(storeContext, x => x.StoreId)
+                        .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken);
+                    if (r == null)
                     {
+                        return ((DataSyncRun?)null, new List<DataSyncRunRecord>(), false);
+                    }
+
+                    if (r.Direction != DataSyncDirection.Import ||
+                        r.Status is not (DataSyncRunStatus.Completed or DataSyncRunStatus.CompletedWithErrors or DataSyncRunStatus.Cancelled or DataSyncRunStatus.Failed))
+                    {
+                        return ((DataSyncRun?)r, new List<DataSyncRunRecord>(), false);
+                    }
+
+                    // Atomically claim the run for revert across nodes. An unclaimed run (RevertedAtUtc == null) can be
+                    // claimed, and so can a claim abandoned by a crashed revert: still un-reverted and not refreshed
+                    // for longer than StaleRevertClaimThreshold (a live revert keeps its claim fresh).
+                    var claimedAtUtc = DateTime.UtcNow;
+                    var staleClaimCutoffUtc = claimedAtUtc - StaleRevertClaimThreshold;
+                    var claimedRows = await db.DataSyncRuns
+                        .Where(x => x.Id == runId &&
+                                    x.Direction == DataSyncDirection.Import &&
+                                    (x.Status == DataSyncRunStatus.Completed ||
+                                     x.Status == DataSyncRunStatus.CompletedWithErrors ||
+                                     x.Status == DataSyncRunStatus.Cancelled ||
+                                     x.Status == DataSyncRunStatus.Failed) &&
+                                    (x.RevertedAtUtc == null || x.RevertedAtUtc < staleClaimCutoffUtc))
+                        .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(x => x.RevertedAtUtc, claimedAtUtc)
+                                .SetProperty(x => x.StageMessage, "Reverting..."),
+                            cancellationToken);
+
+                    if (claimedRows != 1)
+                    {
+                        return ((DataSyncRun?)r, new List<DataSyncRunRecord>(), false);
+                    }
+
+                    var recs = await db.DataSyncRunRecords
+                        .Where(x => x.RunId == runId)
+                        .OrderByDescending(x => x.DateCreatedUtc)
+                        .ToListAsync(cancellationToken);
+                    return ((DataSyncRun?)r, recs, true);
+                });
+                scope.Complete();
+            }
+
+            if (run == null)
+            {
+                result.AddErrorMessage("Run not found.");
+                return result;
+            }
+
+            if (run.Direction != DataSyncDirection.Import ||
+                run.Status is not (DataSyncRunStatus.Completed or DataSyncRunStatus.CompletedWithErrors or DataSyncRunStatus.Cancelled or DataSyncRunStatus.Failed))
+            {
+                result.AddErrorMessage("Only completed, failed, or cancelled import runs can be reverted.");
+                return result;
+            }
+
+            if (!revertClaimedInDb)
+            {
+                result.AddErrorMessage("This run is already being reverted or has already been reverted.");
+                return result;
+            }
+
+            var revertStoreTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, cancellationToken);
+            using var revertStoreScope = storeContext.BeginResolvedStoreScope(revertStoreTarget);
+
+            var tally = new RevertTally();
+            var claimRefreshedUtc = DateTime.UtcNow;
+
+            // 0. Updated records carry no before-image, so their previous values cannot be restored.
+            //    Count them (and any created kind this method does not handle) so the outcome never reads as a clean rollback.
+            var createdEntities = records
+                .Where(r => r.Action == DataSyncRecordAction.Created)
+                .Select(r => (r.EntityKind, r.EntityId))
+                .ToHashSet();
+            foreach (var updatedKind in records
+                         .Where(r => r.Action == DataSyncRecordAction.Updated &&
+                                     r.EntityKind != "InventoryStock" &&
+                                     !createdEntities.Contains((r.EntityKind, r.EntityId)))
+                         .GroupBy(r => r.EntityKind, StringComparer.Ordinal))
+            {
+                tally.Skip(
+                    $"updated {DescribeRevertRecordKind(updatedKind.Key)} record(s) whose previous values were not stored",
+                    updatedKind.Select(r => r.EntityId).Distinct().Count());
+            }
+
+            tally.Skip(
+                "created record(s) of a kind that cannot be reverted",
+                records.Count(r => r.Action == DataSyncRecordAction.Created &&
+                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot")));
+
+            // 1. Revert created Invoices first (cascades Orders, LineItems, Shipments and the payments the import created).
+            //    An invoice that gained payments, shipments, returns or subscription links after the import is kept:
+            //    deleting it would destroy real financial history (Return / SubscriptionInvoice FKs also restrict the delete).
+            var invoiceImportedAtUtc = records
+                .Where(r => r.EntityKind == "Invoice" && r.Action == DataSyncRecordAction.Created)
+                .GroupBy(r => r.EntityId)
+                .ToDictionary(g => g.Key, g => g.Min(r => r.DateCreatedUtc));
+
+            if (invoiceImportedAtUtc.Count > 0)
+            {
+                int removedInvoices;
+                int keptInvoices;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (removedInvoices, keptInvoices) = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        var kept = 0;
+                        foreach (var chunk in invoiceImportedAtUtc.Keys.Chunk(100))
+                        {
+                            var invoices = await db.Invoices
+                                .ApplyStoreScope(storeContext, i => i.StoreId)
+                                .AsSplitQuery()
+                                .Include(i => i.Orders!)
+                                    .ThenInclude(o => o.LineItems)
+                                .Include(i => i.Orders!)
+                                    .ThenInclude(o => o.Shipments)
+                                .Include(i => i.Payments)
+                                .Where(i => chunk.Contains(i.Id))
+                                .ToListAsync(cancellationToken);
+
+                            var returnedInvoiceIds = (await db.Returns.AsNoTracking()
+                                    .Where(r => chunk.Contains(r.InvoiceId))
+                                    .Select(r => r.InvoiceId)
+                                    .Distinct()
+                                    .ToListAsync(cancellationToken))
+                                .ToHashSet();
+                            var subscriptionInvoiceIds = (await db.SubscriptionInvoices.AsNoTracking()
+                                    .Where(si => chunk.Contains(si.InvoiceId))
+                                    .Select(si => si.InvoiceId)
+                                    .Distinct()
+                                    .ToListAsync(cancellationToken))
+                                .ToHashSet();
+
+                            foreach (var invoice in invoices)
+                            {
+                                if (returnedInvoiceIds.Contains(invoice.Id) ||
+                                    subscriptionInvoiceIds.Contains(invoice.Id) ||
+                                    HasPostImportActivity(invoice, invoiceImportedAtUtc[invoice.Id]))
+                                {
+                                    kept++;
+                                    continue;
+                                }
+
+                                db.Invoices.Remove(invoice);
+                                removed++;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return (removed, kept);
+                    });
+                    scope.Complete();
+                }
+
+                tally.Reverted += removedInvoices;
+                tally.Skip(
+                    "imported invoice(s) with payments, shipments, returns or subscription links recorded after the import",
+                    keptInvoices);
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
+            // 2. Revert created Customers (ONLY when zero financial/member/operational history exists).
+            //    The delete goes through ICustomerService so unenforced references (segment members, abandoned checkouts,
+            //    discount usages, upsell events...) are cleaned up and the customer notifications are published.
+            var createdCustomerIds = records
+                .Where(r => r.EntityKind == "Customer" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            if (createdCustomerIds.Count > 0)
+            {
+                List<Guid> deletableCustomerIds;
+                int keptCustomers;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (deletableCustomerIds, keptCustomers) = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        List<Guid> deletable = [];
+                        var kept = 0;
+                        foreach (var chunk in createdCustomerIds.Chunk(100))
+                        {
+                            var protectedIds = new HashSet<Guid>();
+
+                            foreach (var id in await db.Invoices.AsNoTracking()
+                                .Where(i => chunk.Contains(i.CustomerId))
+                                .Select(i => i.CustomerId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.DraftOrders.AsNoTracking()
+                                .Where(d => d.CustomerId.HasValue && chunk.Contains(d.CustomerId.Value))
+                                .Select(d => d.CustomerId!.Value).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.GiftCards.AsNoTracking()
+                                .Where(g => (g.PurchasedByCustomerId.HasValue && chunk.Contains(g.PurchasedByCustomerId.Value)) ||
+                                            (g.IssuedToCustomerId.HasValue && chunk.Contains(g.IssuedToCustomerId.Value)))
+                                .Select(g => new { g.PurchasedByCustomerId, g.IssuedToCustomerId })
+                                .ToListAsync(cancellationToken))
+                            {
+                                if (id.PurchasedByCustomerId.HasValue) protectedIds.Add(id.PurchasedByCustomerId.Value);
+                                if (id.IssuedToCustomerId.HasValue) protectedIds.Add(id.IssuedToCustomerId.Value);
+                            }
+
+                            foreach (var id in await db.Subscriptions.AsNoTracking()
+                                .Where(s => chunk.Contains(s.CustomerId))
+                                .Select(s => s.CustomerId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.SavedPaymentMethods.AsNoTracking()
+                                .Where(spm => chunk.Contains(spm.CustomerId))
+                                .Select(spm => spm.CustomerId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.Baskets.AsNoTracking()
+                                .Where(b => b.CustomerId.HasValue && chunk.Contains(b.CustomerId.Value))
+                                .Select(b => b.CustomerId!.Value).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            // Never hard-delete member-linked customers
+                            var existingCustomers = await db.Customers.AsNoTracking()
+                                .Where(c => chunk.Contains(c.Id))
+                                .Select(c => new { c.Id, c.MemberKey })
+                                .ToListAsync(cancellationToken);
+                            foreach (var existingCustomer in existingCustomers)
+                            {
+                                if (existingCustomer.MemberKey != null || protectedIds.Contains(existingCustomer.Id))
+                                {
+                                    kept++;
+                                }
+                                else
+                                {
+                                    deletable.Add(existingCustomer.Id);
+                                }
+                            }
+                        }
+
+                        return (deletable, kept);
+                    });
+                    scope.Complete();
+                }
+
+                // ICustomerService.DeleteAsync opens its own short scopes and re-checks its financial/legal blockers
+                var unavailableCustomers = 0;
+                foreach (var customerId in deletableCustomerIds)
+                {
+                    if (customerService == null)
+                    {
+                        unavailableCustomers++;
                         continue;
                     }
 
-                    var addresses = await db.CustomerAddresses.Where(a => deletableIds.Contains(a.CustomerId)).ToListAsync(cancellationToken);
-                    db.CustomerAddresses.RemoveRange(addresses);
+                    var deleteResult = await customerService.DeleteAsync(customerId, cancellationToken);
+                    if (deleteResult.Success)
+                    {
+                        tally.Reverted++;
+                    }
+                    else
+                    {
+                        keptCustomers++;
+                    }
 
-                    var customers = await db.Customers.Where(c => deletableIds.Contains(c.Id)).ToListAsync(cancellationToken);
-                    db.Customers.RemoveRange(customers);
-                    count += customers.Count;
+                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
-                return count;
-            });
-            scope.Complete();
-        }
-
-        // 3. Revert created ProductRoots (via IProductService if not referenced by order line items)
-        var createdRootIds = records
-            .Where(r => r.EntityKind == "ProductRoot" && r.Action == DataSyncRecordAction.Created)
-            .Select(r => r.EntityId)
-            .Distinct()
-            .ToList();
-
-        foreach (var rootId in createdRootIds)
-        {
-            var deleteRes = await productService.DeleteProductRoot(rootId, cancellationToken);
-            if (deleteRes.Success)
-            {
-                revertedCount++;
+                tally.Skip("imported customer(s) with order, payment, account or other history", keptCustomers);
+                tally.Skip("imported customer(s) left in place because the customer service is unavailable", unavailableCustomers);
             }
-        }
 
-        // 4. Restore previous InventoryStock levels (encoded in ExternalKey as stock:{rootId}:{warehouseId}:{prevStock})
-        var stockRecords = records
-            .Where(r => r.EntityKind == "InventoryStock" &&
-                        r.Action == DataSyncRecordAction.Updated &&
-                        !string.IsNullOrWhiteSpace(r.ExternalKey) &&
-                        r.ExternalKey.StartsWith("stock:", StringComparison.Ordinal))
-            .ToList();
+            // 3. Revert created ProductRoots (via IProductService if not referenced by order line items)
+            var createdRootIds = records
+                .Where(r => r.EntityKind == "ProductRoot" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
 
-        foreach (var sr in stockRecords)
-        {
-            var parts = sr.ExternalKey!.Split(':');
-            if (parts.Length == 4 &&
-                Guid.TryParse(parts[1], out var prId) &&
-                Guid.TryParse(parts[2], out var whId) &&
-                int.TryParse(parts[3], CultureInfo.InvariantCulture, out var prevStock))
+            if (createdRootIds.Count > 0)
             {
-                var restoreRes = await productService.UpdateVariant(prId, sr.EntityId, new UpdateVariantDto
+                // Roots already removed (by an earlier interrupted revert or by hand) are not failures
+                HashSet<Guid> existingRootIds;
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    WarehouseStock =
-                    [
-                        new UpdateWarehouseStockDto
+                    existingRootIds = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var found = new HashSet<Guid>();
+                        foreach (var chunk in createdRootIds.Chunk(100))
                         {
-                            WarehouseId = whId,
-                            Stock = prevStock,
-                            TrackStock = true
+                            foreach (var id in await db.RootProducts.AsNoTracking()
+                                .Where(r => chunk.Contains(r.Id))
+                                .Select(r => r.Id).ToListAsync(cancellationToken))
+                            {
+                                found.Add(id);
+                            }
                         }
-                    ]
-                }, cancellationToken);
 
-                if (restoreRes.Success)
+                        return found;
+                    });
+                    scope.Complete();
+                }
+
+                var keptRoots = 0;
+                foreach (var rootId in createdRootIds.Where(existingRootIds.Contains))
                 {
-                    revertedCount++;
+                    var deleteRes = await productService.DeleteProductRoot(rootId, cancellationToken);
+                    if (deleteRes.Success)
+                    {
+                        tally.Reverted++;
+                    }
+                    else
+                    {
+                        keptRoots++;
+                    }
+
+                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+                }
+
+                tally.Skip("imported product(s) that could not be deleted", keptRoots);
+            }
+
+            if (records.Any(r => r.EntityKind == "ProductRoot"))
+            {
+                tally.Note("Product types, collections, tax groups and media created by the import are not removed.");
+            }
+
+            // 4. Restore previous InventoryStock levels + TrackStock. The before-image is only written back while the row
+            //    is still exactly as this run left it: a row a LATER run imported, or whose level changed since (sales,
+            //    manual edits), is left alone. ReorderPoint / ReorderQuantity are never touched by the import, so the
+            //    revert keeps whatever they are now.
+            var stockRecords = records
+                .Where(r => r.EntityKind == "InventoryStock" && r.Action == DataSyncRecordAction.Updated)
+                .ToList();
+
+            if (stockRecords.Count > 0)
+            {
+                // records are ordered newest first: entries[0] holds the level this run last imported for a row,
+                // entries[^1] holds the level the row had before this run first touched it
+                var stockRows = new Dictionary<(Guid ProductId, Guid WarehouseId), List<(DataSyncRunRecord Record, StockRecordKey Key)>>();
+                var unreadableStockRecords = 0;
+                foreach (var stockRecord in stockRecords)
+                {
+                    var key = ParseStockRecordKey(stockRecord.ExternalKey);
+                    if (key == null)
+                    {
+                        unreadableStockRecords++;
+                        continue;
+                    }
+
+                    var rowKey = (stockRecord.EntityId, key.WarehouseId);
+                    if (!stockRows.TryGetValue(rowKey, out var entries))
+                    {
+                        stockRows[rowKey] = entries = [];
+                    }
+
+                    entries.Add((stockRecord, key));
+                }
+
+                // Stock records other inventory imports wrote for the same rows (only runs that finished after this one
+                // started can be later than it)
+                var runStartedUtc = run.StartedAtUtc ?? run.DateCreatedUtc;
+                Dictionary<(Guid ProductId, Guid WarehouseId), List<(DateTime CreatedUtc, bool RunReverted)>> otherRunTouches;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    otherRunTouches = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var touches = new Dictionary<(Guid ProductId, Guid WarehouseId), List<(DateTime CreatedUtc, bool RunReverted)>>();
+                        var otherRuns = await db.DataSyncRuns.AsNoTracking()
+                            .Where(r => r.Id != runId &&
+                                        r.Direction == DataSyncDirection.Import &&
+                                        r.EntityType == DataSyncEntityType.Inventory &&
+                                        (r.CompletedAtUtc == null || r.CompletedAtUtc >= runStartedUtc))
+                            .Select(r => new { r.Id, r.Status })
+                            .ToListAsync(cancellationToken);
+
+                        foreach (var runChunk in otherRuns.Chunk(100))
+                        {
+                            var otherRunIds = runChunk.Select(r => r.Id).ToList();
+                            var revertedRunIds = runChunk
+                                .Where(r => r.Status == DataSyncRunStatus.Reverted)
+                                .Select(r => r.Id)
+                                .ToHashSet();
+                            var otherRecords = await db.DataSyncRunRecords.AsNoTracking()
+                                .Where(r => otherRunIds.Contains(r.RunId) && r.EntityKind == "InventoryStock")
+                                .Select(r => new { r.RunId, r.EntityId, r.ExternalKey, r.DateCreatedUtc })
+                                .ToListAsync(cancellationToken);
+
+                            foreach (var otherRecord in otherRecords)
+                            {
+                                var otherKey = ParseStockRecordKey(otherRecord.ExternalKey);
+                                if (otherKey == null)
+                                {
+                                    continue;
+                                }
+
+                                var rowKey = (otherRecord.EntityId, otherKey.WarehouseId);
+                                if (!stockRows.ContainsKey(rowKey))
+                                {
+                                    continue;
+                                }
+
+                                if (!touches.TryGetValue(rowKey, out var rowTouches))
+                                {
+                                    touches[rowKey] = rowTouches = [];
+                                }
+
+                                rowTouches.Add((otherRecord.DateCreatedUtc, revertedRunIds.Contains(otherRecord.RunId)));
+                            }
+                        }
+
+                        return touches;
+                    });
+                    scope.Complete();
+                }
+
+                var touchedByLaterRun = 0;
+                var changedSinceImport = 0;
+                var failedStockRestores = 0;
+
+                foreach (var rowChunk in stockRows.Chunk(100))
+                {
+                    // Read the live levels right before writing this chunk (never from a snapshot taken at the start)
+                    var chunkProductIds = rowChunk.Select(r => r.Key.ProductId).Distinct().ToList();
+                    Dictionary<(Guid ProductId, Guid WarehouseId), (int Stock, bool TrackStock, int? ReorderPoint, int? ReorderQuantity)> liveLevels;
+                    using (var scope = efCoreScopeProvider.CreateScope())
+                    {
+                        liveLevels = await scope.ExecuteWithContextAsync(async db =>
+                            (await db.ProductWarehouses.AsNoTracking()
+                                .Where(pw => chunkProductIds.Contains(pw.ProductId))
+                                .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.Stock, pw.TrackStock, pw.ReorderPoint, pw.ReorderQuantity })
+                                .ToListAsync(cancellationToken))
+                            .ToDictionary(
+                                pw => (pw.ProductId, pw.WarehouseId),
+                                pw => (pw.Stock, pw.TrackStock, pw.ReorderPoint, pw.ReorderQuantity)));
+                        scope.Complete();
+                    }
+
+                    foreach (var (rowKey, entries) in rowChunk)
+                    {
+                        var lastImport = entries[0];
+                        var beforeImage = entries[^1].Key;
+                        var importedStock = lastImport.Key.ImportedStock;
+
+                        // Legacy records do not store the imported level, so ANY later run on the row blocks the restore.
+                        // Records that do store it only yield to later runs that are still in effect (not reverted).
+                        if (otherRunTouches.TryGetValue(rowKey, out var rowTouches) &&
+                            rowTouches.Any(t => t.CreatedUtc > lastImport.Record.DateCreatedUtc &&
+                                                (importedStock == null || !t.RunReverted)))
+                        {
+                            touchedByLaterRun += entries.Count;
+                            continue;
+                        }
+
+                        if (!liveLevels.TryGetValue(rowKey, out var live))
+                        {
+                            changedSinceImport += entries.Count;
+                            continue;
+                        }
+
+                        if (live.Stock == beforeImage.PreviousStock && live.TrackStock == beforeImage.PreviousTrackStock)
+                        {
+                            // Already at its pre-import level (for example restored by an earlier interrupted revert)
+                            tally.Reverted += entries.Count;
+                            continue;
+                        }
+
+                        if (importedStock.HasValue && (live.Stock != importedStock.Value || !live.TrackStock))
+                        {
+                            changedSinceImport += entries.Count;
+                            continue;
+                        }
+
+                        var restoreRes = await productService.UpdateVariant(beforeImage.ProductRootId, rowKey.ProductId, new UpdateVariantDto
+                        {
+                            WarehouseStock =
+                            [
+                                new UpdateWarehouseStockDto
+                                {
+                                    WarehouseId = rowKey.WarehouseId,
+                                    Stock = beforeImage.PreviousStock,
+                                    TrackStock = beforeImage.PreviousTrackStock,
+                                    ReorderPoint = live.ReorderPoint,
+                                    ReorderQuantity = live.ReorderQuantity
+                                }
+                            ]
+                        }, cancellationToken);
+
+                        if (restoreRes.Success)
+                        {
+                            tally.Reverted += entries.Count;
+                        }
+                        else
+                        {
+                            failedStockRestores += entries.Count;
+                        }
+                    }
+
+                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+                }
+
+                tally.Skip("stock level(s) imported again by a later run", touchedByLaterRun);
+                tally.Skip("stock level(s) that changed since the import", changedSinceImport);
+                tally.Skip("stock level(s) that could not be restored", failedStockRestores + unreadableStockRecords);
+                tally.Note("HS codes and package dimensions set by the import are not restored.");
+            }
+
+            // Update run status to Reverted. There is no "partially reverted" status, so the stage message and the
+            // summary carry the truth: how many records were rolled back and how many could not be, and why.
+            var stageMessage = tally.BuildStageMessage();
+            using (var updateScope = efCoreScopeProvider.CreateScope())
+            {
+                await updateScope.ExecuteWithContextAsync(async db =>
+                {
+                    var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, cancellationToken);
+                    tracked.Status = DataSyncRunStatus.Reverted;
+                    tracked.RevertedAtUtc = DateTime.UtcNow;
+                    tracked.StageMessage = stageMessage;
+
+                    var summary = DeserializeOrDefault<DataSyncRunSummaryDto>(tracked.SummaryJson) ?? new DataSyncRunSummaryDto();
+                    summary.RevertedRecordCount = tally.Reverted;
+                    summary.NotRevertedRecordCount = tally.NotReverted;
+                    tracked.SummaryJson = JsonSerializer.Serialize(summary, JsonOptions);
+
+                    await db.SaveChangesAsync(cancellationToken);
+                    run = tracked;
+                    return true;
+                });
+                updateScope.Complete();
+            }
+
+            result.ResultObject = MapRunDto(run);
+            if (tally.NotReverted > 0)
+            {
+                result.AddWarningMessage(stageMessage);
+            }
+
+            return result;
+        }
+        catch
+        {
+            if (revertClaimedInDb)
+            {
+                try
+                {
+                    using var resetScope = efCoreScopeProvider.CreateScope();
+                    await resetScope.ExecuteWithContextAsync(async db =>
+                    {
+                        await db.DataSyncRuns
+                            .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted)
+                            .ExecuteUpdateAsync(setters => setters
+                                    .SetProperty(x => x.RevertedAtUtc, (DateTime?)null),
+                                CancellationToken.None);
+                        return true;
+                    });
+                    resetScope.Complete();
+                }
+                catch (Exception resetEx)
+                {
+                    logger.LogWarning(resetEx, "Failed to release revert claim on DataSyncRun {RunId}.", runId);
                 }
             }
-        }
 
-        // Update run status to Reverted
-        using (var updateScope = efCoreScopeProvider.CreateScope())
+            throw;
+        }
+        finally
         {
-            await updateScope.ExecuteWithContextAsync(async db =>
-            {
-                var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, cancellationToken);
-                tracked.Status = DataSyncRunStatus.Reverted;
-                tracked.RevertedAtUtc = DateTime.UtcNow;
-                tracked.StageMessage = $"Reverted {revertedCount} record(s)";
-
-                var summary = DeserializeOrDefault<DataSyncRunSummaryDto>(tracked.SummaryJson) ?? new DataSyncRunSummaryDto();
-                summary.RevertedRecordCount = revertedCount;
-                tracked.SummaryJson = JsonSerializer.Serialize(summary, JsonOptions);
-
-                await db.SaveChangesAsync(cancellationToken);
-                run = tracked;
-                return true;
-            });
-            updateScope.Complete();
+            ActiveReverts.TryRemove(runId, out _);
         }
-
-        result.ResultObject = MapRunDto(run);
-        return result;
     }
 
     public async Task<(Stream Stream, string FileName, string ContentType)?> OpenRunArtifactAsync(
@@ -1221,16 +1649,20 @@ public class DataSyncService(
         });
         scope.Complete();
 
-        return presets.Select(p => new DataSyncMappingPresetDto
-        {
-            Id = p.Id,
-            Name = p.Name,
-            EntityType = p.EntityType,
-            SourceAdapterAlias = p.SourceAdapterAlias,
-            ColumnMappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(p.ColumnMappingsJson) ?? [],
-            Options = DeserializeOrDefault<DataSyncImportOptionsDto>(p.OptionsJson),
-            DateUpdatedUtc = p.DateUpdatedUtc
-        }).ToList();
+        return presets
+            .Where(p => MatchesPresetStoreScope(p.Name, storeContext))
+            .Select(p => new DataSyncMappingPresetDto
+            {
+                Id = p.Id,
+                Name = StripPresetStorePrefix(p.Name),
+                EntityType = p.EntityType,
+                SourceAdapterAlias = p.SourceAdapterAlias,
+                ColumnMappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(p.ColumnMappingsJson) ?? [],
+                Options = DeserializeOrDefault<DataSyncImportOptionsDto>(p.OptionsJson),
+                DateUpdatedUtc = p.DateUpdatedUtc
+            })
+            .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public async Task<CrudResult<DataSyncMappingPresetDto>> SaveMappingPresetAsync(
@@ -1238,6 +1670,11 @@ public class DataSyncService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<DataSyncMappingPresetDto>();
+        if (!EnsureConcreteStoreScopeForWrite(result))
+        {
+            return result;
+        }
+
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             result.AddErrorMessage("Preset name is required.");
@@ -1245,6 +1682,13 @@ public class DataSyncService(
         }
 
         var trimmedName = request.Name.Trim();
+        var scopedStorageName = ApplyPresetStorePrefix(trimmedName, storeContext);
+        if (scopedStorageName.Length > 200)
+        {
+            result.AddErrorMessage("Preset name is too long.");
+            return result;
+        }
+
         var mappingsJson = JsonSerializer.Serialize(request.ColumnMappings, JsonOptions);
         var optionsJson = request.Options != null ? JsonSerializer.Serialize(request.Options, JsonOptions) : null;
 
@@ -1252,7 +1696,7 @@ public class DataSyncService(
         var saved = await scope.ExecuteWithContextAsync(async db =>
         {
             var existing = await db.DataSyncMappingPresets
-                .FirstOrDefaultAsync(p => p.EntityType == request.EntityType && p.Name == trimmedName, cancellationToken);
+                .FirstOrDefaultAsync(p => p.EntityType == request.EntityType && p.Name == scopedStorageName, cancellationToken);
 
             if (existing != null)
             {
@@ -1263,7 +1707,7 @@ public class DataSyncService(
             }
             else
             {
-                existing = presetFactory.Create(trimmedName, request.EntityType, request.SourceAdapterAlias, mappingsJson, optionsJson);
+                existing = presetFactory.Create(scopedStorageName, request.EntityType, request.SourceAdapterAlias, mappingsJson, optionsJson);
                 db.DataSyncMappingPresets.Add(existing);
             }
 
@@ -1275,7 +1719,7 @@ public class DataSyncService(
         result.ResultObject = new DataSyncMappingPresetDto
         {
             Id = saved.Id,
-            Name = saved.Name,
+            Name = StripPresetStorePrefix(saved.Name),
             EntityType = saved.EntityType,
             SourceAdapterAlias = saved.SourceAdapterAlias,
             ColumnMappings = request.ColumnMappings,
@@ -1288,11 +1732,16 @@ public class DataSyncService(
     public async Task<CrudResult<bool>> DeleteMappingPresetAsync(Guid presetId, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        if (!EnsureConcreteStoreScopeForWrite(result))
+        {
+            return result;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var deleted = await scope.ExecuteWithContextAsync(async db =>
         {
             var preset = await db.DataSyncMappingPresets.FirstOrDefaultAsync(p => p.Id == presetId, cancellationToken);
-            if (preset == null)
+            if (preset == null || !MatchesPresetStoreScope(preset.Name, storeContext))
             {
                 return false;
             }
@@ -1313,7 +1762,62 @@ public class DataSyncService(
         return result;
     }
 
+    private static string? ResolvePresetStorePrefix(IStoreContext? ctx)
+    {
+        if (ctx == null || ctx.IsDefaultStore || ctx.IsAllStoresScope || ctx.CurrentStoreId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return $"s:{ctx.CurrentStoreId:N}|";
+    }
+
+    private static bool TryParsePresetStoreOwner(string storageName, out Guid storeId)
+    {
+        storeId = Guid.Empty;
+        return storageName.Length > 35 &&
+               storageName.StartsWith("s:", StringComparison.Ordinal) &&
+               storageName[34] == '|' &&
+               Guid.TryParseExact(storageName.AsSpan(2, 32), "N", out storeId);
+    }
+
+    private static bool MatchesPresetStoreScope(string storageName, IStoreContext? ctx)
+    {
+        if (ctx is { IsAllStoresScope: true })
+        {
+            return true;
+        }
+
+        var prefix = ResolvePresetStorePrefix(ctx);
+        if (prefix != null)
+        {
+            return storageName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Default/single-store scope owns unprefixed presets (and excludes any secondary-store prefixed rows)
+        return !TryParsePresetStoreOwner(storageName, out _);
+    }
+
+    private static string ApplyPresetStorePrefix(string displayName, IStoreContext? ctx)
+    {
+        var clean = StripPresetStorePrefix(displayName);
+        var prefix = ResolvePresetStorePrefix(ctx);
+        return prefix != null ? $"{prefix}{clean}" : clean;
+    }
+
+    private static string StripPresetStorePrefix(string storageName) =>
+        TryParsePresetStoreOwner(storageName, out _) ? storageName[35..] : storageName;
+
     public (byte[] Bytes, string FileName) GenerateTemplateCsv(DataSyncEntityType entityType)
+    {
+        var (headers, sampleRow, fileName) = GetTemplateCsvSpec(entityType);
+        using var ms = new MemoryStream();
+        WriteSampleCsvSync(ms, headers, sampleRow);
+        return (ms.ToArray(), fileName);
+    }
+
+    private static (string[] Headers, Dictionary<string, string?> SampleRow, string FileName) GetTemplateCsvSpec(
+        DataSyncEntityType entityType)
     {
         var (headers, sampleRow, fileName) = entityType switch
         {
@@ -1451,9 +1955,40 @@ public class DataSyncService(
                 "merchello-orders-template.csv")
         };
 
+        return (headers, sampleRow, fileName);
+    }
+
+    public async Task<(byte[] Bytes, string FileName)> GenerateTemplateCsvAsync(
+        DataSyncEntityType entityType,
+        CancellationToken cancellationToken = default)
+    {
+        var (headers, sampleRow, fileName) = GetTemplateCsvSpec(entityType);
         using var ms = new MemoryStream();
-        csvEngine.WriteCsvAsync(ms, headers, [sampleRow], sanitizeFormulas: true).GetAwaiter().GetResult();
+        await csvEngine.WriteCsvAsync(ms, headers, [sampleRow], sanitizeFormulas: true, cancellationToken);
         return (ms.ToArray(), fileName);
+    }
+
+    private static void WriteSampleCsvSync(Stream stream, string[] headers, Dictionary<string, string?> sampleRow)
+    {
+        using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), leaveOpen: true);
+        writer.WriteLine(string.Join(",", headers.Select(EscapeCsvCell)));
+        writer.WriteLine(string.Join(",", headers.Select(h => EscapeCsvCell(sampleRow.GetValueOrDefault(h)))));
+        writer.Flush();
+    }
+
+    private static string EscapeCsvCell(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
+        {
+            return $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+        }
+
+        return value;
     }
 
     public async Task<bool> TryProcessNextQueuedRunAsync(CancellationToken cancellationToken = default)
@@ -1523,7 +2058,12 @@ public class DataSyncService(
 
         using var runCts = queueSignal.RegisterActiveRun(run.Id, cancellationToken);
         var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, runCts.Token);
-        using var storeScope = storeContext.BeginResolvedStoreScope(storeTarget);
+        var isMultiStoreActive = storeContext?.IsMultiStoreActive == true ||
+            (storeTarget.HasValue && !storeTarget.Value.IsDefault && storeTarget.Value.StoreId != Guid.Empty) ||
+            (multiStoreService != null && await multiStoreService.GetActiveStoreCountAsync(runCts.Token) > 1);
+        using var storeScope = storeTarget.HasValue && storeContext != null
+            ? storeContext.BeginScope(storeTarget.Value.StoreId, storeTarget.Value.StoreKey, storeTarget.Value.IsDefault, isMultiStoreActive)
+            : null;
         try
         {
             if (run.Direction == DataSyncDirection.Export)
@@ -1602,6 +2142,43 @@ public class DataSyncService(
                 artifactPaths.AddRange(expiredSessions.Select(s => s.ArtifactFilePath));
                 db.DataSyncSessions.RemoveRange(expiredSessions);
 
+                // Clean up committed session CSV artifacts once past session retention (so committed import CSVs are never orphaned forever)
+                var activeRunInputPaths = (await db.DataSyncRuns
+                    .AsNoTracking()
+                    .Where(r => (r.Status == DataSyncRunStatus.Queued || r.Status == DataSyncRunStatus.Running) &&
+                                r.InputFilePath != null)
+                    .Select(r => r.InputFilePath!)
+                    .ToListAsync(cancellationToken))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                var expiredCommittedSessions = await db.DataSyncSessions
+                    .Where(s => s.Status == DataSyncSessionStatus.Committed &&
+                                s.DateUpdatedUtc < sessionCutoff &&
+                                (s.ArtifactFilePath != null || s.DateUpdatedUtc < runCutoff))
+                    .ToListAsync(cancellationToken);
+
+                var removedCommittedSessions = 0;
+                foreach (var committedSession in expiredCommittedSessions)
+                {
+                    if (!string.IsNullOrWhiteSpace(committedSession.ArtifactFilePath) &&
+                        activeRunInputPaths.Contains(committedSession.ArtifactFilePath))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(committedSession.ArtifactFilePath))
+                    {
+                        artifactPaths.Add(committedSession.ArtifactFilePath);
+                        committedSession.ArtifactFilePath = null;
+                    }
+
+                    if (committedSession.DateUpdatedUtc < runCutoff)
+                    {
+                        db.DataSyncSessions.Remove(committedSession);
+                        removedCommittedSessions++;
+                    }
+                }
+
                 var expiredRuns = await db.DataSyncRuns
                     .Where(r => r.DateCreatedUtc < runCutoff &&
                                 r.Status != DataSyncRunStatus.Queued &&
@@ -1618,7 +2195,7 @@ public class DataSyncService(
 
                 db.DataSyncRuns.RemoveRange(expiredRuns);
                 await db.SaveChangesAsync(cancellationToken);
-                return expiredSessions.Count + expiredRuns.Count;
+                return expiredSessions.Count + removedCommittedSessions + expiredRuns.Count;
             });
             scope.Complete();
         }
@@ -1639,7 +2216,8 @@ public class DataSyncService(
         string? requestedAdapterAlias,
         string? requestedByUserId,
         string? requestedByUserName,
-        CancellationToken cancellationToken)
+        IReadOnlySet<DataSyncEntityType>? allowedEntityTypes = null,
+        CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<DataSyncSessionDto>();
         var defaultOptions = new DataSyncImportOptionsDto();
@@ -1647,6 +2225,7 @@ public class DataSyncService(
         var document = await LoadAndParseSessionDocumentAsync(filePath, defaultOptions, null, cancellationToken);
         if (document == null)
         {
+            await artifactService.DeleteIfExistsAsync(filePath, CancellationToken.None);
             result.AddErrorMessage("Could not read uploaded CSV file.");
             return result;
         }
@@ -1664,6 +2243,14 @@ public class DataSyncService(
         {
             (selectedAdapter, var detectedEntity) = DetectBestAdapter(document.Headers);
             selectedEntity = requestedEntityType ?? detectedEntity ?? DataSyncEntityType.Products;
+        }
+
+        // Enforce RBAC on auto-detected entity type BEFORE running DB validation or persisting session/artifact (S09-12)
+        if (allowedEntityTypes != null && !allowedEntityTypes.Contains(selectedEntity))
+        {
+            await artifactService.DeleteIfExistsAsync(filePath, CancellationToken.None);
+            result.AddErrorMessage($"FORBIDDEN: Access denied for detected entity type '{selectedEntity}'.");
+            return result;
         }
 
         // Enable helpful non-destructive hygiene defaults when issues are detected
@@ -1791,7 +2378,17 @@ public class DataSyncService(
             }
         };
 
-        var processingResult = await processor.ImportAsync(context);
+        DataSyncProcessingResult processingResult;
+        try
+        {
+            processingResult = await processor.ImportAsync(context);
+        }
+        catch
+        {
+            // Persist any rollback records accumulated before cancellation or failure so RevertRunAsync works (S09-08)
+            await PersistMissingRunRecordsAsync(run.Id, context.SharedRecords, CancellationToken.None);
+            throw;
+        }
 
         // Generate optional downloadable error CSV & 301 redirect CSV artifacts
         string? errorReportPath = null;
@@ -1883,9 +2480,26 @@ public class DataSyncService(
                     db.DataSyncIssues.AddRange(processingResult.Issues.Take(5000));
                 }
 
-                if (processingResult.Records.Count > 0)
+                var allRecords = processingResult.Records
+                    .Concat(context.SharedRecords)
+                    .GroupBy(r => r.Id)
+                    .Select(g => g.First())
+                    .ToList();
+
+                if (allRecords.Count > 0)
                 {
-                    db.DataSyncRunRecords.AddRange(processingResult.Records);
+                    var existingIds = (await db.DataSyncRunRecords
+                        .AsNoTracking()
+                        .Where(r => r.RunId == run.Id)
+                        .Select(r => r.Id)
+                        .ToListAsync(ct))
+                        .ToHashSet();
+
+                    var missing = allRecords.Where(r => !existingIds.Contains(r.Id)).ToList();
+                    if (missing.Count > 0)
+                    {
+                        db.DataSyncRunRecords.AddRange(missing);
+                    }
                 }
 
                 await db.SaveChangesAsync(ct);
@@ -2241,6 +2855,119 @@ public class DataSyncService(
         }
     }
 
+    /// <summary>
+    /// Refreshes the revert claim (<see cref="DataSyncRun.RevertedAtUtc"/>) at most once per
+    /// <see cref="RevertClaimHeartbeatInterval"/> so a long-running revert is never mistaken for an abandoned one.
+    /// </summary>
+    private async Task<DateTime> KeepRevertClaimAliveAsync(Guid runId, DateTime lastRefreshedUtc, CancellationToken cancellationToken)
+    {
+        var nowUtc = DateTime.UtcNow;
+        if (nowUtc - lastRefreshedUtc < RevertClaimHeartbeatInterval)
+        {
+            return lastRefreshedUtc;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync(async db => await db.DataSyncRuns
+            .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.RevertedAtUtc, nowUtc), cancellationToken));
+        scope.Complete();
+        return nowUtc;
+    }
+
+    /// <summary>
+    /// True when the imported invoice gained payments (including refunds) or shipments after the import recorded it.
+    /// Payments and shipments the import created carry their historical dates, which are never later than the record.
+    /// </summary>
+    private static bool HasPostImportActivity(Invoice invoice, DateTime importedAtUtc) =>
+        (invoice.Payments?.Any(p => p.DateCreated > importedAtUtc) ?? false) ||
+        (invoice.Orders?.Any(o => o.Shipments?.Any(s => s.DateCreated > importedAtUtc) ?? false) ?? false);
+
+    private static string DescribeRevertRecordKind(string entityKind) => entityKind switch
+    {
+        "Customer" => "customer",
+        "ProductRoot" => "product",
+        "Invoice" => "invoice",
+        _ => entityKind
+    };
+
+    /// <summary>
+    /// Parses an InventoryStock rollback key: <c>stock:{root}:{warehouse}:{prevStock}</c> (legacy),
+    /// <c>…:{prevTrack}:{prevReorderPoint}:{prevReorderQty}</c> (legacy) or the same followed by <c>:{importedStock}</c>.
+    /// </summary>
+    private static StockRecordKey? ParseStockRecordKey(string? externalKey)
+    {
+        if (string.IsNullOrWhiteSpace(externalKey) || !externalKey.StartsWith("stock:", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var parts = externalKey.Split(':');
+        if (parts.Length is not (4 or 7 or 8) ||
+            !Guid.TryParse(parts[1], out var productRootId) ||
+            !Guid.TryParse(parts[2], out var warehouseId) ||
+            !int.TryParse(parts[3], CultureInfo.InvariantCulture, out var previousStock))
+        {
+            return null;
+        }
+
+        int? importedStock = parts.Length == 8 && int.TryParse(parts[7], CultureInfo.InvariantCulture, out var imported)
+            ? imported
+            : null;
+        return new StockRecordKey(productRootId, warehouseId, previousStock, parts.Length == 4 || parts[4] == "1", importedStock);
+    }
+
+    private sealed record StockRecordKey(
+        Guid ProductRootId,
+        Guid WarehouseId,
+        int PreviousStock,
+        bool PreviousTrackStock,
+        int? ImportedStock);
+
+    /// <summary>
+    /// Counts what a revert rolled back and what it could not (with reasons), and renders the run's stage message.
+    /// </summary>
+    private sealed class RevertTally
+    {
+        private readonly List<(string Reason, int Count)> _skipped = [];
+        private readonly List<string> _notes = [];
+
+        public int Reverted { get; set; }
+
+        public int NotReverted => _skipped.Sum(s => s.Count);
+
+        public void Skip(string reason, int count)
+        {
+            if (count > 0)
+            {
+                _skipped.Add((reason, count));
+            }
+        }
+
+        public void Note(string note) => _notes.Add(note);
+
+        public string BuildStageMessage()
+        {
+            var message = new StringBuilder();
+            message.Append(CultureInfo.InvariantCulture, $"Reverted {Reverted} record(s)");
+            if (_skipped.Count > 0)
+            {
+                message.Append(CultureInfo.InvariantCulture, $"; {NotReverted} could not be reverted: ");
+                message.AppendJoin("; ", _skipped.Select(s => string.Create(CultureInfo.InvariantCulture, $"{s.Count} {s.Reason}")));
+            }
+
+            message.Append('.');
+            foreach (var note in _notes)
+            {
+                message.Append(' ').Append(note);
+            }
+
+            return message.Length <= StageMessageMaxLength
+                ? message.ToString()
+                : string.Concat(message.ToString(0, StageMessageMaxLength - 3), "...");
+        }
+    }
+
     private static int GetMetricInt(Dictionary<string, object> metrics, string key)
     {
         if (!metrics.TryGetValue(key, out var val) || val == null)
@@ -2347,5 +3074,49 @@ public class DataSyncService(
         var allowedRoots = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
         var allowedWarehouses = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
         return (allowedRoots, allowedWarehouses);
+    }
+
+    private async Task PersistMissingRunRecordsAsync(
+        Guid runId,
+        List<DataSyncRunRecord> records,
+        CancellationToken cancellationToken)
+    {
+        if (records.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var deduplicated = records
+                .GroupBy(r => r.Id)
+                .Select(g => g.First())
+                .ToList();
+
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWithContextAsync(async db =>
+            {
+                var existingIds = (await db.DataSyncRunRecords
+                    .AsNoTracking()
+                    .Where(r => r.RunId == runId)
+                    .Select(r => r.Id)
+                    .ToListAsync(cancellationToken))
+                    .ToHashSet();
+
+                var missing = deduplicated.Where(r => !existingIds.Contains(r.Id)).ToList();
+                if (missing.Count > 0)
+                {
+                    db.DataSyncRunRecords.AddRange(missing);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
+                return true;
+            });
+            scope.Complete();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to persist partial rollback records for DataSync run {RunId}.", runId);
+        }
     }
 }

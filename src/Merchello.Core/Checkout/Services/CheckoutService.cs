@@ -95,6 +95,14 @@ public class CheckoutService(
     ICustomerSegmentService? customerSegmentService = null,
     IShippingProviderManager? shippingProviderManager = null) : ICheckoutService
 {
+    private static readonly HashSet<string> ReservedExtendedDataKeys = new(
+        typeof(Constants.ExtendedDataKeys)
+            .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.FlattenHierarchy)
+            .Where(f => f.IsLiteral && !f.IsInitOnly && f.FieldType == typeof(string))
+            .Select(f => (string)f.GetRawConstantValue()!)
+            .Concat(["AddonOptionId", "AddonValueId", "WeightKg", "AutoAddedByUpsellRule"]),
+        StringComparer.OrdinalIgnoreCase);
+
     private readonly ILocationsService _locationsService = locationsService ?? new NoopLocationsService();
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -401,6 +409,7 @@ public class CheckoutService(
         Basket? userBasket = null;
         var needsRecalculationAfterMerge = false;
         var mergedIntoUserBasket = false;
+        var linkedAnonymousBasketToCustomer = false;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -451,6 +460,7 @@ public class CheckoutService(
                         // and mark for recalculation so tax-exempt status and member/segment price lists apply immediately.
                         anonBasket.CustomerId = resolvedCustomerId;
                         needsRecalculationAfterMerge = true;
+                        linkedAnonymousBasketToCustomer = true;
 
                         var anonAbandoned = await db.AbandonedCheckouts
                             .FirstOrDefaultAsync(ac => ac.BasketId == anonBasket.Id, cancellationToken);
@@ -494,6 +504,7 @@ public class CheckoutService(
                         db.Baskets.Remove(anonBasket);
                         needsRecalculationAfterMerge = true;
                         mergedIntoUserBasket = true;
+                        linkedAnonymousBasketToCustomer = true;
                     }
 
                     await db.SaveChangesAsync(cancellationToken);
@@ -548,7 +559,43 @@ public class CheckoutService(
 
             if (!IsDraftLockedBasket(basket))
             {
-                await RefreshBasketLineItemPricesAsync(basket, cancellationToken);
+                // When an anonymous basket was just linked/merged to an authenticated customer who belongs
+                // to customer segments, clear retail frozen unit prices so segment price lists apply.
+                if (linkedAnonymousBasketToCustomer &&
+                    resolvedCustomerId.HasValue &&
+                    customerSegmentService != null &&
+                    basket.LineItems.Any(li => li.FrozenUnitPrice.HasValue))
+                {
+                    var customerSegments = await customerSegmentService.GetCustomerSegmentIdsAsync(
+                        resolvedCustomerId.Value,
+                        cancellationToken);
+                    if (customerSegments.Count > 0)
+                    {
+                        foreach (var frozenItem in basket.LineItems.Where(li => li.LineItemType == LineItemType.Product && li.FrozenUnitPrice.HasValue))
+                        {
+                            frozenItem.FrozenUnitPrice = null;
+                            frozenItem.PriceFrozenAtUtc = null;
+                        }
+
+                        await RefreshBasketLineItemPricesAsync(basket, cancellationToken);
+
+                        if (effectiveSettings.FreezeBasketPrices && priceFreezerService != null)
+                        {
+                            foreach (var refreshedItem in basket.LineItems.Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue && !li.FrozenUnitPrice.HasValue))
+                            {
+                                priceFreezerService.FreezePrice(refreshedItem, refreshedItem.Amount);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        await RefreshBasketLineItemPricesAsync(basket, cancellationToken);
+                    }
+                }
+                else
+                {
+                    await RefreshBasketLineItemPricesAsync(basket, cancellationToken);
+                }
             }
 
             await CalculateBasketAsync(new CalculateBasketParameters
@@ -749,8 +796,10 @@ public class CheckoutService(
             return;
         }
 
-        // 1. Get existing basket info (may be from session with stale ConcurrencyStamp)
-        var existingBasket = await GetBasket(new GetBasketParameters { CustomerId = parameters.CustomerId }, cancellationToken);
+        // 1. Resolve authenticated customer and get existing basket info (may be from session with stale ConcurrencyStamp)
+        var effectiveCustomerId = parameters.CustomerId
+            ?? await ResolveAuthenticatedCustomerIdAsync(httpContextAccessor.HttpContext, cancellationToken);
+        var existingBasket = await GetBasket(new GetBasketParameters { CustomerId = effectiveCustomerId }, cancellationToken);
         var existingBasketId = existingBasket?.Id;
 
         Basket? basket = null;
@@ -787,7 +836,7 @@ public class CheckoutService(
                         effectiveSettings,
                         cancellationToken);
                     basket = basketFactory.Create(
-                        parameters.CustomerId,
+                        effectiveCustomerId,
                         initialCurrency,
                         initialSymbol);
                 }
@@ -998,7 +1047,7 @@ public class CheckoutService(
         }
 
         // 5. If it's a new basket and for a guest user, update the cookie
-        if (isNewBasket && !parameters.CustomerId.HasValue && basket != null)
+        if (isNewBasket && !effectiveCustomerId.HasValue && basket != null)
         {
             var httpContext = httpContextAccessor.HttpContext;
             httpContext?.Response.Cookies.Append(
@@ -1294,6 +1343,17 @@ public class CheckoutService(
                     return;
                 }
 
+                if (updatedLineItem.LineItemType is not (LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard))
+                {
+                    basket.Errors.Add(new BasketError
+                    {
+                        Message = "Add-on and system line item quantities cannot be modified directly. Update the parent item quantity instead.",
+                        RelatedLineItemId = lineItemId
+                    });
+                    if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                    return;
+                }
+
                 if (quantity <= 0)
                 {
                     var removingNotification = new BasketItemRemovingNotification(basket, updatedLineItem);
@@ -1529,6 +1589,35 @@ public class CheckoutService(
                 var itemToRemove = basket.LineItems.FirstOrDefault(item => item.Id == lineItemId);
                 if (itemToRemove != null)
                 {
+                    if (itemToRemove.LineItemType is not (LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard or LineItemType.Addon))
+                    {
+                        basket.Errors.Add(new BasketError
+                        {
+                            Message = "System line items cannot be removed directly. Remove the parent item instead.",
+                            RelatedLineItemId = lineItemId
+                        });
+                        if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                        return;
+                    }
+
+                    LineItem? parentLineForAddonRemoval = null;
+                    if (itemToRemove.LineItemType == LineItemType.Addon)
+                    {
+                        var (isRequiredBlocked, parentLine) = await IsRequiredAddonRemovalBlockedAsync(basket, itemToRemove, cancellationToken);
+                        if (isRequiredBlocked)
+                        {
+                            basket.Errors.Add(new BasketError
+                            {
+                                Message = "Required add-ons cannot be removed directly. Remove the parent item instead.",
+                                RelatedLineItemId = lineItemId
+                            });
+                            if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                            return;
+                        }
+
+                        parentLineForAddonRemoval = parentLine;
+                    }
+
                     var removingNotification = new BasketItemRemovingNotification(basket, itemToRemove);
                     if (await notificationPublisher.PublishCancelableAsync(removingNotification, cancellationToken))
                     {
@@ -1542,6 +1631,11 @@ public class CheckoutService(
                     }
 
                     basket.LineItems.Remove(itemToRemove);
+
+                    if (parentLineForAddonRemoval != null)
+                    {
+                        RebuildParentAddonSelectionSignature(basket, parentLineForAddonRemoval);
+                    }
 
                     var dependentItems = basket.LineItems
                         .Where(li => li.IsAddonLinkedToParent(itemToRemove)
@@ -1979,30 +2073,13 @@ public class CheckoutService(
         var result = new CrudResult<Basket>();
         var newCurrencyCode = parameters.NewCurrencyCode;
 
-        // Get the current basket
-        var basket = await GetBasket(new GetBasketParameters(), cancellationToken);
-
-        // If basket is empty or null, nothing to do - just return success
-        if (basket == null || basket.LineItems.Count == 0)
-        {
-            result.ResultObject = basket;
-            return result;
-        }
-
-        // Store currency is the source of truth - use it for exchange rate lookup
+        // Store currency is the source of truth - validate exchange rate availability even when basket is empty
+        // so unsupported/fictional currency codes cannot poison storefront currency cookies.
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
-        var currentBasketCurrency = basket.Currency ?? storeCurrencyCode;
+        var isStoreCurrency = string.Equals(storeCurrencyCode, newCurrencyCode, StringComparison.OrdinalIgnoreCase);
 
-        // If basket is already in the requested currency, nothing to change
-        if (string.Equals(currentBasketCurrency, newCurrencyCode, StringComparison.OrdinalIgnoreCase))
-        {
-            result.ResultObject = basket;
-            return result;
-        }
-
-        // Get exchange rate: store currency → display currency (1.0 when switching back to store currency)
-        decimal? rate = string.Equals(storeCurrencyCode, newCurrencyCode, StringComparison.OrdinalIgnoreCase)
+        decimal? rate = isStoreCurrency
             ? 1m
             : await exchangeRateCache.GetRateAsync(storeCurrencyCode, newCurrencyCode, cancellationToken);
 
@@ -2013,6 +2090,25 @@ public class CheckoutService(
                 Message = $"Exchange rate unavailable: {storeCurrencyCode} → {newCurrencyCode}. Unable to change display currency.",
                 ResultMessageType = ResultMessageType.Error
             });
+            return result;
+        }
+
+        // Get the current basket
+        var basket = await GetBasket(new GetBasketParameters(), cancellationToken);
+
+        // If basket is empty or null, currency is validated and nothing to mutate on basket
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            result.ResultObject = basket;
+            return result;
+        }
+
+        var currentBasketCurrency = basket.Currency ?? storeCurrencyCode;
+
+        // If basket is already in the requested currency, nothing to change
+        if (string.Equals(currentBasketCurrency, newCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            result.ResultObject = basket;
             return result;
         }
 
@@ -4260,14 +4356,113 @@ public class CheckoutService(
         return (normalizedSelections, null);
     }
 
+    private async Task<(bool IsBlocked, LineItem? ParentLine)> IsRequiredAddonRemovalBlockedAsync(
+        Basket basket,
+        LineItem addonLineItem,
+        CancellationToken ct)
+    {
+        var parentId = addonLineItem.GetParentLineItemId();
+        var parentLine = parentId.HasValue
+            ? basket.LineItems.FirstOrDefault(li => li.Id == parentId.Value)
+            : (!string.IsNullOrWhiteSpace(addonLineItem.DependantLineItemSku)
+                ? basket.LineItems.FirstOrDefault(li =>
+                    li.LineItemType == LineItemType.Product &&
+                    string.Equals(li.Sku, addonLineItem.DependantLineItemSku, StringComparison.Ordinal))
+                : null);
+
+        if (parentLine?.ProductId is not Guid parentProductId || parentProductId == Guid.Empty)
+        {
+            return (false, parentLine);
+        }
+
+        var parentProduct = await productService.GetProduct(new Products.Services.Parameters.GetProductParameters
+        {
+            ProductId = parentProductId,
+            IncludeProductRoot = true,
+            NoTracking = true
+        }, ct);
+
+        var requiredAddonOptionIds = parentProduct?.ProductRoot?.ProductOptions
+            .Where(o => !o.IsVariant && o.IsRequired)
+            .Select(o => o.Id)
+            .ToHashSet();
+
+        if (requiredAddonOptionIds is not { Count: > 0 })
+        {
+            return (false, parentLine);
+        }
+
+        Guid? addonOptionId = null;
+        if (addonLineItem.ExtendedData.TryGetValue("AddonOptionId", out var rawOptId) &&
+            Guid.TryParse(rawOptId.UnwrapJsonElement()?.ToString(), out var parsedOptId))
+        {
+            addonOptionId = parsedOptId;
+        }
+
+        // Fail closed if add-on lacks option metadata while parent has required options.
+        if (!addonOptionId.HasValue)
+        {
+            return (true, parentLine);
+        }
+
+        if (!requiredAddonOptionIds.Contains(addonOptionId.Value))
+        {
+            return (false, parentLine);
+        }
+
+        // Block if removing this add-on leaves zero remaining selections for the required option on the parent line.
+        var hasRemainingSelectionForOption = basket.LineItems.Any(li =>
+            li.Id != addonLineItem.Id &&
+            li.LineItemType == LineItemType.Addon &&
+            li.IsAddonLinkedToParent(parentLine) &&
+            li.ExtendedData.TryGetValue("AddonOptionId", out var siblingOptObj) &&
+            Guid.TryParse(siblingOptObj.UnwrapJsonElement()?.ToString(), out var siblingOptId) &&
+            siblingOptId == addonOptionId.Value);
+
+        return (!hasRemainingSelectionForOption, parentLine);
+    }
+
+    private static void RebuildParentAddonSelectionSignature(Basket basket, LineItem parentLine)
+    {
+        var remainingAddons = new List<Merchello.Core.Shared.Dtos.AddonSelectionDto>();
+        foreach (var li in basket.LineItems.Where(li => li.LineItemType == LineItemType.Addon && li.IsAddonLinkedToParent(parentLine)))
+        {
+            if (li.ExtendedData.TryGetValue("AddonOptionId", out var optObj) &&
+                li.ExtendedData.TryGetValue("AddonValueId", out var valObj) &&
+                Guid.TryParse(optObj.UnwrapJsonElement()?.ToString(), out var optId) &&
+                Guid.TryParse(valObj.UnwrapJsonElement()?.ToString(), out var valId))
+            {
+                remainingAddons.Add(new Merchello.Core.Shared.Dtos.AddonSelectionDto
+                {
+                    OptionId = optId,
+                    ValueId = valId
+                });
+            }
+        }
+
+        var updatedSig = BuildAddonSelectionSignature(remainingAddons);
+        if (string.IsNullOrEmpty(updatedSig))
+        {
+            parentLine.ExtendedData.Remove(Constants.ExtendedDataKeys.AddonSelectionSignature);
+        }
+        else
+        {
+            parentLine.ExtendedData[Constants.ExtendedDataKeys.AddonSelectionSignature] = updatedSig;
+        }
+    }
+
     private async Task<bool> IsProductAllowedInActiveStoreAsync(Guid productRootId, CancellationToken ct)
     {
-        if (multiStoreService == null ||
-            storeContext == null ||
+        if (storeContext == null ||
             storeContext.IsAllStoresScope ||
             storeContext.CurrentStoreId == Guid.Empty)
         {
             return true;
+        }
+
+        if (multiStoreService == null)
+        {
+            return false;
         }
 
         var allowed = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
@@ -4421,6 +4616,11 @@ public class CheckoutService(
                 lineItem.PriceListId = null;
                 lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
             }
+            else if (!lineItem.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency) &&
+                     !string.IsNullOrWhiteSpace(targetCurrency))
+            {
+                lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
+            }
             if (string.Equals(resolved.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(resolved.Source, "LiveExchangeRate", StringComparison.OrdinalIgnoreCase))
             {
@@ -4531,19 +4731,52 @@ public class CheckoutService(
             return;
         }
 
+        var prevCountry = basket.ShippingAddress?.CountryCode?.Trim().ToUpperInvariant();
+        var prevCurrency = basket.Currency?.Trim().ToUpperInvariant();
         var normalizedCountry = string.IsNullOrWhiteSpace(countryCode) ? null : countryCode.Trim().ToUpperInvariant();
+        var normalizedCurrency = string.IsNullOrWhiteSpace(currencyCode) ? null : currencyCode.Trim().ToUpperInvariant();
+        var countryChanged = !string.IsNullOrWhiteSpace(normalizedCountry) &&
+            !string.Equals(prevCountry, normalizedCountry, StringComparison.OrdinalIgnoreCase);
+        var currencyChanged = !string.IsNullOrWhiteSpace(normalizedCurrency) &&
+            !string.Equals(prevCurrency, normalizedCurrency, StringComparison.OrdinalIgnoreCase);
+
         if (!string.IsNullOrWhiteSpace(normalizedCountry))
         {
             basket.ShippingAddress ??= addressFactory.CreateCountryOnly(normalizedCountry);
             basket.ShippingAddress.CountryCode = normalizedCountry;
         }
 
-        if (!string.IsNullOrWhiteSpace(currencyCode))
+        if (!string.IsNullOrWhiteSpace(normalizedCurrency))
         {
-            basket.Currency = currencyCode.Trim().ToUpperInvariant();
+            basket.Currency = normalizedCurrency;
         }
 
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var frozenProductItems = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue && li.FrozenUnitPrice.HasValue)
+            .ToList();
+        var hasUnfrozenProducts = basket.LineItems.Any(li =>
+            li.LineItemType == LineItemType.Product && li.ProductId.HasValue && !li.FrozenUnitPrice.HasValue);
+
+        // If all product lines are frozen and neither country nor currency changed, keep the frozen market/tax state intact.
+        if (frozenProductItems.Count > 0 && !hasUnfrozenProducts && !countryChanged && !currencyChanged)
+        {
+            return;
+        }
+
+        // On country/market switch with frozen prices, thaw frozen product lines so they re-evaluate cleanly against the
+        // new market's tax inclusivity and price lists (never leaving UK gross prices under a US net market), then re-freeze.
+        var reFreezeItems = new List<LineItem>();
+        if (frozenProductItems.Count > 0 && (countryChanged || currencyChanged))
+        {
+            foreach (var frozenItem in frozenProductItems)
+            {
+                frozenItem.FrozenUnitPrice = null;
+                frozenItem.PriceFrozenAtUtc = null;
+                reFreezeItems.Add(frozenItem);
+            }
+        }
+
         basket.MarketId = null;
         basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
         var protectedData = basket.GetProtectedExtendedData();
@@ -4558,6 +4791,16 @@ public class CheckoutService(
             basket,
             cancellationToken,
             forceCountryResolution: !string.IsNullOrWhiteSpace(normalizedCountry));
+
+        if (reFreezeItems.Count > 0 && effectiveSettings.FreezeBasketPrices)
+        {
+            var freezeUtc = DateTime.UtcNow;
+            foreach (var item in reFreezeItems)
+            {
+                item.FrozenUnitPrice = item.Amount;
+                item.PriceFrozenAtUtc = freezeUtc;
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -4777,8 +5020,7 @@ public class CheckoutService(
             }
 
             if (k.StartsWith("_", StringComparison.Ordinal) ||
-                string.Equals(k, Constants.ExtendedDataKeys.DraftOrderId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(k, Constants.ExtendedDataKeys.IsTaxExempt, StringComparison.OrdinalIgnoreCase))
+                ReservedExtendedDataKeys.Contains(k))
             {
                 continue;
             }

@@ -1,3 +1,5 @@
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
+
 /**
  * CSV column definition for mapping data to CSV columns
  */
@@ -68,22 +70,7 @@ export function downloadCsv(content: string, filename: string): void {
   // Create blob with UTF-8 BOM for Excel compatibility
   const bom = "\uFEFF";
   const blob = new Blob([bom + content], { type: "text/csv;charset=utf-8;" });
-
-  // Create download link
-  const link = document.createElement("a");
-  const url = URL.createObjectURL(blob);
-
-  link.setAttribute("href", url);
-  link.setAttribute("download", filename);
-  link.style.visibility = "hidden";
-
-  document.body.appendChild(link);
-  link.addEventListener("click", (event) => event.stopPropagation(), { once: true });
-  link.click();
-  document.body.removeChild(link);
-
-  // Clean up
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename);
 }
 
 /**

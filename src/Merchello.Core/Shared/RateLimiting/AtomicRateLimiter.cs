@@ -10,9 +10,22 @@ namespace Merchello.Core.Shared.RateLimiting;
 /// </summary>
 public class AtomicRateLimiter : IRateLimiter, IDisposable
 {
-    private const int MaxBuckets = 50_000;
-    private readonly ConcurrentDictionary<string, RateLimitBucket> _buckets = new();
+    internal const int DefaultMaxBuckets = 50_000;
+    internal const int DefaultMaxBucketsPerNamespace = 5_000;
+    private const int MaxNamespaces = 256;
+    private const string OverflowNamespace = "__overflow";
+
+    private sealed class NamespacePartition
+    {
+        public ConcurrentDictionary<string, RateLimitBucket> Buckets { get; } = new(StringComparer.Ordinal);
+        public int CleanupRunning;
+    }
+
+    private readonly int _maxBuckets;
+    private readonly int _maxBucketsPerNamespace;
+    private readonly ConcurrentDictionary<string, NamespacePartition> _partitions = new(StringComparer.Ordinal);
     private readonly Timer _cleanupTimer;
+    private int _totalBuckets;
     private int _disposed;
     private int _cleanupRunning;
 
@@ -22,7 +35,15 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromMinutes(5);
 
     public AtomicRateLimiter()
+        : this(DefaultMaxBuckets, DefaultMaxBucketsPerNamespace)
     {
+    }
+
+    internal AtomicRateLimiter(int maxBuckets, int maxBucketsPerNamespace)
+    {
+        _maxBuckets = Math.Max(1, maxBuckets);
+        _maxBucketsPerNamespace = Math.Max(1, Math.Min(maxBucketsPerNamespace, _maxBuckets));
+
         // Start background cleanup timer without capturing ambient ExecutionContext
         using var suppressFlow = ExecutionContext.SuppressFlow();
         _cleanupTimer = new Timer(CleanupExpiredEntries, null, CleanupInterval, CleanupInterval);
@@ -32,55 +53,159 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
     public RateLimitResult TryAcquire(string key, int maxAttempts, TimeSpan window)
     {
         var now = DateTime.UtcNow;
+        var partition = GetOrCreatePartition(key);
 
-        if (_buckets.Count >= MaxBuckets)
-        {
-            EnforceCapacity(now);
-        }
-
-        // Loop handles the rare case where a bucket was retired by cleanup concurrently with GetOrAdd.
+        // Loop handles the rare case where a bucket was retired by cleanup concurrently with lookup/insert.
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            var bucket = _buckets.GetOrAdd(key, _ => new RateLimitBucket());
-
-            if (bucket.TryIncrementAndGet(now, window, out var count, out var expiry))
+            if (partition.Buckets.TryGetValue(key, out var existingBucket))
             {
-                if (count > maxAttempts)
+                if (existingBucket.TryIncrementAndGet(now, window, maxAttempts, out var existingCount, out var existingExpiry))
                 {
-                    var retryAfter = expiry - now;
-                    return RateLimitResult.RateLimited(count, maxAttempts, retryAfter > TimeSpan.Zero ? retryAfter : null);
+                    if (existingCount > maxAttempts)
+                    {
+                        var retryAfter = existingExpiry - now;
+                        return RateLimitResult.RateLimited(existingCount, maxAttempts, retryAfter > TimeSpan.Zero ? retryAfter : null);
+                    }
+
+                    return RateLimitResult.Allowed(existingCount, maxAttempts);
                 }
 
-                return RateLimitResult.Allowed(count, maxAttempts);
+                if (partition.Buckets.TryRemove(new KeyValuePair<string, RateLimitBucket>(key, existingBucket)))
+                {
+                    Interlocked.Decrement(ref _totalBuckets);
+                }
+
+                continue;
             }
 
-            // Bucket was retired concurrently; ensure it is removed before retrying.
-            _buckets.TryRemove(new KeyValuePair<string, RateLimitBucket>(key, bucket));
+            if (partition.Buckets.Count >= _maxBucketsPerNamespace)
+            {
+                EnforceNamespaceCapacity(partition, now);
+                if (partition.Buckets.Count >= _maxBucketsPerNamespace)
+                {
+                    return RateLimitResult.RateLimited(maxAttempts + 1, maxAttempts, TimeSpan.FromSeconds(1));
+                }
+            }
+
+            if (Volatile.Read(ref _totalBuckets) >= _maxBuckets)
+            {
+                EnforceGlobalCapacity(now);
+                if (Volatile.Read(ref _totalBuckets) >= _maxBuckets)
+                {
+                    return RateLimitResult.RateLimited(maxAttempts + 1, maxAttempts, TimeSpan.FromSeconds(1));
+                }
+            }
+
+            var newBucket = new RateLimitBucket(now, window, maxAttempts);
+            if (!partition.Buckets.TryAdd(key, newBucket))
+            {
+                continue;
+            }
+
+            Interlocked.Increment(ref _totalBuckets);
+
+            if (1 > maxAttempts)
+            {
+                var retryAfter = window > TimeSpan.Zero ? window : (TimeSpan?)null;
+                return RateLimitResult.RateLimited(1, maxAttempts, retryAfter);
+            }
+
+            return RateLimitResult.Allowed(1, maxAttempts);
         }
 
-        return RateLimitResult.Allowed(1, maxAttempts);
+        // Fail closed when concurrent retirement retries are exhausted.
+        return RateLimitResult.RateLimited(maxAttempts + 1, maxAttempts, TimeSpan.FromSeconds(1));
     }
 
     /// <inheritdoc />
     public int GetCurrentCount(string key)
     {
-        if (_buckets.TryGetValue(key, out var bucket))
+        if (TryGetPartition(key, out var partition) &&
+            partition.Buckets.TryGetValue(key, out var bucket))
         {
             return bucket.GetCount(DateTime.UtcNow);
         }
+
         return 0;
     }
 
     /// <inheritdoc />
     public void Reset(string key)
     {
-        if (_buckets.TryRemove(key, out var bucket))
+        if (TryGetPartition(key, out var partition) &&
+            partition.Buckets.TryRemove(key, out var bucket))
         {
+            Interlocked.Decrement(ref _totalBuckets);
             bucket.Retire();
         }
     }
 
-    private void EnforceCapacity(DateTime now)
+    private NamespacePartition GetOrCreatePartition(string key)
+    {
+        var ns = ExtractNamespace(key);
+        if (_partitions.TryGetValue(ns, out var existing))
+        {
+            return existing;
+        }
+
+        if (_partitions.Count >= MaxNamespaces)
+        {
+            return _partitions.GetOrAdd(OverflowNamespace, _ => new NamespacePartition());
+        }
+
+        return _partitions.GetOrAdd(ns, _ => new NamespacePartition());
+    }
+
+    private bool TryGetPartition(string key, out NamespacePartition partition)
+    {
+        var ns = ExtractNamespace(key);
+        if (_partitions.TryGetValue(ns, out partition!))
+        {
+            return true;
+        }
+
+        return _partitions.TryGetValue(OverflowNamespace, out partition!);
+    }
+
+    private static string ExtractNamespace(string key)
+    {
+        if (string.IsNullOrEmpty(key))
+        {
+            return string.Empty;
+        }
+
+        var separatorIndex = key.IndexOf(':');
+        return separatorIndex > 0 ? key[..separatorIndex] : string.Empty;
+    }
+
+    private void EnforceNamespaceCapacity(NamespacePartition partition, DateTime now)
+    {
+        if (Interlocked.CompareExchange(ref partition.CleanupRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            SweepExpiredPartition(partition, now);
+
+            var target = _maxBucketsPerNamespace == 1 ? 0 : _maxBucketsPerNamespace * 9 / 10;
+            var excess = partition.Buckets.Count - target;
+            if (excess <= 0)
+            {
+                return;
+            }
+
+            EvictNonExceededFromPartition(partition, now, excess);
+        }
+        finally
+        {
+            Volatile.Write(ref partition.CleanupRunning, 0);
+        }
+    }
+
+    private void EnforceGlobalCapacity(DateTime now)
     {
         if (Interlocked.CompareExchange(ref _cleanupRunning, 1, 0) != 0)
         {
@@ -89,31 +214,78 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
 
         try
         {
-            SweepExpired(now);
+            SweepExpiredAll(now);
 
-            var excess = _buckets.Count - (MaxBuckets * 9 / 10);
+            var target = _maxBuckets == 1 ? 0 : _maxBuckets * 9 / 10;
+            var excess = Volatile.Read(ref _totalBuckets) - target;
             if (excess <= 0)
             {
                 return;
             }
 
-            var toEvict = _buckets
-                .OrderBy(kvp => kvp.Value.GetExpiry())
-                .Take(excess)
+            // Evict non-exceeded buckets starting from the largest namespaces so a noisy
+            // namespace cannot evict buckets belonging to smaller security namespaces.
+            var orderedPartitions = _partitions.Values
+                .OrderByDescending(p => p.Buckets.Count)
                 .ToList();
 
-            foreach (var kvp in toEvict)
+            var evicted = 0;
+            foreach (var partition in orderedPartitions)
             {
-                if (_buckets.TryRemove(kvp))
+                if (evicted >= excess)
                 {
-                    kvp.Value.Retire();
+                    break;
                 }
+
+                evicted += EvictNonExceededFromPartition(partition, now, excess - evicted);
             }
         }
         finally
         {
             Volatile.Write(ref _cleanupRunning, 0);
         }
+    }
+
+    private int EvictNonExceededFromPartition(NamespacePartition partition, DateTime now, int countToEvict)
+    {
+        if (countToEvict <= 0)
+        {
+            return 0;
+        }
+
+        var candidates = new List<(KeyValuePair<string, RateLimitBucket> Entry, DateTime Expiry)>();
+        foreach (var kvp in partition.Buckets)
+        {
+            var (expiry, isExceeded) = kvp.Value.GetEvictionSnapshot(now);
+            if (!isExceeded)
+            {
+                candidates.Add((kvp, expiry));
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return 0;
+        }
+
+        candidates.Sort((a, b) => a.Expiry.CompareTo(b.Expiry));
+
+        var evicted = 0;
+        foreach (var (entry, _) in candidates)
+        {
+            if (evicted >= countToEvict)
+            {
+                break;
+            }
+
+            if (entry.Value.TryRetireIfNotExceeded(now) && partition.Buckets.TryRemove(entry))
+            {
+                Interlocked.Decrement(ref _totalBuckets);
+                evicted++;
+            }
+        }
+
+        return evicted;
     }
 
     private void CleanupExpiredEntries(object? state)
@@ -130,7 +302,7 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
 
         try
         {
-            SweepExpired(DateTime.UtcNow);
+            SweepExpiredAll(DateTime.UtcNow);
         }
         finally
         {
@@ -138,13 +310,21 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
         }
     }
 
-    private void SweepExpired(DateTime now)
+    private void SweepExpiredAll(DateTime now)
     {
-        foreach (var kvp in _buckets)
+        foreach (var kvp in _partitions)
         {
-            if (kvp.Value.TryRetireIfExpired(now))
+            SweepExpiredPartition(kvp.Value, now);
+        }
+    }
+
+    private void SweepExpiredPartition(NamespacePartition partition, DateTime now)
+    {
+        foreach (var kvp in partition.Buckets)
+        {
+            if (kvp.Value.TryRetireIfExpired(now) && partition.Buckets.TryRemove(kvp))
             {
-                _buckets.TryRemove(kvp);
+                Interlocked.Decrement(ref _totalBuckets);
             }
         }
     }
@@ -157,6 +337,7 @@ public class AtomicRateLimiter : IRateLimiter, IDisposable
         }
 
         _cleanupTimer.Dispose();
-        _buckets.Clear();
+        _partitions.Clear();
+        Volatile.Write(ref _totalBuckets, 0);
     }
 }

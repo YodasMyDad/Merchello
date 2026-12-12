@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Échec de la confirmation de la configuration du coffre-fort.",
     "noVaultedMethodAvailable": "Aucun moyen de paiement enregistré disponible.",
     "failedToChargeVaultedMethod": "Échec du débit du moyen de paiement enregistré.",
-    "failedToDeleteVaultedMethod": "Échec de la suppression du moyen de paiement enregistré"
+    "failedToDeleteVaultedMethod": "Échec de la suppression du moyen de paiement enregistré",
+    "testDisabledLiveMode": "Activez le mode test dans les paramètres du fournisseur avant de lancer des tests.",
+    "liveModeTestingBlocked": "Les tests sont désactivés tant que ce fournisseur est en mode production. Activez le mode test dans les paramètres du fournisseur."
   },
   "merchelloTax": {
     "loadingProviders": "Chargement des fournisseurs de taxes...",

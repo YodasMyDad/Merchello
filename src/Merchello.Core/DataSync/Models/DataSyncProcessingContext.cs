@@ -10,4 +10,11 @@ public class DataSyncProcessingContext
     public required DataSyncImportOptionsDto Options { get; init; }
     public Func<DataSyncProgressUpdate, CancellationToken, Task>? ReportProgressAsync { get; init; }
     public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>
+    /// Incrementally accumulated run records populated by processors as batches commit,
+    /// allowing <see cref="Services.DataSyncService"/> to flush rollback metadata even if
+    /// the run is cancelled or throws mid-execution.
+    /// </summary>
+    public List<DataSyncRunRecord> SharedRecords { get; } = [];
 }

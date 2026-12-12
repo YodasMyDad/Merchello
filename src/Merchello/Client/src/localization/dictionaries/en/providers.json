@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Failed to confirm vault setup.",
     "noVaultedMethodAvailable": "No vaulted method available.",
     "failedToChargeVaultedMethod": "Failed to charge vaulted method.",
-    "failedToDeleteVaultedMethod": "Failed to delete vaulted method"
+    "failedToDeleteVaultedMethod": "Failed to delete vaulted method",
+    "testDisabledLiveMode": "Enable Test Mode in provider settings before running backoffice tests.",
+    "liveModeTestingBlocked": "Testing is disabled while this provider is in live mode. Enable Test Mode in the provider settings to run backoffice test operations."
   },
   "merchelloTax": {
     "loadingProviders": "Loading tax providers...",

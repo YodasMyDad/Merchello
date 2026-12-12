@@ -198,6 +198,13 @@ public interface IInvoiceService
     Task<Invoice?> GetUnpaidInvoiceForBasketAsync(Guid basketId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Gets an existing paid or authorized non-cancelled invoice for the given basket ID, if one exists.
+    /// Used to prevent duplicate invoice creation and double-charging on saved-payment retries.
+    /// </summary>
+    Task<Invoice?> GetPaidInvoiceForBasketAsync(Guid basketId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<Invoice?>(null);
+
+    /// <summary>
     /// Returns true if the basket has any prior unpaid checkout invoice holding releasable stock reservations
     /// that will be superseded atomically when a new invoice is created for this basket.
     /// </summary>

@@ -158,6 +158,14 @@ public sealed class SupplierDirectCsvGenerator
         FulfilmentOrderRequest request,
         FulfilmentLineItem lineItem)
     {
+        // Never allow internal Supplier Direct transport metadata / credentials to be exported into CSV files
+        if (string.IsNullOrWhiteSpace(fieldName) ||
+            fieldName.StartsWith("SupplierDirect:", StringComparison.OrdinalIgnoreCase) ||
+            fieldName.StartsWith("Fulfilment:SupplierDirect:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
         // Check line item extended data first
         if (lineItem.ExtendedData.TryGetValue(fieldName, out var lineItemValue))
         {

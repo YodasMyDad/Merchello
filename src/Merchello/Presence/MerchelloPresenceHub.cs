@@ -3,17 +3,21 @@ using Merchello.Authorization;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Data;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Presence.Dtos;
 using Merchello.Presence.Models;
 using Merchello.Presence.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security.Authorization;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Presence;
 
@@ -25,7 +29,8 @@ public sealed class MerchelloPresenceHub(
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IInvoiceService? invoiceService = null,
     IProductService? productService = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : Hub
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null) : Hub
 {
     private const int MaxEntityKeyLength = 128;
     private const int MaxEntityPrefixLength = 32;
@@ -176,9 +181,14 @@ public sealed class MerchelloPresenceHub(
             return false;
         }
 
-        if (multiStoreService == null || permissionEvaluator.IsAdministrator(user))
+        if (permissionEvaluator.IsAdministrator(user))
         {
             return true;
+        }
+
+        if (multiStoreService == null)
+        {
+            return false;
         }
 
         var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
@@ -193,13 +203,34 @@ public sealed class MerchelloPresenceHub(
             return false;
         }
 
-        if (!Guid.TryParse(idPart, out var entityGuid))
+        var normalizedPrefix = prefix.ToLowerInvariant();
+        if (normalizedPrefix is "store" or "settings")
+        {
+            var targetStore = ResolveStoreByIdOrKey(allStores, idPart);
+            if (targetStore == null &&
+                normalizedPrefix == "settings" &&
+                (idPart.Equals("default", StringComparison.OrdinalIgnoreCase) ||
+                 idPart.Equals("store", StringComparison.OrdinalIgnoreCase) ||
+                 idPart.Equals("global", StringComparison.OrdinalIgnoreCase)))
+            {
+                targetStore = allStores.FirstOrDefault(s => s.IsDefault);
+            }
+
+            return targetStore != null && permissionEvaluator.HasStoreAccess(user, targetStore);
+        }
+
+        if (normalizedPrefix is "customer" or "segment" or "collection" or "supplier")
         {
             return true;
         }
 
-        if (prefix.Equals("invoice", StringComparison.OrdinalIgnoreCase) ||
-            prefix.Equals("order", StringComparison.OrdinalIgnoreCase))
+        // All remaining prefixes are store-scoped entities and MUST carry a valid entity GUID.
+        if (!Guid.TryParse(idPart, out var entityGuid))
+        {
+            return false;
+        }
+
+        if (normalizedPrefix is "invoice" or "order")
         {
             if (invoiceService == null)
             {
@@ -207,7 +238,7 @@ public sealed class MerchelloPresenceHub(
             }
 
             Core.Accounting.Models.Invoice? invoice;
-            if (prefix.Equals("invoice", StringComparison.OrdinalIgnoreCase))
+            if (normalizedPrefix == "invoice")
             {
                 invoice = await invoiceService.GetInvoiceAsync(entityGuid, ct);
             }
@@ -232,9 +263,7 @@ public sealed class MerchelloPresenceHub(
             return targetStore != null && permissionEvaluator.HasStoreAccess(user, targetStore);
         }
 
-        if (prefix.Equals("product", StringComparison.OrdinalIgnoreCase) ||
-            prefix.Equals("product-root", StringComparison.OrdinalIgnoreCase) ||
-            prefix.Equals("productroot", StringComparison.OrdinalIgnoreCase))
+        if (normalizedPrefix is "product" or "product-root" or "productroot")
         {
             if (accessibleStores.Any(s => !s.RestrictCatalogToAssignedProducts))
             {
@@ -265,7 +294,7 @@ public sealed class MerchelloPresenceHub(
             return false;
         }
 
-        if (prefix.Equals("warehouse", StringComparison.OrdinalIgnoreCase))
+        if (normalizedPrefix == "warehouse")
         {
             if (accessibleStores.Any(s => !s.RestrictWarehousesToAssigned))
             {
@@ -284,13 +313,74 @@ public sealed class MerchelloPresenceHub(
             return false;
         }
 
-        if (prefix.Equals("store", StringComparison.OrdinalIgnoreCase))
+        if (normalizedPrefix is "discount" or "upsell" or "gift-card" or "giftcard")
         {
-            var targetStore = allStores.FirstOrDefault(s => s.Id == entityGuid);
+            if (efCoreScopeProvider == null)
+            {
+                return false;
+            }
+
+            (bool Found, Guid? StoreId) lookup;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                lookup = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    switch (normalizedPrefix)
+                    {
+                        case "discount":
+                        {
+                            var row = await db.Discounts
+                                .AsNoTracking()
+                                .Where(d => d.Id == entityGuid)
+                                .Select(d => new { d.StoreId })
+                                .FirstOrDefaultAsync(ct);
+                            return row == null ? (false, (Guid?)null) : (true, row.StoreId);
+                        }
+                        case "upsell":
+                        {
+                            var row = await db.UpsellRules
+                                .AsNoTracking()
+                                .Where(u => u.Id == entityGuid)
+                                .Select(u => new { u.StoreId })
+                                .FirstOrDefaultAsync(ct);
+                            return row == null ? (false, (Guid?)null) : (true, row.StoreId);
+                        }
+                        default:
+                        {
+                            var row = await db.GiftCards
+                                .AsNoTracking()
+                                .Where(g => g.Id == entityGuid)
+                                .Select(g => new { g.StoreId })
+                                .FirstOrDefaultAsync(ct);
+                            return row == null ? (false, (Guid?)null) : (true, row.StoreId);
+                        }
+                    }
+                });
+                scope.Complete();
+            }
+
+            if (!lookup.Found)
+            {
+                return false;
+            }
+
+            var targetStore = lookup.StoreId.HasValue
+                ? allStores.FirstOrDefault(s => s.Id == lookup.StoreId.Value)
+                : allStores.FirstOrDefault(s => s.IsDefault);
             return targetStore != null && permissionEvaluator.HasStoreAccess(user, targetStore);
         }
 
-        return true;
+        return false;
+    }
+
+    private static MerchelloStore? ResolveStoreByIdOrKey(IReadOnlyList<MerchelloStore> allStores, string idPart)
+    {
+        if (Guid.TryParse(idPart, out var storeGuid))
+        {
+            return allStores.FirstOrDefault(s => s.Id == storeGuid);
+        }
+
+        return allStores.FirstOrDefault(s => s.StoreKey.Equals(idPart, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? ResolveRequiredPermission(string prefix) =>

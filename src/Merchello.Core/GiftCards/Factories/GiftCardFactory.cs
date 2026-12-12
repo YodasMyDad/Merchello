@@ -120,6 +120,7 @@ public class GiftCardFactory
             PersonalMessage = string.IsNullOrWhiteSpace(parameters.PersonalMessage) ? null : parameters.PersonalMessage.Trim(),
             SourceInvoiceId = parameters.SourceInvoiceId,
             SourceLineItemId = parameters.SourceLineItemId,
+            IssuanceIndex = parameters.IssuanceIndex,
             ActivationDate = parameters.ActivateImmediately ? now : parameters.ActivationDate,
             ExpirationDate = parameters.ExpirationDate,
             PhysicalCardNumber = string.IsNullOrWhiteSpace(parameters.PhysicalCardNumber) ? null : parameters.PhysicalCardNumber.Trim(),

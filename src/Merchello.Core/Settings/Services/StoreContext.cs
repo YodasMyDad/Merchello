@@ -109,6 +109,13 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
     }
 
     public IDisposable BeginScope(Guid storeId, string? storeKey = null, bool isDefaultStore = false)
+        => BeginScope(
+            storeId,
+            storeKey,
+            isDefaultStore,
+            isMultiStoreActive: CurrentState.IsMultiStoreActive || (!isDefaultStore && storeId != Guid.Empty));
+
+    public IDisposable BeginScope(Guid storeId, string? storeKey, bool isDefaultStore, bool isMultiStoreActive)
     {
         var previousAmbient = AmbientScope.Value;
         var previousRequest = _requestState;
@@ -123,7 +130,7 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
             storeId,
             normalizedKey,
             isDefaultStore,
-            current.IsMultiStoreActive,
+            IsMultiStoreActive: isMultiStoreActive || current.IsMultiStoreActive || (!isDefaultStore && storeId != Guid.Empty),
             IsAllStoresScope: false,
             AllowedStoreIds: null,
             AllowedIncludesDefault: false);

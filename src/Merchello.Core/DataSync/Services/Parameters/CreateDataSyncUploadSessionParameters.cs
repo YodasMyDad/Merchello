@@ -10,4 +10,10 @@ public class CreateDataSyncUploadSessionParameters
     public string? SourceAdapterAlias { get; init; }
     public string? RequestedByUserId { get; init; }
     public string? RequestedByUserName { get; init; }
+
+    /// <summary>
+    /// Optional set of entity types the caller is authorized to import. When supplied,
+    /// auto-detected entity types outside this set are rejected before DB validation or session persistence.
+    /// </summary>
+    public IReadOnlySet<DataSyncEntityType>? AllowedEntityTypes { get; init; }
 }

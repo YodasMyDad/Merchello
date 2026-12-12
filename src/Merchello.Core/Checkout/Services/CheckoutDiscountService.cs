@@ -1035,17 +1035,13 @@ public class CheckoutDiscountService(
                 ? ParseGuidList(filterIdsObj)
                 : enrichedProduct?.Filters?.Select(f => f.Id).ToList() ?? [];
 
-            var mergedExtendedData = lineItem.ExtendedData;
+            Dictionary<string, string>? customProps = null;
             if (!string.IsNullOrWhiteSpace(lineItem.CustomPropertiesJson))
             {
-                var customProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(lineItem.CustomPropertiesJson);
-                if (customProps.Count > 0)
+                var parsedCustomProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(lineItem.CustomPropertiesJson);
+                if (parsedCustomProps.Count > 0)
                 {
-                    mergedExtendedData = new Dictionary<string, object>(lineItem.ExtendedData, StringComparer.OrdinalIgnoreCase);
-                    foreach (var (propKey, propVal) in customProps)
-                    {
-                        mergedExtendedData.TryAdd(propKey, propVal);
-                    }
+                    customProps = new Dictionary<string, string>(parsedCustomProps, StringComparer.OrdinalIgnoreCase);
                 }
             }
 
@@ -1067,7 +1063,8 @@ public class CheckoutDiscountService(
                 TaxRate = lineItem.TaxRate,
                 IsAddon = isAddon,
                 ParentLineItemId = parentLineItem?.Id,
-                ExtendedData = mergedExtendedData
+                ExtendedData = lineItem.ExtendedData,
+                CustomProperties = customProps
             };
 
             context.LineItems.Add(ctxLineItem);

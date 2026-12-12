@@ -11,6 +11,7 @@ using Merchello.Core.Mcp.Services;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
@@ -113,6 +114,14 @@ public class ProviderHandoffProposalHandler(
             }
         }
 
+        // Only keys the provider declares may be staged (same filter as the backoffice provider controllers)
+        var declaredConfig = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(sanitizedConfig, fields);
+        var ignoredKeys = sanitizedConfig.Keys
+            .Where(k => !declaredConfig.ContainsKey(k))
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        sanitizedConfig = declaredConfig;
+
         var existingState = await InspectExistingProviderAsync(category, alias, ct);
         var isNewConfiguration = !existingState.IsConfigured;
 
@@ -187,6 +196,11 @@ public class ProviderHandoffProposalHandler(
         if (sensitiveFieldSpecs.Count > 0)
         {
             warnings.Add($"You will enter {sensitiveFieldSpecs.Count} sensitive credential field(s) directly inside Umbraco Backoffice — never in AI chat.");
+        }
+
+        if (ignoredKeys.Count > 0)
+        {
+            warnings.Add($"Ignored configuration key(s) not declared by this provider: {string.Join(", ", ignoredKeys)}.");
         }
 
         var payloadJson = JsonSerializer.Serialize(normalizedPayload, JsonOptions);
@@ -313,6 +327,10 @@ public class ProviderHandoffProposalHandler(
             secretKeysProvided.Add(kvp.Key.Trim());
         }
 
+        // Re-apply the declared-key filter at completion (covers proposals staged before the filter existed)
+        combinedInput = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(combinedInput, fields);
+        secretKeysProvided.RemoveAll(k => !combinedInput.ContainsKey(k));
+
         var shouldEnable = enableAfterSave ?? payload.EnableAfterSave ?? true;
 
         switch (category)
@@ -364,7 +382,18 @@ public class ProviderHandoffProposalHandler(
         var existing = existingSettings.FirstOrDefault(s =>
             s.ProviderAlias.Equals(provider.Metadata.Alias, StringComparison.OrdinalIgnoreCase));
 
-        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.Configuration);
+        var existingValues = ApplyCredentialCarryOverGuards(
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.Configuration),
+            existing?.StoreId,
+            combinedInput,
+            fields,
+            sensitiveKeys,
+            result);
+        if (existingValues == null)
+        {
+            return result;
+        }
+
         var merged = MergeNonSecretAndSecretValues(existingValues, combinedInput, sensitiveKeys);
         ValidateRequiredSensitiveFields(fields, merged, result);
         if (!result.Success)
@@ -444,7 +473,18 @@ public class ProviderHandoffProposalHandler(
 
         var allProviders = await mgr.GetProvidersAsync(ct);
         var existing = provider.Configuration;
-        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.SettingsJson);
+        var existingValues = ApplyCredentialCarryOverGuards(
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.SettingsJson),
+            existing?.StoreId,
+            combinedInput,
+            fields,
+            sensitiveKeys,
+            result);
+        if (existingValues == null)
+        {
+            return result;
+        }
+
         var merged = MergeNonSecretAndSecretValues(existingValues, combinedInput, sensitiveKeys);
         ValidateRequiredSensitiveFields(fields, merged, result);
         if (!result.Success)
@@ -503,7 +543,18 @@ public class ProviderHandoffProposalHandler(
 
         var allProviders = await mgr.GetProvidersAsync(ct);
         var existing = provider.Configuration;
-        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.SettingsJson);
+        var existingValues = ApplyCredentialCarryOverGuards(
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.SettingsJson),
+            existing?.StoreId,
+            combinedInput,
+            fields,
+            sensitiveKeys,
+            result);
+        if (existingValues == null)
+        {
+            return result;
+        }
+
         var merged = MergeNonSecretAndSecretValues(existingValues, combinedInput, sensitiveKeys);
         ValidateRequiredSensitiveFields(fields, merged, result);
         if (!result.Success)
@@ -562,13 +613,25 @@ public class ProviderHandoffProposalHandler(
             return result;
         }
 
-        var existingValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var storedValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (provider.Configuration != null)
         {
             foreach (var kvp in provider.Configuration.GetAll())
             {
-                existingValues[kvp.Key] = kvp.Value;
+                storedValues[kvp.Key] = kvp.Value;
             }
+        }
+
+        var existingValues = ApplyCredentialCarryOverGuards(
+            storedValues,
+            provider.Setting?.StoreId,
+            combinedInput,
+            fields,
+            sensitiveKeys,
+            result);
+        if (existingValues == null)
+        {
+            return result;
         }
 
         var merged = MergeNonSecretAndSecretValues(existingValues, combinedInput, sensitiveKeys);
@@ -626,7 +689,18 @@ public class ProviderHandoffProposalHandler(
             return result;
         }
 
-        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
+        var existingValues = ApplyCredentialCarryOverGuards(
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson),
+            provider.Setting?.StoreId,
+            combinedInput,
+            fields,
+            sensitiveKeys,
+            result);
+        if (existingValues == null)
+        {
+            return result;
+        }
+
         var merged = MergeNonSecretAndSecretValues(existingValues, combinedInput, sensitiveKeys);
         ValidateRequiredSensitiveFields(fields, merged, result);
         if (!result.Success)
@@ -701,7 +775,18 @@ public class ProviderHandoffProposalHandler(
             return result;
         }
 
-        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
+        var existingValues = ApplyCredentialCarryOverGuards(
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson),
+            provider.Setting?.StoreId,
+            combinedInput,
+            fields,
+            sensitiveKeys,
+            result);
+        if (existingValues == null)
+        {
+            return result;
+        }
+
         var merged = MergeNonSecretAndSecretValues(existingValues, combinedInput, sensitiveKeys);
         ValidateRequiredSensitiveFields(fields, merged, result);
         if (!result.Success)
@@ -750,6 +835,55 @@ public class ProviderHandoffProposalHandler(
         }
 
         return merged;
+    }
+
+    /// <summary>
+    /// Applies the backoffice provider controllers' secret-redirection guards: stored credentials are never carried
+    /// into a store override created from a Global row, nor to a changed connection target. When either applies, every
+    /// stored credential must be re-entered and the merge starts from the stored non-credential values only.
+    /// Returns null (with an error on <paramref name="result"/>) when a stored credential was not re-entered.
+    /// </summary>
+    private Dictionary<string, string>? ApplyCredentialCarryOverGuards(
+        Dictionary<string, string> existingValues,
+        Guid? existingStoreId,
+        Dictionary<string, string> incomingValues,
+        IReadOnlyList<ProviderConfigurationField> fields,
+        HashSet<string> sensitiveKeys,
+        CrudResult<object> result)
+    {
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            existingStoreId,
+            serviceProvider.GetService<IStoreContext>());
+        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(incomingValues, existingValues, fields);
+        if (!crossingGlobalToStore && !targetChanged)
+        {
+            return existingValues;
+        }
+
+        bool IsCredentialKey(string key) =>
+            sensitiveKeys.Contains(key) || McpProviderInspectorService.LooksLikeSensitiveKeyName(key);
+
+        var notReEntered = fields
+            .Where(f => !string.IsNullOrWhiteSpace(f.Key) && IsCredentialKey(f.Key))
+            .Where(f => existingValues.TryGetValue(f.Key, out var stored) && !string.IsNullOrEmpty(stored))
+            .Where(f => !incomingValues.TryGetValue(f.Key, out var entered) ||
+                        string.IsNullOrWhiteSpace(entered) ||
+                        ProviderSettingsMaskingHelper.IsMaskedValue(entered))
+            .Select(f => $"{f.Label} ({f.Key})")
+            .ToList();
+
+        if (notReEntered.Count > 0)
+        {
+            var reason = crossingGlobalToStore
+                ? "Cannot inherit global provider credentials into a store override. Please enter credentials for this store."
+                : "Credentials must be re-entered when changing the provider target host or endpoint URL.";
+            result.AddErrorMessage($"{reason} Re-enter: {string.Join(", ", notReEntered)}.");
+            return null;
+        }
+
+        return existingValues
+            .Where(kvp => !IsCredentialKey(kvp.Key))
+            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
     }
 
     private static void ValidateRequiredSensitiveFields(

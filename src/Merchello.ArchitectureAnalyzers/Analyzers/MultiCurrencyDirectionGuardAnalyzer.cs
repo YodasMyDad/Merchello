@@ -19,7 +19,14 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
         "InvoiceEditService",
         "InvoiceFactory",
         "CheckoutService",
-        "PaymentService"
+        "BasketCalculationService",
+        "PaymentService",
+        "CurrencyService",
+        "DraftOrderService",
+        "SubscriptionService",
+        "GiftCardService",
+        "PostPurchaseUpsellService",
+        "UCPProtocolAdapter"
     };
 
     // Classes where currency conversion should use MULTIPLY (display/storefront)
@@ -36,7 +43,21 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
         "exchangeRate",
         "ExchangeRate",
         "pricingExchangeRate",
-        "PricingExchangeRate"
+        "PricingExchangeRate",
+        "pricingRate",
+        "PricingRate",
+        "displayRate",
+        "DisplayRate",
+        "fxRate",
+        "FxRate",
+        "conversionRate",
+        "ConversionRate",
+        "lockedRate",
+        "LockedRate",
+        "lockedExchangeRate",
+        "LockedExchangeRate",
+        "storeExchangeRate",
+        "StoreExchangeRate"
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
@@ -67,15 +88,16 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
         }
 
         var className = containingType.Name;
+        var methodName = context.ContainingSymbol?.Name ?? string.Empty;
 
         // Check if an exchange rate identifier is involved in this operation
-        if (!InvolvesExchangeRate(binaryOp))
+        if (!InvolvesExchangeRate(binaryOp, methodName))
         {
             return;
         }
 
         // In divide-context classes, multiplication by rate is suspicious —
-        // UNLESS it's assigning to a *InStoreCurrency property (reporting back-calculation)
+        // UNLESS it's assigning to a *InStoreCurrency property/variable (reporting back-calculation)
         if (DivideContextClasses.Contains(className) && binaryOp.OperatorKind == BinaryOperatorKind.Multiply)
         {
             if (IsStoreCurrencyBackCalculation(binaryOp))
@@ -102,8 +124,8 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
     private static bool IsStoreCurrencyBackCalculation(IBinaryOperation binaryOp)
     {
         // Walk up the operation tree to find the assignment target.
-        // Pattern: Binary → Argument → Invocation(Round) → SimpleAssignment
-        // If the assignment target is a *InStoreCurrency property, this is a
+        // Pattern: Binary → Argument → Invocation(Round) → SimpleAssignment or VariableDeclarator
+        // If the assignment target is a *InStoreCurrency property/local, this is a
         // legitimate reporting back-calculation (presentment * rate → store).
         var parent = binaryOp.Parent;
 
@@ -113,6 +135,14 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
             if (parent is ISimpleAssignmentOperation assignment
                 && assignment.Target is IPropertyReferenceOperation targetProp
                 && targetProp.Property.Name.EndsWith("InStoreCurrency", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (parent is IVariableInitializerOperation
+                && parent.Parent is IVariableDeclaratorOperation declarator
+                && (declarator.Symbol.Name.Contains("StoreCurrency", StringComparison.OrdinalIgnoreCase)
+                    || declarator.Symbol.Name.Contains("InStore", StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
             }
@@ -129,7 +159,8 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
 
         // Fallback: check the containing method name for well-known store-currency methods
         if (binaryOp.Syntax.FirstAncestorOrSelf<MethodDeclarationSyntax>() is { } methodSyntax
-            && methodSyntax.Identifier.Text.Contains("StoreCurrency", StringComparison.Ordinal))
+            && (methodSyntax.Identifier.Text.Contains("StoreCurrency", StringComparison.Ordinal)
+                || methodSyntax.Identifier.Text.Contains("ToStore", StringComparison.Ordinal)))
         {
             return true;
         }
@@ -137,24 +168,38 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool InvolvesExchangeRate(IBinaryOperation binaryOp)
+    private static bool InvolvesExchangeRate(IBinaryOperation binaryOp, string methodName)
     {
-        return ContainsExchangeRateIdentifier(binaryOp.LeftOperand)
-            || ContainsExchangeRateIdentifier(binaryOp.RightOperand);
+        return ContainsExchangeRateIdentifier(binaryOp.LeftOperand, methodName)
+            || ContainsExchangeRateIdentifier(binaryOp.RightOperand, methodName);
     }
 
-    private static bool ContainsExchangeRateIdentifier(IOperation operand)
+    private static bool ContainsExchangeRateIdentifier(IOperation operand, string methodName)
     {
         switch (operand)
         {
             case IPropertyReferenceOperation propRef:
-                return ExchangeRateIdentifiers.Contains(propRef.Property.Name);
+                if (ExchangeRateIdentifiers.Contains(propRef.Property.Name))
+                {
+                    return true;
+                }
+
+                // Recognize ExchangeRateQuote.Rate (and nullable ExchangeRateQuote?.Rate)
+                if (propRef.Property.Name == "Rate" &&
+                    propRef.Instance?.Type?.Name is "ExchangeRateQuote" or "ExchangeRateResult" or "ExchangeRateEntry")
+                {
+                    return true;
+                }
+
+                return false;
 
             case ILocalReferenceOperation localRef:
-                return ExchangeRateIdentifiers.Contains(localRef.Local.Name);
+                return ExchangeRateIdentifiers.Contains(localRef.Local.Name)
+                    || (localRef.Local.Name.Equals("rate", StringComparison.OrdinalIgnoreCase) && IsCurrencyConversionMethodName(methodName));
 
             case IParameterReferenceOperation paramRef:
-                return ExchangeRateIdentifiers.Contains(paramRef.Parameter.Name);
+                return ExchangeRateIdentifiers.Contains(paramRef.Parameter.Name)
+                    || (paramRef.Parameter.Name.Equals("rate", StringComparison.OrdinalIgnoreCase) && IsCurrencyConversionMethodName(methodName));
 
             case IFieldReferenceOperation fieldRef:
                 return ExchangeRateIdentifiers.Contains(fieldRef.Field.Name);
@@ -163,10 +208,21 @@ public sealed class MultiCurrencyDirectionGuardAnalyzer : DiagnosticAnalyzer
                 return ExchangeRateIdentifiers.Contains(memberRef.Member.Name);
 
             case IConversionOperation conversion:
-                return ContainsExchangeRateIdentifier(conversion.Operand);
+                return ContainsExchangeRateIdentifier(conversion.Operand, methodName);
+
+            case IParenthesizedOperation parenthesized:
+                return ContainsExchangeRateIdentifier(parenthesized.Operand, methodName);
 
             default:
                 return false;
         }
+    }
+
+    private static bool IsCurrencyConversionMethodName(string methodName)
+    {
+        return methodName.Contains("Currency", StringComparison.OrdinalIgnoreCase)
+            || methodName.Contains("Exchange", StringComparison.OrdinalIgnoreCase)
+            || methodName.Contains("Presentment", StringComparison.OrdinalIgnoreCase)
+            || methodName.Contains("Fx", StringComparison.OrdinalIgnoreCase);
     }
 }

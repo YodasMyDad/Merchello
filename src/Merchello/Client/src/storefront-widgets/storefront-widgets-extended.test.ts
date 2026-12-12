@@ -3,6 +3,7 @@ import "./widgets.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
+  buildRequestInit,
   buildSanitizedUpsellStyle,
   defineCustomElement,
   resolveProductUrl,
@@ -916,5 +917,87 @@ describe("Storefront widgets utilities and extended components", () => {
     await el.updateComplete;
     expect(el.shadowRoot?.textContent).toContain("12 in stock");
     expect(el.shadowRoot?.textContent).not.toContain("Old out of stock");
+  });
+
+  it("S10-14 buildRequestInit and merchello-account-portal send X-Requested-With CSRF header on mutating requests", async () => {
+    const getInit = buildRequestInit(null, "same-origin");
+    expect(getInit.headers).toBeUndefined();
+
+    const postInit = buildRequestInit(null, "same-origin", { method: "POST" });
+    expect((postInit.headers as Record<string, string>)["X-Requested-With"]).toBe("fetch");
+
+    const customCsrfInit = buildRequestInit("uk", "include", {
+      method: "PUT",
+      headers: { "X-Merchello-Csrf": "1", "Content-Type": "application/json" },
+    });
+    const customHeaders = customCsrfInit.headers as Record<string, string>;
+    expect(customHeaders["X-Merchello-Store"]).toBe("uk");
+    expect(customHeaders["X-Merchello-Csrf"]).toBe("1");
+    expect(customHeaders["X-Requested-With"]).toBeUndefined();
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/profile") && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "c-1",
+              email: "buyer@example.com",
+              firstName: "Ada",
+              lastName: "Lovelace",
+              acceptsMarketing: false,
+              dateCreated: "2026-01-01T00:00:00Z",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders?page=")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-csrf-1",
+                  invoiceNumber: "INV-2001",
+                  dateCreated: "2026-05-01T00:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 50,
+                  formattedTotal: "$50.00",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Fulfilled",
+                  itemCount: 1,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-csrf-1/reorder") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ success: true, addedItemCount: 1 }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const portal = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(portal);
+    await portal.refresh();
+    await portal.updateComplete;
+
+    const reorderBtn = Array.from(portal.shadowRoot?.querySelectorAll("button") ?? []).find((b) =>
+      (b.textContent ?? "").toLowerCase().includes("reorder"),
+    ) as HTMLButtonElement | undefined;
+    expect(reorderBtn).toBeDefined();
+    reorderBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await portal.updateComplete;
+
+    const reorderCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/orders/inv-csrf-1/reorder"));
+    expect(reorderCall).toBeDefined();
+    const reorderHeaders = (reorderCall![1] as RequestInit).headers as Record<string, string>;
+    expect(reorderHeaders["X-Requested-With"]).toBe("fetch");
   });
 });

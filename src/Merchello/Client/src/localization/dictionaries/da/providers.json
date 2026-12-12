@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Kunne ikke bekræfte opsætningen.",
     "noVaultedMethodAvailable": "Ingen gemt betalingsmetode tilgængelig.",
     "failedToChargeVaultedMethod": "Kunne ikke opkræve den gemte betalingsmetode.",
-    "failedToDeleteVaultedMethod": "Kunne ikke slette den gemte betalingsmetode"
+    "failedToDeleteVaultedMethod": "Kunne ikke slette den gemte betalingsmetode",
+    "testDisabledLiveMode": "Aktivér testtilstand i udbyderens indstillinger, før du kører backoffice-tests.",
+    "liveModeTestingBlocked": "Test er deaktiveret, mens denne udbyder er i live-tilstand. Aktivér testtilstand i udbyderens indstillinger for at køre testoperationer."
   },
   "merchelloTax": {
     "loadingProviders": "Indlæser momsudbydere...",

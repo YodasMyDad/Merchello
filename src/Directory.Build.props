@@ -13,10 +13,12 @@
     <LocalNugetSource>$(MSBuildThisFileDirectory)..\NugetSource</LocalNugetSource>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(GeneratePackageOnBuild)' == 'true'">
-    <IncludeSymbols>true</IncludeSymbols>
-    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
+
+  <!-- Symbol package settings (IncludeSymbols / SymbolPackageFormat) live in Directory.Build.targets:
+       they are conditioned on GeneratePackageOnBuild, which each csproj only sets after this file is imported. -->
 
   <Target Name="CopyNuGetPackage" AfterTargets="Pack" Condition="'$(GeneratePackageOnBuild)' == 'true'">
     <PropertyGroup>

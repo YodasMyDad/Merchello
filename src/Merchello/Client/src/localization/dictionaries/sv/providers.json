@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Det gick inte att bekräfta sparande av betalningsmetod.",
     "noVaultedMethodAvailable": "Ingen sparad betalningsmetod tillgänglig.",
     "failedToChargeVaultedMethod": "Det gick inte att debitera den sparade betalningsmetoden.",
-    "failedToDeleteVaultedMethod": "Det gick inte att ta bort den sparade betalningsmetoden"
+    "failedToDeleteVaultedMethod": "Det gick inte att ta bort den sparade betalningsmetoden",
+    "testDisabledLiveMode": "Aktivera testläge i leverantörsinställningarna innan du kör tester.",
+    "liveModeTestingBlocked": "Testning är inaktiverad medan leverantören är i skarpt läge. Aktivera testläge i leverantörsinställningarna för att köra tester."
   },
   "merchelloTax": {
     "loadingProviders": "Läser in momsleverantörer...",

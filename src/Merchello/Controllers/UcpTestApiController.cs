@@ -1,17 +1,24 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.Authorization;
+using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Protocols.UCP.Dtos.Testing;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Hosting;
 
 namespace Merchello.Controllers;
 
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class UcpTestApiController(
-    IUcpFlowTestService ucpFlowTestService) : MerchelloApiControllerBase
+    IUcpFlowTestService ucpFlowTestService,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null,
+    IHostEnvironment? hostEnvironment = null,
+    IPaymentProviderManager? paymentProviderManager = null) : MerchelloApiControllerBase
 {
     [HttpGet("ucp-test/diagnostics")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
@@ -108,9 +115,37 @@ public class UcpTestApiController(
             return BadRequest(new { errors = new[] { "SessionId is required." } });
         }
 
-        if (!request.DryRun && string.IsNullOrWhiteSpace(request.Request?.PaymentHandlerId))
+        if (!request.DryRun)
         {
-            return BadRequest(new { errors = new[] { "PaymentHandlerId is required when DryRun is false." } });
+            if (string.IsNullOrWhiteSpace(request.Request?.PaymentHandlerId))
+            {
+                return BadRequest(new { errors = new[] { "PaymentHandlerId is required when DryRun is false." } });
+            }
+
+            // Live order creation via UCP Flow Tester requires Orders.Write in addition to ProvidersManage.
+            if (currentUserPermissionService != null &&
+                !currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Write))
+            {
+                return Forbid();
+            }
+
+            // Outside Development, non-dry-run completion is restricted to payment providers configured in test mode.
+            if (hostEnvironment != null && !hostEnvironment.IsDevelopment() && paymentProviderManager != null)
+            {
+                var handlerId = request.Request.PaymentHandlerId.Trim();
+                var providerAlias = handlerId.Split(':', 2)[0];
+                var provider = await paymentProviderManager.GetProviderAsync(providerAlias, requireEnabled: true, ct);
+                if (provider?.Setting?.IsTestMode != true)
+                {
+                    return BadRequest(new
+                    {
+                        errors = new[]
+                        {
+                            $"Payment provider '{providerAlias}' must be configured in test mode to execute non-dry-run UCP flow tests outside Development."
+                        }
+                    });
+                }
+            }
         }
 
         var result = await ucpFlowTestService.ExecuteCompleteSessionAsync(request, ct);

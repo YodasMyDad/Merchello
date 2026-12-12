@@ -41,6 +41,17 @@ public class WebhookSecurityService(
     private static readonly TimeSpan ProcessingMarkerTtl = TimeSpan.FromMinutes(5);
 
     /// <summary>
+    /// Retention duration for processed non-payment-row webhook event markers (24 hours)
+    /// so replayed disputes, failures, cancellations, and subscription events are deduplicated.
+    /// </summary>
+    private static readonly TimeSpan ProcessedMarkerTtl = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Bounded upper cap on in-memory processed event markers to prevent unbounded memory growth.
+    /// </summary>
+    private const int MaxProcessedMarkers = 50_000;
+
+    /// <summary>
     /// Minimum interval between periodic scans to clean up expired processing markers.
     /// </summary>
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromSeconds(30);
@@ -56,6 +67,12 @@ public class WebhookSecurityService(
     /// while processing is in-flight (before the Payment record is created).
     /// </summary>
     private static readonly ConcurrentDictionary<string, DateTime> _processingMarkers = new();
+
+    /// <summary>
+    /// Bounded TTL marker set for successfully processed webhook events, closing replay gaps
+    /// for event types that do not insert a Payment row (disputes, failures, cancellations, subscriptions).
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, DateTime> _processedMarkers = new();
 
     /// <inheritdoc />
     public bool IsRateLimited(string providerAlias, string? remoteIpAddress)
@@ -112,6 +129,18 @@ public class WebhookSecurityService(
     /// </remarks>
     public async Task<bool> HasBeenProcessedAsync(string providerAlias, string webhookEventId, CancellationToken ct = default)
     {
+        var processedKey = BuildProcessedMarkerKey(providerAlias, webhookEventId);
+        var now = DateTime.UtcNow;
+        if (_processedMarkers.TryGetValue(processedKey, out var processedExpiry))
+        {
+            if (now < processedExpiry)
+            {
+                return true;
+            }
+
+            _processedMarkers.TryRemove(new KeyValuePair<string, DateTime>(processedKey, processedExpiry));
+        }
+
         using var scope = scopeProvider.CreateScope();
         var exists = await scope.ExecuteWithContextAsync(async db =>
             await db.Payments.AnyAsync(
@@ -169,14 +198,50 @@ public class WebhookSecurityService(
 
     /// <inheritdoc />
     /// <remarks>
-    /// The Payment record with WebhookEventId serves as the permanent "processed" marker.
-    /// This method clears the in-flight processing marker.
+    /// Records a bounded 24-hour processed marker (covering non-payment-row webhook events such as
+    /// disputes, failures, cancellations, and subscription updates) and clears the in-flight marker.
     /// </remarks>
     public void MarkAsProcessed(string providerAlias, string webhookEventId)
     {
-        // The Payment.WebhookEventId column is the permanent record.
-        // Just clear the in-flight processing marker.
+        var now = DateTime.UtcNow;
+        CleanupExpiredMarkers(now);
+
+        if (_processedMarkers.Count >= MaxProcessedMarkers)
+        {
+            EvictExpiredOrOldestProcessedMarkers(now);
+        }
+
+        var processedKey = BuildProcessedMarkerKey(providerAlias, webhookEventId);
+        _processedMarkers[processedKey] = now.Add(ProcessedMarkerTtl);
+
         ClearProcessingMarker(providerAlias, webhookEventId);
+    }
+
+    private static string BuildProcessedMarkerKey(string providerAlias, string webhookEventId) =>
+        $"webhook_processed_{providerAlias}_{webhookEventId}";
+
+    private static void EvictExpiredOrOldestProcessedMarkers(DateTime now)
+    {
+        var removed = 0;
+        foreach (var kvp in _processedMarkers)
+        {
+            if (now >= kvp.Value && _processedMarkers.TryRemove(new KeyValuePair<string, DateTime>(kvp.Key, kvp.Value)))
+            {
+                removed++;
+            }
+        }
+
+        if (_processedMarkers.Count < MaxProcessedMarkers)
+        {
+            return;
+        }
+
+        // Evict oldest 10% when saturated by active markers
+        var targetEvict = Math.Max(1, MaxProcessedMarkers / 10);
+        foreach (var oldest in _processedMarkers.OrderBy(k => k.Value).Take(targetEvict).ToList())
+        {
+            _processedMarkers.TryRemove(new KeyValuePair<string, DateTime>(oldest.Key, oldest.Value));
+        }
     }
 
     /// <inheritdoc />
@@ -209,6 +274,14 @@ public class WebhookSecurityService(
             if (now >= kvp.Value)
             {
                 _processingMarkers.TryRemove(new KeyValuePair<string, DateTime>(kvp.Key, kvp.Value));
+            }
+        }
+
+        foreach (var kvp in _processedMarkers)
+        {
+            if (now >= kvp.Value)
+            {
+                _processedMarkers.TryRemove(new KeyValuePair<string, DateTime>(kvp.Key, kvp.Value));
             }
         }
     }
