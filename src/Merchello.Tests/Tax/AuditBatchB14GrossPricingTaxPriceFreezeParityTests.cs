@@ -523,14 +523,14 @@ public class AuditBatchB14GrossPricingTaxPriceFreezeParityTests : IClassFixture<
     }
 
     [Theory]
-    [InlineData(true, true, 100.00)]
-    [InlineData(true, false, 83.33)]
-    [InlineData(false, true, 120.00)]
-    [InlineData(false, false, 100.00)]
+    [InlineData(true, true, "100.00")]
+    [InlineData(true, false, "83.33")]
+    [InlineData(false, true, "120.00")]
+    [InlineData(false, false, "100.00")]
     public void S12_04_DisplayPriceExtensions_GetCatalogPriceDisplayMultiplier_HonorsCatalogPricesIncludeTax(
         bool catalogPricesIncludeTax,
         bool displayPricesIncTax,
-        decimal expectedDisplayPrice)
+        string expectedDisplayPrice)
     {
         var displayContext = new StorefrontDisplayContext(
             CurrencyCode: "GBP",
@@ -548,7 +548,7 @@ public class AuditBatchB14GrossPricingTaxPriceFreezeParityTests : IClassFixture<
         var multiplier = displayContext.GetCatalogPriceDisplayMultiplier(taxRate: 20m, hasMixedTaxRates: false);
         var displayed = Math.Round(100m * multiplier, 2, MidpointRounding.AwayFromZero);
 
-        displayed.ShouldBe(expectedDisplayPrice);
+        displayed.ShouldBe(decimal.Parse(expectedDisplayPrice, System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]
