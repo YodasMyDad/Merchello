@@ -179,4 +179,22 @@ public interface IPaymentService
     Task<CrudResult<Payment?>> RecordPaymentFailureAsync(
         RecordPaymentFailureParameters parameters,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records pending asynchronous payment metadata on an invoice so unpaid-invoice expiration
+    /// defers cancellation while external funds (e.g., PayPal eCheck, SEPA, ACH) are in flight.
+    /// </summary>
+    Task MarkInvoicePendingPaymentAsync(
+        Guid invoiceId,
+        string providerAlias,
+        string? transactionId,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Calculates the full <see cref="PaymentStatusDetails"/> (including <c>TotalAuthorized</c>
+    /// and <c>BalanceDue</c>) for an invoice.
+    /// </summary>
+    Task<PaymentStatusDetails?> GetInvoicePaymentStatusDetailsAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default) => Task.FromResult<PaymentStatusDetails?>(null);
 }

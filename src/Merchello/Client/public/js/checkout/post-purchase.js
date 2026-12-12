@@ -932,7 +932,7 @@
             if (!response.ok) {
                 const errorMessage = typeof data === 'string'
                     ? data
-                    : data?.message || data?.error || 'Request failed.';
+                    : data?.errorMessage || data?.message || data?.error || 'Request failed.';
                 return { ok: false, error: errorMessage, data };
             }
 

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DigitalProducts.Extensions;
@@ -8,10 +9,15 @@ using Merchello.Core.DigitalProducts.Factories;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -33,7 +39,10 @@ public class DigitalProductService(
     DownloadLinkFactory factory,
     IOptions<MerchelloSettings> settings,
     ILogger<DigitalProductService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IDigitalProductService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IPaymentService? paymentService = null) : IDigitalProductService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -83,7 +92,24 @@ public class DigitalProductService(
 
         using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
 
-        // Idempotency check - return existing links if already created
+        Guid? invoiceStoreId = null;
+        if (storeContext != null)
+        {
+            using var storeLookupScope = efCoreScopeProvider.CreateScope();
+            invoiceStoreId = await storeLookupScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => i.Id == parameters.InvoiceId)
+                    .Select(i => i.StoreId)
+                    .FirstOrDefaultAsync(ct));
+            storeLookupScope.Complete();
+        }
+
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+        // Load existing links so we can diff per-(LineItemId, MediaId) and create links for any newly
+        // added digital items (e.g., post-purchase upsells or invoice edits) without duplicating existing links.
         List<DownloadLink> existingLinks;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -95,36 +121,14 @@ public class DigitalProductService(
             readScope.Complete();
         }
 
-        if (existingLinks.Count > 0)
-        {
-            var configError = await ValidateConfigurationAsync(ct);
-            if (configError != null)
-            {
-                result.Messages.Add(new ResultMessage
-                {
-                    ResultMessageType = ResultMessageType.Error,
-                    Message = configError
-                });
-                return result;
-            }
-
-            await PopulateDownloadUrlsAsync(existingLinks, ct);
-            result.ResultObject = new CreateDownloadLinksResult
-            {
-                Links = existingLinks,
-                CreatedNewLinks = false
-            };
-            result.Messages.Add(new ResultMessage
-            {
-                ResultMessageType = ResultMessageType.Success,
-                Message = "Download links already exist"
-            });
-            return result;
-        }
+        var existingKeys = existingLinks
+            .Select(l => (l.LineItemId, MediaId: l.MediaId?.Trim() ?? string.Empty))
+            .ToHashSet();
 
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
             parameters.ExpiryDaysOverride,
+            existingKeys,
             ct);
 
         if (!buildResult.Success || buildResult.ResultObject == null)
@@ -133,9 +137,36 @@ public class DigitalProductService(
             return result;
         }
 
-        var links = buildResult.ResultObject;
-        if (links.Count == 0)
+        var newLinks = buildResult.ResultObject;
+        if (newLinks.Count == 0)
         {
+            if (existingLinks.Count > 0)
+            {
+                var configError = await ValidateConfigurationAsync(ct);
+                if (configError != null)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        ResultMessageType = ResultMessageType.Error,
+                        Message = configError
+                    });
+                    return result;
+                }
+
+                await PopulateDownloadUrlsAsync(existingLinks, ct);
+                result.ResultObject = new CreateDownloadLinksResult
+                {
+                    Links = existingLinks,
+                    CreatedNewLinks = false
+                };
+                result.Messages.Add(new ResultMessage
+                {
+                    ResultMessageType = ResultMessageType.Success,
+                    Message = "Download links already exist"
+                });
+                return result;
+            }
+
             result.ResultObject = new CreateDownloadLinksResult
             {
                 Links = [],
@@ -148,23 +179,27 @@ public class DigitalProductService(
         {
             await writeScope.ExecuteWithContextAsync<bool>(async db =>
             {
-                await db.DownloadLinks.AddRangeAsync(links, ct);
+                await db.DownloadLinks.AddRangeAsync(newLinks, ct);
                 await db.SaveChangesAsync(ct);
                 return true;
             });
             writeScope.Complete();
         }
 
-        await PopulateDownloadUrlsAsync(links, ct);
+        List<DownloadLink> allLinks = existingLinks.Count > 0
+            ? [.. existingLinks, .. newLinks]
+            : newLinks;
+
+        await PopulateDownloadUrlsAsync(allLinks, ct);
         result.ResultObject = new CreateDownloadLinksResult
         {
-            Links = links,
+            Links = allLinks,
             CreatedNewLinks = true
         };
         result.Messages.Add(new ResultMessage
         {
             ResultMessageType = ResultMessageType.Success,
-            Message = $"Created {links.Count} download link(s)"
+            Message = $"Created {newLinks.Count} download link(s)"
         });
 
         return result;
@@ -200,12 +235,25 @@ public class DigitalProductService(
             return result;
         }
 
-        // Load the download link
+        // Load the download link alongside its owning invoice + payments to enforce cancel/refund revocation
         DownloadLink? link;
+        Invoice? owningInvoice = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            link = await scope.ExecuteWithContextAsync(async db =>
-                await db.DownloadLinks.AsNoTracking().FirstOrDefaultAsync(l => l.Id == linkId, ct));
+            (link, owningInvoice) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var foundLink = await db.DownloadLinks.AsNoTracking().FirstOrDefaultAsync(l => l.Id == linkId, ct);
+                if (foundLink == null)
+                {
+                    return ((DownloadLink?)null, (Invoice?)null);
+                }
+
+                var inv = await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Payments)
+                    .FirstOrDefaultAsync(i => i.Id == foundLink.InvoiceId, ct);
+                return (foundLink, inv);
+            });
             scope.Complete();
         }
 
@@ -227,6 +275,20 @@ public class DigitalProductService(
             {
                 ResultMessageType = ResultMessageType.Error,
                 Message = invalidTokenMessage
+            });
+            return result;
+        }
+
+        // Revoke access if the owning invoice has been deleted, cancelled, or fully refunded
+        if (IsInvoiceDownloadRevoked(owningInvoice))
+        {
+            logger.LogWarning(
+                "Blocked download access for link {LinkId}: invoice {InvoiceId} is cancelled, deleted, or refunded.",
+                linkId, link.InvoiceId);
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Download access has been revoked because the order was cancelled or refunded"
             });
             return result;
         }
@@ -303,6 +365,27 @@ public class DigitalProductService(
         {
             errorMessage = await scope.ExecuteWithContextAsync(async db =>
             {
+                var linkMeta = await db.DownloadLinks
+                    .AsNoTracking()
+                    .Where(l => l.Id == downloadLinkId)
+                    .Select(l => new { l.Id, l.InvoiceId, l.ExpiresUtc, l.MaxDownloads, l.DownloadCount })
+                    .FirstOrDefaultAsync(ct);
+
+                if (linkMeta == null)
+                {
+                    return "Download link not found";
+                }
+
+                var owningInvoice = await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Payments)
+                    .FirstOrDefaultAsync(i => i.Id == linkMeta.InvoiceId, ct);
+
+                if (IsInvoiceDownloadRevoked(owningInvoice))
+                {
+                    return "Download access has been revoked because the order was cancelled or refunded";
+                }
+
                 var rowsAffected = await db.DownloadLinks
                     .Where(l => l.Id == downloadLinkId &&
                                 (!l.ExpiresUtc.HasValue || l.ExpiresUtc > now) &&
@@ -417,6 +500,7 @@ public class DigitalProductService(
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
             parameters.NewExpiryDays,
+            existingKeys: null,
             ct);
 
         if (!buildResult.Success || buildResult.ResultObject == null)
@@ -474,6 +558,7 @@ public class DigitalProductService(
     private async Task<CrudResult<List<DownloadLink>>> BuildDownloadLinksForInvoiceAsync(
         Guid invoiceId,
         int? expiryDaysOverride,
+        HashSet<(Guid LineItemId, string MediaId)>? existingKeys,
         CancellationToken ct)
     {
         var result = new CrudResult<List<DownloadLink>>();
@@ -485,6 +570,16 @@ public class DigitalProductService(
             {
                 ResultMessageType = ResultMessageType.Error,
                 Message = "Invoice not found"
+            });
+            return result;
+        }
+
+        if (IsInvoiceDownloadRevoked(invoice))
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Cannot create download links for a cancelled, deleted, or refunded invoice"
             });
             return result;
         }
@@ -516,7 +611,7 @@ public class DigitalProductService(
                 products[id] = product.ProductRoot;
         }
 
-        var linkSpecs = new List<(Guid LineItemId, string MediaId, int? ExpiryDays, int MaxDownloads)>();
+        var linkSpecs = new List<(Guid LineItemId, string MediaId, int? ExpiryDays, int? MaxDownloads)>();
         foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
         {
             if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
@@ -530,11 +625,18 @@ public class DigitalProductService(
                 continue;
 
             var expiryDays = expiryDaysOverride ?? product.GetDownloadLinkExpiryDays();
-            var maxDownloads = product.GetMaxDownloadsPerLink();
+            // Preserve null (use store default) vs explicit 0 (unlimited) vs positive cap
+            var maxDownloads = product.GetConfiguredMaxDownloadsPerLink();
 
             foreach (var mediaId in fileIds)
             {
-                linkSpecs.Add((lineItem.Id, mediaId, expiryDays, maxDownloads));
+                var normalizedMediaId = mediaId?.Trim() ?? string.Empty;
+                if (existingKeys != null && existingKeys.Contains((lineItem.Id, normalizedMediaId)))
+                {
+                    continue;
+                }
+
+                linkSpecs.Add((lineItem.Id, mediaId!, expiryDays, maxDownloads));
             }
         }
 
@@ -577,7 +679,7 @@ public class DigitalProductService(
                 MediaId = mediaId,
                 FileName = fileName,
                 ExpiryDays = expiryDays,
-                MaxDownloads = maxDownloads > 0 ? maxDownloads : null
+                MaxDownloads = maxDownloads
             }));
         }
 
@@ -597,7 +699,15 @@ public class DigitalProductService(
         {
             links = await scope.ExecuteWithContextAsync(async db =>
             {
-                var query = db.DownloadLinks.AsNoTracking().AsQueryable();
+                // Join owning Invoices to enforce active store scoping (S10-09) and exclude deleted/cancelled invoices (S07-11)
+                var scopedActiveInvoices = db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled);
+
+                var query = from l in db.DownloadLinks.AsNoTracking()
+                            join i in scopedActiveInvoices on l.InvoiceId equals i.Id
+                            select l;
 
                 if (customerId.HasValue)
                 {
@@ -617,7 +727,23 @@ public class DigitalProductService(
                         (!l.MaxDownloads.HasValue || l.DownloadCount < l.MaxDownloads));
                 }
 
-                return await orderBy(query).ToListAsync(ct);
+                var candidateLinks = await orderBy(query).ToListAsync(ct);
+                if (candidateLinks.Count == 0)
+                {
+                    return candidateLinks;
+                }
+
+                // Filter out links belonging to fully refunded invoices
+                var invoiceIds = candidateLinks.Select(l => l.InvoiceId).Distinct().ToList();
+                var owningInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Payments)
+                    .Where(i => invoiceIds.Contains(i.Id))
+                    .ToDictionaryAsync(i => i.Id, ct);
+
+                return candidateLinks
+                    .Where(l => owningInvoices.TryGetValue(l.InvoiceId, out var inv) && !IsInvoiceDownloadRevoked(inv))
+                    .ToList();
             });
             scope.Complete();
         }
@@ -626,15 +752,53 @@ public class DigitalProductService(
         return links;
     }
 
+    private bool IsInvoiceDownloadRevoked(Invoice? invoice)
+    {
+        if (invoice == null || invoice.IsDeleted || invoice.IsCancelled)
+        {
+            return true;
+        }
+
+        var payments = invoice.Payments ?? [];
+        if (payments.Count == 0)
+        {
+            return false;
+        }
+
+        if (paymentService != null)
+        {
+            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = payments,
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode
+            });
+            return paymentStatus.Status == InvoicePaymentStatus.Refunded;
+        }
+
+        var totalPaid = payments
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Payment &&
+                        p.CaptureStatus == PaymentCaptureStatus.Captured)
+            .Sum(p => p.Amount);
+        var totalRefunded = payments
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+            .Sum(p => Math.Abs(p.Amount));
+
+        return totalRefunded > 0m && (totalPaid - totalRefunded) <= 0m;
+    }
+
     /// <summary>
-    /// Populates the DownloadUrl property on download links using the configured WebsiteUrl.
+    /// Populates the DownloadUrl property on download links using the host origin root of WebsiteUrl
+    /// so DownloadsController ([Route("api/merchello/downloads")]) resolves cleanly on path-prefix multi-stores.
     /// </summary>
     private async Task PopulateDownloadUrlsAsync(IEnumerable<DownloadLink> links, CancellationToken ct)
     {
-        var baseUrl = (await GetWebsiteUrlAsync(ct) ?? string.Empty).TrimEnd('/');
+        var websiteUrl = await GetWebsiteUrlAsync(ct);
         foreach (var link in links)
         {
-            link.DownloadUrl = $"{baseUrl}/api/merchello/downloads/{link.Token}";
+            link.DownloadUrl = StoreUrlHelper.BuildOriginRootUrl(websiteUrl, $"/api/merchello/downloads/{link.Token}");
         }
     }
 

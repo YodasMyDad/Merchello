@@ -1,5 +1,6 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<Category>
 @using System.Text.Json
+@using Merchello.Core.Products.Extensions
 @using Merchello.Site.Shared.Helpers
 @using Merchello.Site.Shared.Services
 @{
@@ -33,10 +34,9 @@
     var decimalPlaces = vm.DisplayContext?.DecimalPlaces ?? 2;
     if (vm.DisplayContext != null)
     {
-        var taxMult = vm.DisplayContext.DisplayPricesIncTax && !vm.PriceFilterHasMixedTax && vm.PriceFilterTaxRate > 0
-            ? 1m + (vm.PriceFilterTaxRate / 100m)
-            : 1m;
-        priceMultiplier = taxMult * vm.DisplayContext.ExchangeRate;
+        priceMultiplier = vm.DisplayContext.GetCatalogPriceDisplayMultiplier(
+            vm.PriceFilterTaxRate,
+            vm.PriceFilterHasMixedTax);
     }
 
     string FormatChipPrice(decimal storePrice)
@@ -239,9 +239,9 @@
                                     class="active-filter-chip"
                                     @@click="removeFilter('@filterId')"
                                     aria-label="Remove @activeFilter.GroupName filter: @activeFilter.FilterName">
-                                @if (!string.IsNullOrEmpty(activeFilter.HexColour))
+                                @if (StorefrontSiteHelper.IsValidCssHexColor(activeFilter.HexColour))
                                 {
-                                    <span class="active-filter-dot" style="background-color: @activeFilter.HexColour;" aria-hidden="true"></span>
+                                    <span class="active-filter-dot" style="background-color: @(StorefrontSiteHelper.SanitizeCssHexColor(activeFilter.HexColour));" aria-hidden="true"></span>
                                 }
                                 <span>@activeFilter.GroupName: @activeFilter.FilterName</span>
                                 <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">

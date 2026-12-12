@@ -447,7 +447,8 @@ public class UpsShippingProvider(
                     var charges = rated.NegotiatedRateCharges?.TotalCharge ?? rated.TotalCharges;
                     if (charges?.MonetaryValue == null) continue;
 
-                    if (!decimal.TryParse(charges.MonetaryValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var totalCost))
+                    if (!decimal.TryParse(charges.MonetaryValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var totalCost) ||
+                        totalCost < 0m)
                         continue;
 
                     var rateCurrency = !string.IsNullOrWhiteSpace(charges.CurrencyCode)

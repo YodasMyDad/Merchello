@@ -599,6 +599,10 @@ public class OpayoPaymentProvider(
                 description = description[..100];
             }
 
+            var vendorTxCode = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
+                ? $"REF-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.IdempotencyKey.Trim())))[..32]}"
+                : $"REF-{Guid.NewGuid():N}"[..32];
+
             using var response = await SendAsync(
                 config,
                 HttpMethod.Post,
@@ -607,7 +611,7 @@ public class OpayoPaymentProvider(
                 {
                     transactionType = "Refund",
                     referenceTransactionId = request.TransactionId,
-                    vendorTxCode = $"REF-{Guid.NewGuid():N}"[..32],
+                    vendorTxCode,
                     amount = minor,
                     currency,
                     description
@@ -1063,7 +1067,21 @@ public class OpayoPaymentProvider(
         var browserTz = GetFormOrMetadataValue(request, "browserTZ", "timeZone");
         var browserLanguage = GetFormOrMetadataValue(request, "browserLanguage");
         var userAgent = GetFormOrMetadataValue(request, "browserUserAgent", "userAgent");
-        var notificationUrl = GetFormOrMetadataValue(request, "notificationURL", "returnUrl") ?? request.ReturnUrl;
+        string? metaNotifUrl = null;
+        if (request.Metadata != null)
+        {
+            foreach (var kvp in request.Metadata)
+            {
+                if (string.Equals(kvp.Key, "notificationURL", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(kvp.Value))
+                {
+                    metaNotifUrl = kvp.Value;
+                    break;
+                }
+            }
+        }
+
+        var notificationUrl = SanitizeNotificationUrl(metaNotifUrl ?? request.ReturnUrl);
 
         if (string.IsNullOrWhiteSpace(colorDepth) &&
             string.IsNullOrWhiteSpace(screenHeight) &&
@@ -1073,7 +1091,21 @@ public class OpayoPaymentProvider(
             return null;
         }
 
-        var rawIp = GetFormOrMetadataValue(request, "browserIP", "ipAddress");
+        // Read browserIP strictly from server-stamped Metadata["ipAddress"] (never untrusted FormData["browserIP"]).
+        string? rawIp = null;
+        if (request.Metadata != null)
+        {
+            foreach (var kvp in request.Metadata)
+            {
+                if (string.Equals(kvp.Key, "ipAddress", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(kvp.Value))
+                {
+                    rawIp = kvp.Value;
+                    break;
+                }
+            }
+        }
+
         var browserIp = NormalizeIpv4Address(rawIp);
 
         var sca = new Dictionary<string, object?>
@@ -1095,10 +1127,31 @@ public class OpayoPaymentProvider(
 
         if (!string.IsNullOrWhiteSpace(notificationUrl))
         {
-            sca["notificationURL"] = notificationUrl.Trim();
+            sca["notificationURL"] = notificationUrl;
         }
 
         return sca;
+    }
+
+    private static string? SanitizeNotificationUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return null;
+        }
+
+        var trimmed = rawUrl.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        if (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+        {
+            return uri.AbsoluteUri;
+        }
+
+        return null;
     }
 
     private static string ClampColorDepth(string? rawDepth)

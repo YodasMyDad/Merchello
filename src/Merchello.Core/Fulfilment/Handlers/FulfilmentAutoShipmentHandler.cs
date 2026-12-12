@@ -45,13 +45,29 @@ public class FulfilmentAutoShipmentHandler(
                 ct);
             using var orderStoreScope = storeContext.BeginResolvedStoreScope(resolvedScopeTarget);
 
-            // Get provider metadata to check CreatesShipmentOnSubmission
-            var registeredProvider = await providerManager.GetConfiguredProviderAsync(providerConfig.Id, ct);
+            // Get provider metadata to check CreatesShipmentOnSubmission.
+            // Prefer the effective store-override config ID persisted on the order, falling back to
+            // notification.ProviderConfiguration.Id and ProviderKey resolution when a store override shadows a Global config.
+            var targetConfigId = order.FulfilmentProviderConfigurationId ?? providerConfig.Id;
+            var registeredProvider = await providerManager.GetConfiguredProviderAsync(targetConfigId, ct);
+            if (registeredProvider == null && targetConfigId != providerConfig.Id)
+            {
+                registeredProvider = await providerManager.GetConfiguredProviderAsync(providerConfig.Id, ct);
+            }
+
+            if (registeredProvider == null && !string.IsNullOrWhiteSpace(providerConfig.ProviderKey))
+            {
+                registeredProvider = await providerManager.GetProviderAsync(
+                    providerConfig.ProviderKey,
+                    requireEnabled: false,
+                    ct);
+            }
+
             if (registeredProvider == null)
             {
                 logger.LogWarning(
-                    "Could not resolve provider for config {ConfigId}. Skipping auto-shipment for order {OrderId}.",
-                    providerConfig.Id, order.Id);
+                    "Could not resolve provider for config {ConfigId} (provider key '{ProviderKey}'). Skipping auto-shipment for order {OrderId}.",
+                    targetConfigId, providerConfig.ProviderKey, order.Id);
                 return;
             }
 

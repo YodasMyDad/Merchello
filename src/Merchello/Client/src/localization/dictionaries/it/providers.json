@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Impossibile confermare la configurazione vault.",
     "noVaultedMethodAvailable": "Nessun metodo salvato nel vault disponibile.",
     "failedToChargeVaultedMethod": "Impossibile addebitare il metodo salvato nel vault.",
-    "failedToDeleteVaultedMethod": "Impossibile eliminare il metodo salvato nel vault"
+    "failedToDeleteVaultedMethod": "Impossibile eliminare il metodo salvato nel vault",
+    "testDisabledLiveMode": "Abilita la modalità di test nelle impostazioni del provider prima di eseguire i test.",
+    "liveModeTestingBlocked": "I test sono disabilitati mentre questo provider è in modalità live. Abilita la modalità di test nelle impostazioni del provider."
   },
   "merchelloTax": {
     "loadingProviders": "Caricamento provider fiscali...",

@@ -22,10 +22,13 @@ public class ExchangeRateProviderManager(
     IProviderSettingsProtector? providerSettingsProtector = null,
     IStoreContext? storeContext = null) : IExchangeRateProviderManager, IDisposable
 {
+    private static readonly TimeSpan RetiredSlotGracePeriod = TimeSpan.FromMinutes(2);
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider>> _storeCaches = new();
+    private readonly ConcurrentQueue<(ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider> Slot, DateTime RetiredAtUtc)> _retiredSlots = new();
+    private long _cacheVersion;
     private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredExchangeRateProvider>> GetProvidersAsync(
@@ -49,6 +52,8 @@ public class ExchangeRateProviderManager(
                 return cachedSlot.Providers;
             }
 
+            DrainExpiredRetiredSlots();
+            var versionBeforeLoad = Volatile.Read(ref _cacheVersion);
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredExchangeRateProvider> registeredProviders = [];
             try
@@ -67,7 +72,7 @@ public class ExchangeRateProviderManager(
 
                 var providerInstances = extensionManager.GetInstances<IExchangeRateProvider>(
                         predicate: null,
-                        useCaching: true,
+                        useCaching: cacheKey == Guid.Empty,
                         serviceProvider: newScope.ServiceProvider)
                     .Where(p => p != null)
                     .Cast<IExchangeRateProvider>()
@@ -123,7 +128,21 @@ public class ExchangeRateProviderManager(
                     registeredProviders.Add(new RegisteredExchangeRateProvider(provider, setting));
                 }
 
-                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider>(registeredProviders, newScope);
+                var newSlot = new ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider>(registeredProviders, newScope);
+                if (Volatile.Read(ref _cacheVersion) == versionBeforeLoad)
+                {
+                    if (_storeCaches.TryGetValue(cacheKey, out var previousSlot))
+                    {
+                        RetireSlot(previousSlot);
+                    }
+
+                    _storeCaches[cacheKey] = newSlot;
+                }
+                else
+                {
+                    RetireSlot(newSlot);
+                }
+
                 return registeredProviders;
             }
             catch
@@ -153,6 +172,16 @@ public class ExchangeRateProviderManager(
             return active;
         }
 
+        // Never overwrite an already-persisted active exchange rate provider (for example, if it failed
+        // decryption or plugin loading) with a default fallback (S03-09).
+        if (await HasPersistedActiveProviderSettingAsync(cacheKey, cancellationToken))
+        {
+            logger.LogError(
+                "An active exchange rate provider is configured in the database for store scope {StoreScope}, but could not be loaded (check DataProtection keys or provider configuration). Skipping default fallback to avoid overwriting persisted settings.",
+                cacheKey == Guid.Empty ? "global" : cacheKey.ToString());
+            return null;
+        }
+
         var defaultProvider = providers
             .OrderBy(p => !string.Equals(p.Metadata.Alias, "frankfurter", StringComparison.OrdinalIgnoreCase))
             .FirstOrDefault();
@@ -168,7 +197,7 @@ public class ExchangeRateProviderManager(
             return null;
         }
 
-        RefreshCache();
+        await RefreshCacheAsync(cacheKey == Guid.Empty ? null : cacheKey, cancellationToken);
         providers = await GetProvidersAsync(cancellationToken);
         return (cacheKey != Guid.Empty
                 ? providers.FirstOrDefault(p => p.IsActive && p.Setting?.StoreId == cacheKey)
@@ -176,6 +205,28 @@ public class ExchangeRateProviderManager(
                ?? providers.FirstOrDefault(p => p.IsActive)
                ?? providers.FirstOrDefault(p =>
                    string.Equals(p.Metadata.Alias, defaultProvider.Metadata.Alias, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task<bool> HasPersistedActiveProviderSettingAsync(
+        Guid cacheKey,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var settings = await scope.ExecuteWithContextAsync(async db =>
+            await db.ProviderConfigurations
+                .OfType<ExchangeRateProviderSetting>()
+                .AsNoTracking()
+                .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        var effectiveSettings = settings
+            .Select(s => s.ProviderKey)
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(alias => ProviderStoreScopeHelper.SelectEffectiveSetting(settings, alias, cacheKey));
+
+        return effectiveSettings.Any(s => s is { IsEnabled: true });
     }
 
     public async Task<bool> SetActiveProviderAsync(
@@ -290,7 +341,7 @@ public class ExchangeRateProviderManager(
 
         if (success)
         {
-            RefreshCache();
+            await RefreshCacheAsync(targetStoreId, cancellationToken);
         }
 
         return success;
@@ -369,7 +420,7 @@ public class ExchangeRateProviderManager(
 
         if (success)
         {
-            RefreshCache();
+            await RefreshCacheAsync(targetStoreId, cancellationToken);
         }
 
         return success;
@@ -406,10 +457,16 @@ public class ExchangeRateProviderManager(
     public void RefreshCache()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
+        EvictAndRetireSlots(storeId: null);
+    }
+
+    public async Task RefreshCacheAsync(Guid? storeId = null, CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
 
         try
         {
-            _cacheLock.Wait();
+            await _cacheLock.WaitAsync(cancellationToken);
         }
         catch (ObjectDisposedException)
         {
@@ -419,7 +476,7 @@ public class ExchangeRateProviderManager(
         try
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            DisposeProviders();
+            EvictAndRetireSlots(storeId);
         }
         finally
         {
@@ -434,15 +491,68 @@ public class ExchangeRateProviderManager(
         }
     }
 
+    private void EvictAndRetireSlots(Guid? storeId)
+    {
+        Interlocked.Increment(ref _cacheVersion);
+
+        if (storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            if (_storeCaches.TryRemove(storeId.Value, out var evictedSlot))
+            {
+                RetireSlot(evictedSlot);
+            }
+        }
+        else
+        {
+            foreach (var key in _storeCaches.Keys.ToList())
+            {
+                if (_storeCaches.TryRemove(key, out var evictedSlot))
+                {
+                    RetireSlot(evictedSlot);
+                }
+            }
+        }
+
+        DrainExpiredRetiredSlots();
+    }
+
+    private void RetireSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider> slot)
+    {
+        _retiredSlots.Enqueue((slot, DateTime.UtcNow));
+    }
+
+    private void DrainExpiredRetiredSlots()
+    {
+        var cutoffUtc = DateTime.UtcNow - RetiredSlotGracePeriod;
+        while (_retiredSlots.TryPeek(out var oldest) && oldest.RetiredAtUtc <= cutoffUtc)
+        {
+            if (_retiredSlots.TryDequeue(out var dequeued))
+            {
+                DisposeSlot(dequeued.Slot);
+            }
+        }
+    }
+
     private void DisposeProviders()
     {
-        var slots = _storeCaches.Values.ToList();
-        _storeCaches.Clear();
-        foreach (var slot in slots)
+        foreach (var key in _storeCaches.Keys.ToList())
         {
-            DisposeProviderList(slot.Providers);
-            slot.ServiceScope.Dispose();
+            if (_storeCaches.TryRemove(key, out var slot))
+            {
+                DisposeSlot(slot);
+            }
         }
+
+        while (_retiredSlots.TryDequeue(out var retired))
+        {
+            DisposeSlot(retired.Slot);
+        }
+    }
+
+    private void DisposeSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredExchangeRateProvider> slot)
+    {
+        DisposeProviderList(slot.Providers);
+        slot.ServiceScope.Dispose();
     }
 
     private void DisposeProviderList(IReadOnlyCollection<RegisteredExchangeRateProvider>? providers)

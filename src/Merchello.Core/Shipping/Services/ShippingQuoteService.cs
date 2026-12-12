@@ -38,7 +38,8 @@ public class ShippingQuoteService(
     ICurrencyService currencyService,
     ILogger<ShippingQuoteService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IStoreContext? storeContext = null) : IShippingQuoteService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IShippingQuoteService
 {
     internal const int MaxExpandedPackagesPerLineItem = 200;
     internal const int MaxPackagesPerShipment = 500;
@@ -421,6 +422,8 @@ public class ShippingQuoteService(
             .GroupBy(o => o.ProviderKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
+        var allItemsAllowExternalCarriers = request.Items.All(i => i.ProductSnapshot?.AllowExternalCarrierShipping != false);
+
         foreach (var provider in providers)
         {
             if (!provider.Provider.IsAvailableFor(request))
@@ -431,25 +434,92 @@ public class ShippingQuoteService(
             try
             {
                 var providerKey = provider.Metadata.Key;
+                var usesLiveRates = provider.Metadata.ConfigCapabilities?.UsesLiveRates == true;
 
-                // Check if this provider uses live rates and has service types configured
-                if (provider.Metadata.ConfigCapabilities?.UsesLiveRates == true &&
-                    optionsByProvider.TryGetValue(providerKey, out var providerOptions))
+                if (usesLiveRates)
                 {
-                    // External provider (FedEx, UPS, etc.) - filter by configured service types
-                    var serviceTypes = providerOptions
-                        .Where(o => !string.IsNullOrEmpty(o.ServiceType))
-                        .Select(o => o.ServiceType!)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToList();
-
-                    if (serviceTypes.Count > 0)
+                    if (!allItemsAllowExternalCarriers)
                     {
-                        // Call GetRatesForServicesAsync with the enabled service types
-                        var quote = await provider.Provider.GetRatesForServicesAsync(
+                        continue;
+                    }
+
+                    if (optionsByProvider.TryGetValue(providerKey, out var providerOptions))
+                    {
+                        // External provider (FedEx, UPS, etc.) - filter by configured service types
+                        var serviceTypes = providerOptions
+                            .Where(o => !string.IsNullOrEmpty(o.ServiceType))
+                            .Select(o => o.ServiceType!)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+
+                        if (serviceTypes.Count > 0)
+                        {
+                            // Call GetRatesForServicesAsync with the enabled service types
+                            var quote = await provider.Provider.GetRatesForServicesAsync(
+                                request,
+                                serviceTypes,
+                                providerOptions,
+                                cancellationToken);
+
+                            if (quote != null)
+                            {
+                                quote = await ApplyWarehouseConfigToQuoteAsync(quote, request, providerKey, cancellationToken);
+                                if (quote != null)
+                                {
+                                    quotes.Add(quote);
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // Live-rate carrier without explicit ShippingOption rows: enforce WarehouseProviderConfig
+                        var eligibleWarehouseIds = request.Items
+                            .SelectMany(i => i.ProductSnapshot?.WarehouseIds ?? [])
+                            .Distinct()
+                            .ToList();
+
+                        if (eligibleWarehouseIds.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        var warehouseConfigs = await warehouseProviderConfigService.GetByProviderAsync(providerKey, cancellationToken);
+                        var configByWarehouse = (warehouseConfigs ?? [])
+                            .ToDictionary(c => c.WarehouseId);
+
+                        WarehouseProviderConfig? effectiveConfig = null;
+                        foreach (var whId in eligibleWarehouseIds)
+                        {
+                            if (configByWarehouse.TryGetValue(whId, out var whConfig))
+                            {
+                                if (whConfig.IsEnabled)
+                                {
+                                    effectiveConfig = whConfig;
+                                    break;
+                                }
+                            }
+                            else
+                            {
+                                effectiveConfig = new WarehouseProviderConfig
+                                {
+                                    WarehouseId = whId,
+                                    ProviderKey = providerKey,
+                                    IsEnabled = true,
+                                    DefaultMarkupPercent = 0
+                                };
+                                break;
+                            }
+                        }
+
+                        if (effectiveConfig == null)
+                        {
+                            continue;
+                        }
+
+                        var quote = await provider.Provider.GetRatesForAllServicesAsync(
                             request,
-                            serviceTypes,
-                            providerOptions,
+                            effectiveConfig,
                             cancellationToken);
 
                         if (quote != null)
@@ -457,11 +527,10 @@ public class ShippingQuoteService(
                             quotes.Add(quote);
                         }
                     }
-                    // If no service types configured, provider is available but nothing enabled for this warehouse
                 }
                 else
                 {
-                    // Flat rate or other provider - use existing logic
+                    // Flat rate or other non-live provider
                     var quote = await provider.Provider.GetRatesAsync(request, cancellationToken);
                     if (quote != null)
                     {
@@ -601,6 +670,10 @@ public class ShippingQuoteService(
             p => p.Provider.Metadata.ConfigCapabilities.UsesLiveRates,
             StringComparer.OrdinalIgnoreCase);
 
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(
+            multiStoreService,
+            cancellationToken);
+
         var productIds = lineItems.Select(item => item.ProductId!.Value).Distinct().ToList();
 
         Dictionary<Guid, Product> products;
@@ -642,7 +715,14 @@ public class ShippingQuoteService(
                 continue;
             }
 
-            var snapshot = BuildProductSnapshot(product, countryCode, regionCode, shippingCostResolver, usesLiveRatesLookup, enabledProviderKeys);
+            var snapshot = BuildProductSnapshot(
+                product,
+                countryCode,
+                regionCode,
+                shippingCostResolver,
+                usesLiveRatesLookup,
+                enabledProviderKeys,
+                allowedWarehouseIds);
 
             // Get effective packages (variant override or root default)
             var productPackages = GetEffectivePackages(product);
@@ -826,18 +906,26 @@ public class ShippingQuoteService(
         string? regionCode,
         IShippingCostResolver costResolver,
         Dictionary<string, bool> usesLiveRatesLookup,
-        HashSet<string> enabledProviderKeys)
+        HashSet<string> enabledProviderKeys,
+        HashSet<Guid>? allowedWarehouseIds)
     {
-        // Get allowed shipping options based on product restrictions, filtering out disabled providers
+        // Get allowed shipping options based on product restrictions, filtering out disabled providers and disallowed store warehouses
         var allowedOptions = product.GetAllowedShippingOptions()
+            .Where(o => allowedWarehouseIds == null || allowedWarehouseIds.Contains(o.WarehouseId))
             .Where(o => string.Equals(o.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase) ||
                         enabledProviderKeys.Contains(o.ProviderKey));
 
-        // Build lookup for warehouses from ProductRootWarehouses (used when option.Warehouse.ServiceRegions isn't loaded)
+        // Build lookup for warehouses from ProductRootWarehouses (filtered by store allow-list)
         var warehouseLookup = product.ProductRoot?.ProductRootWarehouses
-            .Where(prw => prw.Warehouse != null)
+            .Where(prw => prw.Warehouse != null &&
+                          (allowedWarehouseIds == null || allowedWarehouseIds.Contains(prw.Warehouse.Id)))
             .ToDictionary(prw => prw.Warehouse!.Id, prw => prw.Warehouse!)
             ?? [];
+
+        var eligibleWarehouseIds = warehouseLookup.Values
+            .Where(w => w.CanServeRegion(countryCode, regionCode))
+            .Select(w => w.Id)
+            .ToList();
 
         var options = allowedOptions
             .Select(option =>
@@ -942,6 +1030,8 @@ public class ShippingQuoteService(
             ProductId = product.Id,
             Name = product.Name,
             WeightKg = GetEffectivePackages(product).Sum(p => p.Weight),
+            AllowExternalCarrierShipping = product.ProductRoot?.AllowExternalCarrierShipping ?? true,
+            WarehouseIds = eligibleWarehouseIds,
             ShippingOptions = options
         };
     }

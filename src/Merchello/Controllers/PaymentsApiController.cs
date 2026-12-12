@@ -319,8 +319,13 @@ public class PaymentsApiController(
 
         // Enforce per-group refund cap (in store currency) before touching any payment provider.
         // Authoritative re-evaluation also runs inside PaymentService's per-invoice refund lock.
-        if (refundAuthorizationService != null && currentUser != null)
+        if (refundAuthorizationService != null)
         {
+            if (currentUser == null)
+            {
+                return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
+            }
+
             var decision = await refundAuthorizationService.AuthorizeRefundAsync(
                 new AuthorizeRefundParameters
                 {

@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Kunne ikke bekrefte lagringsoppsettet.",
     "noVaultedMethodAvailable": "Ingen lagret betalingsmåte tilgjengelig.",
     "failedToChargeVaultedMethod": "Kunne ikke belaste lagret betalingsmåte.",
-    "failedToDeleteVaultedMethod": "Kunne ikke slette lagret betalingsmåte"
+    "failedToDeleteVaultedMethod": "Kunne ikke slette lagret betalingsmåte",
+    "testDisabledLiveMode": "Aktiver testmodus i leverandørinnstillingene før du kjører tester.",
+    "liveModeTestingBlocked": "Testing er deaktivert mens denne leverandøren er i live-modus. Aktiver testmodus i leverandørinnstillingene for å kjøre testoperasjoner."
   },
   "merchelloTax": {
     "loadingProviders": "Laster MVA-leverandører...",

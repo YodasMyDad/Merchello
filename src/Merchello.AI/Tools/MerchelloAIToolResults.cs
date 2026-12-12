@@ -1,4 +1,5 @@
 using Merchello.AI.Security;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -55,12 +56,36 @@ internal static class MerchelloAIToolResults
     {
         var storeContext = scopedServices.GetService<IStoreContext>();
         var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
-        if (authorizer is not MerchelloAIToolAuthorizer && storeContext is null && multiStoreService is null && !entityStoreId.HasValue)
+
+        // Enforce active single-store scope match first so an explicit storeKey (or Store B scope)
+        // never returns entities owned by the Default Store (StoreId == null) or another store.
+        if (storeContext is not null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty &&
+            !entityStoreId.MatchesStoreScope(storeContext))
         {
-            return true;
+            return false;
         }
 
-        return await authorizer.HasStoreAccessAsync(entityStoreId ?? Guid.Empty, cancellationToken);
+        // Resolve legacy StoreId == null (or Guid.Empty) directly to the Default Store ID
+        // rather than falling back to ambient storeContext.CurrentStoreId.
+        if (!entityStoreId.HasValue || entityStoreId.Value == Guid.Empty)
+        {
+            if (multiStoreService is not null)
+            {
+                var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+                if (defaultStore is null)
+                {
+                    return false;
+                }
+
+                return await authorizer.HasStoreAccessAsync(defaultStore.Id, cancellationToken);
+            }
+
+            return await authorizer.HasStoreAccessAsync(Guid.Empty, cancellationToken);
+        }
+
+        return await authorizer.HasStoreAccessAsync(entityStoreId.Value, cancellationToken);
     }
 
     internal static object NotFound(string message) => new

@@ -1,6 +1,7 @@
 using System.Globalization;
-using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Extensions;
@@ -90,25 +91,43 @@ public static class DisplayCurrencyExtensions
             .Sum(li => Math.Abs(li.Amount));
         // Cap payment fee discount contribution to what could have applied (cannot exceed total basket.Discount)
         paymentFeeDiscount = Math.Min(paymentFeeDiscount, basket.Discount);
+        // Only include post-tax IAmountAdjuster adjustments here (never pre-tax IPriceAdjuster items whose IsTaxable is false).
         var postTaxAdjustments = basket.AppliedPriceAdjustments
-            .Where(a => !a.IsTaxable)
+            .Where(a => a.IsPostTax)
             .Sum(a => a.Amount);
 
-        // For B2B tax-exempt gross baskets where home VAT was stripped without a discount, show the stripped net subtotal
-        // so SubTotal + Shipping == Total instead of displaying raw gross SubTotal against stripped Total.
-        var effectiveStoreSubTotal = isTaxExemptBasket &&
-                                     effectiveCatalogPricesIncludeTax &&
-                                     basket.Discount == 0m &&
-                                     basket.AdjustedSubTotal < basket.SubTotal
-            ? basket.AdjustedSubTotal
-            : basket.SubTotal;
+        // For B2B tax-exempt gross baskets where home VAT was stripped, reconcile both displayed SubTotal and Discount
+        // (even when Discount > 0) so DisplaySubTotal - DisplayDiscount + DisplayShipping == DisplayTotal.
+        var effectiveStoreSubTotal = basket.SubTotal;
+        var effectiveStoreDiscount = basket.Discount;
+        if (isTaxExemptBasket &&
+            effectiveCatalogPricesIncludeTax &&
+            basket.AdjustedSubTotal < basket.SubTotal)
+        {
+            var rawShippingDiscount = basket.LineItems
+                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
+                .Sum(li => Math.Abs(li.Amount));
+            var shippingDiscountApplied = basket.Shipping > 0m && rawShippingDiscount > 0m
+                ? Math.Min(rawShippingDiscount, Math.Max(0m, basket.Discount - paymentFeeDiscount))
+                : 0m;
+            var storeCurrencyForRounding = !string.IsNullOrWhiteSpace(effectiveContext.StoreCurrencyCode)
+                ? effectiveContext.StoreCurrencyCode
+                : effectiveContext.CurrencyCode;
+            (effectiveStoreSubTotal, effectiveStoreDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
+                basket.SubTotal,
+                basket.Discount,
+                basket.AdjustedSubTotal,
+                shippingDiscountApplied + paymentFeeDiscount,
+                storeCurrencyForRounding,
+                currencyService);
+        }
 
         var baseResult = GetDisplayAmounts(
             basket.Total,
             effectiveStoreSubTotal,
             basket.Shipping,
             basket.Tax,
-            basket.Discount,
+            effectiveStoreDiscount,
             effectiveContext,
             currencyService,
             paymentFee: paymentFeeNet,
@@ -460,17 +479,16 @@ public static class DisplayCurrencyExtensions
             return true;
         }
 
-        if (lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency, out var rawCurrency))
+        if (!lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency, out var rawCurrency))
         {
-            var overrideCurrency = rawCurrency.UnwrapJsonElement()?.ToString();
-            if (!string.IsNullOrWhiteSpace(overrideCurrency) &&
-                !string.Equals(overrideCurrency, targetCurrencyCode, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            // Fail closed when target currency is known and override currency tag is absent,
+            // preventing cross-currency reuse of a fixed presentment amount (e.g., JPY 15000 charged as USD $15000).
+            return false;
         }
 
-        return true;
+        var overrideCurrency = rawCurrency.UnwrapJsonElement()?.ToString();
+        return !string.IsNullOrWhiteSpace(overrideCurrency) &&
+               string.Equals(overrideCurrency, targetCurrencyCode, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

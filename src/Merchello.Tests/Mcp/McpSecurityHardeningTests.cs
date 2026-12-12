@@ -446,7 +446,16 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
             MerchelloPermissions.All.ToArray());
 
         var stageTools = CreateAllStageTools();
-        stageTools.Count.ShouldBeGreaterThanOrEqualTo(17);
+        var stageToolTypeSet = stageTools.Select(t => t.GetType()).ToHashSet();
+        var missingStageTools = new[] { typeof(IMcpTool).Assembly, typeof(Merchello.Controllers.McpEndpointController).Assembly }
+            .SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsAbstract && !t.IsInterface && typeof(IMcpTool).IsAssignableFrom(t) && t.Name.StartsWith("Stage", StringComparison.Ordinal))
+            .Where(t => !stageToolTypeSet.Contains(t))
+            .Select(t => t.Name)
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+        missingStageTools.ShouldBeEmpty(
+            $"CreateAllStageTools() must include every discovered Stage* IMcpTool implementation so no stage tool escapes zero-secret fuzzing: {string.Join(", ", missingStageTools)}");
 
         var (dispatcher, auth) = CreateDispatcherWithTools(
             stageTools,

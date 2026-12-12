@@ -3,6 +3,7 @@ using System.Text;
 using Merchello.Core.Data;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -16,12 +17,31 @@ namespace Merchello.Core.Protocols.Services;
 /// </summary>
 public class UcpIdempotencyStore(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
-    ILogger<UcpIdempotencyStore> logger) : IUcpIdempotencyStore
+    ILogger<UcpIdempotencyStore> logger,
+    IStoreContext? storeContext = null) : IUcpIdempotencyStore
 {
     private const string StateInProgress = "in_progress";
     private const string StateCompleted = "completed";
     private static readonly TimeSpan RetentionPeriod = TimeSpan.FromHours(48);
     private static readonly TimeSpan StaleInProgressThreshold = TimeSpan.FromMinutes(2);
+
+    public Task<IdempotencyAcquireResult> AcquireAsync(
+        string protocol,
+        string agentId,
+        string httpMethod,
+        string normalizedPath,
+        string idempotencyKey,
+        string requestBodySha256,
+        CancellationToken ct = default) =>
+        AcquireAsync(
+            protocol,
+            agentId,
+            httpMethod,
+            normalizedPath,
+            idempotencyKey,
+            requestBodySha256,
+            storeContext?.GetStampStoreId(),
+            ct);
 
     public async Task<IdempotencyAcquireResult> AcquireAsync(
         string protocol,
@@ -30,14 +50,22 @@ public class UcpIdempotencyStore(
         string normalizedPath,
         string idempotencyKey,
         string requestBodySha256,
+        Guid? storeId,
         CancellationToken ct = default)
     {
-        var compositeKeyHash = ComputeCompositeKeyHash(protocol, agentId, httpMethod, normalizedPath, idempotencyKey);
+        var normalizedStoreId = storeId.HasValue && storeId.Value != Guid.Empty ? storeId : null;
+        var compositeKeyHash = ComputeCompositeKeyHash(
+            protocol,
+            agentId,
+            httpMethod,
+            normalizedPath,
+            idempotencyKey,
+            normalizedStoreId);
         var now = DateTimeOffset.UtcNow;
 
-        for (var attempt = 0; attempt < 2; attempt++)
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            var existing = await GetByHashAsync(compositeKeyHash, ct);
+            var existing = await GetByHashAsync(compositeKeyHash, normalizedStoreId, ct);
             if (existing != null)
             {
                 var isExpired = existing.ExpiresAtUtc <= now;
@@ -46,7 +74,16 @@ public class UcpIdempotencyStore(
 
                 if (isExpired || isStaleInProgress)
                 {
-                    await DeleteByIdAsync(existing.Id, ct);
+                    var deleted = isExpired
+                        ? await DeleteExpiredRowAtomicallyAsync(existing.Id, existing.ExpiresAtUtc, now, ct)
+                        : await DeleteStaleInProgressRowAtomicallyAsync(existing.Id, ct);
+
+                    if (deleted == 0)
+                    {
+                        // Concurrent completion or replacement won the race — re-read and return the winning state
+                        // rather than attempting to delete or overwrite a completed response.
+                        continue;
+                    }
                 }
                 else
                 {
@@ -81,6 +118,7 @@ public class UcpIdempotencyStore(
 
             var record = new ProtocolIdempotencyRecord
             {
+                StoreId = normalizedStoreId,
                 CompositeKeyHash = compositeKeyHash,
                 Protocol = protocol,
                 AgentId = agentId,
@@ -121,8 +159,8 @@ public class UcpIdempotencyStore(
             }
         }
 
-        // One final read after concurrent insert
-        var finalRecord = await GetByHashAsync(compositeKeyHash, ct);
+        // One final read after concurrent insert or state transition
+        var finalRecord = await GetByHashAsync(compositeKeyHash, normalizedStoreId, ct);
         if (finalRecord != null)
         {
             if (!string.Equals(finalRecord.RequestBodyHash, requestBodySha256, StringComparison.OrdinalIgnoreCase))
@@ -240,25 +278,53 @@ public class UcpIdempotencyStore(
         return deleted;
     }
 
-    private async Task<ProtocolIdempotencyRecord?> GetByHashAsync(string compositeKeyHash, CancellationToken ct)
+    private async Task<ProtocolIdempotencyRecord?> GetByHashAsync(
+        string compositeKeyHash,
+        Guid? storeId,
+        CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var record = await scope.ExecuteWithContextAsync(async db =>
             await db.ProtocolIdempotencyRecords
                 .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.CompositeKeyHash == compositeKeyHash, ct));
+                .FirstOrDefaultAsync(x => x.CompositeKeyHash == compositeKeyHash && x.StoreId == storeId, ct));
         scope.Complete();
         return record;
     }
 
-    private async Task DeleteByIdAsync(Guid id, CancellationToken ct)
+    private async Task<int> DeleteStaleInProgressRowAtomicallyAsync(Guid id, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWithContextAsync(async db =>
             await db.ProtocolIdempotencyRecords
-                .Where(x => x.Id == id)
+                .Where(x => x.Id == id && x.State == StateInProgress)
                 .ExecuteDeleteAsync(ct));
         scope.Complete();
+        return deleted;
+    }
+
+    private async Task<int> DeleteExpiredRowAtomicallyAsync(
+        Guid id,
+        DateTimeOffset expectedExpiresAtUtc,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        {
+            if (!db.Database.IsSqlite())
+            {
+                return await db.ProtocolIdempotencyRecords
+                    .Where(x => x.Id == id && x.ExpiresAtUtc <= now)
+                    .ExecuteDeleteAsync(ct);
+            }
+
+            return await db.ProtocolIdempotencyRecords
+                .Where(x => x.Id == id && x.ExpiresAtUtc == expectedExpiresAtUtc)
+                .ExecuteDeleteAsync(ct);
+        });
+        scope.Complete();
+        return deleted;
     }
 
     public static string ComputeCompositeKeyHash(
@@ -266,9 +332,21 @@ public class UcpIdempotencyStore(
         string agentId,
         string httpMethod,
         string normalizedPath,
-        string idempotencyKey)
+        string idempotencyKey) =>
+        ComputeCompositeKeyHash(protocol, agentId, httpMethod, normalizedPath, idempotencyKey, storeId: null);
+
+    public static string ComputeCompositeKeyHash(
+        string protocol,
+        string agentId,
+        string httpMethod,
+        string normalizedPath,
+        string idempotencyKey,
+        Guid? storeId)
     {
-        var raw = $"{protocol.Trim().ToLowerInvariant()}|{agentId.Trim().ToLowerInvariant()}|{httpMethod.Trim().ToUpperInvariant()}|{normalizedPath.Trim().ToLowerInvariant()}|{idempotencyKey.Trim()}";
+        var storePrefix = storeId.HasValue && storeId.Value != Guid.Empty
+            ? $"{storeId.Value:N}|"
+            : string.Empty;
+        var raw = $"{storePrefix}{protocol.Trim().ToLowerInvariant()}|{agentId.Trim().ToLowerInvariant()}|{httpMethod.Trim().ToUpperInvariant()}|{normalizedPath.Trim().ToLowerInvariant()}|{idempotencyKey.Trim()}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
     }
 

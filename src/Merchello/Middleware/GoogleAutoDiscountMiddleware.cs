@@ -1,10 +1,13 @@
 using System.Text.Json;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core;
@@ -17,11 +20,13 @@ public class GoogleAutoDiscountMiddleware(
     IDataProtectionProvider dataProtectionProvider,
     ILogger<GoogleAutoDiscountMiddleware> logger,
     IOptions<MerchelloSettings>? merchelloSettings = null,
-    IRuntimeState? runtimeState = null)
+    IRuntimeState? runtimeState = null,
+    IRateLimiter? rateLimiter = null)
 {
     private const string CookieName = "merchello_gad";
     private const string HttpContextKey = "MerchelloGoogleAutoDiscount";
     private const string ProtectorPurpose = "MerchelloGoogleAutoDiscount";
+    private const int MaxPv2RequestsPerMinute = 30;
     private static readonly TimeSpan PageExpiry = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan CheckoutExpiry = TimeSpan.FromHours(48);
 
@@ -41,6 +46,8 @@ public class GoogleAutoDiscountMiddleware(
             return;
         }
 
+        var storeContext = context.RequestServices?.GetService<IStoreContext>();
+
         try
         {
             // Handle pv2 parameter on GET requests
@@ -48,12 +55,12 @@ public class GoogleAutoDiscountMiddleware(
                 context.Request.Query.TryGetValue("pv2", out var pv2Values) &&
                 !string.IsNullOrWhiteSpace(pv2Values.ToString()))
             {
-                await HandlePv2TokenAsync(context, productFeedService, autoDiscountService, pv2Values.ToString()!);
+                await HandlePv2TokenAsync(context, productFeedService, autoDiscountService, storeContext, pv2Values.ToString()!);
                 return;
             }
 
             // On every request, try to restore from cookie
-            RestoreFromCookie(context);
+            RestoreFromCookie(context, storeContext);
         }
         catch (Exception ex)
         {
@@ -67,10 +74,29 @@ public class GoogleAutoDiscountMiddleware(
         HttpContext context,
         IProductFeedService productFeedService,
         IGoogleAutoDiscountService autoDiscountService,
+        IStoreContext? storeContext,
         string pv2Token)
     {
         try
         {
+            var effectiveRateLimiter = rateLimiter ?? context.RequestServices?.GetService<IRateLimiter>();
+            if (effectiveRateLimiter != null)
+            {
+                var clientIp = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var rateLimit = effectiveRateLimiter.TryAcquire(
+                    $"google-auto-discount-pv2:{clientIp}",
+                    MaxPv2RequestsPerMinute,
+                    TimeSpan.FromMinutes(1));
+                if (!rateLimit.IsAllowed)
+                {
+                    logger.LogWarning(
+                        "Google auto discount pv2 rate limit exceeded for IP {ClientIp}; skipping token validation.",
+                        clientIp);
+                    await next(context);
+                    return;
+                }
+            }
+
             var merchantIds = await productFeedService.GetAutoDiscountMerchantIdsAsync(context.RequestAborted);
             if (merchantIds.Count == 0)
             {
@@ -89,6 +115,7 @@ public class GoogleAutoDiscountMiddleware(
 
                 var now = DateTime.UtcNow;
                 var jwtExpiry = result.ExpiresUtc;
+                var activeStoreId = ResolveActiveStoreId(storeContext);
                 var dto = new GoogleAutoDiscountActiveDto
                 {
                     DiscountedPrice = result.DiscountedPrice,
@@ -97,14 +124,15 @@ public class GoogleAutoDiscountMiddleware(
                     CurrencyCode = result.CurrencyCode,
                     OfferId = result.OfferId,
                     PageExpiryUtc = Min(now.Add(PageExpiry), jwtExpiry),
-                    CheckoutExpiryUtc = Min(now.Add(CheckoutExpiry), jwtExpiry)
+                    CheckoutExpiryUtc = Min(now.Add(CheckoutExpiry), jwtExpiry),
+                    StoreId = activeStoreId
                 };
 
                 // Set HttpContext item for immediate use
                 context.Items[HttpContextKey] = dto;
 
-                // Encrypt and store in cookie
-                SetCookie(context, dto);
+                // Encrypt and store in store-partitioned cookie
+                SetCookie(context, storeContext, dto);
 
                 // Redirect to same URL without pv2 parameter
                 var redirectUrl = BuildUrlWithoutPv2(context.Request);
@@ -122,9 +150,10 @@ public class GoogleAutoDiscountMiddleware(
         await next(context);
     }
 
-    private void RestoreFromCookie(HttpContext context)
+    private void RestoreFromCookie(HttpContext context, IStoreContext? storeContext)
     {
-        if (!context.Request.Cookies.TryGetValue(CookieName, out var cookieValue) ||
+        var cookieName = StorefrontCookieHelper.ResolveCookieName(CookieName, storeContext);
+        if (!context.Request.Cookies.TryGetValue(cookieName, out var cookieValue) ||
             string.IsNullOrWhiteSpace(cookieValue))
         {
             return;
@@ -132,20 +161,34 @@ public class GoogleAutoDiscountMiddleware(
 
         try
         {
-            var protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
+            var protector = dataProtectionProvider.CreateProtector(ResolveProtectorPurpose(storeContext));
             var decrypted = protector.Unprotect(cookieValue);
             var dto = JsonSerializer.Deserialize<GoogleAutoDiscountActiveDto>(decrypted, JsonOptions);
 
             if (dto == null)
             {
-                DeleteCookie(context);
+                DeleteCookie(context, storeContext);
                 return;
             }
 
             // Check if the checkout expiry has passed (cookie-level expiry)
             if (dto.CheckoutExpiryUtc <= DateTime.UtcNow)
             {
-                DeleteCookie(context);
+                DeleteCookie(context, storeContext);
+                return;
+            }
+
+            // Verify StoreId matches the active store scope so a cookie can never bleed across stores
+            var activeStoreId = ResolveActiveStoreId(storeContext);
+            if (activeStoreId.HasValue && dto.StoreId.HasValue && dto.StoreId.Value != activeStoreId.Value)
+            {
+                DeleteCookie(context, storeContext);
+                return;
+            }
+
+            if (activeStoreId.HasValue && !dto.StoreId.HasValue && storeContext is { IsDefaultStore: false })
+            {
+                DeleteCookie(context, storeContext);
                 return;
             }
 
@@ -154,20 +197,21 @@ public class GoogleAutoDiscountMiddleware(
         catch (Exception ex)
         {
             logger.LogDebug(ex, "Failed to decrypt or parse Google auto discount cookie; removing it.");
-            DeleteCookie(context);
+            DeleteCookie(context, storeContext);
         }
     }
 
-    private void SetCookie(HttpContext context, GoogleAutoDiscountActiveDto dto)
+    private void SetCookie(HttpContext context, IStoreContext? storeContext, GoogleAutoDiscountActiveDto dto)
     {
         try
         {
-            var protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
+            var cookieName = StorefrontCookieHelper.ResolveCookieName(CookieName, storeContext);
+            var protector = dataProtectionProvider.CreateProtector(ResolveProtectorPurpose(storeContext));
             var json = JsonSerializer.Serialize(dto, JsonOptions);
             var encrypted = protector.Protect(json);
 
             context.Response.Cookies.Append(
-                CookieName,
+                cookieName,
                 encrypted,
                 StorefrontCookieHelper.BuildAppendOptions(
                     merchelloSettings?.Value.Cookies,
@@ -184,16 +228,32 @@ public class GoogleAutoDiscountMiddleware(
         }
     }
 
-    private void DeleteCookie(HttpContext context)
+    private void DeleteCookie(HttpContext context, IStoreContext? storeContext)
     {
+        var cookieName = StorefrontCookieHelper.ResolveCookieName(CookieName, storeContext);
         context.Response.Cookies.Delete(
-            CookieName,
+            cookieName,
             StorefrontCookieHelper.BuildDeleteOptions(
                 merchelloSettings?.Value.Cookies,
                 context,
                 httpOnly: true,
                 defaultSameSite: SameSiteMode.Lax,
                 requireSecureWhenDefault: true));
+    }
+
+    private static Guid? ResolveActiveStoreId(IStoreContext? storeContext) =>
+        storeContext?.CurrentStoreId is { } id && id != Guid.Empty ? id : null;
+
+    private static string ResolveProtectorPurpose(IStoreContext? storeContext)
+    {
+        if (storeContext == null ||
+            storeContext.IsDefaultStore ||
+            storeContext.CurrentStoreId == Guid.Empty)
+        {
+            return ProtectorPurpose;
+        }
+
+        return $"{ProtectorPurpose}:{storeContext.CurrentStoreId:N}";
     }
 
     private static string BuildUrlWithoutPv2(HttpRequest request)

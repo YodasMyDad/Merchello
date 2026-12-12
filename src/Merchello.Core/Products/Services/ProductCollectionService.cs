@@ -3,6 +3,7 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -153,16 +154,9 @@ public class ProductCollectionService(
     /// </summary>
     public async Task<List<ProductCollectionDto>> GetProductCollectionsWithCounts(CancellationToken cancellationToken = default)
     {
-        HashSet<Guid>? allowedProductRootIds = null;
-        if (multiStoreService != null &&
-            storeContext != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
-        {
-            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(
-                storeContext.CurrentStoreId,
-                cancellationToken);
-        }
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(
+            multiStoreService,
+            cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>

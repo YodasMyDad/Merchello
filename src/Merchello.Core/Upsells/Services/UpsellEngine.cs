@@ -9,6 +9,7 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
@@ -1054,7 +1055,11 @@ public class UpsellEngine(
             return null;
         }
 
-        if (Uri.TryCreate(url, UriKind.Absolute, out _))
+        // On Unix, Uri.TryCreate("/media/x.jpg", UriKind.Absolute, ...) parses as a file:// URI, so root-relative
+        // paths are never treated as already absolute.
+        var trimmed = url.TrimStart();
+        var isRootRelative = trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal);
+        if (!isRootRelative && Uri.TryCreate(url, UriKind.Absolute, out _))
         {
             return url;
         }
@@ -1064,7 +1069,13 @@ public class UpsellEngine(
             return url;
         }
 
-        return $"{storeWebsiteUrl.TrimEnd('/')}/{url.TrimStart('/')}";
+        // Umbraco media paths (/media/...) are served at the host origin root, not under store path prefixes
+        // like /uk; storefront page paths keep the store's path prefix.
+        var absoluteUrl = trimmed.StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
+            ? StoreUrlHelper.TryBuildOriginRootUrl(storeWebsiteUrl, url)
+            : StoreUrlHelper.TryBuildStorefrontUrl(storeWebsiteUrl, url);
+
+        return absoluteUrl ?? $"{storeWebsiteUrl.TrimEnd('/')}/{url.TrimStart('/')}";
     }
 
     private async Task<MerchelloSettings> GetEffectiveStoreSettingsAsync(CancellationToken ct) =>

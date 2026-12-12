@@ -3,6 +3,7 @@ using Merchello.Authorization;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
@@ -18,6 +19,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -35,7 +38,10 @@ public class SettingsApiController(
     ILogger<SettingsApiController> logger,
     ICurrencyService? currencyService = null,
     IInvoiceNumberGenerator? invoiceNumberGenerator = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -215,6 +221,23 @@ public class SettingsApiController(
                         $"Store configuration conflict: payload targets store '{requestedStoreKey}', but active store is '{activeStoreKey}'. Reload settings and try again."
                     }
                 });
+            }
+        }
+
+        // Modifying Checkout.CustomScriptUrl injects executable JS onto PCI checkout pages and requires Umbraco Administrator.
+        if (permissionEvaluator != null && configuration?.Checkout != null)
+        {
+            var existing = await storeSettingsService.GetStoreConfigurationAsync(ct);
+            var existingScriptUrl = (existing?.Checkout?.CustomScriptUrl ?? string.Empty).Trim();
+            var requestedScriptUrl = (configuration.Checkout.CustomScriptUrl ?? string.Empty).Trim();
+            if (!string.Equals(existingScriptUrl, requestedScriptUrl, StringComparison.Ordinal) &&
+                !GlobalResourceAuthorizationHelper.IsAdministrator(
+                    permissionEvaluator,
+                    backOfficeSecurityAccessor,
+                    authorizationHelper,
+                    User))
+            {
+                return Forbid();
             }
         }
 

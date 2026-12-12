@@ -36,11 +36,15 @@ export class MerchelloRefundCapPermissionToManagementApiDataMapping
       enforcePerInvoiceCumulative,
     );
 
+    // Echo the cap currency back so a save never rewrites "cap:10000@JPY" as a default-currency cap.
+    const currencyCode = isUnlimited ? undefined : (data.currencyCode ?? undefined);
+
     return {
       $type: MERCHELLO_REFUND_CAP_SCHEMA_TYPE,
       isUnlimited,
       maxRefundAmount,
       enforcePerInvoiceCumulative,
+      currencyCode,
       verbs: [verb],
     };
   }

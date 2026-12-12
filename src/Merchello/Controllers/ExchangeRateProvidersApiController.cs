@@ -25,7 +25,8 @@ public class ExchangeRateProvidersApiController(
     IExchangeRateProviderManager providerManager,
     IExchangeRateCache exchangeRateCache,
     IOptions<MerchelloSettings> merchelloSettings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
@@ -38,8 +39,13 @@ public class ExchangeRateProvidersApiController(
     public async Task<List<ExchangeRateProviderDto>> GetAvailableProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
-        return dtos.ToList();
+        var dtos = new List<ExchangeRateProviderDto>(providers.Count);
+        foreach (var provider in providers)
+        {
+            dtos.Add(await MapToProviderDtoAsync(provider, cancellationToken));
+        }
+
+        return dtos;
     }
 
     /// <summary>
@@ -51,8 +57,13 @@ public class ExchangeRateProvidersApiController(
     public async Task<List<ExchangeRateProviderDto>> GetProviders(CancellationToken cancellationToken = default)
     {
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        var dtos = await Task.WhenAll(providers.Select(p => MapToProviderDtoAsync(p, cancellationToken)));
-        return dtos.ToList();
+        var dtos = new List<ExchangeRateProviderDto>(providers.Count);
+        foreach (var provider in providers)
+        {
+            dtos.Add(await MapToProviderDtoAsync(provider, cancellationToken));
+        }
+
+        return dtos;
     }
 
     /// <summary>
@@ -132,12 +143,34 @@ public class ExchangeRateProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+        var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+        var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
         var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
         var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
-        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-            request.Configuration,
+
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            provider.Setting?.StoreId,
+            storeContext);
+        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+            filteredSubmitted,
             existingValues,
+            fields);
+
+        if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+        {
+            return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+        }
+
+        if (targetChanged &&
+            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+        {
+            return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
+        }
+
+        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+            filteredSubmitted,
+            (crossingGlobalToStore || targetChanged) ? null : existingValues,
             sensitiveKeys);
 
         if (string.Equals(provider.Metadata.Alias, "frankfurter", StringComparison.OrdinalIgnoreCase) &&

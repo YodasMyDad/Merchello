@@ -11,12 +11,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Umbraco.AI.Core.EntityAdapter;
+using Umbraco.Cms.Core.Cache;
 using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Cms.Core.Routing;
 using Umbraco.Cms.Web.Common.Filters;
 using Xunit;
 
@@ -127,6 +130,71 @@ public class StartupAndOpenApiTests
         }
 
         collidingResponseTypes.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void S14_02_StartupAddMerchello_SingletonRegistrations_HaveZeroCaptiveScopedDependencies()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().Build();
+        var cacheRefreshers = new CacheRefresherCollectionBuilder();
+        var contentFinders = new ContentFinderCollectionBuilder();
+        contentFinders.Append<ContentFinderByUrlNew>();
+
+        var builder = new Mock<IUmbracoBuilder>();
+        builder.SetupGet(b => b.Services).Returns(services);
+        builder.SetupGet(b => b.Config).Returns(config);
+        builder.Setup(b => b.WithCollectionBuilder<CacheRefresherCollectionBuilder>()).Returns(cacheRefreshers);
+        builder.Setup(b => b.WithCollectionBuilder<ContentFinderCollectionBuilder>()).Returns(contentFinders);
+
+        var previousAssemblies = Merchello.Core.Shared.Reflection.AssemblyManager.Assemblies.ToList();
+        try
+        {
+            builder.Object.AddMerchello();
+        }
+        finally
+        {
+            if (previousAssemblies.Count > 0)
+            {
+                Merchello.Core.Shared.Reflection.AssemblyManager.SetAssemblies(previousAssemblies);
+            }
+        }
+
+        var scopedServiceTypes = services
+            .Where(d => d.Lifetime == ServiceLifetime.Scoped)
+            .Select(d => d.ServiceType)
+            .ToHashSet();
+
+        var captiveViolations = new List<string>();
+        foreach (var descriptor in services.Where(d => d.Lifetime == ServiceLifetime.Singleton))
+        {
+            var implType = descriptor.ImplementationType;
+            if (implType == null || implType.IsAbstract || implType.IsInterface)
+            {
+                continue;
+            }
+
+            var constructors = implType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+            if (constructors.Length == 0)
+            {
+                continue;
+            }
+
+            // If at least one public constructor has zero captive scoped params, DI can select it cleanly;
+            // flag singletons whose primary (greediest) constructor directly injects a Scoped service.
+            var greediest = constructors.OrderByDescending(c => c.GetParameters().Length).First();
+            foreach (var param in greediest.GetParameters())
+            {
+                var paramType = param.ParameterType;
+                if (scopedServiceTypes.Contains(paramType))
+                {
+                    captiveViolations.Add(
+                        $"Singleton {descriptor.ServiceType.Name} ({implType.Name}) directly injects Scoped service {paramType.Name}.");
+                }
+            }
+        }
+
+        captiveViolations.ShouldBeEmpty(string.Join(Environment.NewLine, captiveViolations));
     }
 
     private static ApiDescription CreateApiDescription(

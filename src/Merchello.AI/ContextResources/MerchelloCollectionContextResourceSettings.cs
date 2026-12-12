@@ -24,4 +24,12 @@ public sealed class MerchelloCollectionContextResourceSettings
         Description = "Maximum number of products from the collection to include (1 to 50).",
         SortOrder = 2)]
     public int MaxProducts { get; set; } = 20;
+
+    [AIField(
+        Label = "Store",
+        Description = "Optional Merchello store to scope this collection lookup. Leave empty to use the active or default store.",
+        EditorUiAlias = MerchelloAIConstants.EditorUiAliases.StorePicker,
+        EditorConfig = """[{"alias":"emptyLabel","value":"Active / default store"}]""",
+        SortOrder = 3)]
+    public string? StoreId { get; set; }
 }

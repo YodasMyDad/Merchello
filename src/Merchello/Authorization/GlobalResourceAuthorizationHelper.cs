@@ -1,0 +1,94 @@
+using System.Security.Claims;
+using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Umbraco.Cms.Core.Models.Membership;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
+
+namespace Merchello.Authorization;
+
+/// <summary>
+/// Shared Backoffice authorization helpers for global cross-store resources (search providers,
+/// tax groups, upgrade actions, and unrestricted catalog bypasses).
+/// </summary>
+public static class GlobalResourceAuthorizationHelper
+{
+    public static IUser? GetCurrentBackOfficeUser(
+        IBackOfficeSecurityAccessor? backOfficeSecurityAccessor,
+        IAuthorizationHelper? authorizationHelper,
+        ClaimsPrincipal? user)
+    {
+        if (backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser is { } currentUser)
+        {
+            return currentUser;
+        }
+
+        if (authorizationHelper != null &&
+            user?.Identity?.IsAuthenticated == true &&
+            authorizationHelper.TryGetUmbracoUser(user, out var authUser))
+        {
+            return authUser;
+        }
+
+        return null;
+    }
+
+    public static bool IsAdministrator(
+        IMerchelloPermissionEvaluator? permissionEvaluator,
+        IBackOfficeSecurityAccessor? backOfficeSecurityAccessor,
+        IAuthorizationHelper? authorizationHelper,
+        ClaimsPrincipal? user)
+    {
+        if (permissionEvaluator == null)
+        {
+            return false;
+        }
+
+        var currentUser = GetCurrentBackOfficeUser(backOfficeSecurityAccessor, authorizationHelper, user);
+        return currentUser != null && permissionEvaluator.IsAdministrator(currentUser);
+    }
+
+    /// <summary>
+    /// Returns true if the caller may mutate system-wide cross-store configuration:
+    /// either an Umbraco Administrator, a single-store installation, or a user with access to all active stores.
+    /// Fails closed when authentication or multi-store evaluation is configured and the user cannot be resolved.
+    /// </summary>
+    public static async Task<bool> CanMutateGlobalResourceAsync(
+        IMerchelloPermissionEvaluator? permissionEvaluator,
+        IBackOfficeSecurityAccessor? backOfficeSecurityAccessor,
+        IMerchelloMultiStoreService? multiStoreService,
+        IAuthorizationHelper? authorizationHelper,
+        ClaimsPrincipal? user,
+        CancellationToken ct = default)
+    {
+        if (permissionEvaluator == null)
+        {
+            return false;
+        }
+
+        var currentUser = GetCurrentBackOfficeUser(backOfficeSecurityAccessor, authorizationHelper, user);
+        if (currentUser == null)
+        {
+            return false;
+        }
+
+        if (permissionEvaluator.IsAdministrator(currentUser))
+        {
+            return true;
+        }
+
+        if (multiStoreService == null)
+        {
+            return false;
+        }
+
+        var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+        if (allStores.Count <= 1)
+        {
+            return true;
+        }
+
+        var accessible = permissionEvaluator.FilterAccessibleStores(currentUser, allStores);
+        return accessible.Count >= allStores.Count;
+    }
+}

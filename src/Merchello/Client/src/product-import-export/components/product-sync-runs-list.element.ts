@@ -4,6 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
 import {
   ProductSyncDirection,
@@ -195,15 +196,7 @@ export class MerchelloProductSyncRunsListElement extends UmbElementMixin(LitElem
       return;
     }
 
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName ?? `product-sync-${run.id}.csv`;
-    document.body.appendChild(link);
-    link.addEventListener("click", (event) => event.stopPropagation(), { once: true });
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, fileName ?? `product-sync-${run.id}.csv`);
   }
 
   private _getDirectionLabel(direction: ProductSyncDirection): string {

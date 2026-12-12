@@ -4,6 +4,7 @@ using Merchello.Core.ProductSync.Dtos;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -19,6 +20,7 @@ public class ProductSyncApiController(
 {
     [HttpPost("product-sync/imports/validate")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProductSyncUploadLimits]
     [ProducesResponseType<ProductImportValidationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ValidateImport(
@@ -55,6 +57,7 @@ public class ProductSyncApiController(
 
     [HttpPost("product-sync/imports/start")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProductSyncUploadLimits]
     [ProducesResponseType<ProductSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]

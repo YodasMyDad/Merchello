@@ -187,6 +187,60 @@ public class CheckoutPaymentGuardService(
     }
 
     /// <inheritdoc />
+    public string? ValidateInvoicePaymentMethodParity(
+        Invoice invoice,
+        string providerAlias,
+        string? methodAlias)
+    {
+        if (invoice.ExtendedData == null || invoice.ExtendedData.Count == 0)
+        {
+            return null;
+        }
+
+        var recordedProvider = invoice.ExtendedData.TryGetValue(
+            Core.Constants.ExtendedDataKeys.CheckoutPaymentProviderAlias, out var rawProvider)
+            ? rawProvider.UnwrapJsonElement()?.ToString()?.Trim()
+            : null;
+
+        var recordedMethod = invoice.ExtendedData.TryGetValue(
+            Core.Constants.ExtendedDataKeys.CheckoutPaymentMethodAlias, out var rawMethod)
+            ? rawMethod.UnwrapJsonElement()?.ToString()?.Trim()
+            : null;
+
+        var submittedProvider = providerAlias?.Trim();
+        var submittedMethod = methodAlias?.Trim();
+
+        if (!string.IsNullOrWhiteSpace(recordedProvider) &&
+            !string.Equals(recordedProvider, submittedProvider, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning(
+                "Payment method swap blocked on invoice {InvoiceId}: invoice was priced for provider '{RecordedProvider}' (method '{RecordedMethod}') but payment was submitted for provider '{SubmittedProvider}' (method '{SubmittedMethod}').",
+                invoice.Id,
+                recordedProvider,
+                recordedMethod ?? "(none)",
+                submittedProvider ?? "(none)",
+                submittedMethod ?? "(none)");
+            return "This invoice was priced for a different payment method. Please re-submit your payment selection.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(recordedMethod) &&
+            !string.IsNullOrWhiteSpace(submittedMethod) &&
+            !string.Equals(recordedMethod, submittedMethod, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning(
+                "Payment method swap blocked on invoice {InvoiceId}: invoice was priced for method '{RecordedMethod}' (provider '{RecordedProvider}') but payment was submitted for method '{SubmittedMethod}' (provider '{SubmittedProvider}').",
+                invoice.Id,
+                recordedMethod,
+                recordedProvider ?? "(none)",
+                submittedMethod,
+                submittedProvider ?? "(none)");
+            return "This invoice was priced for a different payment method. Please re-submit your payment selection.";
+        }
+
+        return null;
+    }
+
+    /// <inheritdoc />
     public bool IsInvoiceInActiveStore(Invoice invoice)
     {
         if (storeContext == null || storeContext.IsAllStoresScope)

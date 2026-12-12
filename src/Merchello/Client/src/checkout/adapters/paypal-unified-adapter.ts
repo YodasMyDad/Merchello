@@ -19,6 +19,7 @@ import {
   getVaultSettings,
   parseJsonResponse,
   renderAdapterError,
+  resolveAdapterCheckoutPath,
   safeAdapterRedirect,
 } from "./_shared.js";
 
@@ -262,7 +263,9 @@ async function handleStandardApproval(
 
     const result = parsed.data;
     if (result.success) {
-      safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId || session.invoiceId}`);
+      safeAdapterRedirect(
+        result.redirectUrl || resolveAdapterCheckoutPath(`confirmation/${result.invoiceId || session.invoiceId}`),
+      );
     } else {
       showInlineError(result.errorMessage || "PayPal payment capture failed.");
     }

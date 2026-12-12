@@ -1,8 +1,7 @@
-import { html, css, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { html, css } from "@umbraco-cms/backoffice/external/lit";
+import { customElement } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { renderSafeMarkdownFragment } from "@shared/utils/sanitize-markdown.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import type {
   WebhookIntegrationGuideModalData,
@@ -136,13 +135,6 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
   WebhookIntegrationGuideModalData,
   WebhookIntegrationGuideModalValue
 > {
-  @state() private _renderedContent: string = "";
-
-  override connectedCallback(): void {
-    super.connectedCallback();
-    void this._renderMarkdown();
-  }
-
   private _buildGuideMarkdown(): string {
     return [
       `## ${localizeTerm(this, "merchelloWebhooks_guideHeadersHeading", "Headers")}`,
@@ -271,16 +263,6 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
     ].join("\n");
   }
 
-  private async _renderMarkdown(): Promise<void> {
-    marked.setOptions({
-      breaks: true,
-      gfm: true,
-    });
-
-    const parsed = await marked.parse(this._buildGuideMarkdown());
-    this._renderedContent = DOMPurify.sanitize(parsed);
-  }
-
   private _handleClose(): void {
     this.modalContext?.submit();
   }
@@ -297,9 +279,7 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
         <div id="main">
           <uui-box>
             <div class="markdown-content">
-              ${this._renderedContent
-                ? unsafeHTML(this._renderedContent)
-                : html`<div class="loading"><uui-loader></uui-loader></div>`}
+              ${renderSafeMarkdownFragment(this._buildGuideMarkdown(), { openLinksInNewTab: true })}
             </div>
           </uui-box>
         </div>

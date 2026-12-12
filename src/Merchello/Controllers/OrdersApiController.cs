@@ -228,14 +228,18 @@ public class OrdersApiController(
             detail.CustomerOrderCount = await invoiceService.GetInvoiceCountByBillingEmailAsync(billingEmail, ct);
         }
 
-        // Check customer credit limit status
+        // Populate customer account terms and credit limit status
         if (invoice.CustomerId != Guid.Empty)
         {
             var customer = await customerService.GetByIdAsync(invoice.CustomerId, ct);
-            if (customer is { HasAccountTerms: true, CreditLimit: not null })
+            if (customer != null)
             {
-                var balance = await statementService.GetOutstandingBalanceAsync(invoice.CustomerId, ct);
-                detail.CreditLimitExceeded = balance.CreditLimitExceeded;
+                detail.HasAccountTerms = customer.HasAccountTerms;
+                if (customer is { HasAccountTerms: true, CreditLimit: not null })
+                {
+                    var balance = await statementService.GetOutstandingBalanceAsync(invoice.CustomerId, ct);
+                    detail.CreditLimitExceeded = balance.CreditLimitExceeded;
+                }
             }
         }
 

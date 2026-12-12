@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Falha ao confirmar a configuração do cofre.",
     "noVaultedMethodAvailable": "Nenhum método guardado no cofre disponível.",
     "failedToChargeVaultedMethod": "Falha ao cobrar o método guardado no cofre.",
-    "failedToDeleteVaultedMethod": "Falha ao eliminar o método guardado no cofre"
+    "failedToDeleteVaultedMethod": "Falha ao eliminar o método guardado no cofre",
+    "testDisabledLiveMode": "Ative o modo de teste nas definições do fornecedor antes de executar testes.",
+    "liveModeTestingBlocked": "Os testes estão desativados enquanto este fornecedor estiver em modo de produção. Ative o modo de teste nas definições do fornecedor."
   },
   "merchelloTax": {
     "loadingProviders": "A carregar fornecedores de impostos...",

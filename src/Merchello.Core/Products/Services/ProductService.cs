@@ -11,10 +11,12 @@ using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Shipping.Models;
 using Microsoft.AspNetCore.Hosting;
@@ -47,6 +49,7 @@ public class ProductService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IStoreContext? storeContext = null) : IProductService
 {
+    private const int MaxVariantsPerProduct = 500;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -68,6 +71,12 @@ public class ProductService(
         var result = new CrudResult<bool>();
         var shouldCheckDefaultReassignment = false;
         Guid? productRootId = null;
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(parameters.WarehouseId))
+        {
+            result.AddErrorMessage("Warehouse not found");
+            return result;
+        }
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
 
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
@@ -80,7 +89,7 @@ public class ProductService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
                     {
                         var productWarehouse = await db.ProductWarehouses
                             .Include(pw => pw.Product)
@@ -185,6 +194,10 @@ public class ProductService(
                         }
 
                         await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                        if (!result.Success)
+                        {
+                            return false;
+                        }
 
                         logger.LogDebug(
                             "UpdateVariantStock: Variant {VariantId}, Warehouse {WarehouseId}, Stock {Stock}, TrackStock {TrackStock}",
@@ -194,7 +207,10 @@ public class ProductService(
                         return true;
                     });
 
-                    scope.Complete();
+                    if (saved && result.Success)
+                    {
+                        scope.Complete();
+                    }
                 }
 
                 break;
@@ -274,6 +290,11 @@ public class ProductService(
     /// <returns>List of duplicate SKUs if any exist, otherwise empty list</returns>
     private async Task<List<string>> CreateVariantsNewAsync(MerchelloDbContext db, ProductRoot productRoot, decimal price, decimal costOfGoods, string gtin, string baseSku, CancellationToken cancellationToken = default)
     {
+        if (!TryComputeVariantCombinationCount(productRoot.ProductOptions, out _))
+        {
+            throw new InvalidOperationException($"Variant option combinations exceed the maximum allowed limit of {MaxVariantsPerProduct} variants per product.");
+        }
+
         // Create the different versions of the product from the product options
         var variantOptions = productRoot.ProductOptions
             .Where(o => o.IsVariant)
@@ -935,19 +956,10 @@ public class ProductService(
     /// </summary>
     public async Task<(decimal MinPrice, decimal MaxPrice)> GetPriceRangeForCollection(Guid collectionId, CancellationToken cancellationToken = default)
     {
-        HashSet<Guid>? allowedProductRootIds = null;
-        if (multiStoreService != null &&
-            storeContext != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
         {
-            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(
-                storeContext.CurrentStoreId,
-                cancellationToken);
-            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
-            {
-                return (0m, 1000m);
-            }
+            return (0m, 1000m);
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -1358,16 +1370,21 @@ public class ProductService(
             : await GetLowStockThresholdAsync(cancellationToken);
 
         HashSet<Guid>? allowedProductRootIds = null;
-        if (!parameters.IgnoreStoreCatalogFilter &&
-            multiStoreService != null &&
-            storeContext != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        if (!parameters.IgnoreStoreCatalogFilter)
         {
-            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
-            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+            if (allowedProductRootIds is { Count: 0 })
             {
                 return new PaginatedList<Product>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+            }
+
+            if (parameters.WarehouseId.HasValue)
+            {
+                var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+                if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(parameters.WarehouseId.Value))
+                {
+                    return new PaginatedList<Product>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+                }
             }
         }
 
@@ -1610,16 +1627,21 @@ public class ProductService(
             : await GetLowStockThresholdAsync(cancellationToken);
 
         HashSet<Guid>? allowedProductRootIds = null;
-        if (!parameters.IgnoreStoreCatalogFilter &&
-            multiStoreService != null &&
-            storeContext != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        if (!parameters.IgnoreStoreCatalogFilter)
         {
-            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
-            if (allowedProductRootIds != null && allowedProductRootIds.Count == 0)
+            allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+            if (allowedProductRootIds is { Count: 0 })
             {
                 return new PaginatedList<ProductListItemDto>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+            }
+
+            if (parameters.WarehouseId.HasValue)
+            {
+                var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+                if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(parameters.WarehouseId.Value))
+                {
+                    return new PaginatedList<ProductListItemDto>([], 0, Math.Max(1, parameters.CurrentPage), Math.Max(1, parameters.AmountPerPage));
+                }
             }
         }
 
@@ -1810,6 +1832,16 @@ public class ProductService(
     {
         var result = new CrudResult<ProductRoot>();
         ProductRoot? productRoot = null;
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (!request.IsDigitalProduct &&
+            allowedWarehouseIds != null &&
+            request.WarehouseIds is { Count: > 0 } &&
+            request.WarehouseIds.Any(id => !allowedWarehouseIds.Contains(id)))
+        {
+            result.AddErrorMessage("One or more selected warehouses are not accessible in the current store.");
+            return result;
+        }
+
         MerchelloStoreRuntimeSettings? runtimeSettings = null;
         if (!request.IsDigitalProduct &&
             (request.WarehouseIds == null || request.WarehouseIds.Count == 0) &&
@@ -1967,12 +1999,28 @@ public class ProductService(
 
                 if (requestedWarehouseIds.Count == 0 && runtimeSettings?.IsSimpleMode == true)
                 {
-                    var defaultWarehouseId = runtimeSettings.DefaultWarehouseId
-                        ?? await db.Warehouses
-                            .AsNoTracking()
+                    Guid? defaultWarehouseId = runtimeSettings.DefaultWarehouseId;
+                    if (defaultWarehouseId.HasValue &&
+                        allowedWarehouseIds != null &&
+                        !allowedWarehouseIds.Contains(defaultWarehouseId.Value))
+                    {
+                        defaultWarehouseId = null;
+                    }
+
+                    if (!defaultWarehouseId.HasValue)
+                    {
+                        IQueryable<Warehouses.Models.Warehouse> warehouseQuery = db.Warehouses.AsNoTracking();
+                        if (allowedWarehouseIds != null)
+                        {
+                            var allowedList = allowedWarehouseIds.ToList();
+                            warehouseQuery = warehouseQuery.Where(w => allowedList.Contains(w.Id));
+                        }
+
+                        defaultWarehouseId = await warehouseQuery
                             .OrderBy(w => w.DateCreated)
                             .Select(w => (Guid?)w.Id)
                             .FirstOrDefaultAsync(cancellationToken);
+                    }
 
                     if (defaultWarehouseId.HasValue)
                     {
@@ -2044,23 +2092,21 @@ public class ProductService(
 
         result.ResultObject = productRoot;
 
-        // If created while scoped to a catalog-restricted store, assign the new ProductRoot to that store
-        // so subsequent reads (e.g. CreateProduct's GetProductRootWithDetails) remain visible to that store.
+        // If created while scoped to a catalog-restricted store, atomically assign the new ProductRoot to that store
+        // so concurrent product creates never overwrite each other's store product assignments.
         if (productRoot != null &&
             storeContext != null &&
             multiStoreService != null &&
             !storeContext.IsAllStoresScope &&
             storeContext.CurrentStoreId != Guid.Empty)
         {
-            var allowedIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
-            if (allowedIds != null && !allowedIds.Contains(productRoot.Id))
+            var assignTask = multiStoreService.AssignProductToStoreAsync(
+                storeContext.CurrentStoreId,
+                productRoot.Id,
+                cancellationToken);
+            if (assignTask != null)
             {
-                var updatedIds = new List<Guid>(allowedIds) { productRoot.Id };
-                await multiStoreService.SetStoreProductsAsync(
-                    storeContext.CurrentStoreId,
-                    true,
-                    updatedIds,
-                    cancellationToken);
+                await assignTask;
             }
         }
 
@@ -2085,6 +2131,25 @@ public class ProductService(
         {
             result.AddErrorMessage("Product root not found");
             return result;
+        }
+
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null &&
+            request.WarehouseIds is { Count: > 0 } &&
+            request.WarehouseIds.Any(id => !allowedWarehouseIds.Contains(id)))
+        {
+            result.AddErrorMessage("One or more selected warehouses are not accessible in the current store.");
+            return result;
+        }
+
+        if (request.ViewAlias != null)
+        {
+            var trimmedViewAlias = request.ViewAlias.Trim();
+            if (!string.IsNullOrEmpty(trimmedViewAlias) && !ProductInputValidation.IsValidViewAlias(trimmedViewAlias))
+            {
+                result.AddErrorMessage("View alias must be a view file name of 1-200 characters without path separators, '..', ':', a leading '~' or control characters.");
+                return result;
+            }
         }
 
         ProductRoot? productRoot = null;
@@ -2215,7 +2280,11 @@ public class ProductService(
 
                 productRoot.ElementPropertyData = SerializeElementProperties(request.ElementProperties);
             }
-            if (request.ViewAlias != null) productRoot.ViewAlias = request.ViewAlias;
+            if (request.ViewAlias != null)
+            {
+                var trimmedViewAlias = request.ViewAlias.Trim();
+                productRoot.ViewAlias = string.IsNullOrEmpty(trimmedViewAlias) ? null : trimmedViewAlias;
+            }
             if (request.Status.HasValue) productRoot.Status = request.Status.Value;
             if (request.ClearPublishAtUtc) productRoot.PublishAtUtc = null;
             else if (request.PublishAtUtc.HasValue) productRoot.PublishAtUtc = request.PublishAtUtc;
@@ -2290,6 +2359,11 @@ public class ProductService(
 
                 foreach (var existing in productRoot.ProductRootWarehouses.ToList())
                 {
+                    if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(existing.WarehouseId))
+                    {
+                        continue;
+                    }
+
                     if (!desiredSet.Contains(existing.WarehouseId))
                     {
                         productRoot.ProductRootWarehouses.Remove(existing);
@@ -2321,12 +2395,28 @@ public class ProductService(
                      productRoot.ProductRootWarehouses.Count == 0 &&
                      runtimeSettings?.IsSimpleMode == true)
             {
-                var defaultWarehouseId = runtimeSettings.DefaultWarehouseId
-                    ?? await db.Warehouses
-                        .AsNoTracking()
+                Guid? defaultWarehouseId = runtimeSettings.DefaultWarehouseId;
+                if (defaultWarehouseId.HasValue &&
+                    allowedWarehouseIds != null &&
+                    !allowedWarehouseIds.Contains(defaultWarehouseId.Value))
+                {
+                    defaultWarehouseId = null;
+                }
+
+                if (!defaultWarehouseId.HasValue)
+                {
+                    IQueryable<Warehouses.Models.Warehouse> warehouseQuery = db.Warehouses.AsNoTracking();
+                    if (allowedWarehouseIds != null)
+                    {
+                        var allowedList = allowedWarehouseIds.ToList();
+                        warehouseQuery = warehouseQuery.Where(w => allowedList.Contains(w.Id));
+                    }
+
+                    defaultWarehouseId = await warehouseQuery
                         .OrderBy(w => w.DateCreated)
                         .Select(w => (Guid?)w.Id)
                         .FirstOrDefaultAsync(cancellationToken);
+                }
 
                 if (defaultWarehouseId.HasValue)
                 {
@@ -2509,6 +2599,16 @@ public class ProductService(
             var notFoundResult = new CrudResult<Product>();
             notFoundResult.AddErrorMessage("Variant not found");
             return notFoundResult;
+        }
+
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null &&
+            request.WarehouseStock is { Count: > 0 } &&
+            request.WarehouseStock.Any(ws => !allowedWarehouseIds.Contains(ws.WarehouseId)))
+        {
+            var forbiddenResult = new CrudResult<Product>();
+            forbiddenResult.AddErrorMessage("One or more selected warehouses are not accessible in the current store.");
+            return forbiddenResult;
         }
 
         const int maxRetryAttempts = 3;
@@ -2830,12 +2930,16 @@ public class ProductService(
 
         List<ProductOption> savedOptions = [];
         VariantChangeDescriptor changeDescriptor = new();
+        bool committed;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            committed = await scope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var productRoot = await db.RootProducts
+                    .AsSplitQuery()
+                    .Include(pr => pr.Products)
+                        .ThenInclude(p => p.ProductWarehouses)
                     .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
 
             if (productRoot == null)
@@ -2850,7 +2954,7 @@ public class ProductService(
                 return false;
             }
 
-            // Validate option and value names are non-empty (defense-in-depth for whitespace-only names)
+            // Validate option and value names, aliases, and hex colors (defense-in-depth)
             foreach (var opt in options)
             {
                 if (string.IsNullOrWhiteSpace(opt.Name))
@@ -2859,11 +2963,23 @@ public class ProductService(
                     return false;
                 }
 
+                if (!string.IsNullOrWhiteSpace(opt.Alias) && !ProductInputValidation.IsValidOptionAlias(opt.Alias))
+                {
+                    result.AddErrorMessage($"Option alias \"{opt.Alias}\" must contain only letters, numbers, hyphens, and underscores (1-100 characters).");
+                    return false;
+                }
+
                 foreach (var val in opt.Values)
                 {
                     if (string.IsNullOrWhiteSpace(val.Name))
                     {
                         result.AddErrorMessage($"Option value name cannot be empty (option: \"{opt.Name}\")");
+                        return false;
+                    }
+
+                    if (!ProductInputValidation.TryNormalizeCssHexColor(val.HexValue, out _))
+                    {
+                        result.AddErrorMessage($"Option value hex colour \"{val.HexValue}\" must be a valid CSS hex colour (e.g. #fff or #ff0000).");
                         return false;
                     }
                 }
@@ -2910,7 +3026,7 @@ public class ProductService(
                 }
 
                 option.Name = optionRequest.Name;
-                option.Alias = optionRequest.Alias;
+                option.Alias = string.IsNullOrWhiteSpace(optionRequest.Alias) ? null : optionRequest.Alias.Trim();
                 option.SortOrder = optionRequest.SortOrder;
                 option.OptionTypeAlias = optionRequest.OptionTypeAlias;
                 option.OptionUiAlias = optionRequest.OptionUiAlias;
@@ -2953,7 +3069,7 @@ public class ProductService(
                     value.Name = valueRequest.Name;
                     value.FullName = valueRequest.FullName ?? $"{option.Name}: {valueRequest.Name}";
                     value.SortOrder = valueRequest.SortOrder;
-                    value.HexValue = valueRequest.HexValue;
+                    value.HexValue = ProductInputValidation.NormalizeCssHexColor(valueRequest.HexValue);
                     value.MediaKey = valueRequest.MediaKey;
                     value.PriceAdjustment = valueRequest.PriceAdjustment;
                     value.CostAdjustment = valueRequest.CostAdjustment;
@@ -2976,6 +3092,13 @@ public class ProductService(
                 return false;
             }
 
+            // Prevent Cartesian explosion DoS before persisting options or generating variants
+            if (!TryComputeVariantCombinationCount(productRoot.ProductOptions, out _))
+            {
+                result.AddErrorMessage($"Variant option combinations exceed the maximum allowed limit of {MaxVariantsPerProduct} variants per product.");
+                return false;
+            }
+
             // Classify variant structure changes to determine update strategy
             var newVariantOptions = productRoot.ProductOptions
                 .Where(o => o.IsVariant)
@@ -2984,53 +3107,94 @@ public class ProductService(
 
             changeDescriptor = ClassifyVariantChanges(originalVariantOptions, newVariantOptions);
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return true;
-            });
-
-            scope.Complete();
-        }
-        result.ResultObject = savedOptions;
-
-        // Update variants based on the classified change type
-        if (result.Success && changeDescriptor.HasChanges)
-        {
-            if (changeDescriptor.RequiresFullRegeneration)
+            // Sync variants inside the SAME EFCoreScope transaction BEFORE saving options so any
+            // validation/SKU conflict aborts with zero partial writes persisted.
+            if (changeDescriptor.HasChanges)
             {
-                logger.LogDebug("SaveProductOptions: Variant structure changed for product {ProductRootId}, regenerating all variants",
-                    productRootId);
-
-                var regenerateResult = await RegenerateVariants(productRootId, cancellationToken: cancellationToken);
-                if (!regenerateResult.Success)
+                var variantSyncResult = new CrudResult<List<Product>>();
+                bool syncOk;
+                if (changeDescriptor.RequiresFullRegeneration)
                 {
-                    result.AddWarningMessage("Options saved but variant regeneration had issues: " +
-                        string.Join(", ", regenerateResult.Messages.Select(m => m.Message)));
+                    logger.LogDebug("SaveProductOptions: Variant structure changed for product {ProductRootId}, regenerating all variants",
+                        productRootId);
+
+                    syncOk = await RegenerateVariantsInContextAsync(
+                        db,
+                        productRoot,
+                        variantSyncResult,
+                        priceOverride: null,
+                        costOverride: null,
+                        cancellationToken);
+                }
+                else
+                {
+                    logger.LogDebug(
+                        "SaveProductOptions: Surgically updating variants for product {ProductRootId} (removed: {RemovedCount} values, added: {AddedCount} values)",
+                        productRootId, changeDescriptor.RemovedValueIds.Count, changeDescriptor.AddedValueIds.Count);
+
+                    syncOk = await UpdateVariantsSurgicallyInContextAsync(
+                        db,
+                        productRoot,
+                        changeDescriptor,
+                        variantSyncResult,
+                        cancellationToken);
+                }
+
+                if (!syncOk || !variantSyncResult.Success)
+                {
+                    var errorMessages = variantSyncResult.Messages
+                        .Where(m => m.ResultMessageType == ResultMessageType.Error)
+                        .Select(m => m.Message)
+                        .ToList();
+                    if (errorMessages.Count == 0)
+                    {
+                        errorMessages = variantSyncResult.Messages.Select(m => m.Message).ToList();
+                    }
+
+                    foreach (var message in errorMessages)
+                    {
+                        if (!string.IsNullOrWhiteSpace(message))
+                        {
+                            result.AddErrorMessage(message);
+                        }
+                    }
+
+                    if (result.Success)
+                    {
+                        result.AddErrorMessage("Failed to synchronize variants for the updated product options.");
+                    }
+
+                    return false;
                 }
             }
             else
             {
-                logger.LogDebug(
-                    "SaveProductOptions: Surgically updating variants for product {ProductRootId} (removed: {RemovedCount} values, added: {AddedCount} values)",
-                    productRootId, changeDescriptor.RemovedValueIds.Count, changeDescriptor.AddedValueIds.Count);
-
-                var surgicalResult = await UpdateVariantsSurgically(productRootId, changeDescriptor, cancellationToken);
-                if (!surgicalResult.Success)
+                logger.LogDebug("SaveProductOptions: Saved {OptionCount} options for product {ProductRootId}, no variant changes needed",
+                    options.Count, productRootId);
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (!result.Success)
                 {
-                    result.AddWarningMessage("Options saved but variant update had issues: " +
-                        string.Join(", ", surgicalResult.Messages.Select(m => m.Message)));
+                    return false;
                 }
             }
-        }
-        else if (result.Success)
-        {
-            logger.LogDebug("SaveProductOptions: Saved {OptionCount} options for product {ProductRootId}, no variant changes needed",
-                options.Count, productRootId);
+
+            return result.Success;
+            });
+
+            if (committed && result.Success)
+            {
+                scope.Complete();
+            }
         }
 
-        if (result.Success)
+        if (!committed || !result.Success)
         {
-            await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken);
+            return result;
         }
+
+        result.ResultObject = savedOptions;
+
+        await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken);
 
         return result;
     }
@@ -3079,102 +3243,125 @@ public class ProductService(
         };
     }
 
-    /// <summary>
-    /// Surgically updates variants when option values are added or removed (without full regeneration).
-    /// Preserves existing variant data (pricing, stock, images, SKUs) for unaffected variants.
-    /// </summary>
-    private async Task<CrudResult<List<Product>>> UpdateVariantsSurgically(
-        Guid productRootId,
-        VariantChangeDescriptor changeDescriptor,
-        CancellationToken cancellationToken = default)
+    private static bool TryComputeVariantCombinationCount(IEnumerable<ProductOption> options, out int totalCount)
     {
-        var result = new CrudResult<List<Product>>();
-        List<Product>? updatedVariants = null;
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        totalCount = 0;
+        var variantOptions = options.Where(o => o.IsVariant).ToList();
+        if (variantOptions.Count == 0)
         {
-            var productRoot = await db.RootProducts
-                .AsSplitQuery()
-                .Include(pr => pr.Products)
-                    .ThenInclude(p => p.ProductWarehouses)
-                .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
+            return true;
+        }
 
-            if (productRoot == null)
+        long product = 1;
+        foreach (var option in variantOptions)
+        {
+            var count = option.ProductOptionValues.Count;
+            if (count <= 0)
             {
-                result.AddErrorMessage("Product root not found");
+                totalCount = 0;
+                return true;
+            }
+
+            if (product > MaxVariantsPerProduct / count)
+            {
                 return false;
             }
 
-            // Capture template pricing/stock BEFORE removal (in case all variants are deleted)
-            var template = productRoot.Products.FirstOrDefault(p => p.Default) ?? productRoot.Products.FirstOrDefault();
-            var templatePrice = template?.Price ?? 0;
-            var templateCost = template?.CostOfGoods ?? 0;
-            var templateStockSettings = template?.ProductWarehouses?.ToList() ?? [];
+            product *= count;
+        }
 
-            // Step 1: Remove variants that contain any removed option value
-            if (changeDescriptor.RemovedValueIds.Count > 0)
+        if (product > MaxVariantsPerProduct)
+        {
+            return false;
+        }
+
+        totalCount = (int)product;
+        return true;
+    }
+
+    /// <summary>
+    /// Surgically updates variants when option values are added or removed (without full regeneration)
+    /// inside an existing <see cref="MerchelloDbContext"/> transaction.
+    /// </summary>
+    private async Task<bool> UpdateVariantsSurgicallyInContextAsync(
+        MerchelloDbContext db,
+        ProductRoot productRoot,
+        VariantChangeDescriptor changeDescriptor,
+        CrudResult<List<Product>> result,
+        CancellationToken cancellationToken = default)
+    {
+        // Capture template pricing/stock BEFORE removal (in case all variants are deleted)
+        var template = productRoot.Products.FirstOrDefault(p => p.Default) ?? productRoot.Products.FirstOrDefault();
+        var templatePrice = template?.Price ?? 0;
+        var templateCost = template?.CostOfGoods ?? 0;
+        var templateStockSettings = template?.ProductWarehouses?.ToList() ?? [];
+
+        // Step 1: Identify and remove variants in memory that contain any removed option value
+        HashSet<Guid> removedVariantIds = [];
+        if (changeDescriptor.RemovedValueIds.Count > 0)
+        {
+            removedVariantIds = RemoveVariantsForDeletedValues(db, productRoot, changeDescriptor.RemovedValueIds);
+            logger.LogDebug(
+                "UpdateVariantsSurgically: Marked {RemovedCount} variants containing deleted option values for removal on product {ProductRootId}",
+                removedVariantIds.Count, productRoot.Id);
+        }
+
+        // Step 2: Validate and stage variants for newly added option values BEFORE any SaveChangesAsync
+        if (changeDescriptor.AddedValueIds.Count > 0)
+        {
+            var addedCount = await CreateVariantsForAddedValues(
+                db,
+                productRoot,
+                templatePrice,
+                templateCost,
+                templateStockSettings,
+                removedVariantIds,
+                cancellationToken);
+            if (addedCount < 0)
             {
-                var removedCount = RemoveVariantsForDeletedValues(db, productRoot, changeDescriptor.RemovedValueIds);
-                logger.LogDebug(
-                    "UpdateVariantsSurgically: Removed {RemovedCount} variants containing deleted option values for product {ProductRootId}",
-                    removedCount, productRootId);
-
-                // Persist deletions before creating new variants (avoids SKU conflicts)
-                await db.SaveChangesAsync(cancellationToken);
+                result.AddErrorMessage("Failed to create new variants due to SKU conflicts");
+                return false;
             }
 
-            // Step 2: Create variants for newly added option values
-            if (changeDescriptor.AddedValueIds.Count > 0)
-            {
-                var addedCount = await CreateVariantsForAddedValues(db, productRoot, templatePrice, templateCost, templateStockSettings, cancellationToken);
-                if (addedCount < 0)
-                {
-                    result.AddErrorMessage("Failed to create new variants due to SKU conflicts");
-                    return false;
-                }
+            logger.LogDebug(
+                "UpdateVariantsSurgically: Created {AddedCount} new variants for added option values for product {ProductRootId}",
+                addedCount, productRoot.Id);
+        }
 
-                logger.LogDebug(
-                    "UpdateVariantsSurgically: Created {AddedCount} new variants for added option values for product {ProductRootId}",
-                    addedCount, productRootId);
-            }
+        // Ensure at least one variant is the default
+        var products = productRoot.Products.ToList();
+        if (products.Count > 0 && !products.Any(p => p.Default))
+        {
+            products.First().Default = true;
+        }
 
-            // Ensure at least one variant is the default
-            var products = productRoot.Products.ToList();
-            if (products.Count > 0 && !products.Any(p => p.Default))
-            {
-                products.First().Default = true;
-            }
+        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+        if (!result.Success)
+        {
+            return false;
+        }
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+        var updatedVariants = await db.Products
+            .Where(p => p.ProductRootId == productRoot.Id)
+            .ToListAsync(cancellationToken);
 
-            updatedVariants = await db.Products
-                .Where(p => p.ProductRootId == productRootId)
-                .ToListAsync(cancellationToken);
-
-            return true;
-        });
-
-        scope.Complete();
         result.ResultObject = updatedVariants;
-
         logger.LogDebug(
             "UpdateVariantsSurgically: Product {ProductRootId} now has {VariantCount} variants",
-            productRootId, updatedVariants?.Count ?? 0);
-
-        return result;
+            productRoot.Id, updatedVariants.Count);
+        return true;
     }
 
     /// <summary>
     /// Removes variants whose VariantOptionsKey contains any of the removed value IDs.
-    /// Returns the number of variants removed.
+    /// Returns the IDs of variants removed.
     /// </summary>
-    private static int RemoveVariantsForDeletedValues(
+    private static HashSet<Guid> RemoveVariantsForDeletedValues(
         MerchelloDbContext db,
         ProductRoot productRoot,
         HashSet<Guid> removedValueIds)
     {
-        var removedCount = 0;
+        HashSet<Guid> removedIds = [];
         foreach (var product in productRoot.Products.ToList())
         {
             if (string.IsNullOrEmpty(product.VariantOptionsKey)) continue;
@@ -3190,11 +3377,12 @@ public class ProductService(
                 // Remove from navigation collection (triggers cascade delete via EF relationship fixup)
                 // This also ensures productRoot.Products is up-to-date for subsequent operations
                 productRoot.Products.Remove(product);
-                removedCount++;
+                db.Products.Remove(product);
+                removedIds.Add(product.Id);
             }
         }
 
-        return removedCount;
+        return removedIds;
     }
 
     /// <summary>
@@ -3208,8 +3396,14 @@ public class ProductService(
         decimal defaultPrice,
         decimal defaultCost,
         List<ProductWarehouse> templateStockSettings,
+        HashSet<Guid> removedVariantIds,
         CancellationToken cancellationToken)
     {
+        if (!TryComputeVariantCombinationCount(productRoot.ProductOptions, out _))
+        {
+            return -1;
+        }
+
         // Compute full Cartesian product of current variant option values
         var allCombinations = productRoot.ProductOptions
             .Where(o => o.IsVariant)
@@ -3248,16 +3442,29 @@ public class ProductService(
             variantData.Add((keyName.Key, keyName.Name, sku));
         }
 
-        // Check for SKU duplicates against all existing products (including surviving variants of the same product root)
+        // Check for SKU duplicates against all surviving products (excluding variants staged for deletion in this transaction)
         var skusToCheck = variantData.Select(v => v.Sku).ToList();
         if (skusToCheck.Count != skusToCheck.Distinct(StringComparer.OrdinalIgnoreCase).Count()) return -1;
 
-        var existingSkus = await db.Products
-            .Where(p => p.Sku != null && skusToCheck.Contains(p.Sku))
+        var existingSkuQuery = db.Products
+            .Where(p => p.Sku != null && skusToCheck.Contains(p.Sku));
+        if (removedVariantIds.Count > 0)
+        {
+            var removedIdList = removedVariantIds.ToList();
+            existingSkuQuery = existingSkuQuery.Where(p => !removedIdList.Contains(p.Id));
+        }
+
+        var existingSkus = await existingSkuQuery
             .Select(p => p.Sku!)
             .ToListAsync(cancellationToken);
 
         if (existingSkus.Count != 0) return -1;
+
+        // Flush staged deletions first if any exist so unique SKU constraints never conflict on SaveChanges
+        if (removedVariantIds.Count > 0)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
 
         // Create the new variants
         var isFirst = !productRoot.Products.Any();
@@ -3287,132 +3494,118 @@ public class ProductService(
     }
 
     /// <summary>
-    /// Regenerates variants based on current options. Called internally when options are saved.
+    /// Regenerates variants based on current options inside an existing <see cref="MerchelloDbContext"/> transaction.
     /// </summary>
-    /// <param name="productRootId">The product root ID</param>
-    /// <param name="priceOverride">Optional price override. If null, uses existing default product price.</param>
-    /// <param name="costOverride">Optional cost override. If null, uses existing default product cost.</param>
-    /// <param name="cancellationToken">Cancellation token</param>
-    private async Task<CrudResult<List<Product>>> RegenerateVariants(
-        Guid productRootId,
+    private async Task<bool> RegenerateVariantsInContextAsync(
+        MerchelloDbContext db,
+        ProductRoot productRoot,
+        CrudResult<List<Product>> result,
         decimal? priceOverride = null,
         decimal? costOverride = null,
         CancellationToken cancellationToken = default)
     {
-        var result = new CrudResult<List<Product>>();
-        List<Product>? generatedVariants = null;
-        using var scope = efCoreScopeProvider.CreateScope();
+        List<Product> generatedVariants;
+        var variantOptions = productRoot.ProductOptions.Where(o => o.IsVariant).ToList();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        if (!variantOptions.Any())
         {
-            var productRoot = await db.RootProducts
-                .AsSplitQuery()
-                .Include(pr => pr.Products)
-                    .ThenInclude(p => p.ProductWarehouses)
-                .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
-
-            if (productRoot == null)
+            // No variant options, ensure there's a single default product
+            if (productRoot.Products.Count > 1)
             {
-                result.AddErrorMessage("Product root not found");
-                return false;
+                var defaultProduct = productRoot.Products.FirstOrDefault(p => p.Default) ?? productRoot.Products.First();
+                var toRemove = productRoot.Products.Where(p => p.Id != defaultProduct.Id).ToList();
+                foreach (var p in toRemove)
+                {
+                    db.Products.Remove(p);
+                }
+                defaultProduct.Default = true;
+                defaultProduct.VariantOptionsKey = null;
+                generatedVariants = [defaultProduct];
             }
-
-            var variantOptions = productRoot.ProductOptions.Where(o => o.IsVariant).ToList();
-
-            if (!variantOptions.Any())
+            else if (productRoot.Products.Count == 1)
             {
-                // No variant options, ensure there's a single default product
-                if (productRoot.Products.Count > 1)
-                {
-                    var defaultProduct = productRoot.Products.FirstOrDefault(p => p.Default) ?? productRoot.Products.First();
-                    var toRemove = productRoot.Products.Where(p => p.Id != defaultProduct.Id).ToList();
-                    foreach (var p in toRemove)
-                    {
-                        db.Products.Remove(p);
-                    }
-                    defaultProduct.Default = true;
-                    defaultProduct.VariantOptionsKey = null;
-                    generatedVariants = [defaultProduct];
-                }
-                else if (productRoot.Products.Count == 1)
-                {
-                    var product = productRoot.Products.First();
-                    product.Default = true;
-                    product.VariantOptionsKey = null;
-                    generatedVariants = [product];
-                }
-                else
-                {
-                    // Create a default product
-                    var defaultPrice = priceOverride ?? 0;
-                    var defaultCost = costOverride ?? 0;
-                    var product = productFactory.Create(productRoot, productRoot.RootName ?? "Default", defaultPrice, defaultCost, "", "", true, null);
-                    db.Products.Add(product);
-                    generatedVariants = [product];
-                }
+                var product = productRoot.Products.First();
+                product.Default = true;
+                product.VariantOptionsKey = null;
+                generatedVariants = [product];
             }
             else
             {
-                // Get template values from existing products (use overrides if provided)
-                var template = productRoot.Products.FirstOrDefault(p => p.Default) ?? productRoot.Products.FirstOrDefault();
-                var defaultPrice = priceOverride ?? template?.Price ?? 0;
-                var defaultCostOfGoods = costOverride ?? template?.CostOfGoods ?? 0;
+                // Create a default product
+                var defaultPrice = priceOverride ?? 0;
+                var defaultCost = costOverride ?? 0;
+                var product = productFactory.Create(productRoot, productRoot.RootName ?? "Default", defaultPrice, defaultCost, "", "", true, null);
+                db.Products.Add(product);
+                generatedVariants = [product];
+            }
+        }
+        else
+        {
+            if (!TryComputeVariantCombinationCount(productRoot.ProductOptions, out _))
+            {
+                result.AddErrorMessage($"Variant option combinations exceed the maximum allowed limit of {MaxVariantsPerProduct} variants per product.");
+                return false;
+            }
 
-                // Capture warehouse stock settings before deleting old products
-                var templateStockSettings = template?.ProductWarehouses?.ToList() ?? [];
+            // Get template values from existing products (use overrides if provided)
+            var template = productRoot.Products.FirstOrDefault(p => p.Default) ?? productRoot.Products.FirstOrDefault();
+            var defaultPrice = priceOverride ?? template?.Price ?? 0;
+            var defaultCostOfGoods = costOverride ?? template?.CostOfGoods ?? 0;
 
-                // Remove all existing products
-                foreach (var product in productRoot.Products.ToList())
+            // Capture warehouse stock settings before deleting old products
+            var templateStockSettings = template?.ProductWarehouses?.ToList() ?? [];
+
+            // Remove all existing products
+            foreach (var product in productRoot.Products.ToList())
+            {
+                db.Products.Remove(product);
+            }
+
+            // Generate new variants
+            var duplicateSkus = await CreateVariantsNewAsync(db, productRoot, defaultPrice, defaultCostOfGoods, "", "", cancellationToken);
+            if (duplicateSkus.Count != 0)
+            {
+                result.AddErrorMessage($"Duplicate SKUs found: {string.Join(", ", duplicateSkus)}");
+                return false;
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+
+            generatedVariants = await db.Products
+                .Where(p => p.ProductRootId == productRoot.Id)
+                .ToListAsync(cancellationToken);
+
+            // Inherit warehouse stock settings from the template variant
+            if (templateStockSettings.Count > 0 && generatedVariants.Count > 0)
+            {
+                foreach (var variant in generatedVariants)
                 {
-                    db.Products.Remove(product);
-                }
-
-                // Generate new variants
-                var duplicateSkus = await CreateVariantsNewAsync(db, productRoot, defaultPrice, defaultCostOfGoods, "", "", cancellationToken);
-                if (duplicateSkus.Count != 0)
-                {
-                    result.AddErrorMessage($"Duplicate SKUs found: {string.Join(", ", duplicateSkus)}");
-                    return false;
-                }
-
-                await db.SaveChangesAsync(cancellationToken);
-
-                generatedVariants = await db.Products
-                    .Where(p => p.ProductRootId == productRootId)
-                    .ToListAsync(cancellationToken);
-
-                // Inherit warehouse stock settings from the template variant
-                if (templateStockSettings.Count > 0 && generatedVariants.Count > 0)
-                {
-                    foreach (var variant in generatedVariants)
+                    foreach (var templateStock in templateStockSettings)
                     {
-                        foreach (var templateStock in templateStockSettings)
+                        db.ProductWarehouses.Add(new ProductWarehouse
                         {
-                            db.ProductWarehouses.Add(new ProductWarehouse
-                            {
-                                ProductId = variant.Id,
-                                WarehouseId = templateStock.WarehouseId,
-                                Stock = 0,
-                                ReorderPoint = templateStock.ReorderPoint,
-                                ReorderQuantity = templateStock.ReorderQuantity,
-                                TrackStock = templateStock.TrackStock
-                            });
-                        }
+                            ProductId = variant.Id,
+                            WarehouseId = templateStock.WarehouseId,
+                            Stock = 0,
+                            ReorderPoint = templateStock.ReorderPoint,
+                            ReorderQuantity = templateStock.ReorderQuantity,
+                            TrackStock = templateStock.TrackStock
+                        });
                     }
                 }
             }
+        }
 
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return true;
-        });
+        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+        if (!result.Success)
+        {
+            return false;
+        }
 
-        scope.Complete();
         result.ResultObject = generatedVariants;
-
         logger.LogDebug("RegenerateVariants: Generated {VariantCount} variants for product {ProductRootId}",
-            generatedVariants?.Count ?? 0, productRootId);
-
-        return result;
+            generatedVariants.Count, productRoot.Id);
+        return true;
     }
 
     /// <summary>
@@ -4395,18 +4588,11 @@ public class ProductService(
         return result;
     }
 
-    private async Task<HashSet<Guid>?> GetActiveStoreAllowedProductRootIdsAsync(CancellationToken cancellationToken)
-    {
-        if (storeContext == null ||
-            multiStoreService == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
+    private Task<HashSet<Guid>?> GetActiveStoreAllowedProductRootIdsAsync(CancellationToken cancellationToken) =>
+        storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
 
-        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
-    }
+    private Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken cancellationToken) =>
+        storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
 
     private async Task<bool> IsProductRootAllowedInActiveStoreAsync(Guid productRootId, CancellationToken cancellationToken)
     {

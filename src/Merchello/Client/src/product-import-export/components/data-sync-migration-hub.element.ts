@@ -21,6 +21,7 @@ import {
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-data-sync-migration-hub")
@@ -41,6 +42,16 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #loadGeneration = 0;
+
+  #handleStoreChanged = (): void => {
+    if (!this.#isConnected) return;
+    this.#loadGeneration++;
+    this._overview = null;
+    this._errorMessage = null;
+    this._shopifyPullError = null;
+    void this._loadOverview();
+  };
 
   private get _canImportAny(): boolean {
     return this.#permissions.hasAny([
@@ -67,19 +78,22 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._loadOverview();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   private async _loadOverview(): Promise<void> {
+    const generation = ++this.#loadGeneration;
     this._isLoading = true;
     this._errorMessage = null;
     const { data, error } = await MerchelloApi.getDataSyncOverview();
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || generation !== this.#loadGeneration) return;
 
     if (error || !data) {
       this._errorMessage = error?.message ?? localizeTerm(this, "merchelloImportExport_failedToLoadOverview", "Failed to load migration overview.");

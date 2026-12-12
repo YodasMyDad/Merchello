@@ -32,4 +32,10 @@ public class ShippingCostCalculationParameters
     /// Total qualifying shippable item quantity for quantity-tier evaluation.
     /// </summary>
     public int? ItemQuantity { get; init; }
+
+    /// <summary>
+    /// Optional store currency code (ISO 4217) used to round percentage-based price tiers
+    /// without relying on HttpContext-bound runtime settings lookups.
+    /// </summary>
+    public string? CurrencyCode { get; init; }
 }

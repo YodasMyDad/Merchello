@@ -36,15 +36,19 @@ public sealed class GetProvidersOverviewTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Read);
         }
 
-        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+        var resolvedStore = await MerchelloAIStoreScopeHelper.ResolveStoreScopeAsync(
             scope.ServiceProvider,
             authorizer,
             args.StoreKey,
             cancellationToken);
-        if (storeLease.ErrorResult is not null)
+        if (resolvedStore.ErrorResult is not null)
         {
-            return storeLease.ErrorResult;
+            return resolvedStore.ErrorResult;
         }
+
+        using var storeScope = MerchelloAIStoreScopeHelper.BeginResolvedStoreScope(
+            scope.ServiceProvider,
+            resolvedStore);
 
         var inspector = scope.ServiceProvider.GetRequiredService<IMcpProviderInspectorService>();
         var category = string.IsNullOrWhiteSpace(args.Category) ? "all" : args.Category.Trim();
@@ -52,11 +56,20 @@ public sealed class GetProvidersOverviewTool(
         var available = await inspector.ListAvailableProvidersAsync(category, cancellationToken);
         var configured = await inspector.ListConfiguredProvidersAsync(category, cancellationToken);
 
+        var sanitizedConfigured = MerchelloAIOutputSanitizer.WrapUntrustedObject(
+            configured,
+            ConfiguredProviderUntrustedKeys,
+            wrapDictionaryPropertiesNamed: ["settings"]);
+
         return new
         {
             category,
             available,
-            configured
+            configured = sanitizedConfigured
         };
     }
+
+    private static readonly HashSet<string> ConfiguredProviderUntrustedKeys = new(
+        ["displayName", "name", "description"],
+        StringComparer.OrdinalIgnoreCase);
 }

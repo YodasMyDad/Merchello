@@ -213,6 +213,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
    - On confirmation, call `GET /api/merchello/checkout/confirmation/{invoiceId}` (`Cache-Control: no-store`; requires signed `Merchello.ConfirmationToken` cookie or authenticated owning member, else `403`).
 6. **Account portal, downloads, password reset & recovery:**
    - **Customer Account & Downloads:** `/api/merchello/account/*` and `/api/merchello/downloads/*` return **`401` JSON** (never HTML redirects) when unauthenticated.
+   - **Account CSRF header:** custom clients must send `X-Requested-With: XMLHttpRequest` or `X-Merchello-Csrf: 1` on every mutating (`POST`/`PUT`/`DELETE`) `/api/merchello/account/*` call, or they get `403`. For split-origin, the SPA origin must equal **Store Settings → Store → Website URL** or be allowed **with credentials** by your CORS policy (which must also allow that header).
    - **Password Reset:** `POST /api/merchello/checkout/forgot-password` with `{ email, resetBaseUrl }` (origin must match `Store:WebsiteUrl`) → `POST /validate-reset-token` → `POST /reset-password`.
    - **Abandoned Carts:** `GET /api/merchello/checkout/recover/{token}` restores `MerchBasketId`.
 

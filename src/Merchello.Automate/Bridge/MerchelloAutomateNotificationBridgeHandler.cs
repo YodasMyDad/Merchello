@@ -1839,6 +1839,23 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var resolvedStoreId = explicitStoreId ?? bridgeNotification.StoreId ?? storeContext?.GetStampStoreId();
             string? resolvedStoreKey = bridgeNotification.StoreKey;
 
+            if (!resolvedStoreId.HasValue || resolvedStoreId.Value == Guid.Empty)
+            {
+                var multiStoreService = provider.GetService<IMerchelloMultiStoreService>();
+                if (multiStoreService is not null)
+                {
+                    var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+                    if (defaultStore is not null)
+                    {
+                        resolvedStoreId = defaultStore.Id;
+                        if (string.IsNullOrWhiteSpace(resolvedStoreKey))
+                        {
+                            resolvedStoreKey = defaultStore.StoreKey;
+                        }
+                    }
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(resolvedStoreKey) && resolvedStoreId.HasValue && resolvedStoreId.Value != Guid.Empty)
             {
                 if (storeContext is not null && storeContext.CurrentStoreId == resolvedStoreId.Value)

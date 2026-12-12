@@ -39,4 +39,15 @@ public class PreviewCustomItemTaxRequestDto
     /// Optional destination region/state code for geographic tax rate lookup.
     /// </summary>
     public string? ShippingRegionCode { get; set; }
+
+    /// <summary>
+    /// Optional override indicating whether the entered price is tax-inclusive (gross).
+    /// When omitted, defaults to the active store's runtime <c>PricesIncludeTax</c> setting.
+    /// </summary>
+    public bool? PricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Whether the target order/customer is tax-exempt (strips embedded VAT when gross pricing is active).
+    /// </summary>
+    public bool IsTaxExempt { get; set; }
 }

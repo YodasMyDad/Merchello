@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Vault-Einrichtung konnte nicht bestätigt werden.",
     "noVaultedMethodAvailable": "Keine gespeicherte Methode verfügbar.",
     "failedToChargeVaultedMethod": "Gespeicherte Methode konnte nicht belastet werden.",
-    "failedToDeleteVaultedMethod": "Gespeicherte Methode konnte nicht gelöscht werden"
+    "failedToDeleteVaultedMethod": "Gespeicherte Methode konnte nicht gelöscht werden",
+    "testDisabledLiveMode": "Aktivieren Sie den Testmodus in den Anbietereinstellungen, bevor Sie Backoffice-Tests ausführen.",
+    "liveModeTestingBlocked": "Tests sind deaktiviert, solange sich dieser Anbieter im Live-Modus befindet. Aktivieren Sie den Testmodus in den Anbietereinstellungen."
   },
   "merchelloTax": {
     "loadingProviders": "Steueranbieter werden geladen...",

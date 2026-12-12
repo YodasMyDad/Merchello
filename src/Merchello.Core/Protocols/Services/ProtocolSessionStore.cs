@@ -191,4 +191,44 @@ public class ProtocolSessionStore(
 
     public string SerializeState(ProtocolSessionStateData state)
         => JsonSerializer.Serialize(state, JsonOptions);
+
+    public async Task<bool> TryClaimForCompletionAsync(Guid id, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var newStamp = Guid.NewGuid().ToString();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var updatedRows = await scope.ExecuteWithContextAsync(async db =>
+            await db.ProtocolSessions
+                .Where(x => x.Id == id &&
+                            x.Status != ProtocolSessionStatuses.Completed &&
+                            x.Status != ProtocolSessionStatuses.Canceled &&
+                            x.Status != ProtocolSessionStatuses.CompleteInProgress)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.Status, ProtocolSessionStatuses.CompleteInProgress)
+                    .SetProperty(x => x.UpdatedAtUtc, now)
+                    .SetProperty(x => x.ConcurrencyStamp, newStamp), ct));
+        scope.Complete();
+
+        return updatedRows == 1;
+    }
+
+    public async Task ReleaseCompletionClaimAsync(Guid id, string restoreStatus, CancellationToken ct = default)
+    {
+        var effectiveStatus = string.IsNullOrWhiteSpace(restoreStatus)
+            ? ProtocolSessionStatuses.ReadyForComplete
+            : restoreStatus;
+        var now = DateTimeOffset.UtcNow;
+        var newStamp = Guid.NewGuid().ToString();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync(async db =>
+            await db.ProtocolSessions
+                .Where(x => x.Id == id && x.Status == ProtocolSessionStatuses.CompleteInProgress)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.Status, effectiveStatus)
+                    .SetProperty(x => x.UpdatedAtUtc, now)
+                    .SetProperty(x => x.ConcurrencyStamp, newStamp), ct));
+        scope.Complete();
+    }
 }

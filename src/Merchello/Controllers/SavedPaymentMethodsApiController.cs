@@ -52,7 +52,7 @@ public class SavedPaymentMethodsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPaymentMethod(Guid id, CancellationToken ct = default)
     {
-        var method = await savedPaymentMethodService.GetPaymentMethodAsync(id, ct);
+        var method = await GetPaymentMethodInActiveStoreAsync(id, ct);
         if (method == null)
         {
             return NotFound("Payment method not found.");
@@ -72,6 +72,11 @@ public class SavedPaymentMethodsApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> DeletePaymentMethod(Guid id, CancellationToken ct = default)
     {
+        if (await GetPaymentMethodInActiveStoreAsync(id, ct) == null)
+        {
+            return NotFound("Payment method not found.");
+        }
+
         var result = await savedPaymentMethodService.DeleteAsync(id, ct);
 
         if (!result.Success)
@@ -97,6 +102,11 @@ public class SavedPaymentMethodsApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SetDefaultPaymentMethod(Guid id, CancellationToken ct = default)
     {
+        if (await GetPaymentMethodInActiveStoreAsync(id, ct) == null)
+        {
+            return NotFound("Payment method not found.");
+        }
+
         var result = await savedPaymentMethodService.SetDefaultAsync(id, ct);
 
         if (!result.Success)
@@ -111,6 +121,22 @@ public class SavedPaymentMethodsApiController(
 
         var dto = await MapToDetailDtoAsync(result.ResultObject!, ct);
         return Ok(dto);
+    }
+
+    /// <summary>
+    /// Loads a saved payment method by ID only when it is visible in the active store, i.e. it appears in the
+    /// customer's store-filtered method list (same visibility as <see cref="GetCustomerPaymentMethods"/>).
+    /// </summary>
+    private async Task<SavedPaymentMethod?> GetPaymentMethodInActiveStoreAsync(Guid id, CancellationToken ct)
+    {
+        var method = await savedPaymentMethodService.GetPaymentMethodAsync(id, ct);
+        if (method == null)
+        {
+            return null;
+        }
+
+        var visibleMethods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(method.CustomerId, ct);
+        return visibleMethods.Any(m => m.Id == id) ? method : null;
     }
 
     // =====================================================

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Tax.Dtos;
@@ -18,7 +19,8 @@ namespace Merchello.Controllers;
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class TaxProvidersApiController(
-    ITaxProviderManager providerManager) : MerchelloApiControllerBase
+    ITaxProviderManager providerManager,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get all available tax providers.
@@ -131,11 +133,33 @@ public class TaxProvidersApiController(
         }
 
         var existingConfiguration = provider.Configuration?.GetAll();
-        var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+        var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+        var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
         var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-            request.Configuration,
+
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            provider.Setting?.StoreId,
+            storeContext);
+        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+            filteredSubmitted,
             existingConfiguration,
+            fields);
+
+        if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+        {
+            return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+        }
+
+        if (targetChanged &&
+            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfiguration, sensitiveKeys)))
+        {
+            return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
+        }
+
+        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+            filteredSubmitted,
+            (crossingGlobalToStore || targetChanged) ? null : existingConfiguration,
             sensitiveKeys);
 
         if (string.Equals(provider.Metadata.Alias, "avalara", StringComparison.OrdinalIgnoreCase) &&

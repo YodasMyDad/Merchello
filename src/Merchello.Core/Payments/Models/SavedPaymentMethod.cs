@@ -15,6 +15,12 @@ public class SavedPaymentMethod
     /// </summary>
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
+    /// <summary>
+    /// Optional owning Store ID when vaulted under a store-specific payment provider override.
+    /// Null when vaulted under the Global / inherited payment provider configuration.
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
     // =====================================================
     // Customer ownership
     // =====================================================

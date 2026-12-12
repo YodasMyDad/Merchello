@@ -10,6 +10,8 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect.Transport;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Interfaces;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Search.Models;
+using Merchello.Core.Search.Providers;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Models;
@@ -467,6 +469,71 @@ public class AuditBatchB20ProviderIsolationTests : IClassFixture<ServiceTestFixt
         defaultManifest.ToString()!.ShouldContain(defaultStore.StoreKey);
         ukManifest.ToString()!.ShouldContain(ukStore.StoreKey);
         adapterMock.Verify(a => a.GenerateManifestAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task S14_05_SearchProviderManager_ActiveDatabaseProvider_EnforcesMultiStoreProductIsolation()
+    {
+        var (defaultStore, ukStore) = await CreateTwoStoresAsync();
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Standard", 20m);
+        var defaultRoot = dataBuilder.CreateProductRoot("US Exclusive Jacket", taxGroup);
+        var defaultProd = dataBuilder.CreateProduct("US Exclusive Jacket", defaultRoot, price: 80m);
+        defaultProd.Sku = "US-JACKET-1";
+
+        var ukRoot = dataBuilder.CreateProductRoot("UK Exclusive Coat", taxGroup);
+        var ukProd = dataBuilder.CreateProduct("UK Exclusive Coat", ukRoot, price: 95m);
+        ukProd.Sku = "UK-COAT-1";
+        await dataBuilder.SaveChangesAsync();
+
+        var multiStoreService = _fixture.GetService<IMerchelloMultiStoreService>();
+        (await multiStoreService.SetStoreProductsAsync(defaultStore.Id, restrictCatalogToAssignedProducts: true, [defaultRoot.Id])).Success.ShouldBeTrue();
+        (await multiStoreService.SetStoreProductsAsync(ukStore.Id, restrictCatalogToAssignedProducts: true, [ukRoot.Id])).Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var storeContext = _fixture.GetService<IStoreContext>();
+        var extensionManager = _fixture.GetService<ExtensionManager>();
+        var scopeFactory = _fixture.ServiceProvider.GetRequiredService<IServiceScopeFactory>();
+        var efScopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+
+        using var manager = new SearchProviderManager(
+            extensionManager,
+            scopeFactory,
+            efScopeProvider,
+            NullLogger<SearchProviderManager>.Instance,
+            new PassthroughProviderSettingsProtector(),
+            _fixture.CacheServiceMock.Object);
+
+        var activeProvider = await manager.GetActiveProviderAsync();
+        activeProvider.ShouldNotBeNull();
+        activeProvider!.Metadata.Key.ShouldBe("database");
+
+        // Verify DatabaseSearchProvider strictly isolates each store's assigned catalog
+        using (storeContext.BeginScope(ukStore.Id, ukStore.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            var ukResults = await activeProvider.SearchAsync(new SearchQuery
+            {
+                Query = "Exclusive",
+                StoreId = ukStore.Id,
+                Page = 1,
+                PageSize = 20
+            });
+            ukResults.TotalCount.ShouldBe(1);
+            ukResults.Hits.Select(i => i.ProductRootId).ShouldBe([ukRoot.Id]);
+        }
+
+        using (storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true, isMultiStoreActive: true))
+        {
+            var defaultResults = await activeProvider.SearchAsync(new SearchQuery
+            {
+                Query = "Exclusive",
+                StoreId = defaultStore.Id,
+                Page = 1,
+                PageSize = 20
+            });
+            defaultResults.TotalCount.ShouldBe(1);
+            defaultResults.Hits.Select(i => i.ProductRootId).ShouldBe([defaultRoot.Id]);
+        }
     }
 
     private IServiceScopeFactory CreateAugmentedScopeFactory(Action<IServiceCollection> configure)

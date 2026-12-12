@@ -44,4 +44,9 @@
     <ProjectReference Include="..\Merchello.Testing\Merchello.Testing.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Behavioural coverage of the StarterSite YouTube embed sanitiser without referencing the Site web project -->
+    <Compile Include="..\Merchello.Site\Shared\Extensions\HtmlHelperExtensions.cs" Link="Linked\Merchello.Site\HtmlHelperExtensions.cs" />
+  </ItemGroup>
+
 </Project>

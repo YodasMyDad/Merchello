@@ -14,12 +14,14 @@ using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Models;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -49,16 +51,21 @@ public class EmailService(
     IOptionsMonitor<GlobalSettings>? globalSettings = null,
     ICatalogLocalizationService? catalogLocalizationService = null,
     IStoreContext? storeContext = null,
-    IMjmlCompiler? mjmlCompiler = null) : IEmailService
+    IMjmlCompiler? mjmlCompiler = null,
+    IDataProtectionProvider? dataProtectionProvider = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
+    private const string ProtectedBodyPrefix = "dp::email::v1::";
+    private const string ListUnsubscribeUrlExtendedDataKey = "listUnsubscribeUrl";
     private const int InlineDeliveryTimeoutSeconds = 5;
     private const int SendingRecoveryGraceSeconds = 600;
     private const int MaxErrorMessageLength = 2000;
     private const int MaxRecipientsLength = 2000;
     private const int MaxSubjectLength = 500;
     private const int MaxFromLength = 500;
+
+    internal TimeSpan InlineDeliveryTimeout { get; set; } = TimeSpan.FromSeconds(InlineDeliveryTimeoutSeconds);
 
     private static readonly HashSet<string> SensitiveBodyTopics = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -67,12 +74,21 @@ public class EmailService(
         Constants.EmailTopics.CheckoutAbandoned,
         Constants.EmailTopics.CheckoutAbandonedFirst,
         Constants.EmailTopics.CheckoutAbandonedReminder,
-        Constants.EmailTopics.CheckoutAbandonedFinal
+        Constants.EmailTopics.CheckoutAbandonedFinal,
+        Constants.EmailTopics.GiftCardDelivered,
+        Constants.EmailTopics.DraftOrderPaymentLink
     };
+
+    internal static bool IsSensitiveBodyTopic(string? topic) =>
+        !string.IsNullOrWhiteSpace(topic) && SensitiveBodyTopics.Contains(topic);
 
     private readonly EmailSettings _settings = emailSettings.Value;
     private readonly StoreSettings _store = merchelloSettings.Value.Store;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+    private readonly IDataProtector? _bodyProtector = dataProtectionProvider?.CreateProtector(
+        "Merchello",
+        "Email",
+        "SensitiveBody");
     private static readonly MethodInfo ResolveTokensGenericMethod =
         typeof(IEmailTokenResolver).GetMethod(nameof(IEmailTokenResolver.ResolveTokens))
         ?? throw new InvalidOperationException("Could not locate ResolveTokens<TNotification> method");
@@ -154,6 +170,12 @@ public class EmailService(
             extendedData["replyTo"] = resolved.ReplyTo;
         }
 
+        if (notification is CheckoutAbandonedNotificationBase abandonedNotification &&
+            TryGetSafeUnsubscribeUrl(abandonedNotification.UnsubscribeLink) is { } safeUnsubscribeUrl)
+        {
+            extendedData[ListUnsubscribeUrlExtendedDataKey] = safeUnsubscribeUrl;
+        }
+
         if (storedAttachments is { Count: > 0 })
         {
             extendedData["attachments"] = JsonSerializer.Serialize(storedAttachments);
@@ -162,6 +184,12 @@ public class EmailService(
 
         var now = DateTime.UtcNow;
         var isFailed = failureError != null;
+        var isSensitiveTopic = IsSensitiveBodyTopic(config.Topic);
+        var storedBody = isFailed && isSensitiveTopic
+            ? RedactedBodyPlaceholder
+            : (!isFailed && !string.IsNullOrEmpty(body) && isSensitiveTopic
+                ? ProtectSensitiveBody(body)
+                : body);
         var delivery = new OutboundDelivery
         {
             Id = deliveryId,
@@ -176,7 +204,7 @@ public class EmailService(
             EmailRecipients = Truncate(resolved.To, MaxRecipientsLength),
             EmailSubject = Truncate(resolved.Subject, MaxSubjectLength),
             EmailFrom = Truncate(resolved.From, MaxFromLength),
-            EmailBody = isFailed && SensitiveBodyTopics.Contains(config.Topic) ? RedactedBodyPlaceholder : body,
+            EmailBody = storedBody,
             DateCreated = now,
             DateCompleted = isFailed ? now : null,
             AttemptNumber = 0,
@@ -224,15 +252,51 @@ public class EmailService(
     {
         try
         {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(InlineDeliveryTimeoutSeconds));
-            return await DeliverAsync(deliveryId, timeoutCts.Token);
+            var hasStoreContext = storeContext != null;
+            var capturedStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
+            var capturedStoreKey = storeContext?.CurrentStoreKey;
+            var capturedIsDefaultStore = storeContext?.IsDefaultStore ?? true;
+            var capturedIsAllStoresScope = storeContext?.IsAllStoresScope ?? false;
+
+            Task<bool> deliveryTask;
+            using (ExecutionContext.SuppressFlow())
+            {
+                deliveryTask = Task.Run(async () =>
+                {
+                    using var workerStoreScope = hasStoreContext
+                        ? (capturedIsAllStoresScope
+                            ? storeContext!.BeginAllStoresScope()
+                            : storeContext!.BeginScope(capturedStoreId, capturedStoreKey, capturedIsDefaultStore))
+                        : null;
+
+                    return await DeliverAsync(deliveryId, CancellationToken.None);
+                });
+            }
+
+            // Observe faults if caller abandons waiting after the inline budget expires so background failures never crash the process.
+            _ = deliveryTask.ContinueWith(
+                t => logger.LogDebug(
+                    t.Exception,
+                    "Detached inline email delivery {DeliveryId} faulted after caller timeout.",
+                    deliveryId),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            return await deliveryTask.WaitAsync(InlineDeliveryTimeout, ct);
+        }
+        catch (TimeoutException)
+        {
+            logger.LogDebug(
+                "Inline email delivery {DeliveryId} exceeded {TimeoutSeconds}s budget; continuing asynchronously with background retry fallback.",
+                deliveryId, InlineDeliveryTimeout.TotalSeconds);
+            return false;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             logger.LogDebug(
                 "Inline email delivery {DeliveryId} exceeded {TimeoutSeconds}s budget; background worker will handle retry.",
-                deliveryId, InlineDeliveryTimeoutSeconds);
+                deliveryId, InlineDeliveryTimeout.TotalSeconds);
             return false;
         }
         catch (Exception ex)
@@ -293,7 +357,13 @@ public class EmailService(
                 true,
                 emailAttachments);
 
-            await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
+            var unsubscribeUrl = notification is CheckoutAbandonedNotificationBase abandoned
+                ? TryGetSafeUnsubscribeUrl(abandoned.UnsubscribeLink)
+                : null;
+            using (MerchelloEmailHeadersContext.BeginScope(BuildUnsubscribeHeaders(unsubscribeUrl)))
+            {
+                await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
+            }
 
             await configurationService.IncrementSentCountAsync(config.Id, ct);
 
@@ -371,8 +441,26 @@ public class EmailService(
                 throw new InvalidOperationException(recipientError);
             }
 
+            if (ValidateFromAddress(delivery.EmailFrom) is { } fromError)
+            {
+                throw new InvalidOperationException(fromError);
+            }
+
+            if (!string.IsNullOrEmpty(delivery.EmailSubject) &&
+                (delivery.EmailSubject.Contains('\r') || delivery.EmailSubject.Contains('\n')))
+            {
+                throw new InvalidOperationException("Email subject contains invalid line break characters.");
+            }
+
             if (string.IsNullOrWhiteSpace(delivery.EmailBody) ||
                 string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Email body not rendered or has been redacted");
+            }
+
+            var plainBody = UnprotectSensitiveBody(delivery.EmailBody);
+            if (string.IsNullOrWhiteSpace(plainBody) ||
+                string.Equals(plainBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("Email body not rendered or has been redacted");
             }
@@ -380,6 +468,24 @@ public class EmailService(
             var ccAddress = GetExtendedDataString(delivery.ExtendedData, "cc");
             var bccAddress = GetExtendedDataString(delivery.ExtendedData, "bcc");
             var replyToAddress = GetExtendedDataString(delivery.ExtendedData, "replyTo");
+
+            if (ValidateOptionalAddresses(ccAddress, "CC") is { } ccError)
+            {
+                throw new InvalidOperationException(ccError);
+            }
+
+            if (ValidateOptionalAddresses(bccAddress, "BCC") is { } bccError)
+            {
+                throw new InvalidOperationException(bccError);
+            }
+
+            if (ValidateOptionalAddresses(replyToAddress, "Reply-To") is { } replyToError)
+            {
+                throw new InvalidOperationException(replyToError);
+            }
+
+            var unsubscribeUrl = TryGetSafeUnsubscribeUrl(
+                GetExtendedDataString(delivery.ExtendedData, ListUnsubscribeUrlExtendedDataKey));
 
             // Load attachments from temp file storage
             IEnumerable<EmailMessageAttachment>? emailAttachments = null;
@@ -428,12 +534,15 @@ public class EmailService(
                 SplitAddressesOrNull(bccAddress),
                 SplitAddressesOrNull(replyToAddress),
                 delivery.EmailSubject,
-                delivery.EmailBody,
+                plainBody,
                 true,
                 emailAttachments);
 
             var startTime = DateTime.UtcNow;
-            await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
+            using (MerchelloEmailHeadersContext.BeginScope(BuildUnsubscribeHeaders(unsubscribeUrl)))
+            {
+                await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
+            }
             durationMs = (int)(DateTime.UtcNow - startTime).TotalMilliseconds;
             succeeded = true;
         }
@@ -599,10 +708,10 @@ public class EmailService(
                 subjectPrefix: "[TEST] ",
                 ct: ct);
 
-            var recipientError = ValidateRecipientAddresses(resolved.To);
-            if (recipientError != null)
+            var validationError = ValidateEmailFields(resolved);
+            if (validationError != null)
             {
-                result.ErrorMessage = recipientError;
+                result.ErrorMessage = validationError;
                 return result;
             }
 
@@ -855,19 +964,23 @@ public class EmailService(
     {
         var now = DateTime.UtcNow;
         var staleSendingCutoff = now.AddSeconds(-SendingRecoveryGraceSeconds);
+        var effectiveSettings = await GetEffectiveEmailSettingsAsync(ct);
+        var maxRetries = Math.Max(1, effectiveSettings.MaxRetries);
         List<Guid> pendingDeliveryIds;
+        List<(Guid Id, Guid ConfigurationId)> permanentlyFailedStaleDeliveries = [];
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             pendingDeliveryIds = await scope.ExecuteWithContextAsync(async db =>
             {
-                // Recover stale Sending deliveries abandoned after a process crash/restart
+                // Recover stale Sending deliveries abandoned after a process crash/restart only if retries remain
                 var recoveredCount = await db.OutboundDeliveries
                     .ApplyStoreScope(storeContext, x => x.StoreId)
                     .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
                                 x.Status == OutboundDeliveryStatus.Sending &&
                                 x.DateSent.HasValue &&
-                                x.DateSent.Value < staleSendingCutoff)
+                                x.DateSent.Value < staleSendingCutoff &&
+                                x.AttemptNumber < maxRetries)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
                         .SetProperty(x => x.NextRetryUtc, now)
@@ -876,6 +989,40 @@ public class EmailService(
                 if (recoveredCount > 0)
                 {
                     logger.LogWarning("Recovered {Count} stale email delivery row(s) stuck in Sending state.", recoveredCount);
+                }
+
+                // Permanently fail stale Sending deliveries that have already reached MaxRetries so they cannot retry infinitely
+                var exhaustedStale = await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, x => x.StoreId)
+                    .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
+                                x.Status == OutboundDeliveryStatus.Sending &&
+                                x.DateSent.HasValue &&
+                                x.DateSent.Value < staleSendingCutoff &&
+                                x.AttemptNumber >= maxRetries)
+                    .OrderBy(x => x.DateCreated)
+                    .Take(50)
+                    .ToListAsync(ct);
+
+                if (exhaustedStale.Count > 0)
+                {
+                    foreach (var stale in exhaustedStale)
+                    {
+                        stale.Status = OutboundDeliveryStatus.Failed;
+                        stale.DateCompleted = now;
+                        stale.NextRetryUtc = null;
+                        stale.ErrorMessage = "Delivery permanently failed after reaching maximum retry attempts following worker interruption";
+                        if (IsSensitiveBodyTopic(stale.Topic))
+                        {
+                            stale.EmailBody = RedactedBodyPlaceholder;
+                        }
+
+                        permanentlyFailedStaleDeliveries.Add((stale.Id, stale.ConfigurationId));
+                    }
+
+                    await db.SaveChangesAsync(ct);
+                    logger.LogError(
+                        "Permanently failed {Count} stale email delivery row(s) that exceeded maximum retry limit ({MaxRetries}).",
+                        exhaustedStale.Count, maxRetries);
                 }
 
                 return await db.OutboundDeliveries
@@ -890,6 +1037,12 @@ public class EmailService(
                     .ToListAsync(ct);
             });
             scope.Complete();
+        }
+
+        foreach (var (failedDeliveryId, configurationId) in permanentlyFailedStaleDeliveries)
+        {
+            attachmentStorageService.DeleteDeliveryAttachments(failedDeliveryId);
+            await configurationService.IncrementFailedCountAsync(configurationId, ct);
         }
 
         foreach (var deliveryId in pendingDeliveryIds)
@@ -961,6 +1114,11 @@ public class EmailService(
             if (recipientError != null)
             {
                 result.Warnings.Add(recipientError);
+            }
+
+            if (ValidateFromAddress(resolved.From) is { } fromWarning)
+            {
+                result.Warnings.Add(fromWarning);
             }
 
             if (tokenResolver.HasUnresolvedTokens(resolved.Subject))
@@ -1132,8 +1290,10 @@ public class EmailService(
         if (!string.IsNullOrWhiteSpace(config.FromExpression))
         {
             var resolved = ResolveTokensRuntime(config.FromExpression, context.EmailModel, context.NotificationType);
-            if (!string.IsNullOrWhiteSpace(resolved) && !tokenResolver.HasUnresolvedTokens(resolved))
+            if (!string.IsNullOrWhiteSpace(resolved))
             {
+                // Return raw resolved value (including any unresolved tokens or CR/LF) so ValidateEmailFields
+                // rejects malformed explicit From expressions rather than silently falling back to default.
                 return resolved.Trim();
             }
         }
@@ -1210,6 +1370,11 @@ public class EmailService(
             }
         }
 
+        if (ValidateFromAddress(resolved.From) is { } fromError)
+        {
+            return fromError;
+        }
+
         if (ValidateOptionalAddresses(resolved.Cc, "CC") is { } ccError)
         {
             return ccError;
@@ -1226,6 +1391,58 @@ public class EmailService(
         }
 
         return null;
+    }
+
+    private string? ValidateFromAddress(string? fromAddress)
+    {
+        if (string.IsNullOrWhiteSpace(fromAddress))
+        {
+            return null;
+        }
+
+        if (tokenResolver.HasUnresolvedTokens(fromAddress))
+        {
+            return $"From email expression contains unresolved tokens: {fromAddress}";
+        }
+
+        if (fromAddress.Contains('\r') || fromAddress.Contains('\n'))
+        {
+            return "From email address contains invalid line break characters.";
+        }
+
+        if (HasUnquotedAddressDelimiter(fromAddress) || !MailAddress.TryCreate(fromAddress, out _))
+        {
+            return $"Invalid From email address: {fromAddress}";
+        }
+
+        return null;
+    }
+
+    private static bool HasUnquotedAddressDelimiter(string value)
+    {
+        var inQuotes = false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var ch = value[i];
+            if (ch == '\\' && inQuotes && i + 1 < value.Length)
+            {
+                i++;
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                inQuotes = !inQuotes;
+                continue;
+            }
+
+            if (!inQuotes && ch is ',' or ';')
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private string? ValidateOptionalAddresses(string? addressesInput, string fieldLabel)
@@ -1626,10 +1843,74 @@ public class EmailService(
         };
     }
 
+    private string ProtectSensitiveBody(string body)
+    {
+        if (_bodyProtector == null || string.IsNullOrEmpty(body) || body.StartsWith(ProtectedBodyPrefix, StringComparison.Ordinal))
+        {
+            return body;
+        }
+
+        return ProtectedBodyPrefix + _bodyProtector.Protect(body);
+    }
+
+    private string UnprotectSensitiveBody(string storedBody)
+    {
+        if (string.IsNullOrEmpty(storedBody) || !storedBody.StartsWith(ProtectedBodyPrefix, StringComparison.Ordinal))
+        {
+            return storedBody;
+        }
+
+        if (_bodyProtector == null)
+        {
+            throw new InvalidOperationException("Cannot decrypt protected email body because IDataProtectionProvider is unavailable.");
+        }
+
+        return _bodyProtector.Unprotect(storedBody[ProtectedBodyPrefix.Length..]);
+    }
+
+    private static string? TryGetSafeUnsubscribeUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var trimmed = url.Trim();
+        if (trimmed.Contains('\r') || trimmed.Contains('\n') || trimmed.Contains('<') || trimmed.Contains('>'))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return null;
+        }
+
+        return uri.AbsoluteUri;
+    }
+
+    private static IReadOnlyDictionary<string, string>? BuildUnsubscribeHeaders(string? safeUnsubscribeUrl)
+    {
+        if (string.IsNullOrWhiteSpace(safeUnsubscribeUrl))
+        {
+            return null;
+        }
+
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["List-Unsubscribe"] = $"<{safeUnsubscribeUrl}>",
+            ["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+        };
+    }
+
     private static EmailDeliveryDetailDto MapToDeliveryDetailDto(OutboundDelivery delivery, string? configurationName)
     {
         var baseDto = MapToDeliveryDto(delivery, configurationName);
         var attachmentNames = ExtractAttachmentNames(delivery.ExtendedData);
+        var isSensitiveTopic = IsSensitiveBodyTopic(delivery.Topic);
+        var isBodyRedacted = isSensitiveTopic ||
+                             string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal);
 
         return new EmailDeliveryDetailDto
         {
@@ -1653,12 +1934,12 @@ public class EmailService(
             DurationMs = baseDto.DurationMs,
             AttemptNumber = baseDto.AttemptNumber,
             AttachmentCount = attachmentNames.Count,
-            EmailBody = delivery.EmailBody,
+            EmailBody = isBodyRedacted ? RedactedBodyPlaceholder : delivery.EmailBody,
             Cc = GetExtendedDataString(delivery.ExtendedData, "cc"),
             Bcc = GetExtendedDataString(delivery.ExtendedData, "bcc"),
             ReplyTo = GetExtendedDataString(delivery.ExtendedData, "replyTo"),
             AttachmentNames = attachmentNames,
-            IsBodyRedacted = string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal)
+            IsBodyRedacted = isBodyRedacted
         };
     }
 

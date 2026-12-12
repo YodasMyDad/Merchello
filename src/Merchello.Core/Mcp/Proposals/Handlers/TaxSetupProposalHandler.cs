@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Shared.Extensions;
@@ -12,7 +13,8 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 
 public class TaxSetupProposalHandler(
     ITaxService taxService,
-    ITaxProviderManager taxProviderManager) : IMcpProposalHandler
+    ITaxProviderManager taxProviderManager,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null) : IMcpProposalHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -174,6 +176,10 @@ public class TaxSetupProposalHandler(
             AffectedCount = Math.Max(1, changes.Count)
         };
 
+        var effectivePermissions = payload.ManualProviderSettings != null
+            ? (IReadOnlyList<string>)[MerchelloPermissions.Settings.Write, MerchelloPermissions.Providers.Manage]
+            : RequiredPermissions;
+
         result.ResultObject = new McpStagedProposalData
         {
             ActionKind = ActionKind,
@@ -186,7 +192,7 @@ public class TaxSetupProposalHandler(
             SnapshotHash = snapshotHash,
             RequiresTypedConfirm = RequiresTypedConfirm,
             ConfirmationPhrase = BuildConfirmationPhrase(preview),
-            RequiredPermissions = RequiredPermissions
+            RequiredPermissions = effectivePermissions
         };
 
         return result;
@@ -393,6 +399,14 @@ public class TaxSetupProposalHandler(
 
         if (payload.ManualProviderSettings != null)
         {
+            if (permissionEvaluator != null &&
+                context.CurrentUser != null &&
+                !permissionEvaluator.HasPermission(context.CurrentUser, MerchelloPermissions.Providers.Manage))
+            {
+                result.AddErrorMessage("Modifying tax provider activation or settings requires 'Merchello.Providers.Manage' permission.");
+                return result;
+            }
+
             if (payload.ManualProviderSettings.ActivateManualProvider)
             {
                 await taxProviderManager.SetActiveProviderAsync("manual", ct);

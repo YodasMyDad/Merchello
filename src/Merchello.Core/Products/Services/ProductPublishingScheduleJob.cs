@@ -1,5 +1,7 @@
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -60,11 +62,7 @@ public class ProductPublishingScheduleJob(
                 if (!seedDataInstallationState.IsInstalling &&
                     HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductPublishingScheduleJob)))
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => ProcessScheduledTransitionsAsync(stoppingToken),
-                        logger,
-                        "product publishing schedule check",
-                        stoppingToken);
+                    await ProcessScheduledTransitionsAsync(stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -98,78 +96,107 @@ public class ProductPublishingScheduleJob(
         using var scope = serviceScopeFactory.CreateScope();
         var efCoreScopeProvider = scope.ServiceProvider.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>();
         var cacheService = scope.ServiceProvider.GetService<ICacheService>();
+        var notificationPublisher = scope.ServiceProvider.GetService<IMerchelloNotificationPublisher>();
 
         var nowUtc = DateTime.UtcNow;
-        List<Guid> publishedIds = [];
-        List<Guid> archivedIds = [];
 
-        using (var efScope = efCoreScopeProvider.CreateScope())
+        var (publishedRoots, archivedRoots) = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            await efScope.ExecuteWithContextAsync(async db =>
+            List<ProductRoot> published = [];
+            List<ProductRoot> archived = [];
+
+            using (var efScope = efCoreScopeProvider.CreateScope())
             {
-                var toPublish = await db.RootProducts
-                    .Where(p => p.Status == ProductStatus.Draft &&
-                                p.PublishAtUtc.HasValue &&
-                                p.PublishAtUtc.Value <= nowUtc &&
-                                (!p.UnpublishAtUtc.HasValue || p.UnpublishAtUtc.Value > nowUtc))
-                    .ToListAsync(ct);
-
-                foreach (var p in toPublish)
+                await efScope.ExecuteWithContextAsync(async db =>
                 {
-                    p.Status = ProductStatus.Active;
-                    publishedIds.Add(p.Id);
-                }
+                    var toPublish = await db.RootProducts
+                        .Where(p => p.Status == ProductStatus.Draft &&
+                                    p.PublishAtUtc.HasValue &&
+                                    p.PublishAtUtc.Value <= nowUtc &&
+                                    (!p.UnpublishAtUtc.HasValue || p.UnpublishAtUtc.Value > nowUtc))
+                        .ToListAsync(ct);
 
-                var toArchive = await db.RootProducts
-                    .Where(p => p.Status == ProductStatus.Active &&
-                                p.UnpublishAtUtc.HasValue &&
-                                p.UnpublishAtUtc.Value <= nowUtc)
-                    .ToListAsync(ct);
+                    foreach (var p in toPublish)
+                    {
+                        p.Status = ProductStatus.Active;
+                        published.Add(p);
+                    }
 
-                foreach (var p in toArchive)
-                {
-                    p.Status = ProductStatus.Archived;
-                    archivedIds.Add(p.Id);
-                }
+                    var toArchive = await db.RootProducts
+                        .Where(p => p.Status == ProductStatus.Active &&
+                                    p.UnpublishAtUtc.HasValue &&
+                                    p.UnpublishAtUtc.Value <= nowUtc)
+                        .ToListAsync(ct);
 
-                if (publishedIds.Count + archivedIds.Count > 0)
-                {
-                    await db.SaveChangesAsync(ct);
-                }
+                    foreach (var p in toArchive)
+                    {
+                        p.Status = ProductStatus.Archived;
+                        archived.Add(p);
+                    }
 
-                return true;
-            });
-            efScope.Complete();
-        }
+                    if (published.Count + archived.Count > 0)
+                    {
+                        await db.SaveChangesAsync(ct);
+                    }
 
-        var changedCount = publishedIds.Count + archivedIds.Count;
+                    return true;
+                });
+                efScope.Complete();
+            }
+
+            return (published, archived);
+        }, logger, "product publishing schedule check", ct);
+
+        var changedCount = publishedRoots.Count + archivedRoots.Count;
         if (changedCount > 0)
         {
+            // Publish ProductSavedNotification outside DB transaction / retry loop so webhooks, Automate triggers,
+            // and custom integrators react to scheduled launches and sunsets without duplicate delivery.
+            if (notificationPublisher != null)
+            {
+                foreach (var productRoot in publishedRoots.Concat(archivedRoots))
+                {
+                    try
+                    {
+                        await notificationPublisher.PublishAsync(
+                            new ProductSavedNotification(productRoot),
+                            CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Failed to publish ProductSavedNotification for scheduled product {ProductRootId}",
+                            productRoot.Id);
+                    }
+                }
+            }
+
             // Keep incremental search indexes (e.g. Lucene) in sync when products publish or expire
             var searchService = scope.ServiceProvider.GetService<IProductSearchService>();
             if (searchService != null)
             {
-                foreach (var id in publishedIds)
+                foreach (var productRoot in publishedRoots)
                 {
                     try
                     {
-                        await searchService.IndexProductAsync(id, ct);
+                        await searchService.IndexProductAsync(productRoot.Id, ct);
                     }
                     catch (Exception ex)
                     {
-                        logger.LogWarning(ex, "Failed to index newly published product {ProductRootId}", id);
+                        logger.LogWarning(ex, "Failed to index newly published product {ProductRootId}", productRoot.Id);
                     }
                 }
 
-                foreach (var id in archivedIds)
+                foreach (var productRoot in archivedRoots)
                 {
                     try
                     {
-                        await searchService.RemoveProductAsync(id, ct);
+                        await searchService.RemoveProductAsync(productRoot.Id, ct);
                     }
                     catch (Exception ex)
                     {
-                        logger.LogWarning(ex, "Failed to remove newly archived product {ProductRootId} from search index", id);
+                        logger.LogWarning(ex, "Failed to remove newly archived product {ProductRootId} from search index", productRoot.Id);
                     }
                 }
             }

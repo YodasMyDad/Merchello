@@ -8,6 +8,9 @@ import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { getCurrentUserPermissions } from "@permissions/services/permissions.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 type OrderDiscountMode = "manual" | "code";
@@ -38,13 +41,14 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
   @state() private _previewError: string | null = null;
   private _previewDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #previewRequestId = 0;
+  #permissions = new MerchelloPermissionsController(this);
 
   override connectedCallback(): void {
     super.connectedCallback();
 
     if (this.data?.isOrderDiscount && !this.data?.existingDiscount) {
       this._orderDiscountMode = "code";
-      this._loadAvailableCodeDiscounts();
+      void this._maybeLoadAvailableCodeDiscounts();
     }
 
     // Pre-fill with existing discount if editing
@@ -69,6 +73,17 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
       clearTimeout(this._previewDebounceTimer);
       this._previewDebounceTimer = null;
     }
+  }
+
+  private async _maybeLoadAvailableCodeDiscounts(): Promise<void> {
+    await getCurrentUserPermissions();
+    if (!this.isConnected) return;
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.discountsRead)) {
+      this._availableCodeDiscounts = [];
+      this._codeDiscountsError = null;
+      return;
+    }
+    await this._loadAvailableCodeDiscounts();
   }
 
   private async _loadAvailableCodeDiscounts(): Promise<void> {
@@ -427,23 +442,25 @@ export class MerchelloAddDiscountModalElement extends UmbModalBaseElement<
               ` : nothing}
 
               ${useCodeMode ? html`
-                <div class="form-row">
-                  <label for="existing-discount">${chooseActiveDiscountLabel}</label>
-                  ${this._isLoadingCodeDiscounts ? html`
-                    <div class="loading-inline">
-                      <uui-loader-circle></uui-loader-circle>
-                      <span>${localizeTerm(this, "merchelloOrders_loadingDiscounts", "Loading discounts...")}</span>
-                    </div>
-                  ` : html`
-                    <uui-select
-                      id="existing-discount"
-                      label=${chooseActiveDiscountLabel}
-                      .options=${this._getCodeDiscountOptions()}
-                      @change=${this._handleCodeDiscountSelectionChange}
-                    ></uui-select>
-                    ${this._codeDiscountsError ? html`<span class="error" role="alert">${this._codeDiscountsError}</span>` : nothing}
-                  `}
-                </div>
+                ${this.#permissions.has(MERCHELLO_PERMISSIONS.discountsRead) ? html`
+                  <div class="form-row">
+                    <label for="existing-discount">${chooseActiveDiscountLabel}</label>
+                    ${this._isLoadingCodeDiscounts ? html`
+                      <div class="loading-inline">
+                        <uui-loader-circle></uui-loader-circle>
+                        <span>${localizeTerm(this, "merchelloOrders_loadingDiscounts", "Loading discounts...")}</span>
+                      </div>
+                    ` : html`
+                      <uui-select
+                        id="existing-discount"
+                        label=${chooseActiveDiscountLabel}
+                        .options=${this._getCodeDiscountOptions()}
+                        @change=${this._handleCodeDiscountSelectionChange}
+                      ></uui-select>
+                      ${this._codeDiscountsError ? html`<span class="error" role="alert">${this._codeDiscountsError}</span>` : nothing}
+                    `}
+                  </div>
+                ` : nothing}
 
                 <div class="form-row">
                   <label for="discount-code">${localizeTerm(this, "merchelloOrders_orEnterDiscountCode", "Or enter discount code")}</label>

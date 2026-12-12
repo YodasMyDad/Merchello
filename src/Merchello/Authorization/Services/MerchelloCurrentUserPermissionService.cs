@@ -5,10 +5,12 @@ using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Authorization.Services;
 
@@ -22,9 +24,27 @@ public sealed class MerchelloCurrentUserPermissionService(
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> merchelloSettings,
     IOptionsMonitor<MerchelloAuthorizationOptions> authorizationOptions,
-    ILogger<MerchelloCurrentUserPermissionService> logger) : IMerchelloCurrentUserPermissionService
+    ILogger<MerchelloCurrentUserPermissionService> logger,
+    IHttpContextAccessor? httpContextAccessor = null,
+    IAuthorizationHelper? authorizationHelper = null) : IMerchelloCurrentUserPermissionService
 {
-    public IUser? GetCurrentUser() => backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+    public IUser? GetCurrentUser()
+    {
+        if (backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser is { } currentUser)
+        {
+            return currentUser;
+        }
+
+        var principal = httpContextAccessor?.HttpContext?.User;
+        if (authorizationHelper != null &&
+            principal?.Identity?.IsAuthenticated == true &&
+            authorizationHelper.TryGetUmbracoUser(principal, out var authUser))
+        {
+            return authUser;
+        }
+
+        return null;
+    }
 
     public bool HasPermission(string permission)
     {

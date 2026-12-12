@@ -1085,6 +1085,8 @@ public class ShopPayPaymentProviderTests
     [InlineData("foo.local.")]
     [InlineData("-bad.myshopify.com")]
     [InlineData("bad\r\n.myshopify.com")]
+    [InlineData("shop.example.com")]
+    [InlineData("myshopify.com")]
     public async Task NormalizeShopDomain_RejectsLocalIpAndMalformedHostsAndFailsClosed(string invalidDomain)
     {
         ShopPayPaymentProvider.NormalizeShopDomain(invalidDomain).ShouldBeNull();
@@ -1115,7 +1117,6 @@ public class ShopPayPaymentProviderTests
     [Theory]
     [InlineData("my-store.myshopify.com", "my-store.myshopify.com")]
     [InlineData("https://My-Store.MyShopify.com/", "my-store.myshopify.com")]
-    [InlineData("shop.example.com", "shop.example.com")]
     public void NormalizeShopDomain_AcceptsValidPublicDomains(string rawDomain, string expectedNormalized)
     {
         ShopPayPaymentProvider.NormalizeShopDomain(rawDomain).ShouldBe(expectedNormalized);

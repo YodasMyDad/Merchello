@@ -45,7 +45,33 @@ public class InvoiceBuilder
     public InvoiceBuilder WithId(Guid id)
     {
         _invoice.Id = id;
-        _defaultOrder.InvoiceId = id;
+        if (_invoice.Orders is { Count: > 0 } orders)
+        {
+            foreach (var order in orders)
+            {
+                order.InvoiceId = id;
+                if (order.LineItems is { Count: > 0 } lineItems)
+                {
+                    foreach (var line in lineItems)
+                    {
+                        line.InvoiceId = id;
+                    }
+                }
+            }
+        }
+        else
+        {
+            _defaultOrder.InvoiceId = id;
+        }
+
+        if (_invoice.Payments is { Count: > 0 } payments)
+        {
+            foreach (var payment in payments)
+            {
+                payment.InvoiceId = id;
+            }
+        }
+
         return this;
     }
 

@@ -327,13 +327,41 @@ export function buildRequestInit(
     credentials,
     ...init,
   };
-  if (storeKey) {
-    const headers: Record<string, string> = {
-      ...((init.headers as Record<string, string> | undefined) ?? {}),
-      "X-Merchello-Store": storeKey,
-    };
-    requestInit.headers = headers;
+
+  const method = (init.method ?? "GET").toUpperCase();
+  const isMutating = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+
+  if (!storeKey && !isMutating) {
+    return requestInit;
   }
+
+  const headers: Record<string, string> = {};
+  if (init.headers instanceof Headers) {
+    init.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+  } else if (Array.isArray(init.headers)) {
+    for (const [key, value] of init.headers) {
+      headers[key] = value;
+    }
+  } else if (init.headers) {
+    Object.assign(headers, init.headers as Record<string, string>);
+  }
+
+  if (storeKey) {
+    headers["X-Merchello-Store"] = storeKey;
+  }
+
+  if (isMutating) {
+    const hasCsrfHeader = Object.keys(headers).some(
+      (key) => key.toLowerCase() === "x-requested-with" || key.toLowerCase() === "x-merchello-csrf",
+    );
+    if (!hasCsrfHeader) {
+      headers["X-Requested-With"] = "fetch";
+    }
+  }
+
+  requestInit.headers = headers;
   return requestInit;
 }
 

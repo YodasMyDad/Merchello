@@ -67,6 +67,20 @@ public interface IShippingCostResolver
         string? regionCode) => null;
 
     /// <summary>
+    /// Resolves a matching order-value price tier shipping rate for a destination with explicit
+    /// currency rounding (for background/headless execution without HttpContext).
+    /// Returns null when no price tier matches.
+    /// </summary>
+    decimal? ResolvePriceTierCost(
+        IReadOnlyCollection<ShippingPriceTier> tiers,
+        decimal orderSubTotal,
+        decimal orderTax,
+        string countryCode,
+        string? regionCode,
+        string? currencyCode) =>
+        ResolvePriceTierCost(tiers, orderSubTotal, orderTax, countryCode, regionCode);
+
+    /// <summary>
     /// Resolves a matching item-quantity tier shipping rate for a destination with priority matching.
     /// Returns null when no quantity tier matches.
     /// </summary>

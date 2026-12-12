@@ -23,7 +23,7 @@
     {
         <h1 class="font-heading text-xl font-semibold text-gray-900">@T("checkout.recoveryUnsubscribeHeading", "Unsubscribe from basket reminders")</h1>
         <p class="mt-2 text-sm text-gray-600">@Model.Message</p>
-        <form method="post" action="/checkout/recovery/unsubscribe" class="mt-6 space-y-3">
+        <form method="post" action="@($"{Model.CheckoutBaseUrl.TrimEnd('/')}/recovery/unsubscribe")" class="mt-6 space-y-3">
             <input type="hidden" name="token" value="@Model.Token" />
             <button type="submit" class="checkout-button-primary w-full sm:w-auto px-6 py-2.5 text-sm font-medium">
                 @T("checkout.recoveryUnsubscribeConfirm", "Confirm unsubscribe")

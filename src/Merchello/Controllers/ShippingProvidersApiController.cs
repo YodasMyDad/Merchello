@@ -29,7 +29,8 @@ public class ShippingProvidersApiController(
     IWarehouseService warehouseService,
     IShippingOptionService shippingOptionService,
     IOptions<MerchelloSettings> merchelloSettings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
@@ -148,12 +149,20 @@ public class ShippingProvidersApiController(
         var allProviders = await providerManager.GetProvidersAsync(cancellationToken);
         var configuredProviders = allProviders.Where(p => p.Configuration != null).ToList();
 
+        string? settingsJson = null;
+        if (request.Configuration != null)
+        {
+            var createFields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+            var filteredCreateConfig = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, createFields);
+            settingsJson = JsonSerializer.Serialize(filteredCreateConfig);
+        }
+
         var configuration = new ShippingProviderConfiguration
         {
             ProviderKey = request.ProviderKey,
             DisplayName = request.DisplayName ?? provider.Metadata.DisplayName,
             IsEnabled = request.IsEnabled,
-            SettingsJson = request.Configuration != null ? JsonSerializer.Serialize(request.Configuration) : null,
+            SettingsJson = settingsJson,
             SortOrder = configuredProviders.GetNextSortOrder(p => p.Configuration!.SortOrder)
         };
 
@@ -189,12 +198,34 @@ public class ShippingProvidersApiController(
 
         if (request.Configuration != null)
         {
-            var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
             var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
             var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson);
-            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                request.Configuration,
+
+            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+                existingConfiguration.StoreId,
+                storeContext);
+            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+                filteredSubmitted,
                 existingValues,
+                fields);
+
+            if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+            {
+                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+            }
+
+            if (targetChanged &&
+                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+            {
+                return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
+            }
+
+            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                filteredSubmitted,
+                (crossingGlobalToStore || targetChanged) ? null : existingValues,
                 sensitiveKeys);
             updatedSettingsJson = JsonSerializer.Serialize(mergedValues);
         }
@@ -247,14 +278,18 @@ public class ShippingProvidersApiController(
         [FromBody] ToggleShippingProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        var providersBefore = await providerManager.GetProvidersAsync(cancellationToken);
+        var providerKey = providersBefore.FirstOrDefault(p => p.Configuration?.Id == id)?.Metadata.Key;
+
         var success = await providerManager.SetProviderEnabledAsync(id, request.IsEnabled, cancellationToken);
         if (!success)
         {
             return NotFound();
         }
 
-        var providers = await providerManager.GetProvidersAsync(cancellationToken);
-        var provider = providers.FirstOrDefault(p => p.Configuration?.Id == id);
+        var provider = !string.IsNullOrWhiteSpace(providerKey)
+            ? await providerManager.GetProviderAsync(providerKey, requireEnabled: false, cancellationToken)
+            : (await providerManager.GetProvidersAsync(cancellationToken)).FirstOrDefault(p => p.Configuration?.Id == id);
 
         if (provider?.Configuration == null)
         {

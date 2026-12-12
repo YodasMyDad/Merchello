@@ -257,6 +257,18 @@ public class MerchelloDbContext : DbContext
                 entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString("N");
             }
         }
+
+        foreach (var entry in ChangeTracker.Entries<Shipment>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+            else if (entry.State == EntityState.Added && entry.Entity.RowVersion is not { Length: > 0 })
+            {
+                entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+        }
     }
 
     internal static DbContextOptions<MerchelloDbContext> ConfigureOptions(

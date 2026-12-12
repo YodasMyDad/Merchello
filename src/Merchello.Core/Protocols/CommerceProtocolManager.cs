@@ -17,7 +17,7 @@ namespace Merchello.Core.Protocols;
 /// Manages registration and resolution of commerce protocol adapters.
 /// Uses ExtensionManager pattern for discovery.
 /// </summary>
-public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
+public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable, IAsyncDisposable
 {
     private readonly ExtensionManager? _extensionManager;
     private readonly IServiceScopeFactory? _serviceScopeFactory;
@@ -28,7 +28,7 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private volatile IReadOnlyList<ICommerceProtocolAdapter>? _cachedAdapters;
     private IServiceScope? _adapterScope;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <summary>
     /// Primary constructor for production use with ExtensionManager discovery.
@@ -257,7 +257,36 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     }
 
     /// <summary>
-    /// Clears the adapter cache, forcing rediscovery on next access.
+    /// Asynchronously clears the adapter cache, forcing rediscovery on next access.
+    /// </summary>
+    public async Task ClearCacheAsync(CancellationToken ct = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _cacheLock.WaitAsync(ct);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            await DisposeAdaptersAsync();
+            await DisposeAdapterScopeAsync();
+            _cachedAdapters = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Clears the adapter cache, forcing rediscovery on next access without blocking the calling thread
+    /// if an async operation currently holds the cache lock.
     /// </summary>
     public void ClearCache()
     {
@@ -266,7 +295,13 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
             return;
         }
 
-        _cacheLock.Wait();
+        if (!_cacheLock.Wait(0))
+        {
+            // Force next GetAdaptersAsync() call to acquire the async lock and rebuild/dispose the old scope cleanly.
+            _cachedAdapters = null;
+            return;
+        }
+
         try
         {
             if (_disposed)
@@ -282,6 +317,47 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
         finally
         {
             _cacheLock.Release();
+        }
+    }
+
+    private async ValueTask DisposeAdaptersAsync()
+    {
+        var adapters = _cachedAdapters;
+        if (adapters == null) return;
+
+        foreach (var adapter in adapters)
+        {
+            try
+            {
+                if (adapter is IAsyncDisposable asyncDisposable)
+                {
+                    await asyncDisposable.DisposeAsync();
+                }
+                else if (adapter is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Error disposing protocol adapter {Alias}", adapter.Metadata.Alias);
+            }
+        }
+    }
+
+    private async ValueTask DisposeAdapterScopeAsync()
+    {
+        var scope = _adapterScope;
+        _adapterScope = null;
+        if (scope == null) return;
+
+        if (scope is IAsyncDisposable asyncScope)
+        {
+            await asyncScope.DisposeAsync();
+        }
+        else
+        {
+            scope.Dispose();
         }
     }
 
@@ -307,16 +383,44 @@ public class CommerceProtocolManager : ICommerceProtocolManager, IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
 
-        _cacheLock.Wait();
+        await _cacheLock.WaitAsync();
         try
         {
             if (_disposed) return;
             _disposed = true;
 
+            await DisposeAdaptersAsync();
+            await DisposeAdapterScopeAsync();
+            _cachedAdapters = null;
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
+
+        _cacheLock.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        if (!_cacheLock.Wait(TimeSpan.FromSeconds(2)))
+        {
+            _cachedAdapters = null;
+            GC.SuppressFinalize(this);
+            return;
+        }
+
+        try
+        {
             DisposeAdapters();
             _adapterScope?.Dispose();
             _adapterScope = null;

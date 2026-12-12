@@ -240,8 +240,7 @@ public sealed class MerchelloPermissionEvaluator(
             return EffectiveRefundCap.Unlimited;
         }
 
-        decimal? highestCap = null;
-        var enforcePerInvoiceAtHighest = true;
+        var finiteCaps = new List<EffectiveRefundCap>();
         var parsedAny = false;
 
         foreach (var entry in refundCapEntries)
@@ -250,7 +249,8 @@ public sealed class MerchelloPermissionEvaluator(
                     entry.Permission,
                     out var isUnlimited,
                     out var maxAmount,
-                    out var enforcePerInvoice))
+                    out var enforcePerInvoice,
+                    out var currencyCode))
             {
                 continue;
             }
@@ -262,29 +262,65 @@ public sealed class MerchelloPermissionEvaluator(
                 return EffectiveRefundCap.Unlimited;
             }
 
-            if (!highestCap.HasValue || maxAmount.Value > highestCap.Value)
+            finiteCaps.Add(new EffectiveRefundCap
             {
-                highestCap = maxAmount.Value;
-                enforcePerInvoiceAtHighest = enforcePerInvoice;
-            }
-            else if (maxAmount.Value == highestCap.Value && !enforcePerInvoice)
-            {
-                enforcePerInvoiceAtHighest = false;
-            }
+                CanRefund = true,
+                IsUnlimited = false,
+                MaxRefundAmount = maxAmount.Value,
+                EnforcePerInvoiceCumulative = enforcePerInvoice,
+                CurrencyCode = currencyCode
+            });
         }
 
         if (!parsedAny)
         {
-            return EffectiveRefundCap.Unlimited;
+            // Explicit refund-cap entries exist on the group, but none parsed cleanly -> fail closed (0.00 cap).
+            return new EffectiveRefundCap
+            {
+                CanRefund = true,
+                IsUnlimited = false,
+                MaxRefundAmount = 0m,
+                EnforcePerInvoiceCumulative = true
+            };
         }
 
-        return new EffectiveRefundCap
+        return AggregateFiniteCaps(finiteCaps);
+    }
+
+    private static EffectiveRefundCap AggregateFiniteCaps(List<EffectiveRefundCap> finiteCaps)
+    {
+        if (finiteCaps.Count == 0)
         {
-            CanRefund = true,
-            IsUnlimited = false,
-            MaxRefundAmount = highestCap,
-            EnforcePerInvoiceCumulative = enforcePerInvoiceAtHighest
-        };
+            return EffectiveRefundCap.Denied;
+        }
+
+        // Collapse caps per currency (keeping the highest numeric cap per currency bucket).
+        var perCurrency = new Dictionary<string, EffectiveRefundCap>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cap in finiteCaps)
+        {
+            var bucketKey = cap.CurrencyCode ?? string.Empty;
+            if (!perCurrency.TryGetValue(bucketKey, out var existing) ||
+                cap.MaxRefundAmount.GetValueOrDefault() > existing.MaxRefundAmount.GetValueOrDefault())
+            {
+                perCurrency[bucketKey] = cap;
+            }
+            else if (cap.MaxRefundAmount.GetValueOrDefault() == existing.MaxRefundAmount.GetValueOrDefault() &&
+                     !cap.EnforcePerInvoiceCumulative)
+            {
+                perCurrency[bucketKey] = existing with { EnforcePerInvoiceCumulative = false };
+            }
+        }
+
+        if (perCurrency.Count == 1)
+        {
+            return perCurrency.Values.First();
+        }
+
+        // Multiple currencies configured across groups: preserve all currency buckets so RefundAuthorizationService
+        // can convert each into the target invoice's store currency via IExchangeRateCache.
+        var ordered = perCurrency.Values.ToList();
+        var primary = ordered[0];
+        return primary with { GroupCaps = ordered };
     }
 
     private bool HasExplicitPermissionCore(IUser user, string permission, MerchelloAuthorizationOptions options)
@@ -319,8 +355,7 @@ public sealed class MerchelloPermissionEvaluator(
             return EffectiveRefundCap.Denied;
         }
 
-        decimal? highestCap = null;
-        var enforcePerInvoiceAtHighest = true;
+        var finiteCaps = new List<EffectiveRefundCap>();
 
         foreach (var group in refundGroups)
         {
@@ -335,26 +370,17 @@ public sealed class MerchelloPermissionEvaluator(
                 return EffectiveRefundCap.Unlimited;
             }
 
-            if (!highestCap.HasValue || groupCap.MaxRefundAmount.Value > highestCap.Value)
+            if (groupCap.GroupCaps is { Count: > 0 })
             {
-                highestCap = groupCap.MaxRefundAmount.Value;
-                enforcePerInvoiceAtHighest = groupCap.EnforcePerInvoiceCumulative;
+                finiteCaps.AddRange(groupCap.GroupCaps);
             }
-            else if (groupCap.MaxRefundAmount.Value == highestCap.Value && !groupCap.EnforcePerInvoiceCumulative)
+            else
             {
-                enforcePerInvoiceAtHighest = false;
+                finiteCaps.Add(groupCap);
             }
         }
 
-        return highestCap.HasValue
-            ? new EffectiveRefundCap
-            {
-                CanRefund = true,
-                IsUnlimited = false,
-                MaxRefundAmount = highestCap.Value,
-                EnforcePerInvoiceCumulative = enforcePerInvoiceAtHighest
-            }
-            : EffectiveRefundCap.Denied;
+        return AggregateFiniteCaps(finiteCaps);
     }
 
     private static HashSet<string> CollectUserPermissions(IUser user)

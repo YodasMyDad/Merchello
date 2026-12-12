@@ -1,12 +1,16 @@
 using Merchello.Core.Data;
 using Merchello.Core.HealthChecks.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.HealthChecks.BuiltIn;
 
 public class ProductsMissingImagesHealthCheck(
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : IHealthCheck
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IHealthCheck
 {
     private const int MaxInClauseBatchSize = 500;
 
@@ -21,6 +25,16 @@ public class ProductsMissingImagesHealthCheck(
 
     public async Task<HealthCheckResult> ExecuteAsync(CancellationToken ct = default)
     {
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new HealthCheckResult
+            {
+                Status = HealthCheckStatus.Success,
+                Summary = "All products have at least one image.",
+            };
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var count = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -32,7 +46,8 @@ public class ProductsMissingImagesHealthCheck(
                 .ToListAsync(ct);
 
             var noImageRootIds = roots
-                .Where(r => r.RootImages.Count == 0)
+                .Where(r => (allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id)) &&
+                            r.RootImages.Count == 0)
                 .Select(r => r.Id)
                 .ToHashSet();
 
@@ -85,6 +100,19 @@ public class ProductsMissingImagesHealthCheck(
         pageSize = Math.Clamp(pageSize, 1, 200);
         var skipLong = (long)(page - 1) * pageSize;
 
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new HealthCheckDetailPage
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0,
+            };
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -95,7 +123,8 @@ public class ProductsMissingImagesHealthCheck(
                 .ToListAsync(ct);
 
             var noImageRoots = roots
-                .Where(r => r.RootImages.Count == 0)
+                .Where(r => (allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id)) &&
+                            r.RootImages.Count == 0)
                 .ToList();
 
             if (noImageRoots.Count == 0)

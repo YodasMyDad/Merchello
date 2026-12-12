@@ -20,6 +20,7 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services;
@@ -517,12 +518,9 @@ public class UcpOrderWebhookHandler(
 
         foreach (var candidate in candidates)
         {
-            if (!string.IsNullOrWhiteSpace(candidate) &&
-                Uri.TryCreate(candidate.Trim(), UriKind.Absolute, out var uri) &&
-                (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                 uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+            if (StoreUrlHelper.NormalizeStoreBaseUrl(candidate) is { } normalized)
             {
-                return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+                return normalized;
             }
         }
 

@@ -44,12 +44,20 @@ export interface StoreProviderOverrideSummaryDto {
   storeWebhookPath: string | null;
 }
 
+export interface StoreAssignedProductSummaryDto {
+  productRootId: string;
+  name: string;
+  sku?: string | null;
+  productTypeName?: string | null;
+}
+
 export interface StoreDetailDto extends StoreSummaryDto {
   storeName: string;
   storeEmail: string | null;
   storeWebsiteUrl: string | null;
   domains: StoreDomainDto[];
   assignedProductRootIds: string[];
+  assignedProducts?: StoreAssignedProductSummaryDto[];
   assignedWarehouseIds: string[];
   providerOverrides: StoreProviderOverrideSummaryDto[];
 }

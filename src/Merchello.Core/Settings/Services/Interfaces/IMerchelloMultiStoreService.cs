@@ -143,4 +143,22 @@ public interface IMerchelloMultiStoreService
     /// so single-store installs always appear in store management and cloning selectors.
     /// </summary>
     Task EnsureDefaultStoreExistsAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Atomically assigns a single <c>ProductRoot</c> to a catalog-restricted store without
+    /// replacing existing store product assignments (idempotent under concurrent product creation).
+    /// </summary>
+    Task<CrudResult<bool>> AssignProductToStoreAsync(
+        Guid storeId,
+        Guid productRootId,
+        CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<bool> { ResultObject = true });
+
+    /// <summary>
+    /// Returns display summaries for all <c>ProductRoot</c> records assigned to the specified store.
+    /// </summary>
+    Task<List<StoreAssignedProductSummaryDto>> GetStoreAssignedProductsAsync(
+        Guid storeId,
+        CancellationToken ct = default) =>
+        Task.FromResult<List<StoreAssignedProductSummaryDto>>([]);
 }

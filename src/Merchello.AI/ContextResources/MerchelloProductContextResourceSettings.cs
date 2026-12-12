@@ -22,4 +22,12 @@ public sealed class MerchelloProductContextResourceSettings
         Description = "Include variant SKUs, prices, and availability in the context.",
         SortOrder = 2)]
     public bool IncludeVariants { get; set; } = true;
+
+    [AIField(
+        Label = "Store",
+        Description = "Optional Merchello store to scope this product lookup. Leave empty to use the active or default store.",
+        EditorUiAlias = MerchelloAIConstants.EditorUiAliases.StorePicker,
+        EditorConfig = """[{"alias":"emptyLabel","value":"Active / default store"}]""",
+        SortOrder = 3)]
+    public string? StoreId { get; set; }
 }

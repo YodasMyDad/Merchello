@@ -82,16 +82,20 @@ public class OrderDataSyncProcessor(
 
         var stampStoreId = context.Run.StoreId ?? storeContext?.GetStampStoreId();
         var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
+        var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
 
         // Preload existing Invoices, Customers, and 2-tier Product Catalog lookup
         HashSet<string> existingInvoiceNumbers;
         Dictionary<string, Guid> customerByEmail;
+        HashSet<Guid> currentStoreCustomerIds;
+        HashSet<Guid> otherStoreCustomerIds;
         Dictionary<string, CatalogVariantInfo> productBySku;
         Dictionary<string, CatalogVariantInfo> productByNormalizedTitle;
+        bool runPersistedInDb;
 
         using (var preloadScope = efCoreScopeProvider.CreateScope())
         {
-            (existingInvoiceNumbers, customerByEmail, productBySku, productByNormalizedTitle) =
+            (existingInvoiceNumbers, customerByEmail, currentStoreCustomerIds, otherStoreCustomerIds, productBySku, productByNormalizedTitle, runPersistedInDb) =
                 await preloadScope.ExecuteWithContextAsync(async db =>
                 {
                     var invNums = new HashSet<string>(
@@ -103,13 +107,54 @@ public class OrderDataSyncProcessor(
                         StringComparer.OrdinalIgnoreCase);
 
                     var customers = await db.Customers.AsNoTracking()
-                        .Where(c => !string.IsNullOrWhiteSpace(c.Email))
+                        .Where(c => !c.IsAnonymized && !string.IsNullOrWhiteSpace(c.Email))
                         .Select(c => new { c.Id, c.Email })
                         .ToListAsync(ct);
                     var custMap = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
                     foreach (var c in customers)
                     {
                         custMap.TryAdd(c.Email.Trim(), c.Id);
+                    }
+
+                    var inCurrentStore = new HashSet<Guid>();
+                    var inOtherStore = new HashSet<Guid>();
+                    if (isRestrictedStoreScope && storeContext != null)
+                    {
+                        var scopeFilter = storeContext.GetScopeFilter();
+                        var invoicePairs = await db.Invoices.AsNoTracking()
+                            .Select(i => new { i.CustomerId, i.StoreId })
+                            .Distinct()
+                            .ToListAsync(ct);
+                        foreach (var pair in invoicePairs)
+                        {
+                            if (pair.StoreId.MatchesStoreScope(scopeFilter))
+                            {
+                                inCurrentStore.Add(pair.CustomerId);
+                            }
+                            else
+                            {
+                                inOtherStore.Add(pair.CustomerId);
+                            }
+                        }
+
+                        var runStorePairs = await (
+                            from rec in db.DataSyncRunRecords.AsNoTracking()
+                            join run in db.DataSyncRuns.AsNoTracking() on rec.RunId equals run.Id
+                            where rec.EntityKind == "Customer" && rec.Action == DataSyncRecordAction.Created
+                            select new { rec.EntityId, run.StoreId })
+                            .Distinct()
+                            .ToListAsync(ct);
+                        foreach (var pair in runStorePairs)
+                        {
+                            if (pair.StoreId.MatchesStoreScope(scopeFilter))
+                            {
+                                inCurrentStore.Add(pair.EntityId);
+                            }
+                            else
+                            {
+                                inOtherStore.Add(pair.EntityId);
+                            }
+                        }
                     }
 
                     var productQuery = db.Products.AsNoTracking().Include(p => p.ProductRoot).AsQueryable();
@@ -156,7 +201,9 @@ public class OrderDataSyncProcessor(
                         }
                     }
 
-                    return (invNums, custMap, bySku, byTitle);
+                    var hasRunRow = await db.DataSyncRuns.AsNoTracking().AnyAsync(r => r.Id == context.Run.Id, ct);
+
+                    return (invNums, custMap, inCurrentStore, inOtherStore, bySku, byTitle, hasRunRow);
                 });
             preloadScope.Complete();
         }
@@ -198,6 +245,7 @@ public class OrderDataSyncProcessor(
             {
                 await scope.ExecuteWithContextAsync(async db =>
             {
+                var batchRecords = new List<DataSyncRunRecord>();
                 foreach (var group in batch)
                 {
                     var rawOrderNumber = group.Key.Trim();
@@ -217,6 +265,32 @@ public class OrderDataSyncProcessor(
                         var paidAtUtc = primary.GetDateTimeUtc("PaidAt");
                         var fulfilledAtUtc = primary.GetDateTimeUtc("FulfilledAt");
                         var cancelledAtUtc = primary.GetDateTimeUtc("CancelledAt");
+
+                        // 0. Resolve the order currency before creating anything: a foreign-currency order with no
+                        //    exchange rate to the store currency cannot lock PricingExchangeRate / *InStoreCurrency,
+                        //    and reporting would otherwise count it 1:1 in the store currency.
+                        var currencyCode = (primary.Get("Currency") ?? storeCurrency).Trim().ToUpperInvariant();
+                        if (currencyCode.Length != 3)
+                        {
+                            currencyCode = storeCurrency;
+                        }
+
+                        var (fxRate, fxSource) = fxRateCache.GetValueOrDefault(currencyCode, (null, null));
+                        if (!fxRate.HasValue && !string.Equals(currencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.ItemsSkipped++;
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Error,
+                                DataSyncStage.Validation,
+                                "missing_exchange_rate",
+                                $"Order '{invoiceNumber}' skipped: no exchange rate from {currencyCode} to the store currency {storeCurrency} is available, so its store-currency amounts cannot be recorded.",
+                                primary.RowNumber,
+                                invoiceNumber,
+                                field: "Currency",
+                                rawValue: primary.Get("Currency")));
+                            continue;
+                        }
 
                         // 1. Resolve or auto-create backdated Customer
                         var rawEmail = primary.Get("Email");
@@ -263,8 +337,28 @@ public class OrderDataSyncProcessor(
                             db.Customers.Add(newCustomer);
                             customerId = newCustomer.Id;
                             customerByEmail[customerEmail] = customerId;
+                            currentStoreCustomerIds.Add(customerId);
                             autoCreatedCustomersTotal++;
-                            result.Records.Add(recordFactory.Create(context.Run.Id, "Customer", customerId, DataSyncRecordAction.Created, customerEmail));
+                            var customerRecord = recordFactory.Create(context.Run.Id, "Customer", customerId, DataSyncRecordAction.Created, customerEmail);
+                            batchRecords.Add(customerRecord);
+                            result.Records.Add(customerRecord);
+                            context.SharedRecords.Add(customerRecord);
+                        }
+                        else if (isRestrictedStoreScope &&
+                                 !currentStoreCustomerIds.Contains(customerId) &&
+                                 otherStoreCustomerIds.Contains(customerId))
+                        {
+                            result.ItemsSkipped++;
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Error,
+                                DataSyncStage.Validation,
+                                "cross_store_customer_denied",
+                                $"Order '{invoiceNumber}' skipped: customer belongs to another store and cannot be linked from this store scope.",
+                                primary.RowNumber,
+                                invoiceNumber,
+                                field: "Email"));
+                            continue;
                         }
 
                         // 2. Build Billing & Shipping Addresses (BillingAddress.Email MUST be populated for ReportingService!)
@@ -273,15 +367,7 @@ public class OrderDataSyncProcessor(
                             ? BuildAddress(primary, "Shipping", customerEmail)
                             : BuildAddress(primary, "Billing", customerEmail);
 
-                        // 3. Multi-currency math & store-currency back-calculation
-                        var currencyCode = (primary.Get("Currency") ?? storeCurrency).Trim().ToUpperInvariant();
-                        if (currencyCode.Length != 3)
-                        {
-                            currencyCode = storeCurrency;
-                        }
-
-                        var (fxRate, fxSource) = fxRateCache.GetValueOrDefault(currencyCode, (null, null));
-
+                        // 3. Multi-currency math & store-currency back-calculation (currency + rate resolved in step 0)
                         var lineItemRows = rows.Where(r => !string.IsNullOrWhiteSpace(r.Get("LineitemName"))).ToList();
                         var lineGrossSum = lineItemRows.Sum(r => (r.GetDecimal("LineitemPrice") ?? 0m) * Math.Max(1, r.GetInt("LineitemQuantity") ?? 1));
 
@@ -473,9 +559,16 @@ public class OrderDataSyncProcessor(
                                 unlinkedHistoricalTotal++;
                             }
 
-                            var liCost = opts.BackfillLineItemCostFromProduct && matchedProduct != null
+                            var liStoreCost = opts.BackfillLineItemCostFromProduct && matchedProduct != null
                                 ? matchedProduct.CostOfGoods
                                 : 0m;
+                            var isForeignCurrency = !string.Equals(currencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase);
+                            var liCostInStoreCurrency = isForeignCurrency && liStoreCost > 0m
+                                ? currencyService.Round(liStoreCost, storeCurrency)
+                                : (decimal?)null;
+                            var liPresentmentCost = isForeignCurrency && liStoreCost > 0m && fxRate.HasValue && fxRate.Value > 0m
+                                ? currencyService.Round(liStoreCost / fxRate.Value, currencyCode)
+                                : liStoreCost;
 
                             var liExtended = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                             if (liRow.Get("LineitemFulfillmentStatus") is string liFulStatus)
@@ -497,8 +590,8 @@ public class OrderDataSyncProcessor(
                                 liQty,
                                 liPrice,
                                 ConvertToStoreCurrency(liPrice, fxRate, storeCurrency),
-                                liCost,
-                                ConvertToStoreCurrency(liCost, fxRate, storeCurrency),
+                                liPresentmentCost,
+                                liCostInStoreCurrency,
                                 liCompareAt,
                                 liCompareAt.HasValue ? ConvertToStoreCurrency(liCompareAt.Value, fxRate, storeCurrency) : null,
                                 liTaxable,
@@ -594,7 +687,10 @@ public class OrderDataSyncProcessor(
                         db.Invoices.Add(invoice);
                         existingInvoiceNumbers.Add(invoiceNumber);
                         result.ItemsCreated++;
-                        result.Records.Add(recordFactory.Create(context.Run.Id, "Invoice", invoice.Id, DataSyncRecordAction.Created, invoiceNumber));
+                        var invoiceRecord = recordFactory.Create(context.Run.Id, "Invoice", invoice.Id, DataSyncRecordAction.Created, invoiceNumber);
+                        batchRecords.Add(invoiceRecord);
+                        result.Records.Add(invoiceRecord);
+                        context.SharedRecords.Add(invoiceRecord);
                     }
                     catch (Exception ex)
                     {
@@ -608,6 +704,11 @@ public class OrderDataSyncProcessor(
                             primary.RowNumber,
                             rawOrderNumber));
                     }
+                }
+
+                if (runPersistedInDb && batchRecords.Count > 0)
+                {
+                    db.DataSyncRunRecords.AddRange(batchRecords);
                 }
 
                 await db.SaveChangesAsync(ct);
@@ -1045,18 +1146,8 @@ public class OrderDataSyncProcessor(
         return fallbackWarehouseId;
     }
 
-    private async Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct)
-    {
-        if (storeContext == null ||
-            multiStoreService == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-    }
+    private Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
 
     private static bool TryMatchCatalogByTitle(
         string lineItemName,

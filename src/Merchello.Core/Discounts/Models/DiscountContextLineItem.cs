@@ -88,6 +88,13 @@ public class DiscountContextLineItem
 
     /// <summary>
     /// Optional line-item extended data for line-item property rules and FUNNEL filtering.
+    /// Contains only trusted server-side metadata (never merged with shopper custom properties).
     /// </summary>
     public Dictionary<string, object>? ExtendedData { get; set; }
+
+    /// <summary>
+    /// Optional shopper-supplied custom properties (from LineItem.CustomPropertiesJson),
+    /// isolated from trusted server-side <see cref="ExtendedData"/>.
+    /// </summary>
+    public Dictionary<string, string>? CustomProperties { get; set; }
 }

@@ -98,9 +98,10 @@ public class LineItemFactory(ICurrencyService currencyService)
         int quantity)
     {
         var taxRate = product.ProductRoot.TaxGroup?.TaxPercentage ?? 0m;
-        var sku = string.IsNullOrWhiteSpace(value.SkuSuffix)
+        var rawSku = string.IsNullOrWhiteSpace(value.SkuSuffix)
             ? $"ADDON-{value.Id.ToString()[..8]}"
             : $"{product.Sku}-{value.SkuSuffix}";
+        var sku = rawSku.Length <= 200 ? rawSku : rawSku[..200];
 
         return new LineItem
         {

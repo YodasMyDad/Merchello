@@ -1,10 +1,14 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Upgrade.Dtos;
 using Merchello.Core.Upgrade.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -14,8 +18,28 @@ namespace Merchello.Controllers;
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class UpgradeApiController(
-    IUpgradeAssistantService upgradeAssistantService) : MerchelloApiControllerBase
+    IUpgradeAssistantService upgradeAssistantService,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private bool IsUpgradeAdministrator() =>
+        GlobalResourceAuthorizationHelper.IsAdministrator(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            authorizationHelper,
+            User);
+
+    private Task<bool> CanReadGlobalUpgradeAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
+
     /// <summary>
     /// Gets lightweight upgrade detection and readiness status for the Overview dashboard.
     /// </summary>
@@ -24,6 +48,11 @@ public class UpgradeApiController(
     [ProducesResponseType<UpgradeStatusDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetStatus(CancellationToken ct)
     {
+        if (!await CanReadGlobalUpgradeAsync(ct))
+        {
+            return Forbid();
+        }
+
         var status = await upgradeAssistantService.GetStatusAsync(ct);
         return Ok(status);
     }
@@ -36,6 +65,11 @@ public class UpgradeApiController(
     [ProducesResponseType<UpgradeAuditReportDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> RunAudit(CancellationToken ct)
     {
+        if (!await CanReadGlobalUpgradeAsync(ct))
+        {
+            return Forbid();
+        }
+
         var audit = await upgradeAssistantService.RunAuditAsync(ct);
         return Ok(audit);
     }
@@ -48,6 +82,11 @@ public class UpgradeApiController(
     [ProducesResponseType<UpgradeUserGroupsResponseDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetUserGroups(CancellationToken ct)
     {
+        if (!await CanReadGlobalUpgradeAsync(ct))
+        {
+            return Forbid();
+        }
+
         var groups = await upgradeAssistantService.GetUserGroupsAsync(ct);
         return Ok(groups);
     }
@@ -63,6 +102,11 @@ public class UpgradeApiController(
         [FromBody] GrantUserGroupsAccessDto request,
         CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.GrantUserGroupsAccessAsync(request, ct);
         if (CrudErrors(result) is { } error)
         {
@@ -83,6 +127,11 @@ public class UpgradeApiController(
         [FromBody] ImportAppSettingsDto? request,
         CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.ImportAppSettingsAsync(request ?? new ImportAppSettingsDto(), ct);
         if (CrudErrors(result) is { } error)
         {
@@ -101,6 +150,11 @@ public class UpgradeApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> EncryptLegacySecrets(CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.EncryptLegacySecretsAsync(ct);
         if (CrudErrors(result) is { } error)
         {
@@ -121,6 +175,11 @@ public class UpgradeApiController(
         [FromBody] HandleLegacyUnpaidInvoicesDto request,
         CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.HandleLegacyUnpaidInvoicesAsync(request, ct);
         if (CrudErrors(result) is { } error)
         {
@@ -141,6 +200,11 @@ public class UpgradeApiController(
         [FromBody] FixWorldPayWebhookSecretDto request,
         CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.FixWorldPayWebhookSecretAsync(request, ct);
         if (CrudErrors(result) is { } error)
         {
@@ -161,6 +225,11 @@ public class UpgradeApiController(
         [FromBody] ProbeSftpFingerprintDto request,
         CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.ProbeSupplierSftpFingerprintAsync(request, ct);
         if (CrudErrors(result) is { } error)
         {
@@ -181,6 +250,11 @@ public class UpgradeApiController(
         [FromBody] FixSupplierSftpHostKeyDto request,
         CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.FixSupplierSftpHostFingerprintAsync(request, ct);
         if (CrudErrors(result) is { } error)
         {
@@ -211,6 +285,11 @@ public class UpgradeApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CompleteUpgrade(CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.CompleteUpgradeAsync(ct);
         if (CrudErrors(result) is { } error)
         {
@@ -231,6 +310,11 @@ public class UpgradeApiController(
         [FromBody] DismissUpgradeDto? request,
         CancellationToken ct)
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var result = await upgradeAssistantService.SetDismissedAsync(request ?? new DismissUpgradeDto(), ct);
         if (CrudErrors(result) is { } error)
         {

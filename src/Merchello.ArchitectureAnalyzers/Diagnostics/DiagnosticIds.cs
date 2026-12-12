@@ -35,4 +35,11 @@ internal static class DiagnosticIds
     public const string RequireStoreScopeOnProviderManagerCallForEntity = "MERCH031";
     public const string NoFailOpenNullServiceAuthorization = "MERCH032";
     public const string RequireStoreIdQueryFilterOrScope = "MERCH033";
+    public const string NoAsyncMethodReturningStoreScope = "MERCH034";
+    public const string NoRootRelativeUriAgainstBaseUri = "MERCH035";
+    public const string NoUnboundedCompositeKeyAssignment = "MERCH036";
+    public const string NoDirectAsyncCallUnderSuppressFlow = "MERCH037";
+    public const string NoTaskWhenAllOverDbTouchingServices = "MERCH038";
+    public const string NoDirectHttpClientWithoutSafeHandler = "MERCH039";
+    public const string NoIsMultiStoreActiveSecurityGate = "MERCH040";
 }

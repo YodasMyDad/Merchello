@@ -406,8 +406,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<string>("DependantLineItemSku")
-                        .HasMaxLength(150)
-                        .HasColumnType("nvarchar(150)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("ExtendedData")
                         .IsRequired()
@@ -461,8 +461,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("int");
 
                     b.Property<string>("Sku")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<Guid?>("TaxGroupId")
                         .HasColumnType("uniqueidentifier");
@@ -689,8 +689,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("IdempotencyKey")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
 
                     b.Property<Guid>("InvoiceId")
                         .HasColumnType("uniqueidentifier");
@@ -1028,8 +1028,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(10)");
 
                     b.Property<string>("CurrencySymbol")
-                        .HasMaxLength(5)
-                        .HasColumnType("nvarchar(5)");
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
 
                     b.Property<Guid?>("CustomerId")
                         .HasColumnType("uniqueidentifier");
@@ -2633,6 +2633,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<bool>("IsReloadable")
                         .HasColumnType("bit");
 
+                    b.Property<int?>("IssuanceIndex")
+                        .HasColumnType("int");
+
                     b.Property<Guid?>("IssuedToCustomerId")
                         .HasColumnType("uniqueidentifier");
 
@@ -2686,6 +2689,8 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.HasIndex("PurchasedByCustomerId");
 
+                    b.HasIndex("SourceInvoiceId");
+
                     b.HasIndex("Status");
 
                     b.HasIndex("StoreId");
@@ -2694,6 +2699,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_merchelloGiftCards_StoreId_Code")
                         .HasFilter("[StoreId] IS NOT NULL");
+
+                    b.HasIndex("SourceInvoiceId", "SourceLineItemId", "IssuanceIndex")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloGiftCards_SourceInvoice_LineItem_IssuanceIndex")
+                        .HasFilter("[SourceInvoiceId] IS NOT NULL AND [SourceLineItemId] IS NOT NULL AND [IssuanceIndex] IS NOT NULL");
 
                     b.ToTable("merchelloGiftCards", (string)null);
                 });
@@ -3825,12 +3835,24 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CustomerId");
 
+                    b.HasIndex("StoreId");
+
                     b.HasIndex("CustomerId", "ProviderAlias", "ProviderMethodId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloSavedPaymentMethods_Customer_Provider_Method_Global")
+                        .HasFilter("[StoreId] IS NULL");
+
+                    b.HasIndex("CustomerId", "StoreId", "ProviderAlias", "ProviderMethodId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloSavedPaymentMethods_Customer_Store_Provider_Method")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloSavedPaymentMethods", (string)null);
                 });
@@ -4475,8 +4497,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("bit");
 
                     b.Property<string>("OpenGraphImage")
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
 
                     b.Property<string>("PageTitle")
                         .HasMaxLength(100)
@@ -4688,14 +4710,25 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<int>("StatusCode")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CompositeKeyHash")
                         .IsUnique()
-                        .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_CompositeKeyHash");
+                        .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_CompositeKeyHash_Global")
+                        .HasFilter("[StoreId] IS NULL");
 
                     b.HasIndex("ExpiresAtUtc")
                         .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_ExpiresAtUtc");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("StoreId", "CompositeKeyHash")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProtocolIdempotencyRecords_StoreId_CompositeKeyHash")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloProtocolIdempotencyRecords", (string)null);
                 });
@@ -5007,8 +5040,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("bit");
 
                     b.Property<string>("Sku")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<decimal>("UnitPrice")
                         .HasPrecision(18, 4)
@@ -5508,8 +5541,17 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ProviderShipmentId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<DateTime?>("RequestedDeliveryDate")
                         .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(16)
+                        .HasColumnType("varbinary(16)");
 
                     b.Property<DateTime?>("ShippedDate")
                         .HasColumnType("datetime2");
@@ -5533,6 +5575,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("OrderId");
 
                     b.HasIndex("WarehouseId");
+
+                    b.HasIndex("OrderId", "ProviderShipmentId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloShipments_OrderId_ProviderShipmentId")
+                        .HasFilter("[ProviderShipmentId] IS NOT NULL");
 
                     b.ToTable("merchelloShipments", (string)null);
                 });
@@ -6512,8 +6559,8 @@ namespace Merchello.Core.SqlServer.Migrations
                                         .HasColumnName("BillingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
-                                        .HasColumnType("nvarchar(10)")
+                                        .HasMaxLength(20)
+                                        .HasColumnType("nvarchar(20)")
                                         .HasColumnName("BillingCountyStateCode");
 
                                     b2.HasKey("AddressInvoiceId");
@@ -6601,8 +6648,8 @@ namespace Merchello.Core.SqlServer.Migrations
                                         .HasColumnName("ShippingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
-                                        .HasColumnType("nvarchar(10)")
+                                        .HasMaxLength(20)
+                                        .HasColumnType("nvarchar(20)")
                                         .HasColumnName("ShippingCountyStateCode");
 
                                     b2.HasKey("AddressInvoiceId");

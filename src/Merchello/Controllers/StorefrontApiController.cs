@@ -106,6 +106,30 @@ public class StorefrontApiController(
                 invalidQuantityCtx));
         }
 
+        // Key the fresh-basket flood limiter on whether a basket actually resolves: a junk or stale basket
+        // cookie still makes AddToBasket mint a new basket, so cookie presence alone must not bypass the limit.
+        var hasResolvableBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct) != null;
+        if (!hasResolvableBasket && rateLimiter != null)
+        {
+            var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+            var basketCreateLimit = rateLimiter.TryAcquire(
+                $"storefront-basket-create-ip:{clientIp}",
+                60,
+                TimeSpan.FromMinutes(1));
+            if (!basketCreateLimit.IsAllowed)
+            {
+                var rateLimitedCtx = await storefrontContext.GetDisplayContextAsync(ct);
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    storefrontDtoMapper.MapBasketOperationResult(
+                        false,
+                        "Too many requests. Please try again later.",
+                        null,
+                        await GetStoreCurrencySymbolAsync(ct),
+                        rateLimitedCtx));
+            }
+        }
+
         if (await IsActiveBasketDraftLockedAsync(ct))
         {
             var lockedCtx = await storefrontContext.GetDisplayContextAsync(ct);
@@ -138,11 +162,13 @@ public class StorefrontApiController(
                     errorDisplayContext));
         }
 
-        // Apply Google auto discount if active (from middleware cookie) and token matches this product
+        // Apply Google auto discount if active (from middleware cookie), matches active store, and matches this product
+        var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
         if (result.Basket != null
             && result.ProductLineItem?.Sku != null
             && HttpContext?.Items["MerchelloGoogleAutoDiscount"] is GoogleAutoDiscountActiveDto googleDiscount
             && googleDiscount.CheckoutExpiryUtc > DateTime.UtcNow
+            && (!activeStoreId.HasValue || !googleDiscount.StoreId.HasValue || googleDiscount.StoreId.Value == activeStoreId.Value)
             && string.Equals(googleDiscount.OfferId, result.ProductLineItem.ProductId?.ToString(), StringComparison.OrdinalIgnoreCase))
         {
             var location = await storefrontContext.GetShippingLocationAsync(ct);
@@ -353,7 +379,7 @@ public class StorefrontApiController(
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
         var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == lineItemId)
-            ?? basket?.Errors.FirstOrDefault();
+            ?? basket?.Errors.FirstOrDefault(e => !e.IsShippingError);
         if (basketError != null)
         {
             return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
@@ -641,6 +667,13 @@ public class StorefrontApiController(
             return BadRequest(new { message = "Invalid currency code. Must be a 3-letter ISO currency code." });
         }
 
+        var supportedCurrencies = currencyService.GetSupportedCurrencies();
+        if (supportedCurrencies is { Count: > 0 } &&
+            !supportedCurrencies.Any(c => string.Equals(c.Code, normalizedCurrencyCode, StringComparison.OrdinalIgnoreCase)))
+        {
+            return BadRequest(new { message = $"Unsupported currency code '{normalizedCurrencyCode}'." });
+        }
+
         // Convert basket to new currency (if basket exists and has items)
         var conversionResult = await checkoutService.ConvertBasketCurrencyAsync(
             new ConvertBasketCurrencyParameters { NewCurrencyCode = normalizedCurrencyCode },
@@ -708,9 +741,18 @@ public class StorefrontApiController(
             NoTracking = true
         }, ct);
 
-        if (product == null)
+        if (product == null || !product.AvailableForPurchase || !product.CanPurchase)
         {
             return NotFound(new { message = "Product not found" });
+        }
+
+        if (storeContext != null && storeContext.CurrentStoreId != Guid.Empty && multiStoreService != null)
+        {
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+            if (allowedProductIds != null && !allowedProductIds.Contains(product.ProductRootId))
+            {
+                return NotFound(new { message = "Product not found" });
+            }
         }
 
         var availability = string.IsNullOrWhiteSpace(countryCode)

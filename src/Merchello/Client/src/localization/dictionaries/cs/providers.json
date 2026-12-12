@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Nepodařilo se potvrdit nastavení trezoru.",
     "noVaultedMethodAvailable": "Není k dispozici žádná uložená metoda.",
     "failedToChargeVaultedMethod": "Nepodařilo se strhnout platbu z uložené metody.",
-    "failedToDeleteVaultedMethod": "Smazání uložené metody selhalo"
+    "failedToDeleteVaultedMethod": "Smazání uložené metody selhalo",
+    "testDisabledLiveMode": "Před spuštěním testů v backoffice povolte testovací režim v nastavení poskytovatele.",
+    "liveModeTestingBlocked": "Testování je zakázáno, když je poskytovatel v produkčním režimu. Pro spuštění testů povolte testovací režim v nastavení poskytovatele."
   },
   "merchelloTax": {
     "loadingProviders": "Načítání poskytovatelů daní...",

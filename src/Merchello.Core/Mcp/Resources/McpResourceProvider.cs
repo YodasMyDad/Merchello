@@ -252,7 +252,7 @@ public class McpResourceProvider(
                 HealthChecksUri => await BuildHealthChecksAsync(ct),
                 ProvidersUri => await BuildProvidersSummaryAsync(ct),
                 ShippingAndTaxUri => await BuildShippingAndTaxAsync(ct),
-                CatalogSummaryUri => await BuildCatalogSummaryAsync(ct),
+                CatalogSummaryUri => await BuildCatalogSummaryAsync(auth, ct),
                 RecentProposalsUri => await BuildRecentProposalsAsync(auth, baseUrl, ct),
                 StoresUri => await BuildAccessibleStoresAsync(auth, ct),
                 MarketsAndPricingUri => await BuildMarketsAndPricingAsync(auth, ct),
@@ -295,11 +295,11 @@ public class McpResourceProvider(
     {
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
 
-        var allowedProductRootIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
-            ? await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct)
-            : null;
-        var allowedWarehouseIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
-            ? await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct)
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+        var scopeFilter = storeContext?.GetScopeFilter();
+        var allowedStoreIdsList = scopeFilter is { IsAllStores: true, AllowedStoreIds: { } subset }
+            ? subset.ToList()
             : null;
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -320,7 +320,12 @@ public class McpResourceProvider(
                 ? await db.ShippingOptions.AsNoTracking().CountAsync(s => allowedWarehouseIds.Contains(s.WarehouseId), ct)
                 : await db.ShippingOptions.AsNoTracking().CountAsync(ct),
             enabledProviders = await db.ProviderConfigurations.AsNoTracking()
-                .Where(p => p.IsEnabled && (p.StoreId == null || storeContext == null || storeContext.IsAllStoresScope || p.StoreId == storeContext.CurrentStoreId))
+                .Where(p => p.IsEnabled && (
+                    p.StoreId == null ||
+                    scopeFilter == null ||
+                    scopeFilter.Value.IsUnrestrictedAllStores ||
+                    (allowedStoreIdsList != null && allowedStoreIdsList.Contains(p.StoreId.Value)) ||
+                    (allowedStoreIdsList == null && p.StoreId == scopeFilter.Value.StoreId)))
                 .Select(p => p.ProviderKey)
                 .Distinct()
                 .CountAsync(ct),
@@ -491,9 +496,7 @@ public class McpResourceProvider(
         var shippingTaxConfig = taxManager != null
             ? await taxManager.GetShippingTaxConfigurationAsync(defaultCountry, null, ct)
             : null;
-        var allowedWarehouseIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
-            ? await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct)
-            : null;
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var data = await scope.ExecuteWithContextAsync(async db =>
@@ -588,17 +591,13 @@ public class McpResourceProvider(
         };
     }
 
-    private async Task<object> BuildCatalogSummaryAsync(CancellationToken ct)
+    private async Task<object> BuildCatalogSummaryAsync(AuthenticatedMcpContext auth, CancellationToken ct)
     {
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var defaultLowStock = Math.Max(0, runtime.Merchello.LowStockThreshold);
 
-        var allowedProductRootIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
-            ? await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct)
-            : null;
-        var allowedWarehouseIds = multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
-            ? await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct)
-            : null;
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var summary = await scope.ExecuteWithContextAsync(async db =>
@@ -645,8 +644,25 @@ public class McpResourceProvider(
                 return available <= threshold;
             });
 
+            var allowedSyncEntityTypes = new List<DataSyncEntityType>
+            {
+                DataSyncEntityType.Products,
+                DataSyncEntityType.Inventory
+            };
+            if (auth.HasScope(McpScopes.CustomersRead) && auth.HasPermission(MerchelloPermissions.Customers.Read))
+            {
+                allowedSyncEntityTypes.Add(DataSyncEntityType.Customers);
+            }
+
+            if (auth.HasScope(McpScopes.OrdersRead) && auth.HasPermission(MerchelloPermissions.Orders.Read))
+            {
+                allowedSyncEntityTypes.Add(DataSyncEntityType.Orders);
+            }
+
             var recentRuns = await db.DataSyncRuns
                 .AsNoTracking()
+                .ApplyStoreScope(storeContext, r => r.StoreId)
+                .Where(r => allowedSyncEntityTypes.Contains(r.EntityType))
                 .OrderByDescending(r => r.DateCreatedUtc)
                 .Take(5)
                 .Select(r => new
@@ -875,13 +891,10 @@ public class McpResourceProvider(
                 return (true, false, null, null, "Insufficient scope or permissions to read product resource.");
             }
 
-            if (multiStoreService != null && storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty)
+            var allowed = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+            if (allowed != null && !allowed.Contains(productRootId))
             {
-                var allowed = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-                if (allowed != null && !allowed.Contains(productRootId))
-                {
-                    return (false, true, null, null, $"Product root '{productRootId}' was not found.");
-                }
+                return (false, true, null, null, $"Product root '{productRootId}' was not found.");
             }
 
             var productService = serviceProvider.GetService<IProductService>();

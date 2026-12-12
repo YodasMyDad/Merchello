@@ -16,6 +16,8 @@ public class ShopifyAdminApiSourceAdapter(
     public new const string AdapterAlias = "shopify-admin-api";
     public const string HttpClientName = "ShopifyAdminApi";
     private const string ApiVersion = "2025-10";
+    internal const int MaxGraphQlResponseBytes = 10 * 1024 * 1024; // 10 MB per GraphQL page
+    internal const int MaxPaginationPages = 2000;
 
     public override string Alias => AdapterAlias;
     public override string DisplayName => "Shopify Admin GraphQL API";
@@ -95,6 +97,23 @@ public class ShopifyAdminApiSourceAdapter(
             domain += ".myshopify.com";
         }
 
+        // Pin outbound Shopify Admin API traffic strictly to *.myshopify.com subdomains (single store label)
+        const string shopifySuffix = ".myshopify.com";
+        if (!domain.EndsWith(shopifySuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Invalid Shopify store domain: must be a '*.myshopify.com' domain (e.g. your-store.myshopify.com).");
+        }
+
+        var storeLabel = domain[..^shopifySuffix.Length];
+        if (string.IsNullOrWhiteSpace(storeLabel) ||
+            storeLabel.Contains('.') ||
+            storeLabel.StartsWith('-') ||
+            storeLabel.EndsWith('-') ||
+            !storeLabel.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            throw new InvalidOperationException("Invalid Shopify store domain: must be a single valid '*.myshopify.com' store subdomain.");
+        }
+
         var url = $"https://{domain}/admin/api/{ApiVersion}/graphql.json";
         if (!UrlSecurityValidator.TryValidatePublicHttpUrl(url, requireHttps: true, out var uri, out var error) || uri == null)
         {
@@ -123,8 +142,8 @@ public class ShopifyAdminApiSourceAdapter(
             req.Headers.Add("X-Shopify-Access-Token", accessToken);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            using var resp = await client.SendAsync(req, cancellationToken);
-            var body = await resp.Content.ReadAsStringAsync(cancellationToken);
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var body = await ReadBoundedResponseStringAsync(resp, MaxGraphQlResponseBytes, cancellationToken);
 
             if ((int)resp.StatusCode == 429 && attempt < 2)
             {
@@ -246,6 +265,8 @@ public class ShopifyAdminApiSourceAdapter(
 
         var rows = new List<DataSyncTableRow>();
         string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        var pageCount = 0;
         var fetched = 0;
         var rowNum = 2;
         var queryFilter = includeArchived ? null : "status:active OR status:draft";
@@ -255,9 +276,11 @@ public class ShopifyAdminApiSourceAdapter(
             using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor, queryFilter }, cancellationToken);
             var productsEl = doc.RootElement.GetProperty("data").GetProperty("products");
             var nodes = productsEl.GetProperty("nodes");
+            var pageNodeCount = 0;
 
             foreach (var product in nodes.EnumerateArray())
             {
+                pageNodeCount++;
                 if (fetched >= maxItems)
                 {
                     break;
@@ -405,7 +428,7 @@ public class ShopifyAdminApiSourceAdapter(
                 }
             }
 
-            if (!TryAdvanceCursor(productsEl, out cursor))
+            if (!TryAdvanceCursor(productsEl, pageNodeCount, seenCursors, ref pageCount, out cursor))
             {
                 break;
             }
@@ -451,6 +474,8 @@ public class ShopifyAdminApiSourceAdapter(
 
         var rows = new List<DataSyncTableRow>();
         string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        var pageCount = 0;
         var fetched = 0;
         var rowNum = 2;
 
@@ -458,9 +483,11 @@ public class ShopifyAdminApiSourceAdapter(
         {
             using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor }, cancellationToken);
             var variantsEl = doc.RootElement.GetProperty("data").GetProperty("productVariants");
+            var pageNodeCount = 0;
 
             foreach (var v in variantsEl.GetProperty("nodes").EnumerateArray())
             {
+                pageNodeCount++;
                 if (fetched >= maxItems)
                 {
                     break;
@@ -516,7 +543,7 @@ public class ShopifyAdminApiSourceAdapter(
                 }
             }
 
-            if (!TryAdvanceCursor(variantsEl, out cursor))
+            if (!TryAdvanceCursor(variantsEl, pageNodeCount, seenCursors, ref pageCount, out cursor))
             {
                 break;
             }
@@ -583,6 +610,8 @@ public class ShopifyAdminApiSourceAdapter(
 
         var rows = new List<DataSyncTableRow>();
         string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        var pageCount = 0;
         var fetched = 0;
         var rowNum = 2;
 
@@ -590,9 +619,11 @@ public class ShopifyAdminApiSourceAdapter(
         {
             using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor }, cancellationToken);
             var customersEl = doc.RootElement.GetProperty("data").GetProperty("customers");
+            var pageNodeCount = 0;
 
             foreach (var c in customersEl.GetProperty("nodes").EnumerateArray())
             {
+                pageNodeCount++;
                 if (fetched >= maxItems)
                 {
                     break;
@@ -640,7 +671,7 @@ public class ShopifyAdminApiSourceAdapter(
                 rows.Add(new DataSyncTableRow(rowNum++, values));
             }
 
-            if (!TryAdvanceCursor(customersEl, out cursor))
+            if (!TryAdvanceCursor(customersEl, pageNodeCount, seenCursors, ref pageCount, out cursor))
             {
                 break;
             }
@@ -738,6 +769,8 @@ public class ShopifyAdminApiSourceAdapter(
 
         var rows = new List<DataSyncTableRow>();
         string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        var pageCount = 0;
         var fetched = 0;
         var rowNum = 2;
 
@@ -745,9 +778,11 @@ public class ShopifyAdminApiSourceAdapter(
         {
             using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor }, cancellationToken);
             var ordersEl = doc.RootElement.GetProperty("data").GetProperty("orders");
+            var pageNodeCount = 0;
 
             foreach (var o in ordersEl.GetProperty("nodes").EnumerateArray())
             {
+                pageNodeCount++;
                 if (fetched >= maxItems)
                 {
                     break;
@@ -870,7 +905,7 @@ public class ShopifyAdminApiSourceAdapter(
                 }
             }
 
-            if (!TryAdvanceCursor(ordersEl, out cursor))
+            if (!TryAdvanceCursor(ordersEl, pageNodeCount, seenCursors, ref pageCount, out cursor))
             {
                 break;
             }
@@ -892,7 +927,43 @@ public class ShopifyAdminApiSourceAdapter(
             }
         };
 
-    private static bool TryAdvanceCursor(JsonElement connectionEl, out string? cursor)
+    private static async Task<string> ReadBoundedResponseStringAsync(
+        HttpResponseMessage response,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        if (response.Content.Headers.ContentLength is { } contentLength && contentLength > maxBytes)
+        {
+            throw new InvalidOperationException(
+                $"Shopify Admin API response exceeded the maximum allowed size of {maxBytes / (1024 * 1024)} MB.");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        var totalBytes = 0;
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            totalBytes += read;
+            if (totalBytes > maxBytes)
+            {
+                throw new InvalidOperationException(
+                    $"Shopify Admin API response exceeded the maximum allowed size of {maxBytes / (1024 * 1024)} MB.");
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
+    private static bool TryAdvanceCursor(
+        JsonElement connectionEl,
+        int pageNodeCount,
+        HashSet<string> seenCursors,
+        ref int pageCount,
+        out string? cursor)
     {
         cursor = null;
         if (!connectionEl.TryGetProperty("pageInfo", out var pageInfo))
@@ -905,8 +976,32 @@ public class ShopifyAdminApiSourceAdapter(
             return false;
         }
 
+        if (pageNodeCount == 0)
+        {
+            throw new InvalidOperationException(
+                "Shopify Admin API returned an empty page with hasNextPage=true; aborting pagination.");
+        }
+
         cursor = GetStr(pageInfo, "endCursor");
-        return !string.IsNullOrWhiteSpace(cursor);
+        if (string.IsNullOrWhiteSpace(cursor))
+        {
+            return false;
+        }
+
+        if (!seenCursors.Add(cursor))
+        {
+            throw new InvalidOperationException(
+                "Shopify Admin API returned a repeating pagination cursor; aborting pagination.");
+        }
+
+        pageCount++;
+        if (pageCount >= MaxPaginationPages)
+        {
+            throw new InvalidOperationException(
+                $"Shopify Admin API exceeded the maximum pagination limit of {MaxPaginationPages} pages.");
+        }
+
+        return true;
     }
 
     private static string? GetStr(JsonElement element, string property) =>

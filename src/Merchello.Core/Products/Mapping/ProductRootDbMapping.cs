@@ -35,7 +35,7 @@ public class ProductRootDbMapping : IEntityTypeConfiguration<ProductRoot>
         // SEO fields
         builder.Property(x => x.MetaDescription).HasMaxLength(200);
         builder.Property(x => x.PageTitle).HasMaxLength(100);
-        builder.Property(x => x.OpenGraphImage).HasMaxLength(50);
+        builder.Property(x => x.OpenGraphImage).HasMaxLength(255);
         builder.Property(x => x.CanonicalUrl).HasMaxLength(1000);
 
         // Element Type selection + property data (stores JSON from selected Element Type)

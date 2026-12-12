@@ -10,6 +10,7 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Extensions;
@@ -720,7 +721,11 @@ public class MjmlHelper : IMjmlHelper
                 return null;
             }
 
-            var combined = $"{baseUrl.TrimEnd('/')}/{trimmed.TrimStart('/')}";
+            // Umbraco media paths (/media/...) are served at the host origin root, not under store path prefixes
+            // like /uk; storefront page paths keep the store's path prefix.
+            var combined = trimmed.StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
+                ? StoreUrlHelper.TryBuildOriginRootUrl(baseUrl, trimmed)
+                : StoreUrlHelper.TryBuildStorefrontUrl(baseUrl, trimmed);
             return Uri.TryCreate(combined, UriKind.Absolute, out var combinedUri) &&
                    combinedUri.Scheme is "http" or "https"
                 ? combinedUri.AbsoluteUri

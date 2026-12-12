@@ -16,6 +16,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -75,12 +76,23 @@ public class AgentAuthenticationMiddleware(
         var isTransactionalUcp = string.Equals(protocol, ProtocolAliases.Ucp, StringComparison.OrdinalIgnoreCase) &&
                                  IsTransactionalUcpPath(path);
 
-        // Echo Request-Id tracing header if provided
+        // Validate Request-Id across ALL protocol & discovery routes BEFORE registering OnStarting echo callback.
         string? requestIdHeader = null;
         if (context.Request.Headers.TryGetValue(ProtocolHeaders.RequestId, out var rawReqId) &&
             !string.IsNullOrWhiteSpace(rawReqId))
         {
-            requestIdHeader = rawReqId.ToString().Trim();
+            var candidateRequestId = rawReqId.ToString().Trim();
+            if (candidateRequestId.Length > 128 || !IsValidRequestIdHeader(candidateRequestId))
+            {
+                await WriteProtocolErrorAsync(
+                    context,
+                    StatusCodes.Status400BadRequest,
+                    ProtocolErrorCodes.InvalidRequestId,
+                    $"{ProtocolHeaders.RequestId} header is invalid or exceeds maximum length of 128 characters.");
+                return;
+            }
+
+            requestIdHeader = candidateRequestId;
             context.Response.OnStarting(() =>
             {
                 context.Response.Headers[ProtocolHeaders.RequestId] = requestIdHeader;
@@ -168,17 +180,6 @@ public class AgentAuthenticationMiddleware(
                     StatusCodes.Status401Unauthorized,
                     ProtocolErrorCodes.SignatureMissing,
                     $"Missing required {ProtocolHeaders.SignatureInput} or {ProtocolHeaders.Signature} header.");
-                return;
-            }
-
-            // Request-Id is optional per v2026-08-25, but if supplied it must be a valid non-empty identifier (or UUID)
-            if (requestIdHeader != null && requestIdHeader.Length > 128)
-            {
-                await WriteProtocolErrorAsync(
-                    context,
-                    StatusCodes.Status400BadRequest,
-                    ProtocolErrorCodes.InvalidRequestId,
-                    $"{ProtocolHeaders.RequestId} header exceeds maximum length.");
                 return;
             }
 
@@ -403,14 +404,26 @@ public class AgentAuthenticationMiddleware(
             IdempotencyAcquireResult acquireResult;
             try
             {
-                acquireResult = await idempotencyStore.AcquireAsync(
-                    protocol,
-                    agent.AgentId,
-                    context.Request.Method,
-                    normalizedPath,
-                    idempotencyKey,
-                    bodySha256,
-                    context.RequestAborted);
+                var storeContext = context.RequestServices?.GetService<IStoreContext>();
+                var storeId = storeContext?.GetStampStoreId();
+                acquireResult = storeId.HasValue
+                    ? await idempotencyStore.AcquireAsync(
+                        protocol,
+                        agent.AgentId,
+                        context.Request.Method,
+                        normalizedPath,
+                        idempotencyKey,
+                        bodySha256,
+                        storeId,
+                        context.RequestAborted)
+                    : await idempotencyStore.AcquireAsync(
+                        protocol,
+                        agent.AgentId,
+                        context.Request.Method,
+                        normalizedPath,
+                        idempotencyKey,
+                        bodySha256,
+                        context.RequestAborted);
             }
             catch (Exception ex)
             {
@@ -471,6 +484,7 @@ public class AgentAuthenticationMiddleware(
         var originalBodyStream = context.Response.Body;
         using var responseBuffer = new MemoryStream();
         context.Response.Body = responseBuffer;
+        var nextCompletedNonServerError = false;
 
         try
         {
@@ -491,13 +505,17 @@ public class AgentAuthenticationMiddleware(
                 }
                 else
                 {
+                    // Downstream handler already produced a committed non-5xx response:
+                    // never cancel idempotency completion on client disconnect (RequestAborted),
+                    // and never delete the lock if writing the response stream later throws.
+                    nextCompletedNonServerError = true;
                     var bodyString = Encoding.UTF8.GetString(responseBytes);
                     await idempotencyStore.CompleteAsync(
                         acquiredKeyHash,
                         statusCode,
                         contentType,
                         bodyString,
-                        context.RequestAborted);
+                        CancellationToken.None);
                 }
             }
 
@@ -519,7 +537,7 @@ public class AgentAuthenticationMiddleware(
         catch
         {
             context.Response.Body = originalBodyStream;
-            if (acquiredKeyHash != null && idempotencyStore != null)
+            if (!nextCompletedNonServerError && acquiredKeyHash != null && idempotencyStore != null)
             {
                 await SafeReleaseIdempotencyLockAsync(idempotencyStore, acquiredKeyHash);
             }
@@ -593,6 +611,19 @@ public class AgentAuthenticationMiddleware(
         new("/.well-known/oauth-protected-resource/merchello"),
         new("/.well-known/oauth-authorization-server/merchello")
     ];
+
+    private static bool IsValidRequestIdHeader(string value)
+    {
+        foreach (var ch in value)
+        {
+            if (ch < 0x20 || ch > 0x7E)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool IsProtocolPath(PathString path)
     {

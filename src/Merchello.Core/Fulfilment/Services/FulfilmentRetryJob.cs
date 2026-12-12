@@ -109,6 +109,7 @@ public class FulfilmentRetryJob(
     {
         using var scope = serviceScopeFactory.CreateScope();
         var fulfilmentService = scope.ServiceProvider.GetRequiredService<IFulfilmentService>();
+        var submissionService = scope.ServiceProvider.GetService<IFulfilmentSubmissionService>();
         var notificationPublisher = scope.ServiceProvider.GetRequiredService<IMerchelloNotificationPublisher>();
         var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
         var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
@@ -153,6 +154,32 @@ public class FulfilmentRetryJob(
                     logger.LogInformation("Retrying fulfilment submission for order {OrderId} (attempt {Attempt}/{MaxAttempts})",
                         order.Id, order.FulfilmentRetryCount + 1, _settings.MaxRetryAttempts);
 
+                    if (submissionService != null)
+                    {
+                        var retryResult = await submissionService.RetryOrderAsync(order.Id, stoppingToken);
+                        if (retryResult.Success && !string.IsNullOrEmpty(retryResult.ResultObject?.FulfilmentProviderReference))
+                        {
+                            logger.LogInformation("Fulfilment retry successful for order {OrderId}. Reference: {Reference}",
+                                order.Id, retryResult.ResultObject.FulfilmentProviderReference);
+                        }
+                        else if (retryResult.ResultObject?.Status == Accounting.Models.OrderStatus.FulfilmentFailed)
+                        {
+                            logger.LogError("Fulfilment retry failed for order {OrderId} after {RetryCount} attempts. Max retries exceeded.",
+                                order.Id, retryResult.ResultObject.FulfilmentRetryCount);
+                        }
+                        else if (!retryResult.Success)
+                        {
+                            logger.LogWarning(
+                                "Fulfilment retry attempt failed for order {OrderId} (attempt {Attempt}/{MaxAttempts}): {Error}",
+                                order.Id,
+                                retryResult.ResultObject?.FulfilmentRetryCount ?? order.FulfilmentRetryCount,
+                                _settings.MaxRetryAttempts,
+                                retryResult.Messages.FirstOrDefault()?.Message ?? retryResult.ResultObject?.FulfilmentErrorMessage ?? "Unknown error");
+                        }
+
+                        continue;
+                    }
+
                     var result = await fulfilmentService.SubmitOrderAsync(order.Id, stoppingToken);
 
                     if (result.Success && !string.IsNullOrEmpty(result.ResultObject?.FulfilmentProviderReference))
@@ -196,7 +223,7 @@ public class FulfilmentRetryJob(
                                 stoppingToken);
                         }
                     }
-                    else if (result.ResultObject != null)
+                    else if (!result.Success && result.ResultObject != null)
                     {
                         logger.LogWarning(
                             "Fulfilment retry attempt failed for order {OrderId} (attempt {Attempt}/{MaxAttempts}).",

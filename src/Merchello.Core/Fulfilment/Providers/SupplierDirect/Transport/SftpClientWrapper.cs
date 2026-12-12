@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.Logging;
 using Renci.SshNet;
 
@@ -16,12 +17,29 @@ public sealed class SftpClientWrapper : IFtpClient
     private bool _disposed;
 
     public SftpClientWrapper(FtpConnectionSettings settings, ILogger<SftpClientWrapper> logger)
+        : this(settings, logger, resolvedConnectAddress: null)
+    {
+    }
+
+    /// <param name="settings">Connection settings; host key verification always uses <see cref="FtpConnectionSettings.Host"/>.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="resolvedConnectAddress">
+    /// Pre-validated IP address to connect to instead of re-resolving <see cref="FtpConnectionSettings.Host"/> (DNS-rebinding protection).
+    /// </param>
+    public SftpClientWrapper(
+        FtpConnectionSettings settings,
+        ILogger<SftpClientWrapper> logger,
+        string? resolvedConnectAddress)
     {
         _settings = settings;
         _logger = logger;
 
+        var targetHost = !string.IsNullOrWhiteSpace(resolvedConnectAddress)
+            ? resolvedConnectAddress
+            : _settings.Host;
+
         var connectionInfo = new ConnectionInfo(
-            _settings.Host,
+            targetHost,
             _settings.Port,
             _settings.Username,
             new PasswordAuthenticationMethod(_settings.Username, _settings.Password))
@@ -184,6 +202,7 @@ public sealed class SftpClientWrapper : IFtpClient
             ct.ThrowIfCancellationRequested();
             if (!_client.IsConnected)
             {
+                await EnsureHostAllowedAsync(ct);
                 await _client.ConnectAsync(ct);
             }
 
@@ -226,6 +245,7 @@ public sealed class SftpClientWrapper : IFtpClient
 
         if (!_client.IsConnected)
         {
+            await EnsureHostAllowedAsync(ct);
             await _client.ConnectAsync(ct);
         }
 
@@ -263,10 +283,23 @@ public sealed class SftpClientWrapper : IFtpClient
 
         if (!_client.IsConnected)
         {
+            await EnsureHostAllowedAsync(ct);
             await _client.ConnectAsync(ct);
         }
 
         return await _client.ExistsAsync(remotePath, ct);
+    }
+
+    private async Task EnsureHostAllowedAsync(CancellationToken ct)
+    {
+        var (isValid, _, error) = await UrlSecurityValidator.TryResolveAndValidatePublicHostAsync(
+            _settings.Host,
+            _settings.Port,
+            ct);
+        if (!isValid)
+        {
+            throw new InvalidOperationException($"SFTP connection blocked: {error}");
+        }
     }
 
     /// <inheritdoc />

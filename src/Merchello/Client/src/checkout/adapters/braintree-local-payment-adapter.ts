@@ -14,6 +14,7 @@ import {
   getVaultSettings,
   loadScript,
   renderAdapterError,
+  resolveAdapterCheckoutPath,
   safeAdapterRedirect,
   waitForGlobal,
 } from "./_shared.js";
@@ -325,7 +326,9 @@ async function submitLocalPaymentNonce(payload: {
       throw new Error(result.errorMessage || "Payment processing failed.");
     }
 
-    safeAdapterRedirect(result.redirectUrl || `/checkout/confirmation/${result.invoiceId || resolvedInvoiceId}`);
+    safeAdapterRedirect(
+      result.redirectUrl || resolveAdapterCheckoutPath(`confirmation/${result.invoiceId || resolvedInvoiceId}`),
+    );
     return result;
   } catch (error) {
     if (currentCheckout) {

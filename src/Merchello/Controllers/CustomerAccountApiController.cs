@@ -9,8 +9,10 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -36,7 +38,10 @@ public class CustomerAccountApiController(
     IDigitalProductService? digitalProductService = null,
     ISubscriptionService? subscriptionService = null,
     IOptions<MerchelloSettings>? settings = null,
-    IStoreContext? storeContext = null) : ControllerBase
+    IStoreContext? storeContext = null,
+    IRateLimiter? rateLimiter = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -63,6 +68,17 @@ public class CustomerAccountApiController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "profile", 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
         }
 
         var result = await customerAccountService.UpdateProfileAsync(customer.Id, dto, ct);
@@ -118,6 +134,17 @@ public class CustomerAccountApiController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "reorder", 15, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
         }
 
         var result = await customerAccountService.ReorderAsync(customer.Id, id, ct);
@@ -184,6 +211,17 @@ public class CustomerAccountApiController(
             return Unauthorized(new { error = "Sign in required." });
         }
 
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "address-create", 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
+        }
+
         var result = await customerAddressService.CreateAsync(customer.Id, dto, ct);
         if (!result.Success || result.ResultObject == null)
         {
@@ -204,6 +242,17 @@ public class CustomerAccountApiController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "address-update", 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
         }
 
         var result = await customerAddressService.UpdateAsync(customer.Id, id, dto, ct);
@@ -233,6 +282,17 @@ public class CustomerAccountApiController(
             return Unauthorized(new { error = "Sign in required." });
         }
 
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "address-default", 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
+        }
+
         var result = await customerAddressService.SetDefaultAsync(customer.Id, id, ct);
         if (!result.Success || result.ResultObject == null)
         {
@@ -252,6 +312,17 @@ public class CustomerAccountApiController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "address-delete", 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
         }
 
         var deleted = await customerAddressService.DeleteAsync(customer.Id, id, ct);
@@ -391,6 +462,9 @@ public class CustomerAccountApiController(
     {
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-cancel", 10, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
         var existing = await subscriptionService.GetByIdAsync(id, ct);
@@ -410,6 +484,9 @@ public class CustomerAccountApiController(
     {
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-pause", 10, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
         var existing = await subscriptionService.GetByIdAsync(id, ct);
@@ -429,6 +506,9 @@ public class CustomerAccountApiController(
     {
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-resume", 10, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
         var existing = await subscriptionService.GetByIdAsync(id, ct);
@@ -448,6 +528,9 @@ public class CustomerAccountApiController(
     {
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-portal", 10, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
         var existing = await subscriptionService.GetByIdAsync(id, ct);
@@ -479,13 +562,177 @@ public class CustomerAccountApiController(
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
              uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)) &&
-            string.Equals(uri.Host, Request.Host.Host, StringComparison.OrdinalIgnoreCase) &&
-            (!Request.Host.Port.HasValue || uri.Port == Request.Host.Port.Value))
+            string.Equals(uri.Scheme, Request.Scheme, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(uri.UserInfo) &&
+            Request.Host.HasValue &&
+            string.Equals(uri.Host, Request.Host.Host, StringComparison.OrdinalIgnoreCase))
         {
-            return uri.ToString();
+            var expectedPort = Request.Host.Port ?? (IsHttpsRequest() ? 443 : 80);
+            if (uri.Port == expectedPort)
+            {
+                return uri.ToString();
+            }
         }
 
         return fallback;
+    }
+
+    private async Task<IActionResult?> ValidateCsrfProtectionAsync(CancellationToken ct)
+    {
+        var hasCustomCsrfHeader =
+            !string.IsNullOrWhiteSpace(Request.Headers["X-Requested-With"].ToString()) ||
+            !string.IsNullOrWhiteSpace(Request.Headers["X-Merchello-Csrf"].ToString());
+        if (!hasCustomCsrfHeader)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-site request rejected." });
+        }
+
+        var originHeader = Request.Headers.Origin.ToString().Trim();
+        if (!string.IsNullOrEmpty(originHeader))
+        {
+            if (string.Equals(originHeader, "null", StringComparison.OrdinalIgnoreCase) ||
+                !await TryIsTrustedRequestOriginAsync(originHeader, ct))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-origin request rejected." });
+            }
+        }
+        else
+        {
+            var refererHeader = Request.Headers.Referer.ToString().Trim();
+            if (!string.IsNullOrEmpty(refererHeader) && !await TryIsTrustedRequestOriginAsync(refererHeader, ct))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-origin request rejected." });
+            }
+        }
+
+        // A present Origin has already been verified as trusted above. Browsers always send Origin on
+        // cross-site mutating requests, so a cross-site fetch without one cannot be attributed to a trusted origin.
+        var secFetchSite = Request.Headers["Sec-Fetch-Site"].ToString().Trim();
+        if (string.Equals(secFetchSite, "cross-site", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(originHeader))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-site request rejected." });
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// An Origin/Referer is trusted when it is the request's own host (ports equal, or both the default port of
+    /// their scheme so TLS-terminating proxies work), the active store's Website URL origin, an origin the
+    /// resolvable CORS policy allows with credentials, or (last resort) an already-written CORS response header.
+    /// </summary>
+    private async Task<bool> TryIsTrustedRequestOriginAsync(string originOrUrl, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(originOrUrl, UriKind.Absolute, out var uri) ||
+            (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+             !uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+
+        if (IsSameHostAsRequest(uri) || await IsStoreWebsiteOriginAsync(uri, ct))
+        {
+            return true;
+        }
+
+        var normalizedOrigin = $"{uri.Scheme}://{uri.Authority}";
+        return await IsAllowedByCorsPolicyWithCredentialsAsync(normalizedOrigin) ||
+               IsCorsApprovedOrigin(normalizedOrigin);
+    }
+
+    private bool IsSameHostAsRequest(Uri uri)
+    {
+        if (!Request.Host.HasValue ||
+            !string.Equals(uri.Host, Request.Host.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var requestDefaultPort = IsHttpsRequest() ? 443 : 80;
+        var requestPort = Request.Host.Port ?? requestDefaultPort;
+        return uri.Port == requestPort || (uri.IsDefaultPort && requestPort == requestDefaultPort);
+    }
+
+    private async Task<bool> IsStoreWebsiteOriginAsync(Uri uri, CancellationToken ct)
+    {
+        if (storeSettingsService == null)
+        {
+            return false;
+        }
+
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var websiteUrl = runtime?.Merchello?.Store?.WebsiteUrl;
+        return !string.IsNullOrWhiteSpace(websiteUrl) &&
+               Uri.TryCreate(websiteUrl.Trim(), UriKind.Absolute, out var websiteUri) &&
+               (websiteUri.Scheme == Uri.UriSchemeHttps || websiteUri.Scheme == Uri.UriSchemeHttp) &&
+               string.Equals(uri.Scheme, websiteUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(uri.Host, websiteUri.Host, StringComparison.OrdinalIgnoreCase) &&
+               uri.Port == websiteUri.Port;
+    }
+
+    /// <summary>
+    /// Resolves the CORS policy the way CorsMiddleware does (endpoint metadata first, then the default policy)
+    /// because the middleware only writes Access-Control-Allow-Origin when the response starts.
+    /// </summary>
+    private async Task<bool> IsAllowedByCorsPolicyWithCredentialsAsync(string origin)
+    {
+        if (corsPolicyProvider == null)
+        {
+            return false;
+        }
+
+        var corsMetadata = HttpContext.GetEndpoint()?.Metadata.GetMetadata<ICorsMetadata>();
+        if (corsMetadata is IDisableCorsAttribute)
+        {
+            return false;
+        }
+
+        var policy = (corsMetadata as ICorsPolicyMetadata)?.Policy ??
+                     await corsPolicyProvider.GetPolicyAsync(HttpContext, (corsMetadata as IEnableCorsAttribute)?.PolicyName);
+
+        return policy is { AllowAnyOrigin: false, SupportsCredentials: true } &&
+               policy.IsOriginAllowed(origin);
+    }
+
+    private bool IsCorsApprovedOrigin(string? origin)
+    {
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            return false;
+        }
+
+        var allowedOrigin = Response.Headers.AccessControlAllowOrigin.ToString().Trim();
+        return !string.IsNullOrEmpty(allowedOrigin) &&
+               !string.Equals(allowedOrigin, "*", StringComparison.Ordinal) &&
+               string.Equals(allowedOrigin, origin.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsHttpsRequest()
+        => Request.IsHttps || string.Equals(Request.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+
+    private IActionResult? CheckMutationRateLimit(Guid customerId, string action, int maxAttempts, TimeSpan window)
+    {
+        if (rateLimiter == null)
+        {
+            return null;
+        }
+
+        var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+        var ipLimit = rateLimiter.TryAcquire($"account-mutation-ip:{clientIp}", 60, TimeSpan.FromMinutes(1));
+        if (!ipLimit.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Too many requests. Please try again later." });
+        }
+
+        var customerLimit = rateLimiter.TryAcquire($"account:{action}:{customerId}", maxAttempts, window);
+        if (!customerLimit.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Too many requests. Please try again later." });
+        }
+
+        return null;
     }
 
     private async Task<Customer?> GetCurrentCustomerAsync(CancellationToken ct)

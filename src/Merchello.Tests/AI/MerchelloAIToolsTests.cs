@@ -61,6 +61,7 @@ public class MerchelloAIToolsTests
         var mock = new Mock<IMerchelloAIToolAuthorizer>();
         mock.Setup(a => a.CanAccessMerchello()).Returns(allowed);
         mock.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(allowed);
+        mock.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(allowed);
         return mock.Object;
     }
 
@@ -520,6 +521,7 @@ public class MerchelloAIToolsTests
         authorizer.Setup(a => a.CanAccessMerchello()).Returns(true);
         authorizer.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(false);
         authorizer.Setup(a => a.HasPermission(Merchello.Core.Authorization.MerchelloPermissions.Customers.Read)).Returns(true);
+        authorizer.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var services = new ServiceCollection();
         services.AddScoped(_ => authorizer.Object);

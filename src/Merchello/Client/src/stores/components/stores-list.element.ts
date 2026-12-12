@@ -94,6 +94,15 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     return this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
   }
 
+  /** Creating and archiving stores and editing domains, catalogue and warehouse scoping are Administrator-only on the server. */
+  private get _isAdmin(): boolean {
+    return this.#permissions.isAdmin();
+  }
+
+  private get _canReadCatalog(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.catalogRead);
+  }
+
   private get _canManageProviders(): boolean {
     return this.#permissions.has(MERCHELLO_PERMISSIONS.providersManage);
   }
@@ -108,12 +117,11 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
   private async _loadInitial(): Promise<void> {
     this._isLoading = true;
-    const [storesResult, warehousesResult, optionsResult, productsResult, currenciesResult, countriesResult] =
+    const [storesResult, warehousesResult, optionsResult, currenciesResult, countriesResult] =
       await Promise.all([
         MerchelloApi.getStores(true),
         MerchelloApi.getWarehousesList(),
         MerchelloApi.getStoreManagementOptions(),
-        MerchelloApi.getProducts({ page: 1, pageSize: 200, ignoreStoreCatalogFilter: true }),
         MerchelloApi.getCurrencies(),
         MerchelloApi.getCountries(),
       ]);
@@ -136,20 +144,6 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     this._umbracoRoots = optionsResult.data?.umbracoRoots ?? [];
     this._currencies = currenciesResult.data ?? [];
     this._countries = countriesResult.data ?? [];
-
-    const infoMap: Record<string, { name: string; sku?: string | null; productTypeName?: string | null }> = {
-      ...this._productInfoByRootId,
-    };
-    for (const item of productsResult.data?.items ?? []) {
-      if (item.productRootId && item.rootName) {
-        infoMap[item.productRootId.toLowerCase()] = {
-          name: item.rootName,
-          sku: item.sku,
-          productTypeName: item.productTypeName,
-        };
-      }
-    }
-    this._productInfoByRootId = infoMap;
 
     if (this._selectedStore) {
       await this._selectStore(this._selectedStore.id, false);
@@ -197,6 +191,22 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     this._editProductRootIds = [...(data.assignedProductRootIds ?? [])];
     this._editRestrictWarehouses = data.restrictWarehousesToAssigned;
     this._editWarehouseIds = [...(data.assignedWarehouseIds ?? [])];
+
+    if (data.assignedProducts && data.assignedProducts.length > 0) {
+      const infoMap: Record<string, { name: string; sku?: string | null; productTypeName?: string | null }> = {
+        ...this._productInfoByRootId,
+      };
+      for (const product of data.assignedProducts) {
+        if (product.productRootId && product.name) {
+          infoMap[product.productRootId.toLowerCase()] = {
+            name: product.name,
+            sku: product.sku,
+            productTypeName: product.productTypeName,
+          };
+        }
+      }
+      this._productInfoByRootId = infoMap;
+    }
 
     if (isDifferentStore) {
       await this.updateComplete;
@@ -303,7 +313,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handlePickCatalogProducts(): Promise<void> {
-    if (!this.#modalManager || !this._selectedStore) return;
+    if (!this.#modalManager || !this._selectedStore || !this._canReadCatalog) return;
     const modal = this.#modalManager.open(this, MERCHELLO_PRODUCT_PICKER_MODAL, {
       data: {
         config: {
@@ -750,7 +760,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
         <uui-box headline=${localizeTerm(this, "merchelloStores_storefrontsCount", "Storefronts (%0%)", activeCount)}>
           <div slot="header-actions" class="header-actions">
-            ${this._canWriteSettings
+            ${this._isAdmin
               ? html`
                   <uui-button
                     look=${this._showCreateForm ? "secondary" : "primary"}
@@ -856,7 +866,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                                   </uui-button>
                                 `
                               : nothing}
-                            ${this._canWriteSettings && !store.isDefault && store.isActive
+                            ${this._isAdmin && !store.isDefault && store.isActive
                               ? html`
                                   <uui-button
                                     compact
@@ -1558,7 +1568,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                           <uui-toggle
                             label=${primaryLabel}
                             .checked=${domain.isPrimary}
-                            ?disabled=${!this._canWriteSettings}
+                            ?disabled=${!this._isAdmin}
                             @change=${(e: Event) => {
                               const checked = (e.target as HTMLInputElement).checked;
                               this._editDomains = this._editDomains.map((d, idx) => ({
@@ -1567,7 +1577,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                               }));
                             }}
                           ></uui-toggle>
-                          ${this._canWriteSettings
+                          ${this._isAdmin
                             ? html`
                                 <uui-button
                                   compact
@@ -1592,7 +1602,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                             label=${hostnameLabel}
                             placeholder=${localizeTerm(this, "merchelloStores_hostnamePlaceholderEdit", "Any host (or shop.example.com)")}
                             .value=${domain.hostname ?? ""}
-                            ?disabled=${!this._canWriteSettings}
+                            ?disabled=${!this._isAdmin}
                             @input=${(e: Event) => {
                               const next = [...this._editDomains];
                               next[index] = { ...next[index], hostname: (e.target as HTMLInputElement).value };
@@ -1606,7 +1616,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                             label=${pathPrefixLabel}
                             placeholder="/uk"
                             .value=${domain.pathPrefix ?? ""}
-                            ?disabled=${!this._canWriteSettings}
+                            ?disabled=${!this._isAdmin}
                             @input=${(e: Event) => {
                               const next = [...this._editDomains];
                               next[index] = { ...next[index], pathPrefix: (e.target as HTMLInputElement).value };
@@ -1620,7 +1630,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                             label=${cultureLabel}
                             placeholder="en-GB"
                             .value=${domain.culture ?? ""}
-                            ?disabled=${!this._canWriteSettings}
+                            ?disabled=${!this._isAdmin}
                             @input=${(e: Event) => {
                               const next = [...this._editDomains];
                               next[index] = { ...next[index], culture: (e.target as HTMLInputElement).value };
@@ -1630,7 +1640,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                         </div>
                         <div class="field">
                           <label>${umbracoSiteRootLabel}</label>
-                          ${this._canWriteSettings
+                          ${this._isAdmin
                             ? html`
                                 <uui-select
                                   label=${umbracoSiteRootLabel}
@@ -1658,7 +1668,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
               </div>
             `}
 
-        ${this._canWriteSettings
+        ${this._isAdmin
           ? html`
               <div class="form-actions form-actions-between">
                 <uui-button
@@ -1719,7 +1729,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 "Restrict warehouses to assigned list",
               )}
               .checked=${this._editRestrictWarehouses}
-              ?disabled=${!this._canWriteSettings}
+              ?disabled=${!this._isAdmin}
               @change=${(e: Event) => {
                 this._editRestrictWarehouses = (e.target as HTMLInputElement).checked;
               }}
@@ -1736,7 +1746,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                           <uui-checkbox
                             label=${label}
                             .checked=${checked}
-                            ?disabled=${!this._canWriteSettings || !this._editRestrictWarehouses}
+                            ?disabled=${!this._isAdmin || !this._editRestrictWarehouses}
                             @change=${(e: Event) => {
                               const nextChecked = (e.target as HTMLInputElement).checked;
                               this._editWarehouseIds = nextChecked
@@ -1770,7 +1780,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 "Restrict catalogue to assigned products",
               )}
               .checked=${this._editRestrictCatalog}
-              ?disabled=${!this._canWriteSettings}
+              ?disabled=${!this._isAdmin}
               @change=${(e: Event) => {
                 this._editRestrictCatalog = (e.target as HTMLInputElement).checked;
               }}
@@ -1785,7 +1795,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                   this._editProductRootIds.length,
                 )}
               </span>
-              ${this._canWriteSettings
+              ${this._isAdmin
                 ? html`
                     <div class="row-actions">
                       ${this._editProductRootIds.length > 0
@@ -1804,15 +1814,19 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                             </uui-button>
                           `
                         : nothing}
-                      <uui-button
-                        compact
-                        look="secondary"
-                        label=${selectProductsLabel}
-                        ?disabled=${!this._editRestrictCatalog || this._isBusy}
-                        @click=${() => void this._handlePickCatalogProducts()}
-                      >
-                        ${selectProductsLabel}
-                      </uui-button>
+                      ${this._canReadCatalog
+                        ? html`
+                            <uui-button
+                              compact
+                              look="secondary"
+                              label=${selectProductsLabel}
+                              ?disabled=${!this._editRestrictCatalog || this._isBusy}
+                              @click=${() => void this._handlePickCatalogProducts()}
+                            >
+                              ${selectProductsLabel}
+                            </uui-button>
+                          `
+                        : nothing}
                     </div>
                   `
                 : nothing}
@@ -1851,7 +1865,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                               ? html`<span class="sub-code">${metaParts.join(" · ")}</span>`
                               : nothing}
                           </div>
-                          ${this._canWriteSettings
+                          ${this._isAdmin
                             ? html`
                                 <uui-button
                                   compact
@@ -1873,7 +1887,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
           </div>
         </umb-property-layout>
 
-        ${this._canWriteSettings
+        ${this._isAdmin
           ? html`
               <div class="form-actions form-actions-end">
                 <uui-button

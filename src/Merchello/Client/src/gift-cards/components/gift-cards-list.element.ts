@@ -22,6 +22,8 @@ import {
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { getActiveStoreId } from "@stores/services/active-store.store.js";
+import type { PageChangeEventDetail } from "@shared/types/pagination.types.js";
+import "@shared/components/pagination.element.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 
 @customElement("merchello-gift-cards-list")
@@ -35,6 +37,10 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   @state() private _isBusy = false;
   @state() private _search = "";
   @state() private _statusFilter = "";
+  @state() private _page = 1;
+  @state() private _totalItems = 0;
+  @state() private _totalPages = 1;
+  private readonly _pageSize = 25;
   @state() private _showIssueForm = false;
   @state() private _showBulkForm = false;
 
@@ -68,6 +74,9 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
     this._selectedCard = null;
     this._selectedIds = [];
     this._items = [];
+    this._page = 1;
+    this._totalItems = 0;
+    this._totalPages = 1;
     this._oneTimePin = null;
     this._bulkGeneratedResult = null;
     void this._loadGiftCards();
@@ -103,6 +112,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _scheduleSearch(): void {
+    this._page = 1;
     if (this.#searchTimer !== null) {
       window.clearTimeout(this.#searchTimer);
     }
@@ -112,7 +122,14 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
     }, 250);
   }
 
-  private async _loadGiftCards(): Promise<void> {
+  private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    if (e.detail.page === this._page) return;
+    this._page = e.detail.page;
+    this._selectedIds = [];
+    void this._loadGiftCards();
+  }
+
+  private async _loadGiftCards(isPageStepBack = false): Promise<void> {
     if (this.#searchTimer !== null) {
       window.clearTimeout(this.#searchTimer);
       this.#searchTimer = null;
@@ -123,8 +140,8 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       const { data, error } = await MerchelloApi.getGiftCards({
         search: this._search.trim() || undefined,
         status: this._statusFilter ? Number(this._statusFilter) : undefined,
-        page: 1,
-        pageSize: 100,
+        page: this._page,
+        pageSize: this._pageSize,
       });
       if (!this.isConnected || requestId !== this.#loadRequestId) return;
       if (error) {
@@ -134,6 +151,16 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
         return;
       }
       this._items = data?.items ?? [];
+      this._totalItems = data?.totalItems ?? this._items.length;
+      this._totalPages = data?.totalPages ?? Math.max(1, Math.ceil(this._totalItems / this._pageSize));
+
+      // The server does not clamp the page: when the current page was emptied (e.g. its last card left the
+      // active status filter) but cards remain, step back once to the last page that still has rows.
+      if (!isPageStepBack && this._items.length === 0 && this._page > 1 && this._totalItems > 0) {
+        this._page = Math.max(1, Math.min(this._totalPages, this._page - 1));
+        this._selectedIds = [];
+        await this._loadGiftCards(true);
+      }
     } finally {
       if (this.isConnected && requestId === this.#loadRequestId) {
         this._isLoading = false;
@@ -174,6 +201,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleIssueCard(): Promise<void> {
+    if (this._isBusy) return;
     const balance = Number(this._issueBalance);
     if (!Number.isFinite(balance) || balance <= 0) {
       this.#notificationContext?.peek("warning", {
@@ -185,46 +213,50 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       return;
     }
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.createGiftCard({
-      initialBalance: balance,
-      recipientEmail: this._issueEmail.trim() || null,
-      recipientName: this._issueName.trim() || null,
-      personalMessage: this._issueMessage.trim() || null,
-      generatePin: this._issueGeneratePin,
-      activateImmediately: this._issueActivateNow,
-    });
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
+    try {
+      const { data, error } = await MerchelloApi.createGiftCard({
+        initialBalance: balance,
+        recipientEmail: this._issueEmail.trim() || null,
+        recipientName: this._issueName.trim() || null,
+        personalMessage: this._issueMessage.trim() || null,
+        generatePin: this._issueGeneratePin,
+        activateImmediately: this._issueActivateNow,
+      });
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloGiftCards_issueFailed", "Failed to issue gift card"),
+            message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this._oneTimePin = data.generatedPin ?? null;
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloGiftCards_issueFailed", "Failed to issue gift card"),
-          message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          headline: localizeTerm(this, "merchelloGiftCards_issuedHeadline", "Gift card issued"),
+          message: data.generatedPin
+            ? localizeTerm(
+                this,
+                "merchelloGiftCards_issuedWithPinMessage",
+                "Code: %0% (PIN: %1% — shown once)",
+                data.code,
+                data.generatedPin,
+              )
+            : localizeTerm(this, "merchelloGiftCards_issuedMessage", "Code: %0%", data.code),
         },
       });
-      return;
+      this._showIssueForm = false;
+      this._selectedCard = data;
+      await this._loadGiftCards();
+    } finally {
+      this._isBusy = false;
     }
-    this._oneTimePin = data.generatedPin ?? null;
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloGiftCards_issuedHeadline", "Gift card issued"),
-        message: data.generatedPin
-          ? localizeTerm(
-              this,
-              "merchelloGiftCards_issuedWithPinMessage",
-              "Code: %0% (PIN: %1% — shown once)",
-              data.code,
-              data.generatedPin,
-            )
-          : localizeTerm(this, "merchelloGiftCards_issuedMessage", "Code: %0%", data.code),
-      },
-    });
-    this._showIssueForm = false;
-    this._selectedCard = data;
-    await this._loadGiftCards();
   }
 
   private async _handleBulkGenerate(): Promise<void> {
+    if (this._isBusy) return;
     const count = Number(this._bulkCount);
     const balance = Number(this._bulkBalance);
     if (!Number.isFinite(count) || count < 1 || !Number.isFinite(balance) || balance <= 0) {
@@ -241,43 +273,46 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       return;
     }
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.bulkGenerateGiftCards({
-      count,
-      initialBalance: balance,
-      batchNumber: this._bulkBatch.trim() || null,
-      generatePin: this._bulkGeneratePin,
-      activateImmediately: true,
-    });
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
+    try {
+      const { data, error } = await MerchelloApi.bulkGenerateGiftCards({
+        count,
+        initialBalance: balance,
+        batchNumber: this._bulkBatch.trim() || null,
+        generatePin: this._bulkGeneratePin,
+        activateImmediately: true,
+      });
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloGiftCards_bulkFailed", "Bulk generation failed"),
+            message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this._bulkGeneratedResult = data;
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloGiftCards_bulkFailed", "Bulk generation failed"),
-          message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          headline: localizeTerm(this, "merchelloGiftCards_batchGeneratedHeadline", "Batch generated"),
+          message: localizeTerm(
+            this,
+            "merchelloGiftCards_batchGeneratedMessage",
+            "Created %0% gift cards in batch %1%.",
+            data.generatedCount,
+            data.batchNumber,
+          ),
         },
       });
-      return;
+      this._showBulkForm = false;
+      await this._loadGiftCards();
+    } finally {
+      this._isBusy = false;
     }
-    this._bulkGeneratedResult = data;
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloGiftCards_batchGeneratedHeadline", "Batch generated"),
-        message: localizeTerm(
-          this,
-          "merchelloGiftCards_batchGeneratedMessage",
-          "Created %0% gift cards in batch %1%.",
-          data.generatedCount,
-          data.batchNumber,
-        ),
-      },
-    });
-    this._showBulkForm = false;
-    await this._loadGiftCards();
   }
 
   private async _handleReload(): Promise<void> {
-    if (!this._selectedCard) return;
+    if (this._isBusy || !this._selectedCard) return;
     const amount = Number(this._reloadAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       this.#notificationContext?.peek("warning", {
@@ -289,33 +324,36 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       return;
     }
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.reloadGiftCard(this._selectedCard.id, {
-      amount,
-      description: localizeTerm(this, "merchelloGiftCards_backofficeReloadDescription", "Backoffice reload"),
-    });
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
+    try {
+      const { data, error } = await MerchelloApi.reloadGiftCard(this._selectedCard.id, {
+        amount,
+        description: localizeTerm(this, "merchelloGiftCards_backofficeReloadDescription", "Backoffice reload"),
+      });
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloGiftCards_reloadFailed", "Reload failed"),
+            message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this._selectedCard = data;
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloGiftCards_reloadFailed", "Reload failed"),
-          message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          headline: localizeTerm(this, "merchelloGiftCards_balanceReloadedHeadline", "Balance reloaded"),
+          message: localizeTerm(this, "merchelloGiftCards_balanceReloadedMessage", "Gift card balance updated."),
         },
       });
-      return;
+      await this._loadGiftCards();
+    } finally {
+      this._isBusy = false;
     }
-    this._selectedCard = data;
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloGiftCards_balanceReloadedHeadline", "Balance reloaded"),
-        message: localizeTerm(this, "merchelloGiftCards_balanceReloadedMessage", "Gift card balance updated."),
-      },
-    });
-    await this._loadGiftCards();
   }
 
   private async _handleAdjust(): Promise<void> {
-    if (!this._selectedCard) return;
+    if (this._isBusy || !this._selectedCard) return;
     const deltaAmount = Number(this._adjustAmount);
     if (!Number.isFinite(deltaAmount) || deltaAmount === 0 || !this._adjustReason.trim()) {
       this.#notificationContext?.peek("warning", {
@@ -327,35 +365,40 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       return;
     }
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.adjustGiftCardBalance(this._selectedCard.id, {
-      deltaAmount,
-      reason: this._adjustReason.trim(),
-    });
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
+    try {
+      const { data, error } = await MerchelloApi.adjustGiftCardBalance(this._selectedCard.id, {
+        deltaAmount,
+        reason: this._adjustReason.trim(),
+      });
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloGiftCards_adjustFailed", "Adjustment failed"),
+            message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this._selectedCard = data;
+      this._adjustAmount = "";
+      this._adjustReason = "";
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloGiftCards_adjustFailed", "Adjustment failed"),
-          message: error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          headline: localizeTerm(this, "merchelloGiftCards_balanceAdjustedHeadline", "Balance adjusted"),
+          message: localizeTerm(this, "merchelloGiftCards_balanceAdjustedMessage", "Gift card adjustment recorded."),
         },
       });
-      return;
+      await this._loadGiftCards();
+    } finally {
+      this._isBusy = false;
     }
-    this._selectedCard = data;
-    this._adjustAmount = "";
-    this._adjustReason = "";
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloGiftCards_balanceAdjustedHeadline", "Balance adjusted"),
-        message: localizeTerm(this, "merchelloGiftCards_balanceAdjustedMessage", "Gift card adjustment recorded."),
-      },
-    });
-    await this._loadGiftCards();
   }
 
   private async _handleLifecycle(action: "activate" | "suspend" | "cancel"): Promise<void> {
-    if (!this._selectedCard) return;
+    if (this._isBusy || !this._selectedCard) return;
+    const cardId = this._selectedCard.id;
+    const maskedCode = this._selectedCard.maskedCode;
     if ((action === "suspend" || action === "cancel") && this.#modalManager) {
       const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
@@ -369,13 +412,13 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                   this,
                   "merchelloGiftCards_suspendConfirm",
                   "Suspend gift card %0%? It cannot be redeemed while suspended.",
-                  this._selectedCard.maskedCode,
+                  maskedCode,
                 )
               : localizeTerm(
                   this,
                   "merchelloGiftCards_cancelConfirm",
                   "Permanently cancel gift card %0%? Any remaining balance will no longer be redeemable.",
-                  this._selectedCard.maskedCode,
+                  maskedCode,
                 ),
           confirmLabel:
             action === "suspend"
@@ -391,44 +434,48 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       }
     }
 
+    if (this._isBusy || !this.isConnected) return;
     this._isBusy = true;
-    const res =
-      action === "activate"
-        ? await MerchelloApi.activateGiftCard(this._selectedCard.id)
-        : action === "suspend"
-          ? await MerchelloApi.suspendGiftCard(
-              this._selectedCard.id,
-              localizeTerm(this, "merchelloGiftCards_suspendedInBackoffice", "Suspended in Backoffice"),
-            )
-          : await MerchelloApi.cancelGiftCard(
-              this._selectedCard.id,
-              localizeTerm(this, "merchelloGiftCards_cancelledInBackoffice", "Cancelled in Backoffice"),
-            );
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (res.error || !res.data) {
-      this.#notificationContext?.peek("danger", {
+    try {
+      const res =
+        action === "activate"
+          ? await MerchelloApi.activateGiftCard(cardId)
+          : action === "suspend"
+            ? await MerchelloApi.suspendGiftCard(
+                cardId,
+                localizeTerm(this, "merchelloGiftCards_suspendedInBackoffice", "Suspended in Backoffice"),
+              )
+            : await MerchelloApi.cancelGiftCard(
+                cardId,
+                localizeTerm(this, "merchelloGiftCards_cancelledInBackoffice", "Cancelled in Backoffice"),
+              );
+      if (!this.isConnected) return;
+      if (res.error || !res.data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloCommon_actionFailed", "Action failed"),
+            message: res.error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this._selectedCard = res.data;
+      const successHeadline =
+        action === "activate"
+          ? localizeTerm(this, "merchelloGiftCards_activatedHeadline", "Gift card activated")
+          : action === "suspend"
+            ? localizeTerm(this, "merchelloGiftCards_suspendedHeadline", "Gift card suspended")
+            : localizeTerm(this, "merchelloGiftCards_cancelledHeadline", "Gift card cancelled");
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloCommon_actionFailed", "Action failed"),
-          message: res.error?.message ?? localizeTerm(this, "merchelloGiftCards_unknownError", "Unknown error"),
+          headline: successHeadline,
+          message: localizeTerm(this, "merchelloGiftCards_statusUpdatedMessage", "Gift card status updated."),
         },
       });
-      return;
+      await this._loadGiftCards();
+    } finally {
+      this._isBusy = false;
     }
-    this._selectedCard = res.data;
-    const successHeadline =
-      action === "activate"
-        ? localizeTerm(this, "merchelloGiftCards_activatedHeadline", "Gift card activated")
-        : action === "suspend"
-          ? localizeTerm(this, "merchelloGiftCards_suspendedHeadline", "Gift card suspended")
-          : localizeTerm(this, "merchelloGiftCards_cancelledHeadline", "Gift card cancelled");
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: successHeadline,
-        message: localizeTerm(this, "merchelloGiftCards_statusUpdatedMessage", "Gift card status updated."),
-      },
-    });
-    await this._loadGiftCards();
   }
 
   override render() {
@@ -451,6 +498,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
               .value=${this._statusFilter}
               @change=${(e: Event) => {
                 this._statusFilter = (e.target as HTMLSelectElement).value;
+                this._page = 1;
                 void this._loadGiftCards();
               }}
             >
@@ -610,6 +658,16 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                         `,
                       )}
                     </uui-table>
+                    <merchello-pagination
+                      .state=${{
+                        page: this._page,
+                        pageSize: this._pageSize,
+                        totalItems: this._totalItems,
+                        totalPages: this._totalPages,
+                      }}
+                      ?disabled=${this._isLoading || this._isBusy}
+                      @page-change=${this._handlePageChange}
+                    ></merchello-pagination>
                   `}
           </uui-box>
 

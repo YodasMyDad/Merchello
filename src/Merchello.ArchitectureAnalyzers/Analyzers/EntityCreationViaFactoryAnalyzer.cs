@@ -29,7 +29,29 @@ public sealed class EntityCreationViaFactoryAnalyzer : DiagnosticAnalyzer
         "Supplier",
         "Discount",
         "DownloadLink",
-        "SavedPaymentMethod"
+        "SavedPaymentMethod",
+        // P2-P5 factory-backed domain entities
+        "GiftCard",
+        "DraftOrder",
+        "Subscription",
+        "MerchelloStore",
+        "Market",
+        "PriceList",
+        "UpsellRule",
+        "CustomerSegment",
+        "CustomerAddress",
+        "DocumentTemplate",
+        "CustomOrderStatus",
+        "ShippingOption",
+        "McpActionProposal",
+        "AuditTrailEntry",
+        "ProductCollection",
+        "ProductType",
+        "ProductFilter",
+        "ProductFilterGroup",
+        "InventoryMovement",
+        "ProductFeed",
+        "ProductBundle"
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics

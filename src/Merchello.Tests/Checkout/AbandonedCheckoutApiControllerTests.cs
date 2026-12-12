@@ -106,7 +106,7 @@ public class AbandonedCheckoutApiControllerTests
             .Setup(x => x.GetByIdAsync(checkoutId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(checkout);
         _abandonedCheckoutServiceMock
-            .Setup(x => x.GenerateRecoveryLinkAsync(checkoutId, false, It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetExistingRecoveryLinkAsync(checkoutId, It.IsAny<CancellationToken>()))
             .ReturnsAsync("https://example.com/checkout/recover/existing-token");
 
         var result = await _controller.GetRecoveryLink(checkoutId, CancellationToken.None);
@@ -115,10 +115,10 @@ public class AbandonedCheckoutApiControllerTests
         var payload = ok.Value.ShouldBeOfType<RegenerateRecoveryLinkResultDto>();
         payload.RecoveryLink.ShouldBe("https://example.com/checkout/recover/existing-token");
         _abandonedCheckoutServiceMock.Verify(
-            x => x.GenerateRecoveryLinkAsync(checkoutId, false, It.IsAny<CancellationToken>()),
+            x => x.GetExistingRecoveryLinkAsync(checkoutId, It.IsAny<CancellationToken>()),
             Times.Once);
         _abandonedCheckoutServiceMock.Verify(
-            x => x.GenerateRecoveryLinkAsync(checkoutId, true, It.IsAny<CancellationToken>()),
+            x => x.GenerateRecoveryLinkAsync(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 

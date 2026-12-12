@@ -1,5 +1,6 @@
 @model Merchello.Site.Shared.Components.ProductAddonSelector.ProductAddonSelectorViewModel
 @using System.Globalization
+@using Merchello.Site.Shared.Helpers
 
 @{
     var priceFormat = $"N{Model.DecimalPlaces}";
@@ -106,7 +107,7 @@ else
                                         :aria-pressed="isAddonSelected('@Model.OptionId', '@value.Id')"
                                         aria-label="@Model.Name: @value.Name@priceLabel"
                                         title="@value.Name@priceLabel"
-                                        style="background-color: @(value.HexValue ?? "#ccc");"
+                                        style="background-color: @(StorefrontSiteHelper.SanitizeCssHexColor(value.HexValue));"
                                         @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
                                     <span class="visually-hidden">@value.Name@priceLabel</span>
                                 </button>
@@ -129,7 +130,7 @@ else
                                 :aria-pressed="isAddonSelected('@Model.OptionId', '@value.Id')"
                                 aria-label="@Model.Name: @value.Name@priceLabel"
                                 title="@value.Name@priceLabel"
-                                style="background-color: @(value.HexValue ?? "#ccc");"
+                                style="background-color: @(StorefrontSiteHelper.SanitizeCssHexColor(value.HexValue));"
                                 @@click="toggleAddon('@Model.OptionId', '@value.Id', @FormatJsDecimal(value.PriceAdjustment), @FormatJsDecimal(value.DisplayPriceAdjustment), !isAddonSelected('@Model.OptionId', '@value.Id'), @Html.Raw(isMultiSelectJs))">
                             <span class="visually-hidden">@value.Name@priceLabel</span>
                         </button>

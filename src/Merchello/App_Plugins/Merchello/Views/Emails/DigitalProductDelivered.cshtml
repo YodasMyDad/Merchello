@@ -6,7 +6,7 @@
 @inject IMerchelloStoreSettingsService StoreSettingsService
 @model EmailModel<DigitalProductDeliveredNotification>
 @{
-    var theme = StoreSettingsService.GetRuntimeSettings().Email.Theme;
+    var theme = (await StoreSettingsService.GetRuntimeSettingsAsync()).Email.Theme;
     var invoice = Model.Notification.Invoice;
     var customerName = !string.IsNullOrWhiteSpace(invoice.BillingAddress?.Name)
         ? invoice.BillingAddress.Name

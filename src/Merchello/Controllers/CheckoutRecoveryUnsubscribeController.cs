@@ -5,6 +5,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Models;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,8 @@ namespace Merchello.Controllers;
 /// for abandoned-cart recovery emails at /checkout/recovery/unsubscribe.
 /// </summary>
 [Route("checkout/recovery/unsubscribe")]
+[Route("{storePrefix}/checkout/recovery/unsubscribe")]
+[Route("{storePrefix1}/{storePrefix2}/checkout/recovery/unsubscribe")]
 public class CheckoutRecoveryUnsubscribeController(
     IAbandonedCheckoutService abandonedCheckoutService,
     IOptions<CheckoutSettings> checkoutSettings,
@@ -35,6 +38,9 @@ public class CheckoutRecoveryUnsubscribeController(
     {
         var (effectiveCheckout, effectiveStore) = await ResolveSettingsAsync(ct);
 
+        var storeHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext);
+        var checkoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext);
+
         if (string.IsNullOrWhiteSpace(token))
         {
             return View("Checkout/RecoveryUnsubscribe", new CheckoutRecoveryUnsubscribeViewModel(
@@ -43,7 +49,11 @@ public class CheckoutRecoveryUnsubscribeController(
                 token: null,
                 isProcessed: true,
                 isSuccess: false,
-                message: "This unsubscribe link is missing a valid token."));
+                message: "This unsubscribe link is missing a valid token.")
+            {
+                StoreHomeUrl = storeHomeUrl,
+                CheckoutBaseUrl = checkoutBaseUrl
+            });
         }
 
         return View("Checkout/RecoveryUnsubscribe", new CheckoutRecoveryUnsubscribeViewModel(
@@ -52,7 +62,11 @@ public class CheckoutRecoveryUnsubscribeController(
             token: token,
             isProcessed: false,
             isSuccess: false,
-            message: "Click the button below to stop receiving abandoned-cart reminder emails."));
+            message: "Click the button below to stop receiving abandoned-cart reminder emails.")
+        {
+            StoreHomeUrl = storeHomeUrl,
+            CheckoutBaseUrl = checkoutBaseUrl
+        });
     }
 
     /// <summary>
@@ -98,7 +112,11 @@ public class CheckoutRecoveryUnsubscribeController(
             isProcessed: true,
             isSuccess: result.Success,
             message: result.Message,
-            maskedEmail: result.MaskedEmail));
+            maskedEmail: result.MaskedEmail)
+        {
+            StoreHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext),
+            CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext)
+        });
     }
 
     private async Task<(CheckoutSettings Checkout, StoreSettings Store)> ResolveSettingsAsync(CancellationToken ct)

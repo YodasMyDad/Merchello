@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Potvrda postavljanja trezora nije uspjela.",
     "noVaultedMethodAvailable": "Nema dostupnog spremljenog načina plaćanja.",
     "failedToChargeVaultedMethod": "Naplata spremljenog načina plaćanja nije uspjela.",
-    "failedToDeleteVaultedMethod": "Brisanje spremljenog načina plaćanja nije uspjelo"
+    "failedToDeleteVaultedMethod": "Brisanje spremljenog načina plaćanja nije uspjelo",
+    "testDisabledLiveMode": "Omogućite testni način rada u postavkama pružatelja prije pokretanja testova.",
+    "liveModeTestingBlocked": "Testiranje je onemogućeno dok je ovaj pružatelj u produkcijskom načinu rada. Omogućite testni način rada u postavkama pružatelja."
   },
   "merchelloTax": {
     "loadingProviders": "Učitavanje pružatelja poreznih usluga...",

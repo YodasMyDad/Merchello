@@ -33,13 +33,18 @@ public class PriceResolutionService(
         var qty = Math.Max(1, request.Quantity);
         var nowUtc = DateTime.UtcNow;
 
-        // Resolve active Market (explicit MarketId or country lookup)
+        // Resolve active Market (explicit MarketId or country lookup); discard inactive markets.
         Market? market = null;
         if (request.MarketId.HasValue && request.MarketId.Value != Guid.Empty)
         {
             market = await marketService.GetMarketByIdAsync(request.MarketId.Value, ct);
+            if (market is { IsActive: false })
+            {
+                market = null;
+            }
         }
-        else if (!string.IsNullOrWhiteSpace(request.CountryCode))
+
+        if (market == null && !string.IsNullOrWhiteSpace(request.CountryCode))
         {
             market = await marketService.ResolveMarketForCountryAsync(request.CountryCode, ct);
         }

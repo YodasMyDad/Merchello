@@ -413,7 +413,7 @@ public class TaxJarTaxProvider(
             {
                 shippingForTaxJar /= 1m + (effectiveHomeShippingRate.Value / 100m);
             }
-            else
+            else if (!effectiveHomeShippingRate.HasValue)
             {
                 _logger?.LogWarning(
                     "TaxJar API v2 expects tax-exclusive shipping, but ShippingPricesIncludeTax=true was requested without a home tax rate.");
@@ -958,9 +958,9 @@ public class TaxJarTaxProvider(
 
     private static decimal? ResolveEffectiveHomeShippingRate(TaxCalculationRequest request)
     {
-        if (request.HomeTaxRate is > 0m)
+        if (request.HomeTaxRate.HasValue)
         {
-            return request.HomeTaxRate.Value;
+            return Math.Max(0m, request.HomeTaxRate.Value);
         }
 
         if (request.HomeTaxRatesByGroup == null ||

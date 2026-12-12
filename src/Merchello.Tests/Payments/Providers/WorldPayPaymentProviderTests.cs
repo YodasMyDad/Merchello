@@ -485,10 +485,11 @@ public class WorldPayPaymentProviderTests
     public async Task ValidateWebhookAsync_VerifiesEventSignatureWithKeyRotationAndLegacyFallback()
     {
         const string secret = "wp_rotation_secret_key";
-        const string payload = """
+        var freshTimestamp = DateTimeOffset.UtcNow.ToString("O");
+        var payload = $$"""
             {
               "eventId": "evt-001",
-              "eventTimestamp": "2026-01-01T00:00:00Z",
+              "eventTimestamp": "{{freshTimestamp}}",
               "eventDetails": {
                 "classification": "information",
                 "type": "sentForSettlement",

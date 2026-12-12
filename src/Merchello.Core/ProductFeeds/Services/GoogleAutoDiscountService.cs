@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -18,6 +19,14 @@ public class GoogleAutoDiscountService(
     private const string CacheKey = "merchello:google-auto-discount:public-keys";
     private const string CacheTag = "merchello:google-auto-discount";
     private static readonly TimeSpan KeyCacheTtl = TimeSpan.FromHours(24);
+    private static readonly TimeSpan ForceRefreshCooldown = TimeSpan.FromMinutes(5);
+    private static readonly SemaphoreSlim RefreshGate = new(1, 1);
+    private static readonly ConcurrentDictionary<string, long> LastForceRefreshTicksByUrl = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void ResetRefreshCooldownForTesting()
+    {
+        LastForceRefreshTicksByUrl.Clear();
+    }
 
     private sealed record CachedPublicKeySet(
         Dictionary<string, string> KeysByKid,
@@ -162,11 +171,7 @@ public class GoogleAutoDiscountService(
             return false;
         }
 
-        logger.LogInformation(
-            "Google auto discount JWT key '{Kid}' not found in cached JWKS; refreshing public keys once.",
-            kid ?? "(none)");
-
-        var refreshedKeySet = await GetPublicKeySetAsync(forceRefresh: true, ct);
+        var refreshedKeySet = await GetPublicKeySetAsync(forceRefresh: true, ct, kid);
         if (refreshedKeySet == null)
         {
             return false;
@@ -215,29 +220,90 @@ public class GoogleAutoDiscountService(
         return (false, true);
     }
 
-    private async Task<CachedPublicKeySet?> GetPublicKeySetAsync(bool forceRefresh, CancellationToken ct)
+    private async Task<CachedPublicKeySet?> GetPublicKeySetAsync(bool forceRefresh, CancellationToken ct, string? triggerKid = null)
     {
         try
         {
-            if (forceRefresh)
+            if (!forceRefresh)
             {
-                await cacheService.RemoveAsync(CacheKey, ct);
+                return await cacheService.GetOrCreateAsync(
+                    CacheKey,
+                    FetchPublicKeySetAsync,
+                    KeyCacheTtl,
+                    [CacheTag],
+                    ct);
             }
 
-            return await cacheService.GetOrCreateAsync(
-                CacheKey,
-                async token =>
-                {
-                    var client = httpClientFactory.CreateClient("GoogleAutoDiscount");
-                    using var response = await client.GetAsync(settings.Value.GoogleAutoDiscountPublicKeyUrl, token);
-                    response.EnsureSuccessStatusCode();
+            var urlKey = settings.Value.GoogleAutoDiscountPublicKeyUrl ?? string.Empty;
+            var beforeWaitTicks = DateTime.UtcNow.Ticks;
 
-                    var json = await response.Content.ReadAsStringAsync(token);
-                    return ParsePublicKeySet(json);
-                },
-                KeyCacheTtl,
-                [CacheTag],
-                ct);
+            if (IsWithinForceRefreshCooldown(urlKey, beforeWaitTicks, out _))
+            {
+                logger.LogDebug(
+                    "Throttled forced Google auto discount JWKS refresh (within {CooldownSeconds}s cooldown).",
+                    ForceRefreshCooldown.TotalSeconds);
+                return null;
+            }
+
+            await RefreshGate.WaitAsync(ct);
+            try
+            {
+                var nowTicks = DateTime.UtcNow.Ticks;
+                if (IsWithinForceRefreshCooldown(urlKey, nowTicks, out var lastRefreshTicks))
+                {
+                    if (lastRefreshTicks >= beforeWaitTicks)
+                    {
+                        // Another caller just completed a refresh while we waited; reuse the freshly cached keyset.
+                        return await cacheService.GetOrCreateAsync(
+                            CacheKey,
+                            FetchPublicKeySetAsync,
+                            KeyCacheTtl,
+                            [CacheTag],
+                            ct);
+                    }
+
+                    logger.LogDebug(
+                        "Throttled forced Google auto discount JWKS refresh after acquiring gate (within {CooldownSeconds}s cooldown).",
+                        ForceRefreshCooldown.TotalSeconds);
+                    return null;
+                }
+
+                if (LastForceRefreshTicksByUrl.Count >= 64)
+                {
+                    LastForceRefreshTicksByUrl.Clear();
+                }
+
+                // Stamp cooldown before outbound HTTP call so failed/slow fetches cannot amplify traffic.
+                LastForceRefreshTicksByUrl[urlKey] = nowTicks;
+
+                logger.LogInformation(
+                    "Google auto discount JWT key '{Kid}' not found in cached JWKS; refreshing public keys once.",
+                    triggerKid ?? "(none)");
+
+                // Fetch replacement keyset FIRST without evicting the existing valid cache entry.
+                var refreshed = await FetchPublicKeySetAsync(ct);
+                if (refreshed == null || (refreshed.KeysByKid.Count == 0 && refreshed.AllKeys.Count == 0))
+                {
+                    logger.LogWarning(
+                        "Forced Google auto discount JWKS refresh returned no valid keys; preserving existing cached keyset.");
+                    return null;
+                }
+
+                // Swap cached keyset only after receiving a valid replacement response.
+                await cacheService.RemoveAsync(CacheKey, ct);
+                await cacheService.GetOrCreateAsync(
+                    CacheKey,
+                    _ => Task.FromResult<CachedPublicKeySet?>(refreshed),
+                    KeyCacheTtl,
+                    [CacheTag],
+                    ct);
+
+                return refreshed;
+            }
+            finally
+            {
+                RefreshGate.Release();
+            }
         }
         catch (Exception ex)
         {
@@ -245,6 +311,27 @@ public class GoogleAutoDiscountService(
                 settings.Value.GoogleAutoDiscountPublicKeyUrl);
             return null;
         }
+    }
+
+    private async Task<CachedPublicKeySet?> FetchPublicKeySetAsync(CancellationToken token)
+    {
+        var client = httpClientFactory.CreateClient("GoogleAutoDiscount");
+        using var response = await client.GetAsync(settings.Value.GoogleAutoDiscountPublicKeyUrl, token);
+        response.EnsureSuccessStatusCode();
+
+        var json = await response.Content.ReadAsStringAsync(token);
+        return ParsePublicKeySet(json);
+    }
+
+    private static bool IsWithinForceRefreshCooldown(string urlKey, long nowTicks, out long lastRefreshTicks)
+    {
+        if (LastForceRefreshTicksByUrl.TryGetValue(urlKey, out lastRefreshTicks))
+        {
+            return nowTicks - lastRefreshTicks < ForceRefreshCooldown.Ticks;
+        }
+
+        lastRefreshTicks = 0;
+        return false;
     }
 
     private static CachedPublicKeySet? ParsePublicKeySet(string responseBody)

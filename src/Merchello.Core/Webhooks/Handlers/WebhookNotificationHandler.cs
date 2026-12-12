@@ -269,7 +269,7 @@ public class WebhookNotificationHandler(
             payment.AmountInStoreCurrency,
             payment.PaymentSuccess,
             payment.PaymentProviderAlias
-        }, payment.InvoiceId, "Payment", token => ResolvePaymentStoreScopeTargetAsync(payment, token), ct);
+        }, payment.InvoiceId, "Invoice", token => ResolvePaymentStoreScopeTargetAsync(payment, token), ct);
     }
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)
@@ -281,7 +281,7 @@ public class WebhookNotificationHandler(
             notification.RefundPayment.CurrencyCode,
             notification.RefundPayment.AmountInStoreCurrency,
             notification.RefundReason
-        }, notification.RefundPayment.InvoiceId, "Payment", token => ResolvePaymentStoreScopeTargetAsync(notification.RefundPayment, token), ct);
+        }, notification.RefundPayment.InvoiceId, "Invoice", token => ResolvePaymentStoreScopeTargetAsync(notification.RefundPayment, token), ct);
 
     #endregion
 
@@ -1052,6 +1052,16 @@ public class WebhookNotificationHandler(
 
         if (abandonedCheckoutId != Guid.Empty && abandonedCheckoutService != null)
         {
+            var storeIdTask = abandonedCheckoutService.TryGetStoreIdAsync(abandonedCheckoutId, ct);
+            if (storeIdTask != null)
+            {
+                var (found, storeId) = await storeIdTask;
+                if (found)
+                {
+                    return await ResolveEntityStoreScopeTargetAsync(storeId, ct);
+                }
+            }
+
             var abandoned = await abandonedCheckoutService.GetByIdAsync(abandonedCheckoutId, ct);
             if (abandoned != null)
             {

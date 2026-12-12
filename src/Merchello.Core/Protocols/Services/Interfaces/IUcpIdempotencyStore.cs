@@ -17,6 +17,17 @@ public interface IUcpIdempotencyStore
         string requestBodySha256,
         CancellationToken ct = default);
 
+    Task<IdempotencyAcquireResult> AcquireAsync(
+        string protocol,
+        string agentId,
+        string httpMethod,
+        string normalizedPath,
+        string idempotencyKey,
+        string requestBodySha256,
+        Guid? storeId,
+        CancellationToken ct = default) =>
+        AcquireAsync(protocol, agentId, httpMethod, normalizedPath, idempotencyKey, requestBodySha256, ct);
+
     Task CompleteAsync(
         string compositeKeyHash,
         int statusCode,

@@ -8,6 +8,7 @@ using Merchello.Core.Protocols.UCP.Models;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 
@@ -81,7 +82,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         var adjustments = BuildAdjustments(invoice, currency);
         var totals = BuildOrderTotals(invoice, orders, currency);
 
-        var permalinkUrl = $"{publicBaseUrl.TrimEnd('/')}/order/{invoice.Id}";
+        var permalinkUrl = StoreUrlHelper.BuildStorefrontUrl(publicBaseUrl, $"/order/{invoice.Id}");
 
         var payload = new
         {

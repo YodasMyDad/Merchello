@@ -139,4 +139,31 @@ public static class DisplayPriceExtensions
 
         return currencyService.Round(adjustedAmount, displayContext.CurrencyCode);
     }
+
+    /// <summary>
+    /// Computes the catalog-to-display price multiplier accounting for <see cref="StorefrontDisplayContext.CatalogPricesIncludeTax"/>,
+    /// <see cref="StorefrontDisplayContext.DisplayPricesIncTax"/>, and <see cref="StorefrontDisplayContext.ExchangeRate"/>.
+    /// Single source of truth for price range sliders, category chips, and storefront filter UIs.
+    /// </summary>
+    public static decimal GetCatalogPriceDisplayMultiplier(
+        this StorefrontDisplayContext displayContext,
+        decimal taxRate,
+        bool hasMixedTaxRates = false)
+    {
+        decimal taxMultiplier;
+        if (displayContext.CatalogPricesIncludeTax)
+        {
+            taxMultiplier = displayContext.DisplayPricesIncTax || hasMixedTaxRates || taxRate <= 0m
+                ? 1m
+                : 1m / (1m + (taxRate / 100m));
+        }
+        else
+        {
+            taxMultiplier = displayContext.DisplayPricesIncTax && !hasMixedTaxRates && taxRate > 0m
+                ? 1m + (taxRate / 100m)
+                : 1m;
+        }
+
+        return taxMultiplier * displayContext.ExchangeRate;
+    }
 }

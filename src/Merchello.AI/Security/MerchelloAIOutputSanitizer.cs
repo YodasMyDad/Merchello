@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Checkout.Services;
 using Merchello.Core.Mcp.Security;
 
@@ -60,6 +61,108 @@ internal static class MerchelloAIOutputSanitizer
         var redacted = McpOutputFilter.RedactSecrets(markdown);
         return McpUntrustedWrapper.WrapText(redacted);
     }
+
+    internal static JsonNode? WrapUntrustedObject(
+        object? payload,
+        IReadOnlySet<string> untrustedKeys,
+        IReadOnlyCollection<string>? wrapDictionaryPropertiesNamed = null)
+    {
+        if (payload is null)
+        {
+            return null;
+        }
+
+        var node = JsonSerializer.SerializeToNode(payload, CamelCaseOptions);
+        if (node is null)
+        {
+            return null;
+        }
+
+        var dictProps = wrapDictionaryPropertiesNamed is { Count: > 0 }
+            ? new HashSet<string>(wrapDictionaryPropertiesNamed, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        SanitizeJsonNode(node, untrustedKeys, dictProps, insideUntrustedDictionary: false);
+        return node;
+    }
+
+    private static readonly JsonSerializerOptions CamelCaseOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private static void SanitizeJsonNode(
+        JsonNode node,
+        IReadOnlySet<string> untrustedKeys,
+        HashSet<string>? dictProps,
+        bool insideUntrustedDictionary)
+    {
+        if (node is JsonArray array)
+        {
+            for (var i = 0; i < array.Count; i++)
+            {
+                var item = array[i];
+                if (item is null)
+                {
+                    continue;
+                }
+
+                if (insideUntrustedDictionary && item is JsonValue val && val.TryGetValue<string>(out var itemStr))
+                {
+                    if (!IsAlreadyRedactedPlaceholder(itemStr))
+                    {
+                        array[i] = WrapText(itemStr);
+                    }
+                }
+                else
+                {
+                    SanitizeJsonNode(item, untrustedKeys, dictProps, insideUntrustedDictionary);
+                }
+            }
+
+            return;
+        }
+
+        if (node is not JsonObject obj)
+        {
+            return;
+        }
+
+        var keys = obj.Select(kvp => kvp.Key).ToList();
+        foreach (var key in keys)
+        {
+            var value = obj[key];
+            if (value is null)
+            {
+                continue;
+            }
+
+            if (McpOutputFilter.IsSensitiveKeyName(key))
+            {
+                obj[key] = McpOutputFilter.RedactedPlaceholder;
+                continue;
+            }
+
+            var isDictProp = dictProps != null && dictProps.Contains(key);
+            if (value is JsonValue jsonVal && jsonVal.TryGetValue<string>(out var strVal))
+            {
+                if ((insideUntrustedDictionary || untrustedKeys.Contains(key)) &&
+                    !IsAlreadyRedactedPlaceholder(strVal))
+                {
+                    obj[key] = WrapText(strVal);
+                }
+            }
+            else
+            {
+                SanitizeJsonNode(value, untrustedKeys, dictProps, insideUntrustedDictionary || isDictProp);
+            }
+        }
+    }
+
+    private static bool IsAlreadyRedactedPlaceholder(string? value) =>
+        string.IsNullOrWhiteSpace(value) ||
+        string.Equals(value, McpOutputFilter.RedactedPlaceholder, StringComparison.Ordinal) ||
+        value.All(c => c == '*');
 
     internal static Dictionary<string, object?>? SanitizeObjectDictionary(IDictionary<string, object?>? source)
     {

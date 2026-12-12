@@ -10,6 +10,45 @@ permissions:
   contents: read
 
 jobs:
+  repo-hygiene:
+    name: Repo & Marketplace Hygiene
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Verify Umbraco Marketplace manifest and README parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f "umbraco-marketplace.json" ]]; then
+            echo "ERROR: Root umbraco-marketplace.json must not exist (overrides package-specific manifests)."
+            exit 1
+          fi
+
+          cmp -s "umbraco-marketplace-readme-umbraco.community.merchello.md" "src/Merchello/README.md"
+          cmp -s "umbraco-marketplace-readme-umbraco.community.merchello.ai.md" "src/Merchello.AI/README.md"
+          cmp -s "umbraco-marketplace-readme-umbraco.community.merchello.automate.md" "src/Merchello.Automate/README.md"
+          echo "✓ Verified no root umbraco-marketplace.json and byte-for-byte README parity across all 3 pairs."
+
+      - name: Verify security audit reports are never tracked
+        shell: bash
+        run: |
+          set -euo pipefail
+          # audit-reports/ holds local security audit write-ups and is git-ignored; this is a public repository.
+          tracked="$(git ls-files -- ':(icase)audit-reports')"
+          if [[ -n "${tracked}" ]]; then
+            echo "ERROR: audit-reports/ must never be committed to this public repository. Tracked paths:"
+            echo "${tracked}"
+            exit 1
+          fi
+          echo "✓ Verified no tracked files under audit-reports/."
+
+      - name: Self-test release and CI guard scripts
+        shell: bash
+        run: bash scripts/ci/self-test.sh
+
   client-tests:
     name: Client Tests
     runs-on: ubuntu-latest
@@ -23,7 +62,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: src/Merchello/Client/package-lock.json
+          cache-dependency-path: |
+            src/Merchello/Client/package-lock.json
+            src/Merchello.ActionExamples/Client/package-lock.json
 
       - name: Install dependencies
         working-directory: src/Merchello/Client
@@ -39,6 +80,16 @@ jobs:
           npm run build:backoffice
           npm run build:checkout
           npm run build:widgets
+
+      - name: Verify zero .js.map files emitted for production package
+        shell: bash
+        run: bash scripts/ci/assert-no-sourcemaps.sh src/Merchello/wwwroot/App_Plugins/Merchello
+
+      - name: Build ActionExamples client
+        working-directory: src/Merchello.ActionExamples/Client
+        run: |
+          npm ci
+          npm run build
 
   dotnet-tests:
     name: .NET Tests
@@ -56,8 +107,32 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore src/Merchello.sln
 
-      - name: Build solution
-        run: dotnet build src/Merchello.sln -c Release --no-restore
+      - name: Verify packable projects produce .snupkg symbol packages
+        shell: bash
+        run: bash scripts/ci/assert-symbol-packages.sh
+
+      - name: Build solution (warnings as errors)
+        run: dotnet build src/Merchello.sln -c Release --no-restore -warnaserror
+
+      - name: Verify zero pending EF Core model changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet tool install --global dotnet-ef --version 10.*
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef migrations has-pending-model-changes --no-build --configuration Release --project src/Merchello.Core.Sqlite --startup-project src/Merchello.Core.Sqlite
+          dotnet ef migrations has-pending-model-changes --no-build --configuration Release --project src/Merchello.Core.SqlServer --startup-project src/Merchello.Core.SqlServer
+
+      - name: Audit NuGet packages for known vulnerabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(dotnet list src/Merchello.sln package --vulnerable --include-transitive)"
+          echo "${output}"
+          if echo "${output}" | grep -E '^\s*>\s+\S+\s+\S+\s+(High|Critical)\b'; then
+            echo "ERROR: High or Critical vulnerable NuGet package detected."
+            exit 1
+          fi
 
       - name: Run tests
         run: dotnet test src/Merchello.Tests/Merchello.Tests.csproj -c Release --no-build --logger trx --results-directory TestResults
