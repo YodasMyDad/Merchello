@@ -290,17 +290,25 @@ public class MerchelloCheckoutController(
                 HttpContext.Items.Remove("merchello:Basket");
             }
 
-            // Check if we should redirect to custom confirmation URL
+            // Check if we should redirect to custom confirmation URL (defense-in-depth: same-origin or configured store host only)
             if (confirmation != null && !string.IsNullOrWhiteSpace(checkoutSettings.ConfirmationRedirectUrl))
             {
-                var redirectUrl = QueryHelpers.AddQueryString(
-                    checkoutSettings.ConfirmationRedirectUrl,
-                    new Dictionary<string, string?>
-                    {
-                        ["invoiceId"] = confirmation.InvoiceId.ToString(),
-                        ["invoiceNumber"] = confirmation.InvoiceNumber
-                    });
-                return Redirect(redirectUrl);
+                var rawRedirect = checkoutSettings.ConfirmationRedirectUrl.Trim();
+                if (IsSafeConfirmationRedirectTarget(rawRedirect, merchelloSettings.Store.WebsiteUrl, Request.Host.Host))
+                {
+                    var redirectUrl = QueryHelpers.AddQueryString(
+                        rawRedirect,
+                        new Dictionary<string, string?>
+                        {
+                            ["invoiceId"] = confirmation.InvoiceId.ToString(),
+                            ["invoiceNumber"] = confirmation.InvoiceNumber
+                        });
+                    return Redirect(redirectUrl);
+                }
+
+                logger.LogWarning(
+                    "Blocked unsafe off-site ConfirmationRedirectUrl '{RedirectUrl}' on checkout confirmation.",
+                    rawRedirect);
             }
 
             var confirmationDecimalPlaces = 2;
@@ -1188,6 +1196,47 @@ public class MerchelloCheckoutController(
         }
 
         return null;
+    }
+
+    private static bool IsSafeConfirmationRedirectTarget(
+        string url,
+        string? storeWebsiteUrl,
+        string? requestHost)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.Contains('\r') || url.Contains('\n'))
+        {
+            return false;
+        }
+
+        if (url.StartsWith('/'))
+        {
+            return !url.StartsWith("//", StringComparison.Ordinal) &&
+                   !url.StartsWith("/\\", StringComparison.Ordinal) &&
+                   Uri.TryCreate(url, UriKind.Relative, out _);
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+             !uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestHost) &&
+            string.Equals(uri.Host, requestHost, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(storeWebsiteUrl) &&
+            Uri.TryCreate(storeWebsiteUrl.Trim(), UriKind.Absolute, out var websiteUri) &&
+            string.Equals(uri.Host, websiteUri.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>

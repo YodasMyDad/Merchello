@@ -1,6 +1,10 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Dtos;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Helpers;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -11,9 +15,11 @@ using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Reporting.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -25,21 +31,26 @@ public class ReportingService(
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> settings,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IStoreContext? storeContext = null) : IReportingService
+    IStoreContext? storeContext = null,
+    IExchangeRateCache? exchangeRateCache = null,
+    ILogger<ReportingService>? logger = null) : IReportingService
 {
     private const int SqlInClauseChunkSize = 500;
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
     private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
+        => (await GetRuntimeMerchelloSettingsAsync(ct)).StoreCurrencyCode;
+
+    private async Task<MerchelloSettings> GetRuntimeMerchelloSettingsAsync(CancellationToken ct)
     {
         if (_storeSettingsService == null)
         {
-            return _settings.StoreCurrencyCode;
+            return _settings;
         }
 
         var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-        return runtime.Merchello.StoreCurrencyCode;
+        return runtime.Merchello;
     }
 
     public Task<AnalyticsSummaryDto> GetAnalyticsSummaryAsync(
@@ -58,136 +69,216 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var reportingCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        List<AnalyticsInvoiceProjection> rawCurrentInvoices;
+        List<AnalyticsInvoiceProjection> rawComparisonInvoices = [];
+        int currentOrdersFulfilled;
+        int comparisonOrdersFulfilled = 0;
+        HashSet<string> priorReturningEmails;
+        HashSet<string> comparisonPriorEmails = new(StringComparer.OrdinalIgnoreCase);
+        List<DateTime> fulfilledOrders;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Current period invoices (exclude deleted and cancelled)
-            var currentInvoices = await db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
-                .Select(i => new InvoiceSummary(i.Id, i.SubTotalInStoreCurrency ?? i.SubTotal, i.DateCreated, i.BillingAddress.Email))
-                .ToListAsync(cancellationToken);
-
-            // Calculate current metrics
-            var grossSales = currentInvoices.Sum(i => i.SubTotal);
-            var totalOrders = currentInvoices.Count;
-            var currentOrdersFulfilled = await db.Orders
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
-                .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
-                    && o.CompletedDate >= start && o.CompletedDate <= end
-                    && o.Status == OrderStatus.Completed)
-                .CountAsync(cancellationToken);
-
-            // Identify returning customers in current period (ordered prior to start)
-            var currentEmails = currentInvoices
-                .Select(i => i.Email)
-                .Where(e => !string.IsNullOrWhiteSpace(e))
-                .Select(e => e!.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var priorReturningEmails = await GetPriorOrderingEmailsAsync(db, currentEmails, start, cancellationToken);
-            var returningRate = currentEmails.Count > 0
-                ? Math.Round((decimal)priorReturningEmails.Count / currentEmails.Count * 100, 1)
-                : 0m;
-
-            // Comparison metrics (only when comparison is enabled)
-            decimal grossSalesChange = 0;
-            decimal totalOrdersChange = 0;
-            decimal ordersFulfilledChange = 0;
-            decimal returningRateChange = 0;
-
-            if (comparisonRange is { } comp)
+            var dbData = await scope.ExecuteWithContextAsync(async db =>
             {
-                var comparisonInvoices = await db.Invoices
+                // Current period invoices (exclude deleted and cancelled)
+                var current = await db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= comp.comparisonStart && i.DateCreated <= comp.comparisonEnd)
-                    .Select(i => new InvoiceSummary(i.Id, i.SubTotalInStoreCurrency ?? i.SubTotal, i.DateCreated, i.BillingAddress.Email))
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
+                    .Select(i => new AnalyticsInvoiceProjection(
+                        i.Id,
+                        i.SubTotal,
+                        i.SubTotalInStoreCurrency,
+                        i.CurrencyCode,
+                        i.StoreCurrencyCode,
+                        i.PricingExchangeRate,
+                        i.DateCreated,
+                        i.BillingAddress.Email))
                     .ToListAsync(cancellationToken);
 
-                var comparisonOrdersFulfilled = await db.Orders
+                var currentFulfilled = await db.Orders
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
                     .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
-                        && o.CompletedDate >= comp.comparisonStart && o.CompletedDate <= comp.comparisonEnd
+                        && o.CompletedDate >= start && o.CompletedDate <= end
                         && o.Status == OrderStatus.Completed)
                     .CountAsync(cancellationToken);
 
-                var comparisonGrossSales = comparisonInvoices.Sum(i => i.SubTotal);
-                var comparisonTotalOrders = comparisonInvoices.Count;
-
-                var comparisonEmails = comparisonInvoices
+                // Identify returning customers in current period (ordered prior to start)
+                var currentEmails = current
                     .Select(i => i.Email)
                     .Where(e => !string.IsNullOrWhiteSpace(e))
                     .Select(e => e!.Trim())
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
-                var comparisonPriorEmails = await GetPriorOrderingEmailsAsync(db, comparisonEmails, comp.comparisonStart, cancellationToken);
-                var comparisonReturningRate = comparisonEmails.Count > 0
-                    ? Math.Round((decimal)comparisonPriorEmails.Count / comparisonEmails.Count * 100, 1)
-                    : 0m;
+                var priorEmails = await GetPriorOrderingEmailsAsync(db, currentEmails, start, cancellationToken);
 
-                grossSalesChange = CalculatePercentChange(grossSales, comparisonGrossSales);
-                totalOrdersChange = CalculatePercentChange(totalOrders, comparisonTotalOrders);
-                ordersFulfilledChange = CalculatePercentChange(currentOrdersFulfilled, comparisonOrdersFulfilled);
-                returningRateChange = CalculatePercentChange(returningRate, comparisonReturningRate);
-            }
+                List<AnalyticsInvoiceProjection> comparison = [];
+                var compFulfilled = 0;
+                var compPriorEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // Sparkline data - daily values for the period
-            var grossSalesSparkline = GetDailySparklineData(currentInvoices, start, end, i => i.SubTotal);
-            var totalOrdersSparkline = GetDailySparklineData(currentInvoices, start, end, _ => 1m);
+                if (comparisonRange is { } comp)
+                {
+                    comparison = await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= comp.comparisonStart && i.DateCreated <= comp.comparisonEnd)
+                        .Select(i => new AnalyticsInvoiceProjection(
+                            i.Id,
+                            i.SubTotal,
+                            i.SubTotalInStoreCurrency,
+                            i.CurrencyCode,
+                            i.StoreCurrencyCode,
+                            i.PricingExchangeRate,
+                            i.DateCreated,
+                            i.BillingAddress.Email))
+                        .ToListAsync(cancellationToken);
 
-            // Orders fulfilled sparkline - fetch raw data and group in memory (SQLite compatibility)
-            var fulfilledOrders = await db.Orders
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
-                .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
-                    && o.CompletedDate >= start && o.CompletedDate <= end
-                    && o.Status == OrderStatus.Completed)
-                .Select(o => o.CompletedDate!.Value.Date)
-                .ToListAsync(cancellationToken);
+                    compFulfilled = await db.Orders
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
+                        .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
+                            && o.CompletedDate >= comp.comparisonStart && o.CompletedDate <= comp.comparisonEnd
+                            && o.Status == OrderStatus.Completed)
+                        .CountAsync(cancellationToken);
 
-            var fulfilledByDay = fulfilledOrders
-                .GroupBy(d => d)
-                .ToDictionary(g => g.Key, g => g.Count());
+                    var comparisonEmails = comparison
+                        .Select(i => i.Email)
+                        .Where(e => !string.IsNullOrWhiteSpace(e))
+                        .Select(e => e!.Trim())
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
 
-            List<decimal> ordersFulfilledSparkline = [];
-            for (var date = start; date <= end; date = date.AddDays(1))
-            {
-                var count = fulfilledByDay.GetValueOrDefault(date, 0);
-                ordersFulfilledSparkline.Add(count);
-            }
+                    compPriorEmails = await GetPriorOrderingEmailsAsync(db, comparisonEmails, comp.comparisonStart, cancellationToken);
+                }
 
-            // Daily returning customer rate sparkline (real data)
-            var returningCustomerSparkline = GetDailyReturningCustomerSparkline(
-                currentInvoices,
-                priorReturningEmails,
-                start,
-                end);
+                // Orders fulfilled sparkline - fetch raw data and group in memory (SQLite compatibility)
+                var fulfilled = await db.Orders
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
+                    .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
+                        && o.CompletedDate >= start && o.CompletedDate <= end
+                        && o.Status == OrderStatus.Completed)
+                    .Select(o => o.CompletedDate!.Value.Date)
+                    .ToListAsync(cancellationToken);
 
-            return new AnalyticsSummaryDto(
-                GrossSales: grossSales,
-                GrossSalesChange: grossSalesChange,
-                ReturningCustomerRate: returningRate,
-                ReturningCustomerRateChange: returningRateChange,
-                OrdersFulfilled: currentOrdersFulfilled,
-                OrdersFulfilledChange: ordersFulfilledChange,
-                TotalOrders: totalOrders,
-                TotalOrdersChange: totalOrdersChange,
-                GrossSalesSparkline: grossSalesSparkline,
-                ReturningCustomerSparkline: returningCustomerSparkline,
-                OrdersFulfilledSparkline: ordersFulfilledSparkline,
-                TotalOrdersSparkline: totalOrdersSparkline
-            );
-        });
+                return (current, comparison, currentFulfilled, compFulfilled, priorEmails, compPriorEmails, fulfilled);
+            });
 
-        scope.Complete();
-        return result;
+            scope.Complete();
+            (rawCurrentInvoices, rawComparisonInvoices, currentOrdersFulfilled, comparisonOrdersFulfilled,
+                priorReturningEmails, comparisonPriorEmails, fulfilledOrders) = dbData;
+        }
+
+        // Convert multi-store currencies into reportingCurrencyCode outside EFCoreScope
+        var fx = await BuildReportingCurrencyConverterAsync(
+            rawCurrentInvoices.Select(i => i.StoreCurrencyCode)
+                .Concat(rawComparisonInvoices.Select(i => i.StoreCurrencyCode)),
+            reportingCurrencyCode,
+            cancellationToken);
+
+        // Unconvertible amounts are excluded from the sales totals (never counted 1:1); the orders still count.
+        var currentInvoices = rawCurrentInvoices
+            .Select(i => new InvoiceSummary(
+                i.Id,
+                ResolveReportingAmount(
+                    i.CurrencyCode,
+                    i.StoreCurrencyCode,
+                    i.PricingExchangeRate,
+                    i.SubTotalInStoreCurrency,
+                    i.SubTotal,
+                    fx) ?? 0m,
+                i.DateCreated,
+                i.Email))
+            .ToList();
+
+        var grossSales = currentInvoices.Sum(i => i.SubTotal);
+        var totalOrders = currentInvoices.Count;
+
+        var currentDistinctEmails = currentInvoices
+            .Select(i => i.Email)
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var returningRate = currentDistinctEmails.Count > 0
+            ? Math.Round((decimal)priorReturningEmails.Count / currentDistinctEmails.Count * 100, 1)
+            : 0m;
+
+        decimal grossSalesChange = 0;
+        decimal totalOrdersChange = 0;
+        decimal ordersFulfilledChange = 0;
+        decimal returningRateChange = 0;
+
+        if (comparisonRange.HasValue)
+        {
+            var comparisonGrossSales = rawComparisonInvoices.Sum(i => ResolveReportingAmount(
+                i.CurrencyCode,
+                i.StoreCurrencyCode,
+                i.PricingExchangeRate,
+                i.SubTotalInStoreCurrency,
+                i.SubTotal,
+                fx) ?? 0m);
+            var comparisonTotalOrders = rawComparisonInvoices.Count;
+
+            var comparisonDistinctEmails = rawComparisonInvoices
+                .Select(i => i.Email)
+                .Where(e => !string.IsNullOrWhiteSpace(e))
+                .Select(e => e!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var comparisonReturningRate = comparisonDistinctEmails.Count > 0
+                ? Math.Round((decimal)comparisonPriorEmails.Count / comparisonDistinctEmails.Count * 100, 1)
+                : 0m;
+
+            grossSalesChange = CalculatePercentChange(grossSales, comparisonGrossSales);
+            totalOrdersChange = CalculatePercentChange(totalOrders, comparisonTotalOrders);
+            ordersFulfilledChange = CalculatePercentChange(currentOrdersFulfilled, comparisonOrdersFulfilled);
+            returningRateChange = CalculatePercentChange(returningRate, comparisonReturningRate);
+        }
+
+        // Sparkline data - daily values for the period
+        var grossSalesSparkline = GetDailySparklineData(currentInvoices, start, end, i => i.SubTotal);
+        var totalOrdersSparkline = GetDailySparklineData(currentInvoices, start, end, _ => 1m);
+
+        var fulfilledByDay = fulfilledOrders
+            .GroupBy(d => d)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        List<decimal> ordersFulfilledSparkline = [];
+        for (var date = start; date <= end; date = date.AddDays(1))
+        {
+            var count = fulfilledByDay.GetValueOrDefault(date, 0);
+            ordersFulfilledSparkline.Add(count);
+        }
+
+        // Daily returning customer rate sparkline (real data)
+        var returningCustomerSparkline = GetDailyReturningCustomerSparkline(
+            currentInvoices,
+            priorReturningEmails,
+            start,
+            end);
+
+        fx.LogSkipped(logger, "Analytics summary");
+
+        return new AnalyticsSummaryDto(
+            GrossSales: grossSales,
+            GrossSalesChange: grossSalesChange,
+            ReturningCustomerRate: returningRate,
+            ReturningCustomerRateChange: returningRateChange,
+            OrdersFulfilled: currentOrdersFulfilled,
+            OrdersFulfilledChange: ordersFulfilledChange,
+            TotalOrders: totalOrders,
+            TotalOrdersChange: totalOrdersChange,
+            GrossSalesSparkline: grossSalesSparkline,
+            ReturningCustomerSparkline: returningCustomerSparkline,
+            OrdersFulfilledSparkline: ordersFulfilledSparkline,
+            TotalOrdersSparkline: totalOrdersSparkline
+        );
     }
 
     public async Task<List<TimeSeriesDataPointDto>> GetSalesTimeSeriesAsync(
@@ -267,84 +358,150 @@ public class ReportingService(
         bool isAverage,
         CancellationToken cancellationToken)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
-        {
-            // Fetch raw data first (SQLite doesn't support GroupBy + decimal aggregate in SQL)
-            var currentInvoices = await db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
-                .Select(i => new { i.DateCreated, Total = i.TotalInStoreCurrency ?? i.Total })
-                .ToListAsync(cancellationToken);
+        var reportingCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
-            var currentData = currentInvoices
+        List<TimeSeriesInvoiceProjection> rawCurrentInvoices;
+        List<TimeSeriesInvoiceProjection> rawComparisonInvoices = [];
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var dbData = await scope.ExecuteWithContextAsync(async db =>
+            {
+                // Fetch raw data first (SQLite doesn't support GroupBy + decimal aggregate in SQL)
+                var current = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end)
+                    .Select(i => new TimeSeriesInvoiceProjection(
+                        i.DateCreated,
+                        i.Total,
+                        i.TotalInStoreCurrency,
+                        i.CurrencyCode,
+                        i.StoreCurrencyCode,
+                        i.PricingExchangeRate))
+                    .ToListAsync(cancellationToken);
+
+                List<TimeSeriesInvoiceProjection> comparison = [];
+                if (comparisonRange is { } comp)
+                {
+                    comparison = await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= comp.comparisonStart && i.DateCreated <= comp.comparisonEnd)
+                        .Select(i => new TimeSeriesInvoiceProjection(
+                            i.DateCreated,
+                            i.Total,
+                            i.TotalInStoreCurrency,
+                            i.CurrencyCode,
+                            i.StoreCurrencyCode,
+                            i.PricingExchangeRate))
+                        .ToListAsync(cancellationToken);
+                }
+
+                return (current, comparison);
+            });
+
+            scope.Complete();
+            (rawCurrentInvoices, rawComparisonInvoices) = dbData;
+        }
+
+        var fx = await BuildReportingCurrencyConverterAsync(
+            rawCurrentInvoices.Select(i => i.StoreCurrencyCode)
+                .Concat(rawComparisonInvoices.Select(i => i.StoreCurrencyCode)),
+            reportingCurrencyCode,
+            cancellationToken);
+
+        // Invoices whose amount cannot be converted are left out of both the totals and the averages.
+        var currentInvoices = rawCurrentInvoices
+            .Select(i => new
+            {
+                i.DateCreated,
+                Total = ResolveReportingAmount(
+                    i.CurrencyCode,
+                    i.StoreCurrencyCode,
+                    i.PricingExchangeRate,
+                    i.TotalInStoreCurrency,
+                    i.Total,
+                    fx)
+            })
+            .Where(i => i.Total.HasValue)
+            .Select(i => new { i.DateCreated, Total = i.Total!.Value })
+            .ToList();
+
+        var currentData = currentInvoices
+            .GroupBy(i => i.DateCreated.Date)
+            .ToDictionary(
+                g => g.Key,
+                g => isAverage ? g.Average(i => i.Total) : g.Sum(i => i.Total));
+
+        var periodSum = currentInvoices.Sum(i => i.Total);
+        var periodTotal = isAverage
+            ? (currentInvoices.Count > 0 ? periodSum / currentInvoices.Count : 0m)
+            : periodSum;
+
+        Dictionary<DateTime, decimal>? comparisonData = null;
+        decimal comparisonTotal = 0m;
+        if (comparisonRange.HasValue)
+        {
+            var comparisonInvoices = rawComparisonInvoices
+                .Select(i => new
+                {
+                    i.DateCreated,
+                    Total = ResolveReportingAmount(
+                        i.CurrencyCode,
+                        i.StoreCurrencyCode,
+                        i.PricingExchangeRate,
+                        i.TotalInStoreCurrency,
+                        i.Total,
+                        fx)
+                })
+                .Where(i => i.Total.HasValue)
+                .Select(i => new { i.DateCreated, Total = i.Total!.Value })
+                .ToList();
+
+            comparisonData = comparisonInvoices
                 .GroupBy(i => i.DateCreated.Date)
                 .ToDictionary(
                     g => g.Key,
                     g => isAverage ? g.Average(i => i.Total) : g.Sum(i => i.Total));
 
-            var periodSum = currentInvoices.Sum(i => i.Total);
-            var periodTotal = isAverage
-                ? (currentInvoices.Count > 0 ? periodSum / currentInvoices.Count : 0m)
-                : periodSum;
+            var compSum = comparisonInvoices.Sum(i => i.Total);
+            comparisonTotal = isAverage
+                ? (comparisonInvoices.Count > 0 ? compSum / comparisonInvoices.Count : 0m)
+                : compSum;
+        }
 
-            Dictionary<DateTime, decimal>? comparisonData = null;
-            decimal comparisonTotal = 0m;
-            if (comparisonRange is { } comp)
+        List<TimeSeriesDataPointDto> dataPoints = [];
+        var dayIndex = 0;
+
+        for (var date = start; date <= end; date = date.AddDays(1))
+        {
+            var currentValue = currentData.GetValueOrDefault(date, 0);
+            decimal? comparisonValue = null;
+
+            if (comparisonRange is { } cr && comparisonData != null)
             {
-                var comparisonInvoices = await db.Invoices
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= comp.comparisonStart && i.DateCreated <= comp.comparisonEnd)
-                    .Select(i => new { i.DateCreated, Total = i.TotalInStoreCurrency ?? i.Total })
-                    .ToListAsync(cancellationToken);
-
-                comparisonData = comparisonInvoices
-                    .GroupBy(i => i.DateCreated.Date)
-                    .ToDictionary(
-                        g => g.Key,
-                        g => isAverage ? g.Average(i => i.Total) : g.Sum(i => i.Total));
-
-                var compSum = comparisonInvoices.Sum(i => i.Total);
-                comparisonTotal = isAverage
-                    ? (comparisonInvoices.Count > 0 ? compSum / comparisonInvoices.Count : 0m)
-                    : compSum;
+                var comparisonDate = cr.comparisonStart.AddDays(dayIndex);
+                comparisonValue = comparisonData.TryGetValue(comparisonDate, out var val) ? val : null;
             }
 
-            List<TimeSeriesDataPointDto> dataPoints = [];
-            var dayIndex = 0;
+            dataPoints.Add(new TimeSeriesDataPointDto(date, currentValue, comparisonValue));
+            dayIndex++;
+        }
 
-            for (var date = start; date <= end; date = date.AddDays(1))
-            {
-                var currentValue = currentData.GetValueOrDefault(date, 0);
-                decimal? comparisonValue = null;
+        var hasComparison = dataPoints.Any(d => d.ComparisonValue.HasValue);
+        decimal? percentChange = hasComparison
+            ? CalculatePercentChange(periodTotal, comparisonTotal)
+            : null;
 
-                if (comparisonRange is { } cr && comparisonData != null)
-                {
-                    var comparisonDate = cr.comparisonStart.AddDays(dayIndex);
-                    comparisonValue = comparisonData.TryGetValue(comparisonDate, out var val) ? val : null;
-                }
+        fx.LogSkipped(logger, isAverage ? "Average order value" : "Sales time series");
 
-                dataPoints.Add(new TimeSeriesDataPointDto(date, currentValue, comparisonValue));
-                dayIndex++;
-            }
-
-            var hasComparison = dataPoints.Any(d => d.ComparisonValue.HasValue);
-            decimal? percentChange = hasComparison
-                ? CalculatePercentChange(periodTotal, comparisonTotal)
-                : null;
-
-            return new TimeSeriesResultDto(
-                DataPoints: dataPoints,
-                PeriodTotal: periodTotal,
-                ComparisonTotal: hasComparison ? comparisonTotal : null,
-                PercentChange: percentChange
-            );
-        });
-
-        scope.Complete();
-        return result;
+        return new TimeSeriesResultDto(
+            DataPoints: dataPoints,
+            PeriodTotal: periodTotal,
+            ComparisonTotal: hasComparison ? comparisonTotal : null,
+            PercentChange: percentChange
+        );
     }
 
     public Task<SalesBreakdownDto> GetSalesBreakdownAsync(
@@ -363,56 +520,71 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var runtimeSettings = await GetRuntimeMerchelloSettingsAsync(cancellationToken);
+        var reportingCurrencyCode = runtimeSettings.StoreCurrencyCode;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        BreakdownPeriodRaw currentRaw;
+        BreakdownPeriodRaw? comparisonRaw = null;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Current period data via minimal scalar column projections (no entity-graph includes)
-            var currentBreakdown = await CalculateBreakdownForPeriodAsync(db, start, end, cancellationToken);
-
-            // Comparison period data (only when comparison is enabled)
-            BreakdownData comparisonBreakdown;
-            if (comparisonRange is { } comp)
+            var dbData = await scope.ExecuteWithContextAsync(async db =>
             {
-                comparisonBreakdown = await CalculateBreakdownForPeriodAsync(
-                    db,
-                    comp.comparisonStart,
-                    comp.comparisonEnd,
-                    cancellationToken);
-            }
-            else
-            {
-                comparisonBreakdown = BreakdownData.Empty;
-            }
+                var current = await LoadBreakdownPeriodRawAsync(db, start, end, cancellationToken);
+                BreakdownPeriodRaw? comparison = null;
+                if (comparisonRange is { } comp)
+                {
+                    comparison = await LoadBreakdownPeriodRawAsync(
+                        db,
+                        comp.comparisonStart,
+                        comp.comparisonEnd,
+                        cancellationToken);
+                }
 
-            return new SalesBreakdownDto(
-                GrossSales: currentBreakdown.GrossSales,
-                GrossSalesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.GrossSales, comparisonBreakdown.GrossSales) : 0,
-                Discounts: currentBreakdown.Discounts,
-                DiscountsChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.Discounts, comparisonBreakdown.Discounts) : 0,
-                Returns: currentBreakdown.Returns,
-                ReturnsChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.Returns, comparisonBreakdown.Returns) : 0,
-                NetSales: currentBreakdown.NetSales,
-                NetSalesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.NetSales, comparisonBreakdown.NetSales) : 0,
-                ShippingCharges: currentBreakdown.ShippingCharges,
-                ShippingChargesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.ShippingCharges, comparisonBreakdown.ShippingCharges) : 0,
-                ReturnFees: currentBreakdown.ReturnFees,
-                ReturnFeesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.ReturnFees, comparisonBreakdown.ReturnFees) : 0,
-                Taxes: currentBreakdown.Taxes,
-                TaxesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.Taxes, comparisonBreakdown.Taxes) : 0,
-                TotalSales: currentBreakdown.TotalSales,
-                TotalSalesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.TotalSales, comparisonBreakdown.TotalSales) : 0,
-                TotalCost: currentBreakdown.TotalCost,
-                TotalCostChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.TotalCost, comparisonBreakdown.TotalCost) : 0,
-                GrossProfit: currentBreakdown.GrossProfit,
-                GrossProfitChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.GrossProfit, comparisonBreakdown.GrossProfit) : 0,
-                GrossProfitMargin: currentBreakdown.GrossProfitMargin,
-                GrossProfitMarginChange: comparisonRange.HasValue ? currentBreakdown.GrossProfitMargin - comparisonBreakdown.GrossProfitMargin : 0
-            );
-        });
+                return (current, comparison);
+            });
 
-        scope.Complete();
-        return result;
+            scope.Complete();
+            (currentRaw, comparisonRaw) = dbData;
+        }
+
+        var sourceCurrencies = currentRaw.Invoices.Select(i => i.StoreCurrencyCode);
+        if (comparisonRaw != null)
+        {
+            sourceCurrencies = sourceCurrencies.Concat(comparisonRaw.Invoices.Select(i => i.StoreCurrencyCode));
+        }
+
+        var fx = await BuildReportingCurrencyConverterAsync(sourceCurrencies, reportingCurrencyCode, cancellationToken);
+        var currentBreakdown = ComputeBreakdown(currentRaw, fx, runtimeSettings.ShippingPricesIncludeTax);
+        var comparisonBreakdown = comparisonRaw != null
+            ? ComputeBreakdown(comparisonRaw, fx, runtimeSettings.ShippingPricesIncludeTax)
+            : BreakdownData.Empty;
+        fx.LogSkipped(logger, "Sales breakdown");
+
+        return new SalesBreakdownDto(
+            GrossSales: currentBreakdown.GrossSales,
+            GrossSalesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.GrossSales, comparisonBreakdown.GrossSales) : 0,
+            Discounts: currentBreakdown.Discounts,
+            DiscountsChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.Discounts, comparisonBreakdown.Discounts) : 0,
+            Returns: currentBreakdown.Returns,
+            ReturnsChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.Returns, comparisonBreakdown.Returns) : 0,
+            NetSales: currentBreakdown.NetSales,
+            NetSalesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.NetSales, comparisonBreakdown.NetSales) : 0,
+            ShippingCharges: currentBreakdown.ShippingCharges,
+            ShippingChargesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.ShippingCharges, comparisonBreakdown.ShippingCharges) : 0,
+            ReturnFees: currentBreakdown.ReturnFees,
+            ReturnFeesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.ReturnFees, comparisonBreakdown.ReturnFees) : 0,
+            Taxes: currentBreakdown.Taxes,
+            TaxesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.Taxes, comparisonBreakdown.Taxes) : 0,
+            TotalSales: currentBreakdown.TotalSales,
+            TotalSalesChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.TotalSales, comparisonBreakdown.TotalSales) : 0,
+            TotalCost: currentBreakdown.TotalCost,
+            TotalCostChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.TotalCost, comparisonBreakdown.TotalCost) : 0,
+            GrossProfit: currentBreakdown.GrossProfit,
+            GrossProfitChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.GrossProfit, comparisonBreakdown.GrossProfit) : 0,
+            GrossProfitMargin: currentBreakdown.GrossProfitMargin,
+            GrossProfitMarginChange: comparisonRange.HasValue ? currentBreakdown.GrossProfitMargin - comparisonBreakdown.GrossProfitMargin : 0
+        );
     }
 
     public async Task<List<Product>> GetBestSellersAsync(
@@ -495,7 +667,7 @@ public class ReportingService(
         return result;
     }
 
-    private async Task<BreakdownData> CalculateBreakdownForPeriodAsync(
+    private async Task<BreakdownPeriodRaw> LoadBreakdownPeriodRawAsync(
         MerchelloDbContext db,
         DateTime start,
         DateTime end,
@@ -513,89 +685,111 @@ public class ReportingService(
                 i.DiscountInStoreCurrency,
                 i.Tax,
                 i.TaxInStoreCurrency,
+                i.Total,
+                i.TotalInStoreCurrency,
+                i.PaymentFee,
+                i.PaymentFeeInStoreCurrency,
+                i.PricesIncludeTax,
+                i.ExtendedData,
                 i.CurrencyCode,
                 i.StoreCurrencyCode,
-                i.PricingExchangeRate))
+                i.PricingExchangeRate,
+                i.StoreId,
+                i.AdjustedSubTotal))
             .ToListAsync(cancellationToken);
 
         if (invoices.Count == 0)
         {
-            return BreakdownData.Empty;
+            return BreakdownPeriodRaw.Empty;
         }
 
-        var invoiceLookup = invoices.ToDictionary(i => i.Id);
+        // Owning stores' ShippingPricesIncludeTax (fallback when a gross invoice carries no locked snapshot/override).
+        // StoreId == null is the legacy default store. Resolved once per store, never per invoice.
+        var grossStoreIds = invoices
+            .Where(i => i.PricesIncludeTax && i.StoreId.HasValue)
+            .Select(i => i.StoreId!.Value)
+            .Distinct()
+            .ToList();
+        var needsDefaultStore = invoices.Any(i => i.PricesIncludeTax && !i.StoreId.HasValue);
+        Dictionary<Guid, bool> storeShippingPricesIncludeTax = [];
+        bool? defaultStoreShippingPricesIncludeTax = null;
+        if (grossStoreIds.Count > 0 || needsDefaultStore)
+        {
+            var storeRows = await db.MerchelloStores
+                .AsNoTracking()
+                .Where(s => grossStoreIds.Contains(s.Id) || (needsDefaultStore && s.IsDefault))
+                .Select(s => new { s.Id, s.IsDefault, s.ShippingPricesIncludeTax })
+                .ToListAsync(cancellationToken);
 
-        var grossSales = invoices.Sum(i => ResolveInvoiceStoreAmount(
-            i.CurrencyCode, i.StoreCurrencyCode, i.PricingExchangeRate, i.SubTotalInStoreCurrency, i.SubTotal));
-        var discounts = invoices.Sum(i => ResolveInvoiceStoreAmount(
-            i.CurrencyCode, i.StoreCurrencyCode, i.PricingExchangeRate, i.DiscountInStoreCurrency, i.Discount));
-        var taxes = invoices.Sum(i => ResolveInvoiceStoreAmount(
-            i.CurrencyCode, i.StoreCurrencyCode, i.PricingExchangeRate, i.TaxInStoreCurrency, i.Tax));
+            storeShippingPricesIncludeTax = storeRows.ToDictionary(s => s.Id, s => s.ShippingPricesIncludeTax);
+            defaultStoreShippingPricesIncludeTax = storeRows.FirstOrDefault(s => s.IsDefault)?.ShippingPricesIncludeTax;
+        }
+
+        // Discount lines are only needed to reconcile gross invoices whose VAT was stripped (tax-exempt buyer)
+        // or re-based (cross-border) and that carry a discount.
+        var reconcileInvoiceIds = invoices
+            .Where(i => i.PricesIncludeTax && i.AdjustedSubTotal < i.SubTotal && i.Discount > 0m)
+            .Select(i => i.Id)
+            .ToList();
+        Dictionary<Guid, List<LineItem>> discountLinesByInvoice = [];
+        foreach (var chunk in reconcileInvoiceIds.Chunk(SqlInClauseChunkSize))
+        {
+            var chunkIds = chunk.ToList();
+            var discountLines = await db.LineItems
+                .AsNoTracking()
+                .Where(li => li.LineItemType == LineItemType.Discount &&
+                             li.Order != null &&
+                             chunkIds.Contains(li.Order.InvoiceId))
+                .Select(li => new { li.Order!.InvoiceId, LineItem = li })
+                .ToListAsync(cancellationToken);
+
+            foreach (var line in discountLines)
+            {
+                if (!discountLinesByInvoice.TryGetValue(line.InvoiceId, out var list))
+                {
+                    list = [];
+                    discountLinesByInvoice[line.InvoiceId] = list;
+                }
+
+                list.Add(line.LineItem);
+            }
+        }
 
         // Calculate shipping from Order.ShippingCost using minimal scalar columns
         var orders = await db.Orders
             .AsNoTracking()
+            .ApplyStoreScope(storeContext, o => o.Invoice!.StoreId)
             .Where(o => o.Invoice != null &&
                         !o.Invoice.IsDeleted &&
                         !o.Invoice.IsCancelled &&
                         o.Invoice.DateCreated >= start &&
                         o.Invoice.DateCreated <= end)
-            .Select(o => new
-            {
+            .Select(o => new BreakdownOrderProjection(
                 o.InvoiceId,
                 o.ShippingCost,
-                o.ShippingCostInStoreCurrency
-            })
+                o.ShippingCostInStoreCurrency))
             .ToListAsync(cancellationToken);
-
-        decimal shippingCharges = 0m;
-        foreach (var order in orders)
-        {
-            if (invoiceLookup.TryGetValue(order.InvoiceId, out var inv))
-            {
-                shippingCharges += ResolveInvoiceStoreAmount(
-                    inv.CurrencyCode, inv.StoreCurrencyCode, inv.PricingExchangeRate,
-                    order.ShippingCostInStoreCurrency, order.ShippingCost);
-            }
-        }
 
         // Calculate returns (successful refunds are stored as negative amounts)
         var refundPayments = await db.Payments
             .AsNoTracking()
+            .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
             .Where(p => p.PaymentSuccess &&
                         (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
                         !p.Invoice.IsDeleted &&
                         !p.Invoice.IsCancelled &&
                         p.Invoice.DateCreated >= start &&
                         p.Invoice.DateCreated <= end)
-            .Select(p => new
-            {
+            .Select(p => new BreakdownRefundProjection(
                 p.InvoiceId,
                 p.Amount,
-                p.AmountInStoreCurrency
-            })
+                p.AmountInStoreCurrency))
             .ToListAsync(cancellationToken);
-
-        decimal returns = 0m;
-        foreach (var refund in refundPayments)
-        {
-            if (invoiceLookup.TryGetValue(refund.InvoiceId, out var inv))
-            {
-                returns += Math.Abs(ResolveInvoiceStoreAmount(
-                    inv.CurrencyCode, inv.StoreCurrencyCode, inv.PricingExchangeRate,
-                    refund.AmountInStoreCurrency, refund.Amount));
-            }
-        }
-
-        // Return fees are typically 0 unless you have a specific return fee model
-        var returnFees = 0m;
-
-        var netSales = grossSales - discounts - returns;
-        var totalSales = netSales + shippingCharges + taxes - returnFees;
 
         // Calculate cost of goods from order line items (Product, Addon, and Custom types)
         var costLines = await db.LineItems
             .AsNoTracking()
+            .ApplyStoreScope(storeContext, li => li.Order!.Invoice!.StoreId)
             .Where(li => (li.LineItemType == LineItemType.Product ||
                           li.LineItemType == LineItemType.Addon ||
                           li.LineItemType == LineItemType.Custom) &&
@@ -605,26 +799,229 @@ public class ReportingService(
                          !li.Order.Invoice.IsCancelled &&
                          li.Order.Invoice.DateCreated >= start &&
                          li.Order.Invoice.DateCreated <= end)
-            .Select(li => new
-            {
-                InvoiceId = li.Order!.InvoiceId,
+            .Select(li => new BreakdownCostProjection(
+                li.Order!.InvoiceId,
                 li.Cost,
                 li.CostInStoreCurrency,
-                li.Quantity
-            })
+                li.Quantity))
             .ToListAsync(cancellationToken);
 
-        decimal totalCost = 0m;
-        foreach (var line in costLines)
+        return new BreakdownPeriodRaw(
+            invoices,
+            orders,
+            refundPayments,
+            costLines,
+            storeShippingPricesIncludeTax,
+            defaultStoreShippingPricesIncludeTax,
+            discountLinesByInvoice);
+    }
+
+    private BreakdownData ComputeBreakdown(
+        BreakdownPeriodRaw raw,
+        ReportingCurrencyConverter fx,
+        bool runtimeShippingPricesIncludeTax)
+    {
+        if (raw.Invoices.Count == 0)
         {
-            if (invoiceLookup.TryGetValue(line.InvoiceId, out var inv))
+            return BreakdownData.Empty;
+        }
+
+        var reportingCurrencyCode = fx.ReportingCurrencyCode;
+        var ordersByInvoice = raw.Orders
+            .GroupBy(o => o.InvoiceId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var refundsByInvoice = raw.Refunds
+            .GroupBy(r => r.InvoiceId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var costsByInvoice = raw.CostLines
+            .GroupBy(c => c.InvoiceId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        decimal grossSales = 0m;
+        decimal discounts = 0m;
+        decimal returns = 0m;
+        decimal shippingCharges = 0m;
+        decimal paymentFees = 0m;
+        decimal taxes = 0m;
+        decimal totalCost = 0m;
+
+        foreach (var inv in raw.Invoices)
+        {
+            var invStoreCurrency = string.IsNullOrWhiteSpace(inv.StoreCurrencyCode)
+                ? reportingCurrencyCode
+                : inv.StoreCurrencyCode;
+
+            // An invoice with any amount that cannot be converted is excluded as a whole (never counted 1:1).
+            var isUnconvertible = false;
+            decimal ToReporting(decimal? storedInStore, decimal presentment)
             {
-                totalCost += ResolveInvoiceStoreAmount(
-                    inv.CurrencyCode, inv.StoreCurrencyCode, inv.PricingExchangeRate,
-                    line.CostInStoreCurrency, line.Cost) * line.Quantity;
+                var converted = ResolveReportingAmount(
+                    inv.CurrencyCode,
+                    invStoreCurrency,
+                    inv.PricingExchangeRate,
+                    storedInStore,
+                    presentment,
+                    fx,
+                    recordSkipped: false);
+                isUnconvertible |= !converted.HasValue;
+                return converted ?? 0m;
+            }
+
+            var subTotal = ToReporting(inv.SubTotalInStoreCurrency, inv.SubTotal);
+            var discount = ToReporting(inv.DiscountInStoreCurrency, inv.Discount);
+            var tax = ToReporting(inv.TaxInStoreCurrency, inv.Tax);
+            var total = ToReporting(inv.TotalInStoreCurrency, inv.Total);
+            var paymentFee = inv.PaymentFee.HasValue || inv.PaymentFeeInStoreCurrency.HasValue
+                ? ToReporting(inv.PaymentFeeInStoreCurrency, inv.PaymentFee ?? 0m)
+                : 0m;
+
+            var orderShipping = 0m;
+            var presentmentShipping = 0m;
+            if (ordersByInvoice.TryGetValue(inv.Id, out var invOrders))
+            {
+                foreach (var order in invOrders)
+                {
+                    orderShipping += ToReporting(order.ShippingCostInStoreCurrency, order.ShippingCost);
+                    presentmentShipping += order.ShippingCost;
+                }
+            }
+
+            if (inv.PricesIncludeTax && inv.AdjustedSubTotal < inv.SubTotal)
+            {
+                // VAT stripped for a tax-exempt buyer (or re-based for cross-border VAT) lives in AdjustedSubTotal;
+                // reconcile it in the invoice currency exactly as the PDF/confirmation do (no-op for ordinary invoices).
+                var nonProductDiscount = raw.DiscountLinesByInvoice.TryGetValue(inv.Id, out var discountLines)
+                    ? InvoiceTaxShippingHelper.ResolveNonProductDiscount(discountLines, inv.Discount, presentmentShipping)
+                    : 0m;
+                var (reconciledSubTotal, reconciledDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
+                    inv.SubTotal,
+                    inv.Discount,
+                    inv.AdjustedSubTotal,
+                    nonProductDiscount,
+                    inv.CurrencyCode,
+                    currencyService);
+
+                if (reconciledSubTotal != inv.SubTotal || reconciledDiscount != inv.Discount)
+                {
+                    subTotal = ToReporting(null, reconciledSubTotal);
+                    discount = ToReporting(null, reconciledDiscount);
+                }
+            }
+
+            var invoiceReturns = 0m;
+            if (refundsByInvoice.TryGetValue(inv.Id, out var invRefunds))
+            {
+                foreach (var refund in invRefunds)
+                {
+                    invoiceReturns += Math.Abs(ToReporting(refund.AmountInStoreCurrency, refund.Amount));
+                }
+            }
+
+            var invoiceCost = 0m;
+            if (costsByInvoice.TryGetValue(inv.Id, out var invCosts))
+            {
+                foreach (var line in invCosts)
+                {
+                    invoiceCost += ToReporting(line.CostInStoreCurrency, line.Cost) * line.Quantity;
+                }
+            }
+
+            if (isUnconvertible)
+            {
+                RecordUnconvertibleInvoice(fx, inv.CurrencyCode, invStoreCurrency, inv.PricingExchangeRate, inv.TotalInStoreCurrency, inv.Total);
+                continue;
+            }
+
+            returns += invoiceReturns;
+            totalCost += invoiceCost;
+
+            if (!inv.PricesIncludeTax)
+            {
+                grossSales += subTotal;
+                discounts += discount;
+                shippingCharges += orderShipping;
+                paymentFees += paymentFee;
+                taxes += tax;
+            }
+            else
+            {
+                // Under gross pricing, SubTotal (and optionally Shipping) already contains embedded VAT.
+                // Derive the exact embedded tax backed into this invoice so Taxes are never double-counted
+                // in TotalSales and GrossProfit is computed against ex-VAT NetSales.
+                var grossNetBase = subTotal - discount;
+                var expectedExclusiveTotal = grossNetBase + orderShipping + paymentFee + tax;
+                var embeddedTax = Math.Clamp(expectedExclusiveTotal - total, 0m, tax);
+
+                var shippingEmbeddedTax = 0m;
+                var storeShippingPricesIncludeTax = inv.StoreId is Guid storeId &&
+                    raw.StoreShippingPricesIncludeTax.TryGetValue(storeId, out var storeFlag)
+                        ? storeFlag
+                        : raw.DefaultStoreShippingPricesIncludeTax ?? runtimeShippingPricesIncludeTax;
+                var shippingIncludesTax = InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(
+                    inv.ExtendedData,
+                    storeShippingPricesIncludeTax);
+
+                if (orderShipping > 0m && embeddedTax > 0m && shippingIncludesTax)
+                {
+                    if (TryReadExtendedDecimal(inv.ExtendedData, Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var effShipRate))
+                    {
+                        if (effShipRate > 0m)
+                        {
+                            shippingEmbeddedTax = Math.Clamp(
+                                currencyService.Round(orderShipping - (orderShipping / (1m + (effShipRate / 100m))), reportingCurrencyCode),
+                                0m,
+                                embeddedTax);
+                        }
+                    }
+                    else if (grossNetBase + orderShipping > 0m)
+                    {
+                        shippingEmbeddedTax = Math.Clamp(
+                            currencyService.Round(embeddedTax * (orderShipping / (grossNetBase + orderShipping)), reportingCurrencyCode),
+                            0m,
+                            embeddedTax);
+                    }
+                }
+
+                var productEmbeddedTax = embeddedTax - shippingEmbeddedTax;
+                var exVatShipping = orderShipping - shippingEmbeddedTax;
+                var exVatGrossNetBase = grossNetBase - productEmbeddedTax;
+
+                decimal exVatSubTotal;
+                decimal exVatDiscount;
+                if (productEmbeddedTax == 0m)
+                {
+                    exVatSubTotal = subTotal;
+                    exVatDiscount = discount;
+                }
+                else if (discount == 0m)
+                {
+                    exVatSubTotal = subTotal - productEmbeddedTax;
+                    exVatDiscount = 0m;
+                }
+                else if (grossNetBase > 0m)
+                {
+                    exVatSubTotal = currencyService.Round(subTotal * (exVatGrossNetBase / grossNetBase), reportingCurrencyCode);
+                    exVatDiscount = exVatSubTotal - exVatGrossNetBase;
+                }
+                else
+                {
+                    exVatSubTotal = subTotal - productEmbeddedTax;
+                    exVatDiscount = discount;
+                }
+
+                grossSales += exVatSubTotal;
+                discounts += exVatDiscount;
+                shippingCharges += exVatShipping;
+                paymentFees += paymentFee;
+                taxes += tax;
             }
         }
 
+        // Return fees are typically 0 unless you have a specific return fee model
+        var returnFees = 0m;
+
+        var netSales = grossSales - discounts - returns;
+        var totalSales = netSales + shippingCharges + paymentFees + taxes - returnFees;
         var grossProfit = netSales - totalCost;
         var grossProfitMargin = netSales > 0 ? Math.Round(grossProfit / netSales * 100, 2) : 0;
 
@@ -642,6 +1039,24 @@ public class ReportingService(
             grossProfitMargin);
     }
 
+    private sealed record AnalyticsInvoiceProjection(
+        Guid Id,
+        decimal SubTotal,
+        decimal? SubTotalInStoreCurrency,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate,
+        DateTime DateCreated,
+        string? Email);
+
+    private sealed record TimeSeriesInvoiceProjection(
+        DateTime DateCreated,
+        decimal Total,
+        decimal? TotalInStoreCurrency,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate);
+
     private sealed record BreakdownInvoiceProjection(
         Guid Id,
         decimal SubTotal,
@@ -650,9 +1065,45 @@ public class ReportingService(
         decimal? DiscountInStoreCurrency,
         decimal Tax,
         decimal? TaxInStoreCurrency,
+        decimal Total,
+        decimal? TotalInStoreCurrency,
+        decimal? PaymentFee,
+        decimal? PaymentFeeInStoreCurrency,
+        bool PricesIncludeTax,
+        Dictionary<string, object>? ExtendedData,
         string CurrencyCode,
         string StoreCurrencyCode,
-        decimal? PricingExchangeRate);
+        decimal? PricingExchangeRate,
+        Guid? StoreId,
+        decimal AdjustedSubTotal);
+
+    private sealed record BreakdownOrderProjection(
+        Guid InvoiceId,
+        decimal ShippingCost,
+        decimal? ShippingCostInStoreCurrency);
+
+    private sealed record BreakdownRefundProjection(
+        Guid InvoiceId,
+        decimal Amount,
+        decimal? AmountInStoreCurrency);
+
+    private sealed record BreakdownCostProjection(
+        Guid InvoiceId,
+        decimal Cost,
+        decimal? CostInStoreCurrency,
+        int Quantity);
+
+    private sealed record BreakdownPeriodRaw(
+        List<BreakdownInvoiceProjection> Invoices,
+        List<BreakdownOrderProjection> Orders,
+        List<BreakdownRefundProjection> Refunds,
+        List<BreakdownCostProjection> CostLines,
+        Dictionary<Guid, bool> StoreShippingPricesIncludeTax,
+        bool? DefaultStoreShippingPricesIncludeTax,
+        Dictionary<Guid, List<LineItem>> DiscountLinesByInvoice)
+    {
+        public static BreakdownPeriodRaw Empty { get; } = new([], [], [], [], [], null, []);
+    }
 
     private static (DateTime start, DateTime end) NormalizeDateRange(DateTime startDate, DateTime endDate)
     {
@@ -816,207 +1267,250 @@ public class ReportingService(
         var now = DateTime.UtcNow;
         var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var stats = await scope.ExecuteWithContextAsync(async db =>
+        int ordersToday;
+        int itemsOrderedToday;
+        int ordersFulfilledToday;
+        List<OutstandingCandidateProjection> candidateInvoices;
+        Dictionary<Guid, List<Payment>> paymentsByInvoice;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var todaysInvoiceIds = await db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= today && i.DateCreated < tomorrow)
-                .Select(i => i.Id)
-                .ToListAsync(cancellationToken);
-
-            var ordersToday = todaysInvoiceIds.Count;
-            var itemsOrderedToday = 0;
-            var ordersFulfilledToday = 0;
-
-            if (todaysInvoiceIds.Count > 0)
+            var dbData = await scope.ExecuteWithContextAsync(async db =>
             {
-                List<(Guid InvoiceId, OrderStatus Status)> todayOrders = [];
-                foreach (var chunk in todaysInvoiceIds.Chunk(SqlInClauseChunkSize))
+                var todaysInvoiceIds = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= today && i.DateCreated < tomorrow)
+                    .Select(i => i.Id)
+                    .ToListAsync(cancellationToken);
+
+                var todayCount = todaysInvoiceIds.Count;
+                var itemsToday = 0;
+                var fulfilledToday = 0;
+
+                if (todaysInvoiceIds.Count > 0)
                 {
-                    var chunkIds = chunk.ToList();
-                    var orderBatch = await db.Orders
-                        .AsNoTracking()
-                        .Where(o => chunkIds.Contains(o.InvoiceId))
-                        .Select(o => new { o.InvoiceId, o.Status })
-                        .ToListAsync(cancellationToken);
+                    List<(Guid InvoiceId, OrderStatus Status)> todayOrders = [];
+                    foreach (var chunk in todaysInvoiceIds.Chunk(SqlInClauseChunkSize))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var orderBatch = await db.Orders
+                            .AsNoTracking()
+                            .Where(o => chunkIds.Contains(o.InvoiceId))
+                            .Select(o => new { o.InvoiceId, o.Status })
+                            .ToListAsync(cancellationToken);
 
-                    todayOrders.AddRange(orderBatch.Select(o => (o.InvoiceId, o.Status)));
+                        todayOrders.AddRange(orderBatch.Select(o => (o.InvoiceId, o.Status)));
 
-                    var chunkItems = await db.LineItems
-                        .AsNoTracking()
-                        .Where(li => li.Order != null && chunkIds.Contains(li.Order.InvoiceId))
-                        .SumAsync(li => (int?)li.Quantity, cancellationToken) ?? 0;
+                        var chunkItems = await db.LineItems
+                            .AsNoTracking()
+                            .Where(li => li.Order != null && chunkIds.Contains(li.Order.InvoiceId))
+                            .SumAsync(li => (int?)li.Quantity, cancellationToken) ?? 0;
 
-                    itemsOrderedToday += chunkItems;
+                        itemsToday += chunkItems;
+                    }
+
+                    fulfilledToday = todayOrders
+                        .GroupBy(o => o.InvoiceId)
+                        .Count(g => g.All(o => o.Status == OrderStatus.Shipped || o.Status == OrderStatus.Completed));
                 }
 
-                ordersFulfilledToday = todayOrders
-                    .GroupBy(o => o.InvoiceId)
-                    .Count(g => g.All(o => o.Status == OrderStatus.Shipped || o.Status == OrderStatus.Completed));
-            }
-
-            // Pre-filter candidate unpaid invoices in SQL using double aggregates (SQLite & SQL Server compatible)
-            // so fully paid historical invoices are never loaded into memory.
-            var paymentTotalsByInvoice = db.Payments
-                .AsNoTracking()
-                .Where(p => p.PaymentSuccess &&
-                            (p.PaymentType == PaymentType.Payment ||
-                             p.PaymentType == PaymentType.Refund ||
-                             p.PaymentType == PaymentType.PartialRefund))
-                .Select(p => new
-                {
-                    p.InvoiceId,
-                    SignedAmount = p.PaymentType == PaymentType.Payment
-                        ? (double)p.Amount
-                        : -Math.Abs((double)p.Amount)
-                })
-                .GroupBy(p => p.InvoiceId)
-                .Select(g => new
-                {
-                    InvoiceId = g.Key,
-                    NetPaid = g.Sum(x => x.SignedAmount)
-                });
-
-            var scopedInvoices = db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId);
-
-            var candidateInvoices = await (
-                from i in scopedInvoices
-                where !i.IsDeleted && !i.IsCancelled && (double)i.Total > 0.0
-                join pt in paymentTotalsByInvoice on i.Id equals pt.InvoiceId into ptJoin
-                from pt in ptJoin.DefaultIfEmpty()
-                where ((double?)pt.NetPaid ?? 0.0) <= (double)i.Total - 0.0001
-                select new
-                {
-                    i.Id,
-                    i.Total,
-                    i.TotalInStoreCurrency,
-                    i.CurrencyCode,
-                    i.StoreCurrencyCode,
-                    i.PricingExchangeRate,
-                    i.DueDate
-                }).ToListAsync(cancellationToken);
-
-            // Load payments only for candidate unpaid invoices (chunked; fully paid historical invoices are already excluded)
-            var paymentsByInvoice = new Dictionary<Guid, List<Payment>>();
-            if (candidateInvoices.Count > 0)
-            {
-                var candidateIds = candidateInvoices.Select(i => i.Id).ToList();
-                var invoiceLookup = candidateInvoices.ToDictionary(i => i.Id);
-
-                foreach (var chunk in candidateIds.Chunk(SqlInClauseChunkSize))
-                {
-                    var chunkIds = chunk.ToList();
-                    var payments = await db.Payments
-                        .AsNoTracking()
-                        .Where(p => chunkIds.Contains(p.InvoiceId))
-                        .ToListAsync(cancellationToken);
-
-                    foreach (var payment in payments)
+                // Pre-filter candidate unpaid invoices in SQL using double aggregates (SQLite & SQL Server compatible)
+                // matching IsInvoiceSettledOrRefunded / CalculatePaymentStatus semantics (only Captured payments count as paid).
+                const double eps = 0.00001;
+                var paymentTotalsByInvoice = db.Payments
+                    .AsNoTracking()
+                    .Where(p => p.PaymentSuccess &&
+                                ((p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured) ||
+                                 p.PaymentType == PaymentType.Refund ||
+                                 p.PaymentType == PaymentType.PartialRefund))
+                    .Select(p => new
                     {
-                        var inv = invoiceLookup[payment.InvoiceId];
-                        if (!payment.AmountInStoreCurrency.HasValue)
+                        p.InvoiceId,
+                        PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
+                        RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                            ? Math.Abs((double)p.Amount)
+                            : 0.0
+                    })
+                    .GroupBy(p => p.InvoiceId)
+                    .Select(g => new
+                    {
+                        InvoiceId = g.Key,
+                        TotalPaid = g.Sum(x => x.PaidAmount),
+                        TotalRefunded = g.Sum(x => x.RefundAmount)
+                    });
+
+                var scopedInvoices = db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId);
+
+                var candidates = await (
+                    from i in scopedInvoices
+                    where !i.IsDeleted && !i.IsCancelled && (double)i.Total > eps
+                    join pt in paymentTotalsByInvoice on i.Id equals pt.InvoiceId into ptJoin
+                    from pt in ptJoin.DefaultIfEmpty()
+                    let totalPaid = (double?)pt.TotalPaid ?? 0.0
+                    let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
+                    where totalPaid < (double)i.Total - eps &&
+                          !(totalRefunded > eps && (totalPaid - totalRefunded) <= eps)
+                    select new OutstandingCandidateProjection(
+                        i.Id,
+                        i.Total,
+                        i.TotalInStoreCurrency,
+                        i.CurrencyCode,
+                        i.StoreCurrencyCode,
+                        i.PricingExchangeRate,
+                        i.DueDate)).ToListAsync(cancellationToken);
+
+                // Load payments only for candidate unpaid invoices (chunked; fully paid/refunded historical invoices are excluded)
+                var paymentsMap = new Dictionary<Guid, List<Payment>>();
+                if (candidates.Count > 0)
+                {
+                    var candidateIds = candidates.Select(i => i.Id).ToList();
+                    var invoiceLookup = candidates.ToDictionary(i => i.Id);
+
+                    foreach (var chunk in candidateIds.Chunk(SqlInClauseChunkSize))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var payments = await db.Payments
+                            .AsNoTracking()
+                            .Where(p => chunkIds.Contains(p.InvoiceId))
+                            .ToListAsync(cancellationToken);
+
+                        foreach (var payment in payments)
                         {
-                            var invStoreCurrency = string.IsNullOrWhiteSpace(inv.StoreCurrencyCode)
-                                ? storeCurrencyCode
-                                : inv.StoreCurrencyCode;
-                            payment.AmountInStoreCurrency =
-                                !string.Equals(payment.CurrencyCode, invStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
-                                inv.PricingExchangeRate is > 0m
-                                    ? currencyService.Round(payment.Amount * inv.PricingExchangeRate.Value, invStoreCurrency)
-                                    : payment.Amount;
-                        }
+                            var inv = invoiceLookup[payment.InvoiceId];
+                            if (!payment.AmountInStoreCurrency.HasValue)
+                            {
+                                var invStoreCurrency = string.IsNullOrWhiteSpace(inv.StoreCurrencyCode)
+                                    ? storeCurrencyCode
+                                    : inv.StoreCurrencyCode;
+                                payment.AmountInStoreCurrency =
+                                    !string.Equals(payment.CurrencyCode, invStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
+                                    inv.PricingExchangeRate is > 0m
+                                        ? currencyService.Round(payment.Amount * inv.PricingExchangeRate.Value, invStoreCurrency)
+                                        : payment.Amount;
+                            }
 
-                        if (!paymentsByInvoice.TryGetValue(payment.InvoiceId, out var list))
-                        {
-                            list = [];
-                            paymentsByInvoice[payment.InvoiceId] = list;
-                        }
+                            if (!paymentsMap.TryGetValue(payment.InvoiceId, out var list))
+                            {
+                                list = [];
+                                paymentsMap[payment.InvoiceId] = list;
+                            }
 
-                        list.Add(payment);
+                            list.Add(payment);
+                        }
                     }
                 }
+
+                return (todayCount, itemsToday, fulfilledToday, candidates, paymentsMap);
+            });
+
+            scope.Complete();
+            (ordersToday, itemsOrderedToday, ordersFulfilledToday, candidateInvoices, paymentsByInvoice) = dbData;
+        }
+
+        var fx = await BuildReportingCurrencyConverterAsync(
+            candidateInvoices.Select(i => i.StoreCurrencyCode),
+            storeCurrencyCode,
+            cancellationToken);
+
+        decimal totalOutstanding = 0;
+        int outstandingCount = 0;
+        int overdueCount = 0;
+
+        foreach (var invoice in candidateInvoices)
+        {
+            var invoiceStoreCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
+                ? storeCurrencyCode
+                : invoice.StoreCurrencyCode;
+
+            var storeInvoiceTotal = ResolveInvoiceStoreAmount(
+                invoice.CurrencyCode,
+                invoiceStoreCurrency,
+                invoice.PricingExchangeRate,
+                invoice.TotalInStoreCurrency,
+                invoice.Total);
+
+            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = paymentsByInvoice.GetValueOrDefault(invoice.Id) ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceTotalInStoreCurrency = storeInvoiceTotal,
+                StoreCurrencyCode = invoiceStoreCurrency
+            });
+
+            if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total))
+            {
+                continue;
             }
 
-            decimal totalOutstanding = 0;
-            int outstandingCount = 0;
-            int overdueCount = 0;
-
-            foreach (var invoice in candidateInvoices)
+            if (!storeInvoiceTotal.HasValue)
             {
-                var invoiceStoreCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-                    ? storeCurrencyCode
-                    : invoice.StoreCurrencyCode;
-
-                var storeInvoiceTotal = invoice.TotalInStoreCurrency
-                    ?? (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
-                        invoice.PricingExchangeRate is > 0m
-                            ? currencyService.Round(invoice.Total * invoice.PricingExchangeRate.Value, invoiceStoreCurrency)
-                            : invoice.Total);
-
-                var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-                {
-                    Payments = paymentsByInvoice.GetValueOrDefault(invoice.Id) ?? [],
-                    InvoiceTotal = invoice.Total,
-                    CurrencyCode = invoice.CurrencyCode,
-                    InvoiceTotalInStoreCurrency = storeInvoiceTotal,
-                    StoreCurrencyCode = invoiceStoreCurrency
-                });
-
-                if (paymentStatus.BalanceDue > 0)
-                {
-                    decimal balanceDueInStoreCurrency;
-                    if (paymentStatus.BalanceDueInStoreCurrency.HasValue)
-                    {
-                        balanceDueInStoreCurrency = paymentStatus.BalanceDueInStoreCurrency.Value;
-                    }
-                    else if (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
-                             invoice.PricingExchangeRate is > 0m)
-                    {
-                        balanceDueInStoreCurrency = currencyService.Round(
-                            paymentStatus.BalanceDue * invoice.PricingExchangeRate.Value,
-                            invoiceStoreCurrency);
-                    }
-                    else if (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
-                             invoice.TotalInStoreCurrency.HasValue &&
-                             invoice.Total > 0m)
-                    {
-                        balanceDueInStoreCurrency = currencyService.Round(
-                            paymentStatus.BalanceDue * (invoice.TotalInStoreCurrency.Value / invoice.Total),
-                            invoiceStoreCurrency);
-                    }
-                    else
-                    {
-                        balanceDueInStoreCurrency = paymentStatus.BalanceDue;
-                    }
-
-                    totalOutstanding += balanceDueInStoreCurrency;
-                    outstandingCount++;
-
-                    if (invoice.DueDate.HasValue && invoice.DueDate.Value < now)
-                    {
-                        overdueCount++;
-                    }
-                }
+                // Foreign-currency invoice without a locked rate or store-currency amounts: never count it 1:1.
+                fx.RecordSkipped(invoice.CurrencyCode, invoiceStoreCurrency, paymentStatus.BalanceDue);
+                continue;
             }
 
-            return new OrderStatsDto
+            decimal balanceDueInInvoiceStoreCurrency;
+            if (paymentStatus.BalanceDueInStoreCurrency.HasValue)
             {
-                OrdersToday = ordersToday,
-                ItemsOrderedToday = itemsOrderedToday,
-                OrdersFulfilledToday = ordersFulfilledToday,
-                TotalOutstandingValue = totalOutstanding,
-                OutstandingInvoiceCount = outstandingCount,
-                OverdueInvoiceCount = overdueCount,
-                CurrencyCode = storeCurrencyCode
-            };
-        });
-        scope.Complete();
+                balanceDueInInvoiceStoreCurrency = paymentStatus.BalanceDueInStoreCurrency.Value;
+            }
+            else if (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
+                     invoice.PricingExchangeRate is > 0m)
+            {
+                balanceDueInInvoiceStoreCurrency = currencyService.Round(
+                    paymentStatus.BalanceDue * invoice.PricingExchangeRate.Value,
+                    invoiceStoreCurrency);
+            }
+            else if (!string.Equals(invoice.CurrencyCode, invoiceStoreCurrency, StringComparison.OrdinalIgnoreCase) &&
+                     invoice.TotalInStoreCurrency.HasValue &&
+                     invoice.Total > 0m)
+            {
+                balanceDueInInvoiceStoreCurrency = currencyService.Round(
+                    paymentStatus.BalanceDue * (invoice.TotalInStoreCurrency.Value / invoice.Total),
+                    invoiceStoreCurrency);
+            }
+            else
+            {
+                balanceDueInInvoiceStoreCurrency = paymentStatus.BalanceDue;
+            }
 
-        return stats;
+            var balanceInReportingCurrency = fx.Convert(balanceDueInInvoiceStoreCurrency, invoiceStoreCurrency);
+            if (!balanceInReportingCurrency.HasValue)
+            {
+                fx.RecordSkipped(invoiceStoreCurrency, storeCurrencyCode, balanceDueInInvoiceStoreCurrency);
+                continue;
+            }
+
+            if (balanceInReportingCurrency.Value <= 0m)
+            {
+                continue;
+            }
+
+            totalOutstanding += balanceInReportingCurrency.Value;
+            outstandingCount++;
+
+            if (invoice.DueDate.HasValue && invoice.DueDate.Value < now)
+            {
+                overdueCount++;
+            }
+        }
+
+        fx.LogSkipped(logger, "Order stats");
+
+        return new OrderStatsDto
+        {
+            OrdersToday = ordersToday,
+            ItemsOrderedToday = itemsOrderedToday,
+            OrdersFulfilledToday = ordersFulfilledToday,
+            TotalOutstandingValue = totalOutstanding,
+            OutstandingInvoiceCount = outstandingCount,
+            OverdueInvoiceCount = overdueCount,
+            CurrencyCode = storeCurrencyCode
+        };
     }
 
     /// <inheritdoc />
@@ -1028,92 +1522,171 @@ public class ReportingService(
         var lastMonthEnd = thisMonthStart;
         var storeCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var stats = await scope.ExecuteWithContextAsync(async db =>
+        List<DashboardInvoiceProjection> thisMonthInvoices;
+        List<DashboardInvoiceProjection> lastMonthInvoices;
+        int productCount;
+        int customerCount;
+        int newCustomersThisMonth;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var thisMonthInvoices = await db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= thisMonthStart)
-                .Select(i => new { Total = i.TotalInStoreCurrency ?? i.Total, Email = i.BillingAddress.Email })
-                .ToListAsync(cancellationToken);
-
-            var lastMonthInvoices = await db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= lastMonthStart && i.DateCreated < lastMonthEnd)
-                .Select(i => i.TotalInStoreCurrency ?? i.Total)
-                .ToListAsync(cancellationToken);
-
-            // Orders stats
-            var ordersThisMonth = thisMonthInvoices.Count;
-            var ordersLastMonth = lastMonthInvoices.Count;
-            var ordersChangePercent = ordersLastMonth > 0
-                ? Math.Round(((decimal)(ordersThisMonth - ordersLastMonth) / ordersLastMonth) * 100, 1)
-                : (ordersThisMonth > 0 ? 100m : 0m);
-
-            // Revenue stats
-            var revenueThisMonth = thisMonthInvoices.Sum(i => i.Total);
-            var revenueLastMonth = lastMonthInvoices.Sum();
-            var revenueChangePercent = revenueLastMonth > 0
-                ? Math.Round(((revenueThisMonth - revenueLastMonth) / revenueLastMonth) * 100, 1)
-                : (revenueThisMonth > 0 ? 100m : 0m);
-
-            // Product count
-            var productCount = await db.RootProducts.AsNoTracking().CountAsync(cancellationToken);
-            var productCountChange = 0;
-
-            // Customer count (unique billing emails, case-insensitive)
-            var rawAllEmails = await db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Where(i => !i.IsDeleted && !i.IsCancelled && i.BillingAddress.Email != null)
-                .Select(i => i.BillingAddress.Email!)
-                .Distinct()
-                .ToListAsync(cancellationToken);
-            var customerCount = rawAllEmails
-                .Where(e => !string.IsNullOrWhiteSpace(e))
-                .Select(e => e.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-
-            // New customers this month (O(1) case-insensitive HashSet lookup)
-            var rawEmailsBeforeThisMonth = await db.Invoices
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated < thisMonthStart && i.BillingAddress.Email != null)
-                .Select(i => i.BillingAddress.Email!)
-                .Distinct()
-                .ToListAsync(cancellationToken);
-            var emailsBeforeThisMonth = new HashSet<string>(
-                rawEmailsBeforeThisMonth.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e.Trim()),
-                StringComparer.OrdinalIgnoreCase);
-
-            var emailsThisMonth = thisMonthInvoices
-                .Where(i => !string.IsNullOrWhiteSpace(i.Email))
-                .Select(i => i.Email!.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var newCustomersThisMonth = emailsThisMonth.Count(e => !emailsBeforeThisMonth.Contains(e));
-
-            return new DashboardStatsDto
+            var dbData = await scope.ExecuteWithContextAsync(async db =>
             {
-                StoreCurrencyCode = storeCurrencyCode,
-                StoreCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol,
-                OrdersThisMonth = ordersThisMonth,
-                OrdersChangePercent = ordersChangePercent,
-                RevenueThisMonth = revenueThisMonth,
-                RevenueChangePercent = revenueChangePercent,
-                ProductCount = productCount,
-                ProductCountChange = productCountChange,
-                CustomerCount = customerCount,
-                CustomerCountChange = newCustomersThisMonth
-            };
-        });
-        scope.Complete();
+                var thisMonth = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= thisMonthStart)
+                    .Select(i => new DashboardInvoiceProjection(
+                        i.Total,
+                        i.TotalInStoreCurrency,
+                        i.CurrencyCode,
+                        i.StoreCurrencyCode,
+                        i.PricingExchangeRate,
+                        i.BillingAddress.Email))
+                    .ToListAsync(cancellationToken);
 
-        return stats;
+                var lastMonth = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= lastMonthStart && i.DateCreated < lastMonthEnd)
+                    .Select(i => new DashboardInvoiceProjection(
+                        i.Total,
+                        i.TotalInStoreCurrency,
+                        i.CurrencyCode,
+                        i.StoreCurrencyCode,
+                        i.PricingExchangeRate,
+                        null))
+                    .ToListAsync(cancellationToken);
+
+                // Product count (scoped to assigned store catalog allow-list when active store restricts catalog)
+                int prodCount;
+                if (storeContext != null &&
+                    !storeContext.IsAllStoresScope &&
+                    storeContext.CurrentStoreId is Guid activeStoreId &&
+                    activeStoreId != Guid.Empty)
+                {
+                    var restrictCatalog = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.Id == activeStoreId)
+                        .Select(s => s.RestrictCatalogToAssignedProducts)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    prodCount = restrictCatalog
+                        ? await db.MerchelloStoreProducts
+                            .AsNoTracking()
+                            .Where(sp => sp.StoreId == activeStoreId && db.RootProducts.Any(rp => rp.Id == sp.ProductRootId))
+                            .CountAsync(cancellationToken)
+                        : await db.RootProducts.AsNoTracking().CountAsync(cancellationToken);
+                }
+                else
+                {
+                    prodCount = await db.RootProducts.AsNoTracking().CountAsync(cancellationToken);
+                }
+
+                // Customer count (unique billing emails, case-insensitive)
+                var rawAllEmails = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.BillingAddress.Email != null)
+                    .Select(i => i.BillingAddress.Email!)
+                    .Distinct()
+                    .ToListAsync(cancellationToken);
+                var totalCustomers = rawAllEmails
+                    .Where(e => !string.IsNullOrWhiteSpace(e))
+                    .Select(e => e.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+
+                // New customers this month (O(1) case-insensitive HashSet lookup)
+                var rawEmailsBeforeThisMonth = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated < thisMonthStart && i.BillingAddress.Email != null)
+                    .Select(i => i.BillingAddress.Email!)
+                    .Distinct()
+                    .ToListAsync(cancellationToken);
+                var emailsBeforeThisMonth = new HashSet<string>(
+                    rawEmailsBeforeThisMonth.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e.Trim()),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var emailsThisMonth = thisMonth
+                    .Where(i => !string.IsNullOrWhiteSpace(i.Email))
+                    .Select(i => i.Email!.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var newCustThisMonth = emailsThisMonth.Count(e => !emailsBeforeThisMonth.Contains(e));
+
+                return (thisMonth, lastMonth, prodCount, totalCustomers, newCustThisMonth);
+            });
+
+            scope.Complete();
+            (thisMonthInvoices, lastMonthInvoices, productCount, customerCount, newCustomersThisMonth) = dbData;
+        }
+
+        var fx = await BuildReportingCurrencyConverterAsync(
+            thisMonthInvoices.Select(i => i.StoreCurrencyCode)
+                .Concat(lastMonthInvoices.Select(i => i.StoreCurrencyCode)),
+            storeCurrencyCode,
+            cancellationToken);
+
+        // Orders stats
+        var ordersThisMonth = thisMonthInvoices.Count;
+        var ordersLastMonth = lastMonthInvoices.Count;
+        var ordersChangePercent = ordersLastMonth > 0
+            ? Math.Round(((decimal)(ordersThisMonth - ordersLastMonth) / ordersLastMonth) * 100, 1)
+            : (ordersThisMonth > 0 ? 100m : 0m);
+
+        // Revenue stats (converted to reporting storeCurrencyCode; unconvertible amounts are excluded, never 1:1)
+        var revenueThisMonth = thisMonthInvoices.Sum(i => ResolveReportingAmount(
+            i.CurrencyCode,
+            i.StoreCurrencyCode,
+            i.PricingExchangeRate,
+            i.TotalInStoreCurrency,
+            i.Total,
+            fx) ?? 0m);
+        var revenueLastMonth = lastMonthInvoices.Sum(i => ResolveReportingAmount(
+            i.CurrencyCode,
+            i.StoreCurrencyCode,
+            i.PricingExchangeRate,
+            i.TotalInStoreCurrency,
+            i.Total,
+            fx) ?? 0m);
+        var revenueChangePercent = revenueLastMonth > 0
+            ? Math.Round(((revenueThisMonth - revenueLastMonth) / revenueLastMonth) * 100, 1)
+            : (revenueThisMonth > 0 ? 100m : 0m);
+        fx.LogSkipped(logger, "Dashboard stats");
+
+        return new DashboardStatsDto
+        {
+            StoreCurrencyCode = storeCurrencyCode,
+            StoreCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol,
+            OrdersThisMonth = ordersThisMonth,
+            OrdersChangePercent = ordersChangePercent,
+            RevenueThisMonth = revenueThisMonth,
+            RevenueChangePercent = revenueChangePercent,
+            ProductCount = productCount,
+            ProductCountChange = 0,
+            CustomerCount = customerCount,
+            CustomerCountChange = newCustomersThisMonth
+        };
     }
+
+    private sealed record OutstandingCandidateProjection(
+        Guid Id,
+        decimal Total,
+        decimal? TotalInStoreCurrency,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate,
+        DateTime? DueDate);
+
+    private sealed record DashboardInvoiceProjection(
+        decimal Total,
+        decimal? TotalInStoreCurrency,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate,
+        string? Email);
 
     /// <inheritdoc />
     public async Task<List<OrderExportItemDto>> GetOrdersForExportAsync(
@@ -1220,14 +1793,20 @@ public class ReportingService(
                 var isMultiCurrency = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
                                       !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) &&
                                       !string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase);
-                decimal? shippingTotalInStoreCurrency = isMultiCurrency
-                    ? invoiceOrders?.Sum(o => ResolveInvoiceStoreAmount(
+                var orderShippingInStoreCurrency = isMultiCurrency
+                    ? invoiceOrders?.Select(o => ResolveInvoiceStoreAmount(
                         invoice.CurrencyCode,
                         invoice.StoreCurrencyCode,
                         invoice.PricingExchangeRate,
                         o.ShippingCostInStoreCurrency,
-                        o.ShippingCost)) ?? 0m
+                        o.ShippingCost)).ToList() ?? []
                     : null;
+
+                // Unknown (null) rather than a 1:1 figure when an order's shipping has no store-currency amount.
+                decimal? shippingTotalInStoreCurrency = orderShippingInStoreCurrency == null ||
+                                                        orderShippingInStoreCurrency.Any(amount => !amount.HasValue)
+                    ? null
+                    : orderShippingInStoreCurrency.Sum(amount => amount!.Value);
 
                 result.Add(new OrderExportItemDto
                 {
@@ -1255,7 +1834,12 @@ public class ReportingService(
         return exportItems;
     }
 
-    private decimal ResolveInvoiceStoreAmount(
+    /// <summary>
+    /// Resolves an invoice amount in the invoice's store currency: the locked <c>*InStoreCurrency</c> value, the
+    /// presentment amount when the invoice was charged in the store currency, or presentment x locked
+    /// <c>PricingExchangeRate</c>. Returns <c>null</c> when none applies (never assumes 1:1 across currencies).
+    /// </summary>
+    private decimal? ResolveInvoiceStoreAmount(
         string? currencyCode,
         string? storeCurrencyCode,
         decimal? pricingExchangeRate,
@@ -1267,14 +1851,142 @@ public class ReportingService(
             return storedInStoreCurrency.Value;
         }
 
-        if (!string.IsNullOrWhiteSpace(currencyCode) &&
-            !string.IsNullOrWhiteSpace(storeCurrencyCode) &&
-            !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-            pricingExchangeRate is > 0m)
+        if (string.IsNullOrWhiteSpace(currencyCode) ||
+            string.IsNullOrWhiteSpace(storeCurrencyCode) ||
+            string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
         {
-            return currencyService.Round(presentmentAmount * pricingExchangeRate.Value, storeCurrencyCode);
+            return presentmentAmount;
         }
 
-        return presentmentAmount;
+        return pricingExchangeRate is > 0m
+            ? currencyService.Round(presentmentAmount * pricingExchangeRate.Value, storeCurrencyCode)
+            : null;
+    }
+
+    /// <summary>
+    /// Resolves an invoice amount in the reporting currency, or <c>null</c> when it cannot be converted. Unless
+    /// <paramref name="recordSkipped"/> is false the excluded amount is tallied on <paramref name="fx"/> for the
+    /// report's warning.
+    /// </summary>
+    private decimal? ResolveReportingAmount(
+        string? currencyCode,
+        string? invoiceStoreCurrencyCode,
+        decimal? pricingExchangeRate,
+        decimal? storedInStoreCurrency,
+        decimal presentmentAmount,
+        ReportingCurrencyConverter fx,
+        bool recordSkipped = true)
+    {
+        var effectiveInvoiceStoreCurrency = string.IsNullOrWhiteSpace(invoiceStoreCurrencyCode)
+            ? fx.ReportingCurrencyCode
+            : invoiceStoreCurrencyCode;
+        var amountInInvoiceStoreCurrency = ResolveInvoiceStoreAmount(
+            currencyCode,
+            effectiveInvoiceStoreCurrency,
+            pricingExchangeRate,
+            storedInStoreCurrency,
+            presentmentAmount);
+        if (!amountInInvoiceStoreCurrency.HasValue)
+        {
+            if (recordSkipped)
+            {
+                fx.RecordSkipped(currencyCode, effectiveInvoiceStoreCurrency, presentmentAmount);
+            }
+
+            return null;
+        }
+
+        var converted = fx.Convert(amountInInvoiceStoreCurrency.Value, effectiveInvoiceStoreCurrency);
+        if (!converted.HasValue && recordSkipped)
+        {
+            fx.RecordSkipped(effectiveInvoiceStoreCurrency, fx.ReportingCurrencyCode, amountInInvoiceStoreCurrency.Value);
+        }
+
+        return converted;
+    }
+
+    /// <summary>
+    /// Tallies an invoice excluded from a report as a whole, against the conversion step that is missing.
+    /// </summary>
+    private void RecordUnconvertibleInvoice(
+        ReportingCurrencyConverter fx,
+        string? currencyCode,
+        string invoiceStoreCurrency,
+        decimal? pricingExchangeRate,
+        decimal? totalInStoreCurrency,
+        decimal total)
+    {
+        var storeTotal = ResolveInvoiceStoreAmount(currencyCode, invoiceStoreCurrency, pricingExchangeRate, totalInStoreCurrency, total);
+        if (storeTotal.HasValue)
+        {
+            fx.RecordSkipped(invoiceStoreCurrency, fx.ReportingCurrencyCode, storeTotal.Value);
+        }
+        else
+        {
+            fx.RecordSkipped(currencyCode, invoiceStoreCurrency, total);
+        }
+    }
+
+    private Task<ReportingCurrencyConverter> BuildReportingCurrencyConverterAsync(
+        IEnumerable<string?> sourceCurrencies,
+        string reportingCurrencyCode,
+        CancellationToken cancellationToken)
+        => ReportingCurrencyConverter.CreateAsync(
+            exchangeRateCache,
+            currencyService,
+            sourceCurrencies,
+            reportingCurrencyCode,
+            cancellationToken);
+
+    private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
+    {
+        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+        {
+            return true;
+        }
+
+        if (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoiceTotal)
+        {
+            return true;
+        }
+
+        return paymentStatus.BalanceDue <= 0m;
+    }
+
+    private static bool TryReadExtendedDecimal(
+        Dictionary<string, object>? extendedData,
+        string key,
+        out decimal value)
+    {
+        value = 0m;
+        if (extendedData == null || !extendedData.TryGetValue(key, out var raw))
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is decimal d)
+        {
+            value = d;
+            return true;
+        }
+
+        if (unwrapped is double dbl)
+        {
+            value = (decimal)dbl;
+            return true;
+        }
+
+        if (unwrapped is int i)
+        {
+            value = i;
+            return true;
+        }
+
+        return decimal.TryParse(
+            unwrapped?.ToString(),
+            NumberStyles.Any,
+            CultureInfo.InvariantCulture,
+            out value);
     }
 }

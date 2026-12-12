@@ -210,4 +210,154 @@ public static class StoreScopeFilterExtensions
 
         return storeContext.BeginScope(target.Value.StoreId, target.Value.StoreKey, target.Value.IsDefault);
     }
+
+    /// <summary>
+    /// Resolves the target entity store scope and executes <paramref name="action"/> synchronously inside
+    /// that <see cref="IStoreContext"/> scope so <see cref="AsyncLocal{T}"/> state flows to all nested
+    /// DI scopes and services without reverting.
+    /// </summary>
+    public static async Task RunInEntityStoreScopeAsync(
+        this IStoreContext? storeContext,
+        Guid? entityStoreId,
+        IMerchelloMultiStoreService? multiStoreService,
+        Func<CancellationToken, Task> action,
+        CancellationToken cancellationToken = default)
+    {
+        var target = await storeContext.ResolveStoreScopeTargetAsync(entityStoreId, multiStoreService, cancellationToken);
+        var isMultiStoreActive = storeContext?.IsMultiStoreActive == true ||
+            (target.HasValue && !target.Value.IsDefault && target.Value.StoreId != Guid.Empty) ||
+            (multiStoreService != null && await multiStoreService.GetActiveStoreCountAsync(cancellationToken) > 1);
+
+        using var scope = target.HasValue && storeContext != null
+            ? storeContext.BeginScope(target.Value.StoreId, target.Value.StoreKey, target.Value.IsDefault, isMultiStoreActive)
+            : null;
+        await action(cancellationToken);
+    }
+
+    /// <summary>
+    /// Resolves the target entity store scope and executes <paramref name="action"/> synchronously inside
+    /// that <see cref="IStoreContext"/> scope, returning its result.
+    /// </summary>
+    public static async Task<TResult> RunInEntityStoreScopeAsync<TResult>(
+        this IStoreContext? storeContext,
+        Guid? entityStoreId,
+        IMerchelloMultiStoreService? multiStoreService,
+        Func<CancellationToken, Task<TResult>> action,
+        CancellationToken cancellationToken = default)
+    {
+        var target = await storeContext.ResolveStoreScopeTargetAsync(entityStoreId, multiStoreService, cancellationToken);
+        var isMultiStoreActive = storeContext?.IsMultiStoreActive == true ||
+            (target.HasValue && !target.Value.IsDefault && target.Value.StoreId != Guid.Empty) ||
+            (multiStoreService != null && await multiStoreService.GetActiveStoreCountAsync(cancellationToken) > 1);
+
+        using var scope = target.HasValue && storeContext != null
+            ? storeContext.BeginScope(target.Value.StoreId, target.Value.StoreKey, target.Value.IsDefault, isMultiStoreActive)
+            : null;
+        return await action(cancellationToken);
+    }
+
+    /// <summary>
+    /// Returns true when the active scope represents a single store or restricted store subset in a multi-store
+    /// deployment (including background jobs / AI scopes where middleware did not set <see cref="IStoreContext.IsMultiStoreActive"/>).
+    /// </summary>
+    public static async Task<bool> IsRestrictedMultiStoreScopeAsync(
+        this IStoreContext? storeContext,
+        IMerchelloMultiStoreService? multiStoreService,
+        CancellationToken cancellationToken = default)
+    {
+        if (storeContext == null)
+        {
+            return false;
+        }
+
+        var filter = storeContext.GetScopeFilter();
+        if (filter.IsUnrestrictedAllStores)
+        {
+            return false;
+        }
+
+        if (storeContext.IsMultiStoreActive ||
+            (!filter.IsAllStores && !filter.IsDefaultStore && filter.StoreId != Guid.Empty) ||
+            (filter.IsAllStores && filter.AllowedStoreIds != null))
+        {
+            return true;
+        }
+
+        return multiStoreService != null &&
+               await multiStoreService.GetActiveStoreCountAsync(cancellationToken) > 1;
+    }
+
+    /// <summary>
+    /// Resolves the effective allowed <c>ProductRoot</c> IDs for the active store scope,
+    /// properly honoring restricted <c>All Stores</c> subsets (<see cref="StoreScopeFilter.AllowedStoreIds"/>)
+    /// by computing the union across allowed stores (or returning <c>null</c> only when unrestricted).
+    /// </summary>
+    public static Task<HashSet<Guid>?> ResolveEffectiveAllowedProductRootIdsAsync(
+        this IStoreContext? storeContext,
+        IMerchelloMultiStoreService? multiStoreService,
+        CancellationToken cancellationToken = default) =>
+        ResolveEffectiveAllowedIdsAsync(
+            storeContext,
+            multiStoreService,
+            static (svc, storeId, ct) => svc.GetAllowedProductRootIdsAsync(storeId, ct),
+            cancellationToken);
+
+    /// <summary>
+    /// Resolves the effective allowed <c>Warehouse</c> IDs for the active store scope,
+    /// properly honoring restricted <c>All Stores</c> subsets (<see cref="StoreScopeFilter.AllowedStoreIds"/>)
+    /// by computing the union across allowed stores (or returning <c>null</c> only when unrestricted).
+    /// </summary>
+    public static Task<HashSet<Guid>?> ResolveEffectiveAllowedWarehouseIdsAsync(
+        this IStoreContext? storeContext,
+        IMerchelloMultiStoreService? multiStoreService,
+        CancellationToken cancellationToken = default) =>
+        ResolveEffectiveAllowedIdsAsync(
+            storeContext,
+            multiStoreService,
+            static (svc, storeId, ct) => svc.GetAllowedWarehouseIdsAsync(storeId, ct),
+            cancellationToken);
+
+    private static async Task<HashSet<Guid>?> ResolveEffectiveAllowedIdsAsync(
+        IStoreContext? storeContext,
+        IMerchelloMultiStoreService? multiStoreService,
+        Func<IMerchelloMultiStoreService, Guid, CancellationToken, Task<HashSet<Guid>?>> resolver,
+        CancellationToken cancellationToken)
+    {
+        if (storeContext == null || multiStoreService == null)
+        {
+            return null;
+        }
+
+        var filter = storeContext.GetScopeFilter();
+        if (filter.IsUnrestrictedAllStores)
+        {
+            return null;
+        }
+
+        if (filter.IsAllStores && filter.AllowedStoreIds != null)
+        {
+            if (filter.AllowedStoreIds.Count == 0)
+            {
+                return [];
+            }
+
+            HashSet<Guid> union = [];
+            foreach (var storeId in filter.AllowedStoreIds)
+            {
+                var ids = await resolver(multiStoreService, storeId, cancellationToken);
+                if (ids == null)
+                {
+                    return null;
+                }
+
+                union.UnionWith(ids);
+            }
+
+            return union;
+        }
+
+        return filter.StoreId == Guid.Empty
+            ? null
+            : await resolver(multiStoreService, filter.StoreId, cancellationToken);
+    }
 }

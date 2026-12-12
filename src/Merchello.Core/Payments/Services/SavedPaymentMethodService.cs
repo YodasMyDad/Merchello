@@ -1,13 +1,17 @@
+using System.Collections.Concurrent;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.SavedPaymentMethodNotifications;
 using Merchello.Core.Payments.Factories;
+using Merchello.Core.Payments.Helpers;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -27,8 +31,47 @@ public class SavedPaymentMethodService(
     IMerchelloNotificationPublisher notificationPublisher,
     IPaymentIdempotencyService idempotencyService,
     ILogger<SavedPaymentMethodService> logger,
-    IPaymentService? paymentService = null) : ISavedPaymentMethodService
+    IPaymentService? paymentService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ISavedPaymentMethodService
 {
+    private static readonly ConcurrentDictionary<string, (Guid CustomerId, DateTime ExpiresAtUtc)> VaultSetupBindings =
+        new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Vaulted charges that succeeded at the provider but could not be recorded, keyed by idempotency key, so a
+    /// same-key retry on this node records the existing charge instead of charging the customer again.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, (Guid InvoiceId, PaymentResult Result, DateTime ExpiresAtUtc)> UnrecordedVaultedCharges =
+        new(StringComparer.Ordinal);
+
+    private static readonly TimeSpan UnrecordedVaultedChargeRetention = TimeSpan.FromHours(24);
+
+    private static string BuildVaultSetupBindingKey(string providerAlias, string setupSessionId) =>
+        $"{providerAlias.Trim().ToLowerInvariant()}:{setupSessionId.Trim()}";
+
+    private static void RecordVaultSetupBinding(string providerAlias, string? setupSessionId, Guid customerId)
+    {
+        if (string.IsNullOrWhiteSpace(setupSessionId) || customerId == Guid.Empty)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (VaultSetupBindings.Count > 4096)
+        {
+            foreach (var entry in VaultSetupBindings)
+            {
+                if (entry.Value.ExpiresAtUtc <= now)
+                {
+                    VaultSetupBindings.TryRemove(entry.Key, out _);
+                }
+            }
+        }
+
+        VaultSetupBindings[BuildVaultSetupBindingKey(providerAlias, setupSessionId)] =
+            (customerId, now.AddMinutes(60));
+    }
     // =====================================================
     // Query
     // =====================================================
@@ -38,16 +81,20 @@ public class SavedPaymentMethodService(
         Guid customerId,
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.SavedPaymentMethods
-                .AsNoTracking()
-                .Where(m => m.CustomerId == customerId)
-                .OrderByDescending(m => m.IsDefault)
-                .ThenByDescending(m => m.DateCreated)
-                .ToListAsync(cancellationToken));
-        scope.Complete();
-        return result;
+        List<SavedPaymentMethod> methods;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            methods = await scope.ExecuteWithContextAsync(async db =>
+                await db.SavedPaymentMethods
+                    .AsNoTracking()
+                    .Where(m => m.CustomerId == customerId)
+                    .OrderByDescending(m => m.IsDefault)
+                    .ThenByDescending(m => m.DateCreated)
+                    .ToListAsync(cancellationToken));
+            scope.Complete();
+        }
+
+        return await FilterMethodsForActiveStoreAsync(methods, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -69,14 +116,106 @@ public class SavedPaymentMethodService(
         Guid customerId,
         CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.SavedPaymentMethods
-                .AsNoTracking()
-                .Where(m => m.CustomerId == customerId && m.IsDefault)
-                .FirstOrDefaultAsync(cancellationToken));
-        scope.Complete();
-        return result;
+        List<SavedPaymentMethod> defaults;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            defaults = await scope.ExecuteWithContextAsync(async db =>
+                await db.SavedPaymentMethods
+                    .AsNoTracking()
+                    .Where(m => m.CustomerId == customerId && m.IsDefault)
+                    .OrderByDescending(m => m.DateUpdated)
+                    .ToListAsync(cancellationToken));
+            scope.Complete();
+        }
+
+        var visibleDefaults = await FilterMethodsForActiveStoreAsync(defaults, cancellationToken);
+        return visibleDefaults.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// True when <see cref="SavedPaymentMethod.StoreId"/> is authoritative for the row, even when it is null
+    /// (= vaulted under the Global provider configuration). Stamped rows follow the strict rule: they are only
+    /// listed, charged and revoked under a provider setting with exactly the same store scope.
+    /// </summary>
+    private static bool HasStampedStoreScope(SavedPaymentMethod method) =>
+        method.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SavedPaymentMethodStoreScopeStamped, out var stamped) &&
+        stamped.UnwrapJsonElement() is true;
+
+    /// <summary>
+    /// True for a row vaulted before <see cref="SavedPaymentMethod.StoreId"/> existed: a null StoreId without the
+    /// stamp means the store scope is unknown (it may have been vaulted under Global or under a store override),
+    /// not "Global". Such a row stays usable under the effective provider setting and is adopted into that setting's
+    /// scope by <see cref="AdoptLegacyStoreScopeAsync"/> once a charge succeeds there.
+    /// Residual: a legacy token vaulted under Global but first used in a store that has its own override simply
+    /// fails at that store's gateway and stays unstamped (still listed there) until it is charged under Global.
+    /// </summary>
+    private static bool IsLegacyStoreScope(SavedPaymentMethod method) =>
+        !method.StoreId.HasValue && !HasStampedStoreScope(method);
+
+    /// <summary>
+    /// Records the store scope of the provider configuration that owns the vaulted token and marks it authoritative.
+    /// </summary>
+    private static void StampStoreScope(SavedPaymentMethod method, Guid? providerSettingStoreId)
+    {
+        method.StoreId = providerSettingStoreId;
+
+        // Copy rather than mutate: at creation the dictionary still belongs to the provider result / caller parameters.
+        method.ExtendedData = new Dictionary<string, object>(method.ExtendedData)
+        {
+            [Constants.ExtendedDataKeys.SavedPaymentMethodStoreScopeStamped] = true
+        };
+    }
+
+    /// <summary>
+    /// Filters saved payment methods to those whose vaulted provider credential scope (<see cref="SavedPaymentMethod.StoreId"/>)
+    /// matches the active store's effective provider setting, preventing cross-store token leakage or invalid charges.
+    /// Legacy rows (see <see cref="IsLegacyStoreScope"/>) are kept under whichever setting is effective.
+    /// </summary>
+    private async Task<List<SavedPaymentMethod>> FilterMethodsForActiveStoreAsync(
+        List<SavedPaymentMethod> methods,
+        CancellationToken cancellationToken)
+    {
+        if (methods.Count == 0 || storeContext == null)
+        {
+            return methods;
+        }
+
+        var filter = storeContext.GetScopeFilter();
+        if (filter.IsUnrestrictedAllStores)
+        {
+            return methods;
+        }
+
+        if (filter.IsAllStores && filter.AllowedStoreIds != null)
+        {
+            return methods.Where(m => m.StoreId.MatchesStoreScope(filter)).ToList();
+        }
+
+        var effectiveStoreIdByProvider = new Dictionary<string, (bool HasSetting, Guid? SettingStoreId)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var providerAlias in methods.Select(m => m.ProviderAlias).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var registeredProvider = await providerManager.GetProviderAsync(
+                providerAlias,
+                requireEnabled: false,
+                cancellationToken);
+            effectiveStoreIdByProvider[providerAlias] = registeredProvider?.Setting != null
+                ? (true, registeredProvider.Setting.StoreId)
+                : (false, null);
+        }
+
+        var activeStoreId = !filter.IsDefaultStore && filter.StoreId != Guid.Empty
+            ? filter.StoreId
+            : (Guid?)null;
+
+        return methods.Where(m =>
+        {
+            if (effectiveStoreIdByProvider.TryGetValue(m.ProviderAlias, out var info) && info.HasSetting)
+            {
+                return m.StoreId == info.SettingStoreId || IsLegacyStoreScope(m);
+            }
+
+            return !m.StoreId.HasValue || (activeStoreId.HasValue && m.StoreId == activeStoreId);
+        }).ToList();
     }
 
     // =====================================================
@@ -144,6 +283,8 @@ public class SavedPaymentMethodService(
             return result;
         }
 
+        RecordVaultSetupBinding(parameters.ProviderAlias, setupResult.SetupSessionId, parameters.CustomerId);
+
         result.ResultObject = setupResult;
         return result;
     }
@@ -154,6 +295,30 @@ public class SavedPaymentMethodService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<SavedPaymentMethod>();
+
+        if (parameters.CustomerId == Guid.Empty)
+        {
+            result.AddErrorMessage("CustomerId is required.");
+            return result;
+        }
+
+        string? bindingKey = null;
+        if (!string.IsNullOrWhiteSpace(parameters.SetupSessionId))
+        {
+            bindingKey = BuildVaultSetupBindingKey(parameters.ProviderAlias, parameters.SetupSessionId);
+            if (VaultSetupBindings.TryGetValue(bindingKey, out var binding) &&
+                binding.ExpiresAtUtc > DateTime.UtcNow &&
+                binding.CustomerId != parameters.CustomerId)
+            {
+                logger.LogWarning(
+                    "Blocked cross-customer vault setup confirmation for provider {ProviderAlias}: session belonged to customer {OwnerId} but caller was {CallerId}.",
+                    parameters.ProviderAlias,
+                    binding.CustomerId,
+                    parameters.CustomerId);
+                result.AddErrorMessage("Vault setup session does not belong to this customer.");
+                return result;
+            }
+        }
 
         // Get provider
         var registeredProvider = await providerManager.GetProviderAsync(
@@ -200,13 +365,19 @@ public class SavedPaymentMethodService(
             return result;
         }
 
-        // Create saved payment method
+        if (bindingKey != null)
+        {
+            VaultSetupBindings.TryRemove(bindingKey, out _);
+        }
+
+        // Create saved payment method scoped to the provider configuration that vaulted it
         var savedMethod = factory.CreateFromVaultConfirmation(
             parameters.CustomerId,
             parameters.ProviderAlias,
             confirmResult,
             parameters.IpAddress,
             parameters.SetAsDefault);
+        StampStoreScope(savedMethod, registeredProvider.Setting?.StoreId);
 
         // Save to database
         return await SavePaymentMethodAsync(savedMethod, parameters.SetAsDefault, cancellationToken);
@@ -221,7 +392,10 @@ public class SavedPaymentMethodService(
         SavePaymentMethodFromCheckoutParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        var registeredProvider = await providerManager.GetProviderAsync(
+            parameters.ProviderAlias, requireEnabled: false, cancellationToken);
         var savedMethod = factory.CreateFromCheckout(parameters);
+        StampStoreScope(savedMethod, registeredProvider?.Setting?.StoreId);
         return await SavePaymentMethodAsync(savedMethod, parameters.SetAsDefault, cancellationToken);
     }
 
@@ -247,11 +421,13 @@ public class SavedPaymentMethodService(
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                // If setting as default, clear existing default
+                // If setting as default, clear existing default within the same provider store scope
                 if (setAsDefault)
                 {
                     var existingDefaults = await db.SavedPaymentMethods
-                        .Where(m => m.CustomerId == savedMethod.CustomerId && m.IsDefault)
+                        .Where(m => m.CustomerId == savedMethod.CustomerId &&
+                                    m.StoreId == savedMethod.StoreId &&
+                                    m.IsDefault)
                         .ToListAsync(cancellationToken);
 
                     foreach (var existing in existingDefaults)
@@ -303,9 +479,12 @@ public class SavedPaymentMethodService(
             if (method == null)
                 return null;
 
-            // Clear other defaults for this customer
+            // Clear other defaults for this customer within the same provider store scope
             var otherDefaults = await db.SavedPaymentMethods
-                .Where(m => m.CustomerId == method.CustomerId && m.IsDefault && m.Id != id)
+                .Where(m => m.CustomerId == method.CustomerId &&
+                            m.StoreId == method.StoreId &&
+                            m.IsDefault &&
+                            m.Id != id)
                 .ToListAsync(cancellationToken);
 
             foreach (var other in otherDefaults)
@@ -356,25 +535,72 @@ public class SavedPaymentMethodService(
             return result;
         }
 
-        // Delete from provider
-        var registeredProvider = await providerManager.GetProviderAsync(
-            savedMethod.ProviderAlias, requireEnabled: false, cancellationToken);
-
-        if (registeredProvider != null)
+        // Delete from provider inside the owning store's provider scope (or Global when StoreId is null).
+        // A legacy row's owning scope is unknown, so it is revoked under the caller's ambient store scope and that
+        // scope's effective provider setting (the store the customer or admin is acting in).
+        var isLegacyStoreScope = IsLegacyStoreScope(savedMethod);
+        var deleteStoreScopeTarget = isLegacyStoreScope
+            ? null
+            : await storeContext.ResolveStoreScopeTargetAsync(
+                savedMethod.StoreId,
+                multiStoreService,
+                cancellationToken);
+        using (storeContext.BeginResolvedStoreScope(deleteStoreScopeTarget))
         {
-            try
+            var registeredProvider = await providerManager.GetProviderAsync(
+                savedMethod.ProviderAlias, requireEnabled: false, cancellationToken);
+
+            if (registeredProvider == null)
             {
-                await registeredProvider.Provider.DeleteVaultedMethodAsync(
-                    savedMethod.ProviderMethodId,
-                    savedMethod.ProviderCustomerId,
-                    cancellationToken);
+                logger.LogWarning(
+                    "Payment provider {Provider} could not be resolved when revoking vaulted method {MethodId}. Removing local record.",
+                    savedMethod.ProviderAlias,
+                    savedMethod.Id);
+                result.AddWarningMessage(
+                    $"Payment provider '{savedMethod.ProviderAlias}' is unavailable; vaulted token could not be remotely revoked.");
             }
-            catch (Exception ex)
+            else if (!isLegacyStoreScope &&
+                     registeredProvider.Setting != null &&
+                     registeredProvider.Setting.StoreId != savedMethod.StoreId)
             {
-                // Log but continue - we still want to remove from our database
-                logger.LogWarning(ex,
-                    "Failed to delete vaulted method from provider {Provider}. Continuing with database deletion.",
-                    savedMethod.ProviderAlias);
+                logger.LogWarning(
+                    "Skipping remote revocation for vaulted method {MethodId} ({Provider}): active provider setting scope {ProviderStoreId} does not match method scope {MethodStoreId}. Removing local record.",
+                    savedMethod.Id,
+                    savedMethod.ProviderAlias,
+                    registeredProvider.Setting.StoreId,
+                    savedMethod.StoreId);
+                result.AddWarningMessage(
+                    $"Vaulted payment method store configuration no longer matches active provider '{savedMethod.ProviderAlias}'; remote token could not be revoked.");
+            }
+            else
+            {
+                try
+                {
+                    var remoteRevoked = await registeredProvider.Provider.DeleteVaultedMethodAsync(
+                        savedMethod.ProviderMethodId,
+                        savedMethod.ProviderCustomerId,
+                        cancellationToken);
+
+                    if (!remoteRevoked)
+                    {
+                        logger.LogWarning(
+                            "Payment provider {Provider} returned false when deleting vaulted method {MethodId}. Continuing with database deletion.",
+                            savedMethod.ProviderAlias,
+                            savedMethod.Id);
+                        result.AddWarningMessage(
+                            $"Payment provider '{savedMethod.ProviderAlias}' did not confirm remote revocation of vaulted payment method.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Log and attach warning so callers (e.g., GDPR erasure) record remote revocation failure,
+                    // while still removing the local record.
+                    logger.LogWarning(ex,
+                        "Failed to delete vaulted method from provider {Provider}. Continuing with database deletion.",
+                        savedMethod.ProviderAlias);
+                    result.AddWarningMessage(
+                        $"Failed to remotely revoke vaulted payment method from provider '{savedMethod.ProviderAlias}': {ex.Message}");
+                }
             }
         }
 
@@ -420,6 +646,7 @@ public class SavedPaymentMethodService(
         ChargeSavedMethodParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        var idempotencyKey = PaymentIdempotencyKeyHelper.Normalize(parameters.IdempotencyKey);
         var result = new CrudResult<PaymentResult>();
 
         // Get saved method
@@ -430,29 +657,7 @@ public class SavedPaymentMethodService(
             return result;
         }
 
-        // Get provider
-        var registeredProvider = await providerManager.GetProviderAsync(
-            savedMethod.ProviderAlias, requireEnabled: true, cancellationToken);
-
-        if (registeredProvider == null)
-        {
-            result.AddErrorMessage($"Payment provider '{savedMethod.ProviderAlias}' not found or not enabled.");
-            return result;
-        }
-
-        if (!registeredProvider.Provider.Metadata.SupportsVaultedPayments)
-        {
-            result.AddErrorMessage($"Payment provider '{savedMethod.ProviderAlias}' does not support vaulted payments.");
-            return result;
-        }
-
-        if (registeredProvider.Setting?.IsVaultingEnabled != true)
-        {
-            result.AddErrorMessage($"Vaulting is not enabled for provider '{savedMethod.ProviderAlias}'.");
-            return result;
-        }
-
-        // Get invoice for amount and currency
+        // Get invoice first so we can resolve the invoice's store scope before selecting payment provider credentials
         Invoice? invoice;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -475,6 +680,50 @@ public class SavedPaymentMethodService(
             return result;
         }
 
+        var invoiceStoreScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+            invoice.StoreId,
+            multiStoreService,
+            cancellationToken);
+        using var invoiceStoreScope = storeContext.BeginResolvedStoreScope(invoiceStoreScopeTarget);
+
+        // Get provider within the invoice's store scope
+        var registeredProvider = await providerManager.GetProviderAsync(
+            savedMethod.ProviderAlias, requireEnabled: true, cancellationToken);
+
+        if (registeredProvider == null)
+        {
+            result.AddErrorMessage($"Payment provider '{savedMethod.ProviderAlias}' not found or not enabled.");
+            return result;
+        }
+
+        if (!registeredProvider.Provider.Metadata.SupportsVaultedPayments)
+        {
+            result.AddErrorMessage($"Payment provider '{savedMethod.ProviderAlias}' does not support vaulted payments.");
+            return result;
+        }
+
+        if (registeredProvider.Setting?.IsVaultingEnabled != true)
+        {
+            result.AddErrorMessage($"Vaulting is not enabled for provider '{savedMethod.ProviderAlias}'.");
+            return result;
+        }
+
+        // Stamped rows are strictly bound to their provider store scope. A legacy row (scope unknown) is let through to
+        // the gateway under the invoice store's effective setting and adopted into that scope only if the charge succeeds.
+        var providerSettingStoreId = registeredProvider.Setting.StoreId;
+        var isLegacyStoreScope = IsLegacyStoreScope(savedMethod);
+        if (!isLegacyStoreScope && savedMethod.StoreId != providerSettingStoreId)
+        {
+            logger.LogWarning(
+                "Blocked cross-store vaulted charge on invoice {InvoiceId}: saved method {MethodId} belongs to provider store {MethodStoreId}, but invoice store uses provider setting {ProviderStoreId}.",
+                invoice.Id,
+                savedMethod.Id,
+                savedMethod.StoreId,
+                providerSettingStoreId);
+            result.AddErrorMessage("Saved payment method is not valid for this store's payment provider configuration.");
+            return result;
+        }
+
         var amount = parameters.Amount ?? invoice.Total;
         if (amount <= 0)
         {
@@ -490,22 +739,22 @@ public class SavedPaymentMethodService(
             {
             // Apply idempotency guard for off-session/vaulted charges inside the per-invoice lock.
             // This provides consistent duplicate protection across all providers.
-            if (!string.IsNullOrEmpty(parameters.IdempotencyKey))
+            if (!string.IsNullOrEmpty(idempotencyKey))
             {
                 var cachedResult = await idempotencyService.GetCachedPaymentResultAsync(
-                    parameters.IdempotencyKey,
+                    idempotencyKey,
                     cancellationToken);
 
                 if (cachedResult != null)
                 {
                     var cachedInvoiceId = cachedResult.InvoiceId
-                        ?? await GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(parameters.IdempotencyKey, cancellationToken);
+                        ?? await GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(idempotencyKey, cancellationToken);
 
                     if (cachedInvoiceId.HasValue && cachedInvoiceId.Value != parameters.InvoiceId)
                     {
                         logger.LogWarning(
                             "Vaulted payment idempotency key {Key} is already associated with invoice {ExistingInvoiceId}; rejecting charge for invoice {RequestedInvoiceId}.",
-                            parameters.IdempotencyKey, cachedInvoiceId.Value, parameters.InvoiceId);
+                            idempotencyKey, cachedInvoiceId.Value, parameters.InvoiceId);
                         result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
                         return result;
                     }
@@ -519,18 +768,18 @@ public class SavedPaymentMethodService(
                 }
 
                 var existingInvoiceId = await GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(
-                    parameters.IdempotencyKey,
+                    idempotencyKey,
                     cancellationToken);
                 if (existingInvoiceId.HasValue && existingInvoiceId.Value != parameters.InvoiceId)
                 {
                     logger.LogWarning(
                         "Vaulted payment idempotency key {Key} is already associated with invoice {ExistingInvoiceId}; rejecting charge for invoice {RequestedInvoiceId}.",
-                        parameters.IdempotencyKey, existingInvoiceId.Value, parameters.InvoiceId);
+                        idempotencyKey, existingInvoiceId.Value, parameters.InvoiceId);
                     result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
                     return result;
                 }
 
-                if (!await idempotencyService.TryMarkAsProcessingAsync(parameters.IdempotencyKey, cancellationToken))
+                if (!await idempotencyService.TryMarkAsProcessingAsync(idempotencyKey, cancellationToken))
                 {
                     result.AddErrorMessage("Payment is already being processed. Please wait.");
                     return result;
@@ -561,20 +810,48 @@ public class SavedPaymentMethodService(
                 Amount = amount,
                 CurrencyCode = invoice.CurrencyCode,
                 Description = parameters.Description,
-                IdempotencyKey = parameters.IdempotencyKey,
+                IdempotencyKey = idempotencyKey,
                 ConfirmedPaymentIntentId = parameters.ConfirmedPaymentIntentId
             };
 
-            var paymentResult = await registeredProvider.Provider.ChargeVaultedMethodAsync(
+            PaymentResult? unrecordedCharge = null;
+            if (!string.IsNullOrEmpty(idempotencyKey) &&
+                UnrecordedVaultedCharges.TryGetValue(idempotencyKey, out var pendingCharge))
+            {
+                if (pendingCharge.ExpiresAtUtc <= DateTime.UtcNow)
+                {
+                    UnrecordedVaultedCharges.TryRemove(idempotencyKey, out _);
+                }
+                else if (pendingCharge.InvoiceId != parameters.InvoiceId)
+                {
+                    result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
+                    return result;
+                }
+                else
+                {
+                    logger.LogWarning(
+                        "Vaulted charge {TransactionId} for invoice {InvoiceId} succeeded earlier but was not recorded; recording it for idempotency key {Key} instead of charging again.",
+                        pendingCharge.Result.TransactionId,
+                        parameters.InvoiceId,
+                        idempotencyKey);
+                    unrecordedCharge = pendingCharge.Result;
+                }
+            }
+
+            var paymentResult = unrecordedCharge ?? await registeredProvider.Provider.ChargeVaultedMethodAsync(
                 chargeRequest, cancellationToken);
 
             result.ResultObject = paymentResult;
 
-            if (paymentResult.Success && paymentResult.Status == PaymentResultStatus.Completed)
+            if (paymentResult.Success &&
+                paymentResult.Status is PaymentResultStatus.Completed or PaymentResultStatus.Authorized)
             {
-                // Completed vaulted charge has moved funds at the provider: never let caller disconnect
+                // Completed or authorized vaulted charge has moved/held funds at the provider: never let caller disconnect
                 // abort metadata updates or payment persistence.
                 var postChargeCt = CancellationToken.None;
+                var captureStatus = paymentResult.Status == PaymentResultStatus.Authorized
+                    ? PaymentCaptureStatus.Authorized
+                    : PaymentCaptureStatus.Captured;
 
                 // Update last used date (best-effort; UpdateLastUsedAsync handles its own errors)
                 await UpdateLastUsedAsync(savedMethod.Id, postChargeCt);
@@ -605,9 +882,10 @@ public class SavedPaymentMethodService(
                                 ProviderAlias = savedMethod.ProviderAlias,
                                 MethodDisplayName = savedMethod.DisplayLabel,
                                 TransactionId = transactionId,
-                                IdempotencyKey = parameters.IdempotencyKey,
+                                IdempotencyKey = idempotencyKey,
                                 Amount = recordedAmount,
                                 Description = parameters.PaymentRecordDescription ?? parameters.Description,
+                                CaptureStatus = captureStatus,
                                 SettlementCurrencyCode = paymentResult.SettlementCurrency,
                                 SettlementExchangeRate = paymentResult.SettlementExchangeRate,
                                 SettlementAmount = paymentResult.SettlementAmount,
@@ -634,9 +912,20 @@ public class SavedPaymentMethodService(
                     {
                         // RecordPaymentAsync durably committed and cached the idempotency result.
                         hasProcessingMarker = false;
+                        if (!string.IsNullOrEmpty(idempotencyKey))
+                        {
+                            UnrecordedVaultedCharges.TryRemove(idempotencyKey, out _);
+                        }
                     }
                     else
                     {
+                        // The provider charge stands but nothing durable references it: remember it so a same-key
+                        // retry records this charge rather than charging the customer a second time.
+                        if (!string.IsNullOrEmpty(idempotencyKey))
+                        {
+                            RememberUnrecordedVaultedCharge(idempotencyKey, parameters.InvoiceId, paymentResult);
+                        }
+
                         // Keep hasProcessingMarker = true so finally releases the processing marker instead
                         // of blocking retries for 5 minutes, and propagate the recording error onto result.
                         var recordErrors = recordResult.Messages
@@ -663,6 +952,14 @@ public class SavedPaymentMethodService(
                     // active until RecordPaymentAsync caches the payment result.
                     hasProcessingMarker = false;
                 }
+
+                // The gateway accepted the token under this provider configuration, which settles a legacy row's
+                // unknown store scope. Best-effort and deliberately last: AdoptLegacyStoreScopeAsync handles its own
+                // errors and must never get in the way of recording the payment above.
+                if (isLegacyStoreScope)
+                {
+                    await AdoptLegacyStoreScopeAsync(savedMethod.Id, providerSettingStoreId);
+                }
             }
             else if (!paymentResult.Success)
             {
@@ -688,12 +985,23 @@ public class SavedPaymentMethodService(
         }
             finally
             {
-                if (hasProcessingMarker && !string.IsNullOrEmpty(parameters.IdempotencyKey))
+                if (hasProcessingMarker && !string.IsNullOrEmpty(idempotencyKey))
                 {
-                    idempotencyService.ClearProcessingMarker(parameters.IdempotencyKey);
+                    idempotencyService.ClearProcessingMarker(idempotencyKey);
                 }
             }
         }, cancellationToken);
+    }
+
+    private static void RememberUnrecordedVaultedCharge(string idempotencyKey, Guid invoiceId, PaymentResult paymentResult)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var expired in UnrecordedVaultedCharges.Where(e => e.Value.ExpiresAtUtc <= now))
+        {
+            UnrecordedVaultedCharges.TryRemove(expired);
+        }
+
+        UnrecordedVaultedCharges[idempotencyKey] = (invoiceId, paymentResult, now.Add(UnrecordedVaultedChargeRetention));
     }
 
     private async Task<Guid?> GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(
@@ -827,6 +1135,53 @@ public class SavedPaymentMethodService(
         {
             // Log but don't throw - this is non-critical
             logger.LogWarning(ex, "Failed to update DateLastUsed for saved payment method {Id}", id);
+        }
+    }
+
+    /// <summary>
+    /// Adopts a legacy saved payment method (see <see cref="IsLegacyStoreScope"/>) into the store scope of the
+    /// provider setting it was just charged under. Runs after funds have moved, so it is never cancellable and
+    /// never throws: a failure only leaves the row legacy, to be adopted by a later successful charge.
+    /// </summary>
+    private async Task AdoptLegacyStoreScopeAsync(Guid id, Guid? providerSettingStoreId)
+    {
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var method = await db.SavedPaymentMethods
+                    .FirstOrDefaultAsync(m => m.Id == id, CancellationToken.None);
+
+                // Re-check on the tracked row: a concurrent charge may already have adopted it.
+                if (method != null && IsLegacyStoreScope(method))
+                {
+                    StampStoreScope(method, providerSettingStoreId);
+                    method.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(CancellationToken.None);
+                }
+                return true;
+            });
+            scope.Complete();
+        }
+        catch (DbUpdateException ex)
+        {
+            // Expected when the same provider token is already saved for this customer in that store scope (paired
+            // filtered unique indexes on CustomerId, [StoreId,] ProviderAlias, ProviderMethodId): the scope's
+            // transaction rolls back and the legacy row is left unstamped.
+            logger.LogWarning(
+                ex,
+                "Could not adopt legacy saved payment method {Id} into provider store scope {ProviderStoreId}; it stays unstamped (an equivalent saved payment method probably already exists in that scope).",
+                id,
+                providerSettingStoreId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Failed to adopt legacy saved payment method {Id} into provider store scope {ProviderStoreId}.",
+                id,
+                providerSettingStoreId);
         }
     }
 

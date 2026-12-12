@@ -509,6 +509,31 @@ public class MerchelloMultiStoreService(
         return ids;
     }
 
+    public async Task<List<StoreAssignedProductSummaryDto>> GetStoreAssignedProductsAsync(
+        Guid storeId,
+        CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var products = await scope.ExecuteWithContextAsync(async db =>
+            await (from sp in db.MerchelloStoreProducts.AsNoTracking()
+                   join pr in db.RootProducts.AsNoTracking() on sp.ProductRootId equals pr.Id
+                   where sp.StoreId == storeId
+                   orderby pr.RootName
+                   select new StoreAssignedProductSummaryDto
+                   {
+                       ProductRootId = pr.Id,
+                       Name = pr.RootName ?? string.Empty,
+                       Sku = pr.Products
+                           .OrderByDescending(p => p.Default)
+                           .ThenBy(p => p.Sku)
+                           .Select(p => p.Sku)
+                           .FirstOrDefault(),
+                       ProductTypeName = pr.ProductType != null ? pr.ProductType.Name : null
+                   }).ToListAsync(ct));
+        scope.Complete();
+        return products;
+    }
+
     public async Task<CrudResult<bool>> SetStoreProductsAsync(
         Guid storeId,
         bool restrictCatalogToAssignedProducts,
@@ -556,6 +581,65 @@ public class MerchelloMultiStoreService(
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
+        result.ResultObject = true;
+        return result;
+    }
+
+    public async Task<CrudResult<bool>> AssignProductToStoreAsync(
+        Guid storeId,
+        Guid productRootId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+        if (storeId == Guid.Empty || productRootId == Guid.Empty)
+        {
+            result.ResultObject = true;
+            return result;
+        }
+
+        var inserted = false;
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            inserted = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var restrictCatalog = await db.MerchelloStores
+                    .AsNoTracking()
+                    .Where(s => s.Id == storeId)
+                    .Select(s => (bool?)s.RestrictCatalogToAssignedProducts)
+                    .FirstOrDefaultAsync(ct);
+
+                if (restrictCatalog != true)
+                {
+                    return false;
+                }
+
+                var alreadyExists = await db.MerchelloStoreProducts
+                    .AsNoTracking()
+                    .AnyAsync(sp => sp.StoreId == storeId && sp.ProductRootId == productRootId, ct);
+
+                if (alreadyExists)
+                {
+                    return false;
+                }
+
+                db.MerchelloStoreProducts.Add(storeFactory.CreateStoreProduct(storeId, productRootId));
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }
+        catch (DbUpdateException)
+        {
+            // Concurrent assignment for the same (StoreId, ProductRootId) already succeeded
+            inserted = false;
+        }
+
+        if (inserted)
+        {
+            await InvalidateStoreCachesAsync(storeId, ct);
+        }
+
         result.ResultObject = true;
         return result;
     }
@@ -983,6 +1067,7 @@ public class MerchelloMultiStoreService(
 
         if (changed)
         {
+            MerchelloStoreSettingsService.ClearRuntimeSnapshotCache();
             await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
             await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         }
@@ -1049,22 +1134,12 @@ public class MerchelloMultiStoreService(
 
         if (!string.IsNullOrWhiteSpace(candidate.Hostname) || !string.IsNullOrWhiteSpace(candidate.PathPrefix))
         {
-            var candidateHost = string.IsNullOrWhiteSpace(candidate.Hostname)
-                ? string.Empty
-                : candidate.Hostname.Trim().ToLowerInvariant();
-            var candidatePrefix = string.IsNullOrWhiteSpace(candidate.PathPrefix)
-                ? string.Empty
-                : candidate.PathPrefix.Trim().ToLowerInvariant();
+            var candidateHost = NormalizeConflictHost(candidate.Hostname);
+            var candidatePrefix = NormalizeConflictPrefix(candidate.PathPrefix);
 
             if (otherDomains.Any(d =>
-                    string.Equals(
-                        string.IsNullOrWhiteSpace(d.Hostname) ? string.Empty : d.Hostname.Trim(),
-                        candidateHost,
-                        StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(
-                        string.IsNullOrWhiteSpace(d.PathPrefix) ? string.Empty : d.PathPrefix.Trim(),
-                        candidatePrefix,
-                        StringComparison.OrdinalIgnoreCase)))
+                    string.Equals(NormalizeConflictHost(d.Hostname), candidateHost, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(NormalizeConflictPrefix(d.PathPrefix), candidatePrefix, StringComparison.OrdinalIgnoreCase)))
             {
                 var scopeDesc = string.IsNullOrEmpty(candidateHost)
                     ? candidatePrefix
@@ -1076,6 +1151,23 @@ public class MerchelloMultiStoreService(
 
         errorMessage = string.Empty;
         return false;
+    }
+
+    private static string NormalizeConflictHost(string? hostname)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(hostname) ? string.Empty : hostname.Trim().ToLowerInvariant();
+        return trimmed == "*" ? string.Empty : trimmed;
+    }
+
+    private static string NormalizeConflictPrefix(string? pathPrefix)
+    {
+        if (string.IsNullOrWhiteSpace(pathPrefix))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = "/" + pathPrefix.Trim().Trim('/').ToLowerInvariant();
+        return trimmed == "/" ? string.Empty : trimmed;
     }
 
     private static bool MatchesPathPrefix(string normalizedPath, string? pathPrefix)
@@ -1120,6 +1212,7 @@ public class MerchelloMultiStoreService(
 
     private async Task InvalidateStoreCachesAsync(Guid? storeId, CancellationToken ct)
     {
+        MerchelloStoreSettingsService.ClearRuntimeSnapshotCache();
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         if (storeId.HasValue && storeId.Value != Guid.Empty)

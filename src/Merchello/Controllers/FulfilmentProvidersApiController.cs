@@ -8,6 +8,7 @@ using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Providers;
@@ -25,7 +26,9 @@ namespace Merchello.Controllers;
 public class FulfilmentProvidersApiController(
     IFulfilmentProviderManager providerManager,
     IFulfilmentService fulfilmentService,
-    IFulfilmentSyncService syncService) : MerchelloApiControllerBase
+    IFulfilmentSyncService syncService,
+    IStoreContext? storeContext = null,
+    IAuthorizationService? authorizationService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get all available fulfilment providers discovered from assemblies.
@@ -122,13 +125,21 @@ public class FulfilmentProvidersApiController(
         var allProviders = await providerManager.GetProvidersAsync(cancellationToken);
         var configuredProviders = allProviders.Where(p => p.Configuration != null).ToList();
 
+        string? settingsJson = null;
+        if (request.Configuration != null)
+        {
+            var createFields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+            var filteredCreateConfig = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, createFields);
+            settingsJson = JsonSerializer.Serialize(filteredCreateConfig);
+        }
+
         var configuration = new FulfilmentProviderConfiguration
         {
             ProviderKey = request.ProviderKey,
             DisplayName = request.DisplayName ?? provider.Metadata.DisplayName,
             IsEnabled = request.IsEnabled,
             InventorySyncMode = request.InventorySyncMode,
-            SettingsJson = request.Configuration != null ? JsonSerializer.Serialize(request.Configuration) : null,
+            SettingsJson = settingsJson,
             SortOrder = configuredProviders.GetNextSortOrder(p => p.Configuration!.SortOrder)
         };
 
@@ -163,12 +174,34 @@ public class FulfilmentProvidersApiController(
 
         if (request.Configuration != null)
         {
-            var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
+            var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
             var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
             var existingConfig = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson);
-            var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                request.Configuration,
+
+            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+                existingConfiguration.StoreId,
+                storeContext);
+            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+                filteredSubmitted,
                 existingConfig,
+                fields);
+
+            if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+            {
+                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+            }
+
+            if (targetChanged &&
+                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
+            {
+                return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
+            }
+
+            var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                filteredSubmitted,
+                (crossingGlobalToStore || targetChanged) ? null : existingConfig,
                 sensitiveKeys);
             updatedSettingsJson = JsonSerializer.Serialize(mergedConfig);
         }
@@ -222,13 +255,18 @@ public class FulfilmentProvidersApiController(
         [FromBody] ToggleFulfilmentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        var existingProvider = await providerManager.GetConfiguredProviderAsync(id, cancellationToken);
+        var providerKey = existingProvider?.Metadata.Key;
+
         var success = await providerManager.SetProviderEnabledAsync(id, request.IsEnabled, cancellationToken);
         if (!success)
         {
             return NotFound();
         }
 
-        var provider = await providerManager.GetConfiguredProviderAsync(id, cancellationToken);
+        var provider = !string.IsNullOrWhiteSpace(providerKey)
+            ? await providerManager.GetProviderAsync(providerKey, requireEnabled: false, cancellationToken)
+            : await providerManager.GetConfiguredProviderAsync(id, cancellationToken);
 
         if (provider?.Configuration == null)
         {
@@ -386,16 +424,31 @@ public class FulfilmentProvidersApiController(
 
     /// <summary>
     /// Simulates provider webhook parsing and applies resulting updates through fulfilment services.
+    /// Requires both ProvidersManage and OrdersFulfil because it can mutate live orders, shipments, and inventory.
     /// </summary>
     [HttpPost("fulfilment-providers/{id:guid}/test/simulate-webhook")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<FulfilmentWebhookSimulationResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> SimulateWebhook(
         Guid id,
         [FromBody] SimulateFulfilmentWebhookDto request,
         CancellationToken cancellationToken = default)
     {
+        if (authorizationService != null)
+        {
+            var fulfilAuth = await authorizationService.AuthorizeAsync(
+                User,
+                resource: null,
+                MerchelloAuthorizationPolicies.OrdersFulfil);
+            if (!fulfilAuth.Succeeded)
+            {
+                return Forbid();
+            }
+        }
+
         var provider = await providerManager.GetConfiguredProviderAsync(id, cancellationToken);
         if (provider?.Configuration == null)
         {

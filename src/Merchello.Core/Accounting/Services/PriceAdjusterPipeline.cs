@@ -54,6 +54,21 @@ public class PriceAdjusterPipeline(
             }
         }
 
-        return context.Adjustments;
+        // Stamp IsPostTax = true on every adjustment emitted by an IAmountAdjuster so downstream
+        // display reconciliation never conflates non-taxable pre-tax IPriceAdjuster items with post-tax adjustments.
+        return context.Adjustments
+            .Select(a => a.IsPostTax
+                ? a
+                : new PriceAdjustment
+                {
+                    AdjusterAlias = a.AdjusterAlias,
+                    Name = a.Name,
+                    Amount = a.Amount,
+                    LineItemId = a.LineItemId,
+                    IsTaxable = false,
+                    IsPostTax = true,
+                    Metadata = a.Metadata
+                })
+            .ToList();
     }
 }

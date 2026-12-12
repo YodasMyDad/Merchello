@@ -36,6 +36,7 @@ public class GiftCard
     // Purchase info
     public Guid? SourceInvoiceId { get; set; }
     public Guid? SourceLineItemId { get; set; }
+    public int? IssuanceIndex { get; set; }
 
     // Validity
     public DateTime? ActivationDate { get; set; }

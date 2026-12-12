@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
@@ -14,6 +15,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Models;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
@@ -30,7 +33,10 @@ public class ProductsApiController(
     IDataTypeService dataTypeService,
     IOptions<MerchelloSettings> merchelloSettings,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IProductBundleService? productBundleService = null) : MerchelloApiControllerBase
+    IProductBundleService? productBundleService = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -351,7 +357,13 @@ public class ProductsApiController(
             StockStatusFilter = MapStockStatusFilter(query.StockStatus),
             LowStockThreshold = lowStockThreshold,
             OrderBy = MapOrderBy(query.SortBy, query.SortDir),
-            IgnoreStoreCatalogFilter = query.IgnoreStoreCatalogFilter
+            // Restrict catalog-filter bypass strictly to verified Umbraco Administrators
+            IgnoreStoreCatalogFilter = query.IgnoreStoreCatalogFilter &&
+                GlobalResourceAuthorizationHelper.IsAdministrator(
+                    permissionEvaluator,
+                    backOfficeSecurityAccessor,
+                    authorizationHelper,
+                    User)
         };
 
         if (query.ProductTypeIds is { Count: > 0 })

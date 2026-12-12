@@ -318,6 +318,9 @@ export class MerchelloOrderPropertiesSlotElement extends UmbElementMixin(LitElem
   @property({ attribute: false })
   protectedExtendedData: Record<string, unknown> = {};
 
+  @property({ type: Boolean })
+  readonly = false;
+
   @state()
   private _manifests: ManifestMerchelloOrderProperty[] = [];
 
@@ -346,8 +349,9 @@ export class MerchelloOrderPropertiesSlotElement extends UmbElementMixin(LitElem
     return html`
       <uui-box headline="Custom Order Properties" class="custom-properties-box">
         ${this._manifests.map((m) => {
-          const isReadOnly = isProtectedOrderProperty(m, this.protectedExtendedData);
-          const rawValue = isReadOnly
+          const isProtected = isProtectedOrderProperty(m, this.protectedExtendedData);
+          const isReadOnly = this.readonly || isProtected;
+          const rawValue = isProtected
             ? (this.protectedExtendedData?.[m.meta.alias] ?? this.extendedData?.[m.meta.alias] ?? "")
             : (this.extendedData?.[m.meta.alias] ?? "");
           const stringValue = typeof rawValue === "string" ? rawValue : JSON.stringify(rawValue ?? "");
@@ -356,7 +360,7 @@ export class MerchelloOrderPropertiesSlotElement extends UmbElementMixin(LitElem
             <div class="prop-row" data-extension-alias=${m.alias}>
               <label class="prop-label">
                 <span>${m.meta.label}</span>
-                ${isReadOnly ? html`<uui-tag look="secondary">Protected (Read-Only)</uui-tag>` : nothing}
+                ${isProtected ? html`<uui-tag look="secondary">Protected (Read-Only)</uui-tag>` : nothing}
               </label>
               ${m.meta.description ? html`<small class="prop-desc">${m.meta.description}</small>` : nothing}
               <uui-input

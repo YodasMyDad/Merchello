@@ -64,7 +64,7 @@ public class RunMerchMigration(
             }
             catch (Exception ex)
             {
-                logger.LogDebug(ex, "Skipped pre-migration v1 upgrade detection; proceeding with migrations.");
+                logger.LogWarning(ex, "Skipped pre-migration v1 upgrade detection due to inspection error; proceeding with migrations without recording fresh install.");
             }
 
             if (isV1Upgrade)

@@ -11,5 +11,10 @@ public class PriceAdjustment
     public decimal Amount { get; init; }
     public Guid? LineItemId { get; init; }
     public bool IsTaxable { get; init; }
+    /// <summary>
+    /// Indicates whether this adjustment was applied post-tax by an <c>IAmountAdjuster</c>
+    /// (distinct from pre-tax <c>IPriceAdjuster</c> entries with <see cref="IsTaxable"/> == false).
+    /// </summary>
+    public bool IsPostTax { get; init; }
     public Dictionary<string, string> Metadata { get; init; } = [];
 }

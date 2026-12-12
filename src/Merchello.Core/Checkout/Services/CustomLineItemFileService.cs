@@ -180,6 +180,33 @@ public partial class CustomLineItemFileService(
         return Task.FromResult(deleted);
     }
 
+    public Task<bool> HasCandidateOrphanFilesAsync(TimeSpan minAge, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(StorageRoot))
+        {
+            return Task.FromResult(false);
+        }
+
+        var cutoffUtc = DateTime.UtcNow - minAge;
+        foreach (var filePath in Directory.EnumerateFiles(StorageRoot))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (new FileInfo(filePath).LastWriteTimeUtc < cutoffUtc)
+                {
+                    return Task.FromResult(true);
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient file access issues and continue scanning
+            }
+        }
+
+        return Task.FromResult(false);
+    }
+
     private string? TryResolveExistingPath(string? opaqueToken)
     {
         if (!IsValidToken(opaqueToken))

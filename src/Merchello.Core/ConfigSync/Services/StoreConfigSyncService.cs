@@ -7,8 +7,10 @@ using Merchello.Core.ConfigSync.Dtos;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Email.Models;
+using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -26,7 +28,11 @@ public class StoreConfigSyncService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IStoreContext? storeContext = null,
     ICacheService? cacheService = null,
-    TaxGroupFactory? taxGroupFactory = null) : IStoreConfigSyncService
+    TaxGroupFactory? taxGroupFactory = null,
+    MerchelloStoreFactory? storeFactory = null,
+    MarketFactory? marketFactory = null,
+    CustomOrderStatusFactory? customOrderStatusFactory = null,
+    DocumentTemplateFactory? documentTemplateFactory = null) : IStoreConfigSyncService
 {
     public async Task<StoreConfigSnapshotDto> ExportAsync(CancellationToken ct = default)
     {
@@ -296,6 +302,9 @@ public class StoreConfigSyncService(
 
         var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
         Guid? syncedStoreId = null;
+        var currencyChanged = false;
+        var storeSettingsChanged = false;
+        string? syncedStoreKey = null;
         ConfigSyncDiffResultDto diff;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -323,6 +332,7 @@ public class StoreConfigSyncService(
                 var scopedStoreId = store?.Id;
                 var scopedStoreIsDefault = store?.IsDefault ?? true;
                 syncedStoreId = scopedStoreId;
+                syncedStoreKey = store?.StoreKey;
 
                 if (store != null)
                 {
@@ -350,6 +360,11 @@ public class StoreConfigSyncService(
                 if (request.IncludeStoreSettings && snapshot.StoreSettings != null)
                 {
                     var sDto = snapshot.StoreSettings;
+                    if (!ValidateStoreSettingsSnapshot(sDto, crud))
+                    {
+                        return report;
+                    }
+
                     if (store == null)
                     {
                         report.Items.Add(new ConfigSyncDiffItemDto
@@ -363,20 +378,45 @@ public class StoreConfigSyncService(
 
                         if (persist)
                         {
-                            store = new MerchelloStore
-                            {
-                                Id = GuidExtensions.NewSequentialGuid,
-                                StoreKey = string.IsNullOrWhiteSpace(sDto.StoreKey) ? "default" : sDto.StoreKey.Trim(),
-                                IsDefault = true,
-                                IsActive = true
-                            };
+                            var effectiveStoreFactory = storeFactory ?? new MerchelloStoreFactory();
+                            var storeKey = string.IsNullOrWhiteSpace(sDto.StoreKey) ? "default" : sDto.StoreKey.Trim();
+                            store = effectiveStoreFactory.CreateStore(
+                                storeKey: storeKey,
+                                displayName: sDto.DisplayName ?? storeKey,
+                                storeCurrencyCode: sDto.StoreCurrencyCode,
+                                defaultShippingCountry: sDto.DefaultShippingCountry,
+                                isDefault: true);
                             ApplyStoreSettings(store, sDto);
                             db.MerchelloStores.Add(store);
                             scopedStoreId = store.Id;
+                            syncedStoreKey = store.StoreKey;
+                            storeSettingsChanged = true;
+                            currencyChanged = true;
                         }
                     }
                     else
                     {
+                        var incomingCurrency = string.IsNullOrWhiteSpace(sDto.StoreCurrencyCode)
+                            ? store.StoreCurrencyCode
+                            : sDto.StoreCurrencyCode.Trim().ToUpperInvariant();
+                        var isCurrencyChanging = !string.Equals(
+                            store.StoreCurrencyCode,
+                            incomingCurrency,
+                            StringComparison.OrdinalIgnoreCase);
+
+                        if (isCurrencyChanging)
+                        {
+                            var hasInvoices = store.IsDefault
+                                ? await db.Invoices.AsNoTracking().AnyAsync(i => i.StoreId == null || i.StoreId == store.Id, ct)
+                                : await db.Invoices.AsNoTracking().AnyAsync(i => i.StoreId == store.Id, ct);
+
+                            if (hasInvoices)
+                            {
+                                crud.AddErrorMessage("Store currency cannot be changed after orders have been created.");
+                                return report;
+                            }
+                        }
+
                         var changed = IsStoreSettingsChanged(store, sDto);
                         report.Items.Add(new ConfigSyncDiffItemDto
                         {
@@ -391,6 +431,12 @@ public class StoreConfigSyncService(
                         {
                             ApplyStoreSettings(store, sDto);
                             store.DateUpdatedUtc = DateTime.UtcNow;
+                            syncedStoreKey = store.StoreKey;
+                            storeSettingsChanged = true;
+                            if (isCurrencyChanging)
+                            {
+                                currencyChanged = true;
+                            }
                         }
                     }
                 }
@@ -549,29 +595,27 @@ public class StoreConfigSyncService(
 
                             if (persist)
                             {
+                                var effectiveMarketFactory = marketFactory ?? new MarketFactory();
                                 var marketId = mDto.Id != Guid.Empty && !await db.Markets.AnyAsync(m => m.Id == mDto.Id, ct)
                                     ? mDto.Id
                                     : GuidExtensions.NewSequentialGuid;
-                                var created = new Market
-                                {
-                                    Id = marketId,
-                                    StoreId = scopedStoreId,
-                                    Alias = mDto.Alias,
-                                    Name = mDto.Name,
-                                    CurrencyCode = mDto.CurrencyCode.ToUpperInvariant(),
-                                    DefaultCulture = mDto.DefaultCulture,
-                                    PercentageAdjustment = mDto.PriceAdjustmentPercent,
-                                    RoundingRule = parsedRounding,
-                                    PricesIncludeTax = mDto.PricesIncludeTax,
-                                    IsDefault = mDto.IsDefault,
-                                    IsActive = mDto.IsActive,
-                                    SortOrder = mDto.SortOrder,
-                                    Countries = normalizedCountries.Select(code => new MarketCountry
-                                    {
-                                        MarketId = marketId,
-                                        CountryCode = code
-                                    }).ToList()
-                                };
+                                var created = effectiveMarketFactory.CreateMarket(
+                                    name: mDto.Name,
+                                    alias: mDto.Alias,
+                                    currencyCode: mDto.CurrencyCode,
+                                    storeId: scopedStoreId,
+                                    defaultCulture: mDto.DefaultCulture,
+                                    pricesIncludeTax: mDto.PricesIncludeTax,
+                                    percentageAdjustment: mDto.PriceAdjustmentPercent,
+                                    roundingRule: parsedRounding,
+                                    isDefault: mDto.IsDefault,
+                                    isActive: mDto.IsActive,
+                                    sortOrder: mDto.SortOrder);
+                                created.Id = marketId;
+                                created.Alias = mDto.Alias;
+                                created.Countries = normalizedCountries
+                                    .Select(code => effectiveMarketFactory.CreateMarketCountry(marketId, code))
+                                    .ToList();
                                 db.Markets.Add(created);
                                 existingMarkets.Add(created);
                             }
@@ -656,22 +700,23 @@ public class StoreConfigSyncService(
 
                             if (persist)
                             {
+                                var effectiveStatusFactory = customOrderStatusFactory ?? new CustomOrderStatusFactory();
                                 var statusId = sDto.Id != Guid.Empty && !await db.CustomOrderStatuses.AnyAsync(s => s.Id == sDto.Id, ct)
                                     ? sDto.Id
                                     : GuidExtensions.NewSequentialGuid;
-                                var created = new CustomOrderStatus
-                                {
-                                    Id = statusId,
-                                    StoreId = scopedStoreId,
-                                    Alias = sDto.Alias,
-                                    Name = sDto.Name,
-                                    ColorHex = sDto.ColorHex,
-                                    MappedOrderStatus = mapped,
-                                    SortOrder = sDto.SortOrder,
-                                    IsActive = sDto.IsActive,
-                                    TriggerEmailTopic = sDto.TriggerEmailTopic,
-                                    TriggerWebhookTopic = sDto.TriggerWebhookTopic
-                                };
+                                var created = effectiveStatusFactory.Create(
+                                    alias: sDto.Alias,
+                                    name: sDto.Name,
+                                    colorHex: sDto.ColorHex,
+                                    mappedOrderStatus: mapped,
+                                    sortOrder: sDto.SortOrder,
+                                    isActive: sDto.IsActive,
+                                    triggerEmailTopic: sDto.TriggerEmailTopic,
+                                    triggerWebhookTopic: sDto.TriggerWebhookTopic);
+                                created.Id = statusId;
+                                created.StoreId = scopedStoreId;
+                                created.Alias = sDto.Alias;
+                                created.ColorHex = sDto.ColorHex;
                                 db.CustomOrderStatuses.Add(created);
                                 existingStatuses.Add(created);
                             }
@@ -748,22 +793,21 @@ public class StoreConfigSyncService(
                                     }
                                 }
 
-                                var created = new DocumentTemplate
-                                {
-                                    Id = templateId,
-                                    StoreId = scopedStoreId,
-                                    Alias = normalizedAlias,
-                                    Name = dDto.Name,
-                                    Description = dDto.Description,
-                                    TemplateType = tmplType,
-                                    EntityType = entType,
-                                    OutputFormat = fmt,
-                                    ViewPath = dDto.ViewPath,
-                                    TemplateContent = dDto.TemplateContent,
-                                    IsDefault = dDto.IsDefault,
-                                    IsEnabled = dDto.IsEnabled,
-                                    SortOrder = dDto.SortOrder
-                                };
+                                var effectiveTemplateFactory = documentTemplateFactory ?? new DocumentTemplateFactory();
+                                var created = effectiveTemplateFactory.Create(
+                                    alias: normalizedAlias,
+                                    name: dDto.Name,
+                                    templateType: tmplType,
+                                    entityType: entType,
+                                    outputFormat: fmt,
+                                    description: dDto.Description,
+                                    viewPath: dDto.ViewPath,
+                                    templateContent: dDto.TemplateContent,
+                                    isDefault: dDto.IsDefault,
+                                    isEnabled: dDto.IsEnabled,
+                                    sortOrder: dDto.SortOrder);
+                                created.Id = templateId;
+                                created.StoreId = scopedStoreId;
                                 db.DocumentTemplates.Add(created);
                                 existingTemplates.Add(created);
                             }
@@ -921,21 +965,77 @@ public class StoreConfigSyncService(
             scope.Complete();
         }
 
-        if (persist && cacheService != null)
+        if (persist)
         {
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Markets, ct);
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Tax, ct);
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
-            if (syncedStoreId.HasValue && syncedStoreId.Value != Guid.Empty)
+            Merchello.Core.Settings.Services.MerchelloStoreSettingsService.ClearRuntimeSnapshotCache(syncedStoreKey);
+
+            if (cacheService != null)
             {
-                await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(syncedStoreId.Value), ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Markets, ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Tax, ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+                if (storeSettingsChanged)
+                {
+                    await cacheService.RemoveByTagAsync("protocols", ct);
+                }
+
+                if (currencyChanged)
+                {
+                    await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);
+                }
+
+                if (syncedStoreId.HasValue && syncedStoreId.Value != Guid.Empty)
+                {
+                    await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(syncedStoreId.Value), ct);
+                }
             }
         }
 
         crud.ResultObject = diff;
         return crud;
+    }
+
+    private static bool ValidateStoreSettingsSnapshot(
+        StoreConfigSettingsSnapshotDto dto,
+        CrudResult<ConfigSyncDiffResultDto> crud)
+    {
+        var isValid = true;
+
+        if (!string.IsNullOrWhiteSpace(dto.StoreCurrencyCode))
+        {
+            var code = dto.StoreCurrencyCode.Trim();
+            if (code.Length != 3 || !code.All(char.IsAsciiLetter))
+            {
+                crud.AddErrorMessage("Store currency code must be a valid 3-letter ISO 4217 code.");
+                isValid = false;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.DefaultShippingCountry))
+        {
+            var country = dto.DefaultShippingCountry.Trim();
+            if (country.Length != 2 || !country.All(char.IsAsciiLetter))
+            {
+                crud.AddErrorMessage("Default shipping country must be a valid 2-letter ISO country code.");
+                isValid = false;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.InvoiceNumberPrefix) && dto.InvoiceNumberPrefix.Trim().Length > 20)
+        {
+            crud.AddErrorMessage("Invoice number prefix must be 20 characters or fewer.");
+            isValid = false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.InvoiceNumberTemplate) && dto.InvoiceNumberTemplate.Trim().Length > 100)
+        {
+            crud.AddErrorMessage("Invoice number template must be 100 characters or fewer.");
+            isValid = false;
+        }
+
+        return isValid;
     }
 
     private static bool IsSafeEmailTemplatePath(string? templatePath)

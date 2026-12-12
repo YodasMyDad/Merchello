@@ -103,6 +103,25 @@ public class GiftCardService(
             using var scope = efCoreScopeProvider.CreateScope();
             var saved = await scope.ExecuteWithContextAsync(async db =>
             {
+                if (card.SourceInvoiceId.HasValue &&
+                    card.SourceLineItemId.HasValue &&
+                    card.IssuanceIndex.HasValue)
+                {
+                    var existingIssued = await db.GiftCards
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(g =>
+                            g.SourceInvoiceId == card.SourceInvoiceId.Value &&
+                            g.SourceLineItemId == card.SourceLineItemId.Value &&
+                            g.IssuanceIndex == card.IssuanceIndex.Value,
+                            cancellationToken);
+                    if (existingIssued != null)
+                    {
+                        result.ResultObject = existingIssued;
+                        result.AddWarningMessage("Gift card already issued for this order line item.");
+                        return false;
+                    }
+                }
+
                 var exists = await ApplyStoreFilter(db.GiftCards).AnyAsync(g => g.Code == card.Code, cancellationToken);
                 if (exists)
                 {
@@ -137,6 +156,35 @@ public class GiftCardService(
         }
         catch (DbUpdateException ex)
         {
+            if (card.SourceInvoiceId.HasValue &&
+                card.SourceLineItemId.HasValue &&
+                card.IssuanceIndex.HasValue)
+            {
+                using var lookupScope = efCoreScopeProvider.CreateScope();
+                var concurrentIssued = await lookupScope.ExecuteWithContextAsync(async db =>
+                    await db.GiftCards
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(g =>
+                            g.SourceInvoiceId == card.SourceInvoiceId.Value &&
+                            g.SourceLineItemId == card.SourceLineItemId.Value &&
+                            g.IssuanceIndex == card.IssuanceIndex.Value,
+                            cancellationToken));
+                lookupScope.Complete();
+
+                if (concurrentIssued != null)
+                {
+                    logger.LogInformation(
+                        "Concurrent gift card issuance detected for invoice {InvoiceId}, line item {LineItemId}, slot {IssuanceIndex}; returning existing card {GiftCardId}.",
+                        card.SourceInvoiceId,
+                        card.SourceLineItemId,
+                        card.IssuanceIndex,
+                        concurrentIssued.Id);
+                    result.ResultObject = concurrentIssued;
+                    result.AddWarningMessage("Gift card already issued for this order line item.");
+                    return result;
+                }
+            }
+
             logger.LogWarning(ex, "Unique constraint conflict creating gift card {Code}", card.Code);
             result.AddErrorMessage("A gift card with this code already exists.");
             return result;
@@ -184,6 +232,7 @@ public class GiftCardService(
         var roundedBalance = currencyService.Round(parameters.InitialBalance, currencyCode);
 
         var cards = new List<GiftCard>(parameters.Count);
+        var transientPins = new Dictionary<Guid, string>();
         var generatedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (var i = 0; i < parameters.Count; i++)
@@ -209,7 +258,7 @@ public class GiftCardService(
 
             if (plainPin != null)
             {
-                card.ExtendedData["_TransientPin"] = plainPin;
+                transientPins[card.Id] = plainPin;
             }
 
             card.StoreId = storeContext?.GetStampStoreId();
@@ -222,7 +271,7 @@ public class GiftCardService(
             {
                 foreach (var card in cards)
                 {
-                    var transientPin = card.ExtendedData.TryGetValue("_TransientPin", out var p) ? p : null;
+                    // Never allow plaintext PINs in ExtendedData while tracked by EF Core
                     card.ExtendedData.Remove("_TransientPin");
 
                     db.GiftCards.Add(card);
@@ -236,17 +285,21 @@ public class GiftCardService(
                             description: $"Bulk generated ({batchNumber})",
                             performedBy: parameters.PerformedBy));
                     }
-
-                    if (transientPin != null)
-                    {
-                        card.ExtendedData["_TransientPin"] = transientPin;
-                    }
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
                 return true;
             });
             scope.Complete();
+        }
+
+        // Attach one-time transient PINs purely in memory AFTER the DB scope has committed and closed
+        foreach (var card in cards)
+        {
+            if (transientPins.TryGetValue(card.Id, out var plainPin))
+            {
+                card.ExtendedData["_TransientPin"] = plainPin;
+            }
         }
 
         result.ResultObject = cards;
@@ -692,6 +745,12 @@ public class GiftCardService(
             return result;
         }
 
+        if (snapshot.ExpirationDate.HasValue && snapshot.ExpirationDate.Value <= DateTime.UtcNow)
+        {
+            result.AddErrorMessage("Cannot reload an expired gift card.");
+            return result;
+        }
+
         var reloading = new GiftCardReloadingNotification(snapshot, parameters.Amount);
         if (await notificationPublisher.PublishCancelableAsync(reloading, cancellationToken))
         {
@@ -701,57 +760,117 @@ public class GiftCardService(
 
         GiftCard? updated = null;
         GiftCardTransaction? tx = null;
+        var wasIdempotentReplay = false;
         using (await AcquireCardLockAsync(parameters.GiftCardId, cancellationToken))
         {
-            using (var scope = efCoreScopeProvider.CreateScope())
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var ok = await scope.ExecuteWithContextAsync(async db =>
+                try
                 {
-                    var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
-                    if (tracked == null)
+                    wasIdempotentReplay = false;
+                    using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        result.AddErrorMessage("Gift card not found.");
-                        return false;
+                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        {
+                            var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
+                            if (tracked == null)
+                            {
+                                result.AddErrorMessage("Gift card not found.");
+                                return false;
+                            }
+
+                            // Idempotency check on TransactionReference prevents duplicate balance minting on retries
+                            if (!string.IsNullOrWhiteSpace(parameters.TransactionReference))
+                            {
+                                var existingReload = await db.GiftCardTransactions
+                                    .AsNoTracking()
+                                    .FirstOrDefaultAsync(
+                                        t => t.GiftCardId == tracked.Id &&
+                                             t.TransactionType == GiftCardTransactionType.Reload &&
+                                             t.TransactionReference == parameters.TransactionReference,
+                                        cancellationToken);
+                                if (existingReload != null)
+                                {
+                                    updated = tracked;
+                                    tx = existingReload;
+                                    wasIdempotentReplay = true;
+                                    return true;
+                                }
+                            }
+
+                            // Authoritatively re-validate state inside the card lock to eliminate TOCTOU resurrection
+                            if (!tracked.IsReloadable)
+                            {
+                                result.AddErrorMessage("This gift card is not reloadable.");
+                                return false;
+                            }
+
+                            if (tracked.Status is GiftCardStatus.Cancelled or GiftCardStatus.Suspended or GiftCardStatus.Expired)
+                            {
+                                result.AddErrorMessage($"Cannot reload a gift card in {tracked.Status} status.");
+                                return false;
+                            }
+
+                            if (tracked.ExpirationDate.HasValue && tracked.ExpirationDate.Value <= DateTime.UtcNow)
+                            {
+                                result.AddErrorMessage("Cannot reload an expired gift card.");
+                                return false;
+                            }
+
+                            var credit = currencyService.Round(parameters.Amount, tracked.CurrencyCode);
+                            tracked.CurrentBalance = currencyService.Round(tracked.CurrentBalance + credit, tracked.CurrencyCode);
+                            if (tracked.Status == GiftCardStatus.Depleted)
+                            {
+                                tracked.Status = GiftCardStatus.Active;
+                            }
+
+                            tracked.DateUpdated = DateTime.UtcNow;
+                            tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+
+                            tx = giftCardFactory.CreateTransaction(
+                                tracked.Id,
+                                GiftCardTransactionType.Reload,
+                                credit,
+                                tracked.CurrentBalance,
+                                description: parameters.Description ?? "Gift card reloaded",
+                                transactionReference: parameters.TransactionReference,
+                                performedBy: parameters.PerformedBy);
+                            db.GiftCardTransactions.Add(tx);
+                            await db.SaveChangesAsync(cancellationToken);
+                            updated = tracked;
+                            return true;
+                        });
+
+                        if (ok)
+                        {
+                            scope.Complete();
+                        }
                     }
 
-                    var credit = currencyService.Round(parameters.Amount, tracked.CurrencyCode);
-                    tracked.CurrentBalance = currencyService.Round(tracked.CurrentBalance + credit, tracked.CurrencyCode);
-                    if (tracked.Status == GiftCardStatus.Depleted &&
-                        (!tracked.ExpirationDate.HasValue || tracked.ExpirationDate.Value > DateTime.UtcNow))
-                    {
-                        tracked.Status = GiftCardStatus.Active;
-                    }
-
-                    tracked.DateUpdated = DateTime.UtcNow;
-                    tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-
-                    tx = giftCardFactory.CreateTransaction(
-                        tracked.Id,
-                        GiftCardTransactionType.Reload,
-                        credit,
-                        tracked.CurrentBalance,
-                        description: parameters.Description ?? "Gift card reloaded",
-                        transactionReference: parameters.TransactionReference,
-                        performedBy: parameters.PerformedBy);
-                    db.GiftCardTransactions.Add(tx);
-                    await db.SaveChangesAsync(cancellationToken);
-                    updated = tracked;
-                    return true;
-                });
-
-                if (ok)
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < 2)
                 {
-                    scope.Complete();
+                    logger.LogWarning("Concurrency conflict reloading gift card {GiftCardId}; retrying attempt {Attempt}", parameters.GiftCardId, attempt + 1);
                 }
             }
         }
 
         if (updated == null || tx == null)
         {
+            if (result.Success)
+            {
+                result.AddErrorMessage("Gift card balance was updated concurrently. Please try again.");
+            }
+
             return result;
         }
 
-        await notificationPublisher.PublishAsync(new GiftCardReloadedNotification(updated, tx), cancellationToken);
+        if (!wasIdempotentReplay)
+        {
+            await notificationPublisher.PublishAsync(new GiftCardReloadedNotification(updated, tx), cancellationToken);
+        }
+
         result.ResultObject = updated;
         return result;
     }
@@ -896,67 +1015,91 @@ public class GiftCardService(
         GiftCardTransaction? tx = null;
         using (await AcquireCardLockAsync(parameters.GiftCardId, cancellationToken))
         {
-            using (var scope = efCoreScopeProvider.CreateScope())
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var ok = await scope.ExecuteWithContextAsync(async db =>
+                try
                 {
-                    var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
-                    if (tracked == null)
+                    using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        result.AddErrorMessage("Gift card not found.");
-                        return false;
+                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        {
+                            var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
+                            if (tracked == null)
+                            {
+                                result.AddErrorMessage("Gift card not found.");
+                                return false;
+                            }
+
+                            if (tracked.Status == GiftCardStatus.Cancelled)
+                            {
+                                result.AddErrorMessage("Cannot adjust a cancelled gift card.");
+                                return false;
+                            }
+
+                            if (tracked.Status == GiftCardStatus.Expired ||
+                                (tracked.ExpirationDate.HasValue && tracked.ExpirationDate.Value <= DateTime.UtcNow && parameters.DeltaAmount > 0m))
+                            {
+                                result.AddErrorMessage("Cannot adjust an expired gift card.");
+                                return false;
+                            }
+
+                            var delta = currencyService.Round(parameters.DeltaAmount, tracked.CurrencyCode);
+                            var nextBalance = currencyService.Round(tracked.CurrentBalance + delta, tracked.CurrencyCode);
+                            if (nextBalance < 0m)
+                            {
+                                result.AddErrorMessage("Adjustment would result in a negative balance.");
+                                return false;
+                            }
+
+                            tracked.CurrentBalance = nextBalance;
+                            if (nextBalance == 0m && tracked.Status == GiftCardStatus.Active)
+                            {
+                                tracked.Status = GiftCardStatus.Depleted;
+                            }
+                            else if (nextBalance > 0m && tracked.Status == GiftCardStatus.Depleted &&
+                                     (!tracked.ExpirationDate.HasValue || tracked.ExpirationDate.Value > DateTime.UtcNow))
+                            {
+                                tracked.Status = GiftCardStatus.Active;
+                            }
+
+                            tracked.DateUpdated = DateTime.UtcNow;
+                            tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+
+                            tx = giftCardFactory.CreateTransaction(
+                                tracked.Id,
+                                GiftCardTransactionType.Adjustment,
+                                delta,
+                                tracked.CurrentBalance,
+                                description: parameters.Reason.Trim(),
+                                performedBy: parameters.PerformedBy);
+                            db.GiftCardTransactions.Add(tx);
+                            await db.SaveChangesAsync(cancellationToken);
+                            updated = tracked;
+                            return true;
+                        });
+
+                        if (ok)
+                        {
+                            scope.Complete();
+                        }
                     }
 
-                    if (tracked.Status == GiftCardStatus.Cancelled)
-                    {
-                        result.AddErrorMessage("Cannot adjust a cancelled gift card.");
-                        return false;
-                    }
-
-                    var delta = currencyService.Round(parameters.DeltaAmount, tracked.CurrencyCode);
-                    var nextBalance = currencyService.Round(tracked.CurrentBalance + delta, tracked.CurrencyCode);
-                    if (nextBalance < 0m)
-                    {
-                        result.AddErrorMessage("Adjustment would result in a negative balance.");
-                        return false;
-                    }
-
-                    tracked.CurrentBalance = nextBalance;
-                    if (nextBalance == 0m && tracked.Status == GiftCardStatus.Active)
-                    {
-                        tracked.Status = GiftCardStatus.Depleted;
-                    }
-                    else if (nextBalance > 0m && tracked.Status == GiftCardStatus.Depleted &&
-                             (!tracked.ExpirationDate.HasValue || tracked.ExpirationDate.Value > DateTime.UtcNow))
-                    {
-                        tracked.Status = GiftCardStatus.Active;
-                    }
-
-                    tracked.DateUpdated = DateTime.UtcNow;
-                    tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-
-                    tx = giftCardFactory.CreateTransaction(
-                        tracked.Id,
-                        GiftCardTransactionType.Adjustment,
-                        delta,
-                        tracked.CurrentBalance,
-                        description: parameters.Reason.Trim(),
-                        performedBy: parameters.PerformedBy);
-                    db.GiftCardTransactions.Add(tx);
-                    await db.SaveChangesAsync(cancellationToken);
-                    updated = tracked;
-                    return true;
-                });
-
-                if (ok)
+                    break;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < 2)
                 {
-                    scope.Complete();
+                    logger.LogWarning("Concurrency conflict adjusting gift card {GiftCardId}; retrying attempt {Attempt}", parameters.GiftCardId, attempt + 1);
                 }
             }
         }
 
         if (updated == null || tx == null)
         {
+            if (result.Success)
+            {
+                result.AddErrorMessage("Gift card balance was updated concurrently. Please try again.");
+            }
+
             return result;
         }
 
@@ -1096,6 +1239,12 @@ public class GiftCardService(
                 query = query.Where(g => g.IssuedToCustomerId == cid || g.PurchasedByCustomerId == cid);
             }
 
+            if (parameters.SourceInvoiceId.HasValue)
+            {
+                var sourceInvoiceId = parameters.SourceInvoiceId.Value;
+                query = query.Where(g => g.SourceInvoiceId == sourceInvoiceId);
+            }
+
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
@@ -1126,6 +1275,28 @@ public class GiftCardService(
         });
         scope.Complete();
         return paged;
+    }
+
+    public async Task<List<GiftCard>> GetGiftCardsBySourceInvoiceAsync(
+        Guid sourceInvoiceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (sourceInvoiceId == Guid.Empty)
+        {
+            return [];
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var cards = await scope.ExecuteWithContextAsync(async db =>
+            await db.GiftCards
+                .AsNoTracking()
+                .Where(g => g.SourceInvoiceId == sourceInvoiceId)
+                .OrderBy(g => g.SourceLineItemId)
+                .ThenBy(g => g.IssuanceIndex)
+                .ThenBy(g => g.DateCreated)
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+        return cards;
     }
 
     public async Task<List<GiftCardTransaction>> GetTransactionsAsync(
@@ -1161,85 +1332,215 @@ public class GiftCardService(
         var expiredCards = new List<(GiftCard Card, decimal PreviousBalance)>();
         var expiringCards = new List<(GiftCard Card, int DaysLeft)>();
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        // Phase 1: Collect candidate IDs in a single short read-only ExecuteWithContextAsync call
+        List<Guid> toExpireIds;
+        List<Guid> soonExpiringIds;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            (toExpireIds, soonExpiringIds) = await readScope.ExecuteWithContextAsync(async db =>
             {
-                var toExpire = await ApplyStoreFilter(db.GiftCards)
+                var expireList = await ApplyStoreFilter(db.GiftCards)
+                    .AsNoTracking()
                     .Where(g =>
                         (g.Status == GiftCardStatus.Active || g.Status == GiftCardStatus.Inactive) &&
                         g.ExpirationDate.HasValue &&
                         g.ExpirationDate.Value <= now)
+                    .Select(g => g.Id)
                     .ToListAsync(cancellationToken);
 
-                foreach (var card in toExpire)
-                {
-                    var prevBalance = card.CurrentBalance;
-                    card.Status = GiftCardStatus.Expired;
-                    card.CurrentBalance = 0m;
-                    card.DateUpdated = now;
-                    card.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-
-                    db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
-                        card.Id,
-                        GiftCardTransactionType.Expiration,
-                        -prevBalance,
-                        0m,
-                        description: "Gift card expired automatically",
-                        performedBy: "System"));
-
-                    expiredCards.Add((card, prevBalance));
-                }
-
+                List<Guid> warnList = [];
                 if (expiringWarningDays > 0)
                 {
                     var warnCutoff = now.AddDays(expiringWarningDays);
-                    var soonExpiring = await ApplyStoreFilter(db.GiftCards)
+                    warnList = await ApplyStoreFilter(db.GiftCards)
+                        .AsNoTracking()
                         .Where(g =>
                             g.Status == GiftCardStatus.Active &&
+                            g.CurrentBalance > 0m &&
                             g.ExpirationDate.HasValue &&
                             g.ExpirationDate.Value > now &&
                             g.ExpirationDate.Value <= warnCutoff)
+                        .Select(g => g.Id)
                         .ToListAsync(cancellationToken);
+                }
 
-                    foreach (var card in soonExpiring)
+                return (expireList, warnList);
+            });
+
+            readScope.Complete();
+        }
+
+        // Phase 2: Expire each card in an isolated per-card lock + scope with bounded concurrency retry
+        // so a single concurrently redeemed card never aborts expiration for the rest of the store batch.
+        foreach (var cardId in toExpireIds)
+        {
+            using (await AcquireCardLockAsync(cardId, cancellationToken))
+            {
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    try
                     {
-                        if (card.CurrentBalance <= 0m)
+                        (GiftCard Card, decimal PreviousBalance)? expiredEntry = null;
+                        using (var scope = efCoreScopeProvider.CreateScope())
                         {
-                            continue;
+                            var committed = await scope.ExecuteWithContextAsync(async db =>
+                            {
+                                var card = await ApplyStoreFilter(db.GiftCards)
+                                    .FirstOrDefaultAsync(g => g.Id == cardId, cancellationToken);
+                                if (card == null ||
+                                    (card.Status != GiftCardStatus.Active && card.Status != GiftCardStatus.Inactive) ||
+                                    !card.ExpirationDate.HasValue ||
+                                    card.ExpirationDate.Value > now)
+                                {
+                                    return false;
+                                }
+
+                                var prevBalance = card.CurrentBalance;
+                                card.Status = GiftCardStatus.Expired;
+                                card.CurrentBalance = 0m;
+                                card.DateUpdated = now;
+                                card.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+
+                                db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
+                                    card.Id,
+                                    GiftCardTransactionType.Expiration,
+                                    -prevBalance,
+                                    0m,
+                                    description: "Gift card expired automatically",
+                                    performedBy: "System"));
+
+                                await db.SaveChangesAsync(cancellationToken);
+                                expiredEntry = (card, prevBalance);
+                                return true;
+                            });
+
+                            if (committed)
+                            {
+                                scope.Complete();
+                            }
                         }
 
-                        if (card.ExtendedData.TryGetValue("ExpiryWarningSentUtc", out var sentObj) &&
-                            sentObj.UnwrapJsonElement() != null)
+                        if (expiredEntry.HasValue)
                         {
-                            continue;
+                            expiredCards.Add(expiredEntry.Value);
                         }
 
-                        card.ExtendedData["ExpiryWarningSentUtc"] = now.ToString("O");
-                        card.DateUpdated = now;
-                        var daysLeft = Math.Max(1, (int)Math.Ceiling((card.ExpirationDate!.Value - now).TotalDays));
-                        expiringCards.Add((card, daysLeft));
+                        break;
+                    }
+                    catch (DbUpdateConcurrencyException) when (attempt < 2)
+                    {
+                        logger.LogWarning(
+                            "Concurrency conflict expiring gift card {GiftCardId}; retrying attempt {Attempt}",
+                            cardId,
+                            attempt + 1);
+                    }
+                    catch (DbUpdateConcurrencyException ex)
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Skipping gift card {GiftCardId} expiration after repeated concurrency conflicts; remaining batch continues.",
+                            cardId);
+                        break;
                     }
                 }
+            }
+        }
 
-                if (expiredCards.Count > 0 || expiringCards.Count > 0)
+        // Phase 3: Mark expiring-soon warnings per card with concurrency isolation
+        foreach (var cardId in soonExpiringIds)
+        {
+            using (await AcquireCardLockAsync(cardId, cancellationToken))
+            {
+                for (var attempt = 0; attempt < 3; attempt++)
                 {
-                    await db.SaveChangesAsync(cancellationToken);
-                }
+                    try
+                    {
+                        (GiftCard Card, int DaysLeft)? expiringEntry = null;
+                        using (var scope = efCoreScopeProvider.CreateScope())
+                        {
+                            var committed = await scope.ExecuteWithContextAsync(async db =>
+                            {
+                                var card = await ApplyStoreFilter(db.GiftCards)
+                                    .FirstOrDefaultAsync(g => g.Id == cardId, cancellationToken);
+                                if (card == null ||
+                                    card.Status != GiftCardStatus.Active ||
+                                    card.CurrentBalance <= 0m ||
+                                    !card.ExpirationDate.HasValue ||
+                                    card.ExpirationDate.Value <= now)
+                                {
+                                    return false;
+                                }
 
-                return true;
-            });
-            scope.Complete();
+                                if (card.ExtendedData.TryGetValue("ExpiryWarningSentUtc", out var sentObj) &&
+                                    sentObj.UnwrapJsonElement() != null)
+                                {
+                                    return false;
+                                }
+
+                                card.ExtendedData["ExpiryWarningSentUtc"] = now.ToString("O");
+                                card.DateUpdated = now;
+                                card.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+                                var daysLeft = Math.Max(1, (int)Math.Ceiling((card.ExpirationDate.Value - now).TotalDays));
+
+                                await db.SaveChangesAsync(cancellationToken);
+                                expiringEntry = (card, daysLeft);
+                                return true;
+                            });
+
+                            if (committed)
+                            {
+                                scope.Complete();
+                            }
+                        }
+
+                        if (expiringEntry.HasValue)
+                        {
+                            expiringCards.Add(expiringEntry.Value);
+                        }
+
+                        break;
+                    }
+                    catch (DbUpdateConcurrencyException) when (attempt < 2)
+                    {
+                        logger.LogWarning(
+                            "Concurrency conflict marking expiry warning on gift card {GiftCardId}; retrying attempt {Attempt}",
+                            cardId,
+                            attempt + 1);
+                    }
+                    catch (DbUpdateConcurrencyException ex)
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Skipping expiry warning on gift card {GiftCardId} after repeated concurrency conflicts; remaining batch continues.",
+                            cardId);
+                        break;
+                    }
+                }
+            }
         }
 
         foreach (var (card, previousBalance) in expiredCards)
         {
-            await notificationPublisher.PublishAsync(new GiftCardExpiredNotification(card, previousBalance), cancellationToken);
+            try
+            {
+                await notificationPublisher.PublishAsync(new GiftCardExpiredNotification(card, previousBalance), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error publishing GiftCardExpiredNotification for gift card {GiftCardId}", card.Id);
+            }
         }
 
         foreach (var (card, daysLeft) in expiringCards)
         {
-            await notificationPublisher.PublishAsync(new GiftCardExpiringNotification(card, daysLeft), cancellationToken);
+            try
+            {
+                await notificationPublisher.PublishAsync(new GiftCardExpiringNotification(card, daysLeft), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error publishing GiftCardExpiringNotification for gift card {GiftCardId}", card.Id);
+            }
         }
 
         return expiredCards.Count;

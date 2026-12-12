@@ -9,6 +9,7 @@ public class GiftCardQueryParameters
     public string? Search { get; set; }
     public string? BatchNumber { get; set; }
     public Guid? CustomerId { get; set; }
+    public Guid? SourceInvoiceId { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 25;
 

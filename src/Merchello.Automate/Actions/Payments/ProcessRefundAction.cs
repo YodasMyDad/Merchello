@@ -95,7 +95,14 @@ public sealed class ProcessRefundAction(
                         return FailValidation($"Payment {paymentId} was not found.");
                     }
 
-                    manualAmount = Math.Abs(originalPayment.Amount);
+                    var alreadyRefunded = originalPayment.Refunds?
+                        .Where(r => r.PaymentSuccess)
+                        .Sum(r => Math.Abs(r.Amount)) ?? 0m;
+                    manualAmount = Math.Abs(originalPayment.Amount) - alreadyRefunded;
+                    if (manualAmount <= 0m)
+                    {
+                        return FailValidation($"Payment {paymentId} has already been fully refunded.");
+                    }
                 }
 
                 result = await paymentService.RecordManualRefundAsync(

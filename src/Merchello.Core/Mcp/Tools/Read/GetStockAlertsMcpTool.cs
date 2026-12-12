@@ -3,6 +3,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Data;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
@@ -37,16 +38,8 @@ public class GetStockAlertsMcpTool(
         var limit = McpToolJsonHelper.GetInt(arguments, "limit", 50, 1, 100);
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
 
-        HashSet<Guid>? allowedWarehouseIds = null;
-        HashSet<Guid>? allowedProductRootIds = null;
-        if (storeContext != null &&
-            multiStoreService != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
-        {
-            allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
-            allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-        }
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
 
         List<WarehouseInventoryItem> lowStockItems;
         if (allowedWarehouseIds != null)

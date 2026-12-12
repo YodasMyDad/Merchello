@@ -86,6 +86,19 @@ internal static partial class MerchelloBuilderExtensions
                     QueueLimit = 5
                 });
             });
+
+            options.AddPolicy("mcp", httpContext =>
+            {
+                var partitionKey = $"mcp-ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 300,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit = 10
+                });
+            });
         });
 
         // GoogleAutoDiscountMiddleware and AgentAuthenticationMiddleware are registered

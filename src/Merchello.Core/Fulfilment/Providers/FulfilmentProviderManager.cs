@@ -253,7 +253,7 @@ public class FulfilmentProviderManager(
             result = await PersistAsync();
         }
 
-        ClearCache();
+        await ClearCacheAsync(targetStoreId, cancellationToken);
 
         return new FulfilmentProviderConfiguration
         {
@@ -330,31 +330,77 @@ public class FulfilmentProviderManager(
             scope.Complete();
         }
 
-        ClearCache();
+        await ClearCacheAsync(targetStoreId, cancellationToken);
         return success;
     }
 
     public async Task UpdateSortOrderAsync(IEnumerable<Guid> orderedIds, CancellationToken cancellationToken = default)
     {
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var idList = orderedIds.ToList();
+        var idList = orderedIds.Distinct().ToList();
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                var configurations = await db.ProviderConfigurations
+                var matchingConfigs = await db.ProviderConfigurations
                     .OfType<FulfilmentProviderConfiguration>()
-                    .Where(c => idList.Contains(c.Id) && c.StoreId == targetStoreId)
+                    .Where(c => idList.Contains(c.Id) &&
+                                (c.StoreId == targetStoreId || (targetStoreId.HasValue && c.StoreId == null)))
                     .ToListAsync(cancellationToken);
 
+                Dictionary<string, FulfilmentProviderConfiguration> existingStoreOverridesByKey = new(StringComparer.OrdinalIgnoreCase);
+                if (targetStoreId.HasValue)
+                {
+                    var storeOverrides = await db.ProviderConfigurations
+                        .OfType<FulfilmentProviderConfiguration>()
+                        .Where(c => c.StoreId == targetStoreId)
+                        .ToListAsync(cancellationToken);
+                    foreach (var ov in storeOverrides)
+                    {
+                        existingStoreOverridesByKey[ov.ProviderKey] = ov;
+                    }
+                }
+
+                var now = DateTime.UtcNow;
                 for (var i = 0; i < idList.Count; i++)
                 {
-                    var config = configurations.FirstOrDefault(c => c.Id == idList[i]);
-                    if (config != null)
+                    var config = matchingConfigs.FirstOrDefault(c => c.Id == idList[i]);
+                    if (config == null)
+                    {
+                        continue;
+                    }
+
+                    if (targetStoreId.HasValue && !config.StoreId.HasValue)
+                    {
+                        if (existingStoreOverridesByKey.TryGetValue(config.ProviderKey, out var existingOverride))
+                        {
+                            existingOverride.SortOrder = i;
+                            existingOverride.UpdateDate = now;
+                        }
+                        else
+                        {
+                            var createdOverride = new FulfilmentProviderConfiguration
+                            {
+                                Id = Shared.Extensions.GuidExtensions.NewSequentialGuid,
+                                StoreId = targetStoreId,
+                                ProviderKey = config.ProviderKey,
+                                DisplayName = config.DisplayName,
+                                IsEnabled = config.IsEnabled,
+                                InventorySyncMode = config.InventorySyncMode,
+                                SettingsJson = config.SettingsJson,
+                                SortOrder = i,
+                                CreateDate = now,
+                                UpdateDate = now
+                            };
+                            db.ProviderConfigurations.Add(createdOverride);
+                            existingStoreOverridesByKey[config.ProviderKey] = createdOverride;
+                        }
+                    }
+                    else
                     {
                         config.SortOrder = i;
-                        config.UpdateDate = DateTime.UtcNow;
+                        config.UpdateDate = now;
                     }
                 }
 
@@ -365,7 +411,7 @@ public class FulfilmentProviderManager(
             scope.Complete();
         }
 
-        ClearCache();
+        await ClearCacheAsync(targetStoreId, cancellationToken);
     }
 
     public async Task<bool> DeleteConfigurationAsync(Guid configurationId, CancellationToken cancellationToken = default)
@@ -393,7 +439,7 @@ public class FulfilmentProviderManager(
             scope.Complete();
         }
 
-        ClearCache();
+        await ClearCacheAsync(targetStoreId, cancellationToken);
         return success;
     }
 
@@ -414,6 +460,48 @@ public class FulfilmentProviderManager(
         {
             if (Volatile.Read(ref _disposed) != 0) return;
             DisposeProviders();
+        }
+        finally
+        {
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    private async Task ClearCacheAsync(Guid? targetStoreId, CancellationToken cancellationToken)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        try
+        {
+            await _cacheLock.WaitAsync(cancellationToken);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            if (targetStoreId.HasValue)
+            {
+                if (_storeCaches.TryRemove(targetStoreId.Value, out var slot))
+                {
+                    DisposeProviderList(slot.Providers);
+                    slot.ServiceScope.Dispose();
+                }
+            }
+            else
+            {
+                DisposeProviders();
+            }
         }
         finally
         {

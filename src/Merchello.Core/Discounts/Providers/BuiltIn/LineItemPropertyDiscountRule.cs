@@ -10,7 +10,7 @@ public class LineItemPropertyDiscountRule : IDiscountRuleProvider
     public string DisplayName => "Line-Item Property (Funnel)";
     public string Description => "Filters basket line items whose ExtendedData key satisfies equals, contains, or exists (supports FUNNEL chaining).";
     public bool IsLineItemRule => true;
-    public IReadOnlyList<string> SettingKeys => ["key", "operator", "value"];
+    public IReadOnlyList<string> SettingKeys => ["key", "operator", "value", "source"];
 
     public DiscountRuleEvaluationResult Evaluate(DiscountRuleEvaluationContext context)
     {
@@ -21,16 +21,32 @@ public class LineItemPropertyDiscountRule : IDiscountRuleProvider
 
         var trimmedKey = key.Trim();
         var op = context.Settings.TryGetValue("operator", out var o) ? o.Trim().ToLowerInvariant() : "equals";
+        var source = context.Settings.TryGetValue("source", out var s) ? s.Trim().ToLowerInvariant() : "extendeddata";
+        var evaluateCustomProperties = string.Equals(source, "customproperty", StringComparison.OrdinalIgnoreCase);
         context.Settings.TryGetValue("value", out var expected);
 
         var matched = context.CandidateLineItems.Where(li =>
         {
-            if (li.ExtendedData == null || !li.ExtendedData.TryGetValue(trimmedKey, out var rawVal))
+            string actual;
+            if (evaluateCustomProperties)
             {
-                return false;
+                if (li.CustomProperties == null || !li.CustomProperties.TryGetValue(trimmedKey, out var customVal))
+                {
+                    return false;
+                }
+
+                actual = customVal ?? string.Empty;
+            }
+            else
+            {
+                if (li.ExtendedData == null || !li.ExtendedData.TryGetValue(trimmedKey, out var rawVal))
+                {
+                    return false;
+                }
+
+                actual = rawVal.UnwrapJsonElement()?.ToString() ?? string.Empty;
             }
 
-            var actual = rawVal.UnwrapJsonElement()?.ToString() ?? string.Empty;
             return op switch
             {
                 "exists" => !string.IsNullOrEmpty(actual),

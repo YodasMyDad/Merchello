@@ -12,6 +12,7 @@ using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -121,6 +122,7 @@ public class CheckoutProtocolStateService(
         var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate);
 
         var isTerminal = status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled;
+        var storePathPrefix = StoreUrlHelper.ExtractPathPrefix(effectiveSettings.Store?.WebsiteUrl);
 
         return new CheckoutSessionState
         {
@@ -138,7 +140,7 @@ public class CheckoutProtocolStateService(
             Fulfillment = MapFulfillment(basket, orderGroups, session, currencyCode, effectiveStoreCurrency, displayRate),
             Totals = totals,
             Messages = messages,
-            ContinueUrl = isTerminal ? null : $"/checkout/{basketId}",
+            ContinueUrl = isTerminal ? null : $"{storePathPrefix}/checkout/{basketId}",
             BuyerEmail = FirstNonEmpty(basket.BillingAddress.Email, basket.ShippingAddress.Email, session.BillingAddress.Email)
         };
     }

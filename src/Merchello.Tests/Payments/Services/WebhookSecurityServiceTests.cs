@@ -201,7 +201,7 @@ public class WebhookSecurityServiceTests
     #region MarkAsProcessed Tests
 
     [Fact]
-    public async Task MarkAsProcessed_ClearsProcessingMarker_AllowsReprocessing()
+    public async Task MarkAsProcessed_RecordsProcessedMarker_PreventsReprocessing()
     {
         // Arrange
         SetupScopeReturns(false);
@@ -212,12 +212,12 @@ public class WebhookSecurityServiceTests
         var marked = await _service.TryMarkAsProcessingAsync(provider, eventId);
         marked.ShouldBeTrue();
 
-        // Act - mark as processed (clears the in-flight marker)
+        // Act - mark as processed (clears in-flight marker and records processed tombstone)
         _service.MarkAsProcessed(provider, eventId);
 
-        // Assert - should be able to mark as processing again
+        // Assert - duplicate replays must be blocked after MarkAsProcessed
         var remarked = await _service.TryMarkAsProcessingAsync(provider, eventId);
-        remarked.ShouldBeTrue();
+        remarked.ShouldBeFalse();
 
         // Cleanup
         _service.ClearProcessingMarker(provider, eventId);

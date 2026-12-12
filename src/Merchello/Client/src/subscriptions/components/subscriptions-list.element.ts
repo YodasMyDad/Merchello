@@ -199,7 +199,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleUpdateQuantity(): Promise<void> {
-    if (!this._selected || !this._canWrite) return;
+    if (this._busyId !== null || !this._selected || !this._canWrite) return;
     const qty = Number.parseInt(this._editQuantity, 10);
     if (!Number.isFinite(qty) || qty < 1) {
       this.#notificationContext?.peek("warning", {
@@ -243,7 +243,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   }
 
   private async _handlePause(id: string): Promise<void> {
-    if (!this._canWrite) return;
+    if (this._busyId !== null || !this._canWrite) return;
     this._busyId = id;
     try {
       const res = await MerchelloApi.pauseSubscription(id);
@@ -272,7 +272,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleResume(id: string): Promise<void> {
-    if (!this._canWrite) return;
+    if (this._busyId !== null || !this._canWrite) return;
     this._busyId = id;
     try {
       const res = await MerchelloApi.resumeSubscription(id);
@@ -301,7 +301,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleCancel(sub: SubscriptionListItemDto, atPeriodEnd: boolean): Promise<void> {
-    if (!this._canWrite) return;
+    if (this._busyId !== null || !this._canWrite) return;
     if (this.#modalManager) {
       const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
@@ -336,6 +336,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       }
     }
 
+    if (this._busyId !== null || !this.isConnected) return;
     this._busyId = sub.id;
     try {
       const res = await MerchelloApi.cancelSubscription(sub.id, { cancelAtPeriodEnd: atPeriodEnd });

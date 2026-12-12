@@ -27,6 +27,19 @@ public sealed record EffectiveRefundCap
     /// </summary>
     public bool EnforcePerInvoiceCumulative { get; init; }
 
+    /// <summary>
+    /// Optional ISO 4217 currency code in which <see cref="MaxRefundAmount"/> is denominated.
+    /// When <see langword="null"/>, the cap is denominated in the installation's default store currency.
+    /// </summary>
+    public string? CurrencyCode { get; init; }
+
+    /// <summary>
+    /// Optional set of per-group finite caps when a user belongs to multiple groups with distinct
+    /// refund cap currencies, allowing downstream authorization to convert each candidate cap into
+    /// the target invoice's store currency before taking the highest effective ceiling.
+    /// </summary>
+    public IReadOnlyList<EffectiveRefundCap>? GroupCaps { get; init; }
+
     public static EffectiveRefundCap Denied { get; } = new()
     {
         CanRefund = false,

@@ -13,6 +13,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Mcp.Services;
@@ -24,7 +25,8 @@ public class McpApiKeyService(
     IMerchelloPermissionEvaluator permissionEvaluator,
     IMcpAuditService auditService,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IMcpApiKeyService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IOptionsMonitor<McpOptions>? mcpOptions = null) : IMcpApiKeyService
 {
     private const int MaxKeyNameLength = 200;
     private const int MinExpiryDays = 1;
@@ -35,6 +37,12 @@ public class McpApiKeyService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<CreateMcpApiKeyResultDto>();
+        if (mcpOptions != null && !mcpOptions.CurrentValue.AllowEnable)
+        {
+            result.AddErrorMessage("MCP server is disabled by host configuration.");
+            return result;
+        }
+
         if (parameters == null)
         {
             result.AddErrorMessage("API key parameters are required.");

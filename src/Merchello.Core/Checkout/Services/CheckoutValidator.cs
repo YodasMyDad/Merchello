@@ -154,20 +154,61 @@ public partial class CheckoutValidator(
         {
             errors[$"{prefix}.name"] = "Name is required.";
         }
+        else if (address.Name.Trim().Length > 200)
+        {
+            errors[$"{prefix}.name"] = "Name must be 200 characters or fewer.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(address.Company) && address.Company.Trim().Length > 200)
+        {
+            errors[$"{prefix}.company"] = "Company must be 200 characters or fewer.";
+        }
 
         if (string.IsNullOrWhiteSpace(address.AddressOne))
         {
             errors[$"{prefix}.addressOne"] = "Address is required.";
+        }
+        else if (address.AddressOne.Trim().Length > 500)
+        {
+            errors[$"{prefix}.addressOne"] = "Address must be 500 characters or fewer.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(address.AddressTwo) && address.AddressTwo.Trim().Length > 500)
+        {
+            errors[$"{prefix}.addressTwo"] = "Address line 2 must be 500 characters or fewer.";
         }
 
         if (string.IsNullOrWhiteSpace(address.TownCity))
         {
             errors[$"{prefix}.townCity"] = "City is required.";
         }
+        else if (address.TownCity.Trim().Length > 200)
+        {
+            errors[$"{prefix}.townCity"] = "City must be 200 characters or fewer.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(address.CountyState) && address.CountyState.Trim().Length > 200)
+        {
+            errors[$"{prefix}.countyState"] = "State or county must be 200 characters or fewer.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(address.RegionCode) && address.RegionCode.Trim().Length > 20)
+        {
+            errors[$"{prefix}.regionCode"] = "State or region code must be 20 characters or fewer.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(address.Country) && address.Country.Trim().Length > 100)
+        {
+            errors[$"{prefix}.country"] = "Country must be 100 characters or fewer.";
+        }
 
         if (string.IsNullOrWhiteSpace(address.CountryCode))
         {
             errors[$"{prefix}.countryCode"] = "Country is required.";
+        }
+        else if (address.CountryCode.Trim().Length > 10)
+        {
+            errors[$"{prefix}.countryCode"] = "Country code must be 10 characters or fewer.";
         }
 
         var postalCodeOptional = !string.IsNullOrWhiteSpace(address.CountryCode) &&
@@ -176,12 +217,25 @@ public partial class CheckoutValidator(
         {
             errors[$"{prefix}.postalCode"] = "Postal code is required.";
         }
+        else if (!string.IsNullOrWhiteSpace(address.PostalCode) && address.PostalCode.Trim().Length > 20)
+        {
+            errors[$"{prefix}.postalCode"] = "Postal code must be 20 characters or fewer.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(address.Email) && address.Email.Trim().Length > 254)
+        {
+            errors[$"{prefix}.email"] = "Email must be 254 characters or fewer.";
+        }
 
         // Billing phone can be required by checkout settings.
         var requirePhone = billingPhoneRequired && prefix.Equals("billing", StringComparison.OrdinalIgnoreCase);
         if (requirePhone && string.IsNullOrWhiteSpace(address.Phone))
         {
             errors[$"{prefix}.phone"] = "Phone number is required.";
+        }
+        else if (!string.IsNullOrWhiteSpace(address.Phone) && address.Phone.Trim().Length > 50)
+        {
+            errors[$"{prefix}.phone"] = "Phone number must be 50 characters or fewer.";
         }
         else if (!string.IsNullOrWhiteSpace(address.Phone) && !PhoneRegex().IsMatch(address.Phone))
         {

@@ -45,15 +45,19 @@ public sealed class GetSalesAnalyticsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Reports.Read);
         }
 
-        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+        var resolvedStore = await MerchelloAIStoreScopeHelper.ResolveStoreScopeAsync(
             scope.ServiceProvider,
             authorizer,
             args.StoreKey,
             cancellationToken);
-        if (storeLease.ErrorResult is not null)
+        if (resolvedStore.ErrorResult is not null)
         {
-            return storeLease.ErrorResult;
+            return resolvedStore.ErrorResult;
         }
+
+        using var storeScope = MerchelloAIStoreScopeHelper.BeginResolvedStoreScope(
+            scope.ServiceProvider,
+            resolvedStore);
 
         var todayUtc = DateTime.UtcNow.Date;
         DateTime endDate;

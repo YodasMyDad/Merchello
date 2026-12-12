@@ -27,50 +27,14 @@ public class ConfigSyncApiController(
     IAuthorizationHelper? authorizationHelper = null,
     IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
-    private IUser? GetCurrentBackOfficeUser()
-    {
-        if (backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser is { } user)
-        {
-            return user;
-        }
-
-        if (authorizationHelper != null &&
-            User?.Identity?.IsAuthenticated == true &&
-            authorizationHelper.TryGetUmbracoUser(User, out var authUser))
-        {
-            return authUser;
-        }
-
-        return null;
-    }
-
-    private async Task<bool> CanMutateGlobalTaxGroupsAsync(CancellationToken ct)
-    {
-        if (permissionEvaluator == null || multiStoreService == null)
-        {
-            return true;
-        }
-
-        var currentUser = GetCurrentBackOfficeUser();
-        if (currentUser == null)
-        {
-            return false;
-        }
-
-        if (permissionEvaluator.IsAdministrator(currentUser))
-        {
-            return true;
-        }
-
-        var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
-        if (allStores.Count <= 1)
-        {
-            return true;
-        }
-
-        var accessible = permissionEvaluator.FilterAccessibleStores(currentUser, allStores);
-        return accessible.Count >= allStores.Count;
-    }
+    private Task<bool> CanMutateGlobalTaxGroupsAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
 
     [HttpGet("config-sync/export")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]

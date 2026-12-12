@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
@@ -707,6 +708,9 @@ public class TaxTransactionLifecycleHandler(
         decimal? homeShippingTaxRate = null;
         if (invoice.PricesIncludeTax || shippingPricesIncludeTax)
         {
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, cancellationToken);
+            using var summaryStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
             string homeCountry = Constants.FallbackCountryCode;
             if (storeSettingsService != null)
             {
@@ -747,14 +751,7 @@ public class TaxTransactionLifecycleHandler(
                 if (shippingPricesIncludeTax && isTaxExempt)
                 {
                     var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, cancellationToken);
-                    if (homeShipConfig is { Mode: ShippingTaxMode.FixedRate, Rate: > 0m })
-                    {
-                        homeShippingTaxRate = homeShipConfig.Rate;
-                    }
-                    else if (homeShipConfig is { Mode: ShippingTaxMode.NotTaxed })
-                    {
-                        homeShippingTaxRate = 0m;
-                    }
+                    homeShippingTaxRate = HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(homeShipConfig);
                 }
             }
         }

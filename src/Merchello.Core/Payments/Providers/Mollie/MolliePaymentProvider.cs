@@ -44,6 +44,9 @@ public class MolliePaymentProvider(
 
     private static readonly Uri BaseUri = new(ApiBaseUrl);
 
+    // Clock-skew allowance for the far-future sanity check on a signed webhook's createdAt.
+    private static readonly TimeSpan MaxWebhookTimestampFutureSkew = TimeSpan.FromMinutes(15);
+
     private static readonly HashSet<string> SpecificMethodAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         "creditcard",
@@ -1037,10 +1040,13 @@ public class MolliePaymentProvider(
                 return false;
             }
 
-            return IsValidJson(payload);
+            return IsValidJsonWithPlausibleTimestamp(payload);
         }
 
-        // Classic form-encoded webhook path (id=tr_... or id=pl_...) — verify fail-closed by querying Mollie API
+        // Classic form-encoded webhook path (id=tr_... or id=pl_...) — verify fail-closed by querying Mollie API.
+        // Classic webhooks are unsigned by design and keep arriving alongside Next-Gen events (this provider registers
+        // a per-payment webhookUrl), so they stay accepted when webhookSigningSecret is configured: the body only names
+        // a resource, and its authoritative state is always fetched from Mollie.
         if (!TryExtractClassicPaymentId(payload, out var resourceId) ||
             (!IsValidMolliePaymentId(resourceId) && !IsValidMolliePaymentLinkId(resourceId)))
         {
@@ -2363,11 +2369,39 @@ public class MolliePaymentProvider(
     private static bool IsJsonPayload(string payload) =>
         !string.IsNullOrWhiteSpace(payload) && payload.TrimStart().StartsWith('{');
 
-    private static bool IsValidJson(string payload)
+    /// <summary>
+    /// Validates the signed Next-Gen body is JSON whose <c>createdAt</c> (when present) parses and is not implausibly
+    /// far in the future. <c>createdAt</c> is the event creation time and never changes across Mollie's retries
+    /// (10 attempts over ~26 hours), so its age is deliberately not limited: replays are stopped by event-id dedupe.
+    /// </summary>
+    private static bool IsValidJsonWithPlausibleTimestamp(string payload)
     {
         try
         {
-            using var _ = JsonDocument.Parse(payload);
+            using var doc = JsonDocument.Parse(payload);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("createdAt", out var createdAtEl) &&
+                createdAtEl.ValueKind == JsonValueKind.String)
+            {
+                var createdAtText = createdAtEl.GetString();
+                if (!string.IsNullOrWhiteSpace(createdAtText))
+                {
+                    if (!DateTimeOffset.TryParse(
+                            createdAtText,
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                            out var createdAt))
+                    {
+                        return false;
+                    }
+
+                    if (createdAt - DateTimeOffset.UtcNow > MaxWebhookTimestampFutureSkew)
+                    {
+                        return false;
+                    }
+                }
+            }
+
             return true;
         }
         catch (JsonException)

@@ -43,6 +43,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   #loadRequestId = 0;
   #copyTimer?: ReturnType<typeof setTimeout>;
   #unsubscribePermissions?: () => void;
+  #captureIdempotencyKey: string | null = null;
+  #captureIdempotencyFingerprint: string | null = null;
 
   constructor() {
     super();
@@ -263,14 +265,33 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   private _startCapture(payment: PaymentDto): void {
     this._capturingPaymentId = payment.id;
     this._captureAmountInput = String(payment.authorizedAmount ?? payment.amount);
+    this.#captureIdempotencyKey = null;
+    this.#captureIdempotencyFingerprint = null;
   }
 
   private _cancelCapture(): void {
     this._capturingPaymentId = null;
     this._captureAmountInput = "";
+    this.#captureIdempotencyKey = null;
+    this.#captureIdempotencyFingerprint = null;
+  }
+
+  private _getOrCreateCaptureIdempotencyKey(paymentId: string, amount: number | null, isManualCapture: boolean): string {
+    const fingerprint = `${paymentId}|${amount ?? "full"}|${isManualCapture ? "manual" : "provider"}`;
+    if (this.#captureIdempotencyKey && this.#captureIdempotencyFingerprint === fingerprint) {
+      return this.#captureIdempotencyKey;
+    }
+    const generated =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `capture-${crypto.randomUUID()}`
+        : `capture-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    this.#captureIdempotencyKey = generated;
+    this.#captureIdempotencyFingerprint = fingerprint;
+    return generated;
   }
 
   private async _confirmCapture(payment: PaymentDto, isManualCapture: boolean): Promise<void> {
+    if (this._processingPaymentId !== null) return;
     const parsedAmount = Number.parseFloat(this._captureAmountInput);
     const maxAmount = payment.authorizedAmount ?? payment.amount;
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > maxAmount) {
@@ -288,24 +309,37 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    this._processingPaymentId = payment.id;
     const isFullCapture = Math.abs(parsedAmount - maxAmount) < 0.0001;
-    const { error } = await MerchelloApi.capturePayment(payment.id, {
-      amount: isFullCapture ? null : parsedAmount,
-      isManualCapture,
-    });
-    if (!this.#isConnected) return;
-    this._processingPaymentId = null;
+    const captureAmount = isFullCapture ? null : parsedAmount;
+    const idempotencyKey = this._getOrCreateCaptureIdempotencyKey(payment.id, captureAmount, isManualCapture);
 
-    if (error) {
-      this.#notificationContext?.peek("danger", {
-        data: { headline: localizeTerm(this, "merchelloOrders_captureFailed", "Capture Failed"), message: error.message },
+    this._processingPaymentId = payment.id;
+    let capturedSuccessfully = false;
+    try {
+      const { error } = await MerchelloApi.capturePayment(payment.id, {
+        amount: captureAmount,
+        isManualCapture,
+        idempotencyKey,
       });
-      return;
+      if (!this.#isConnected) return;
+
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: localizeTerm(this, "merchelloOrders_captureFailed", "Capture Failed"), message: error.message },
+        });
+        return;
+      }
+
+      capturedSuccessfully = true;
+      this._capturingPaymentId = null;
+      this._captureAmountInput = "";
+      this.#captureIdempotencyKey = null;
+      this.#captureIdempotencyFingerprint = null;
+    } finally {
+      this._processingPaymentId = null;
     }
 
-    this._capturingPaymentId = null;
-    this._captureAmountInput = "";
+    if (!capturedSuccessfully || !this.#isConnected) return;
     await this._loadPayments();
     this.#notificationContext?.peek("positive", {
       data: {
@@ -326,7 +360,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   }
 
   private async _voidAuthorization(payment: PaymentDto): Promise<void> {
-    if (!this.#modalManager) return;
+    if (this._processingPaymentId !== null || !this.#modalManager) return;
 
     const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
@@ -347,23 +381,29 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     } catch {
       return;
     }
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || this._processingPaymentId !== null) return;
 
     this._processingPaymentId = payment.id;
-    const { error } = await MerchelloApi.voidPayment(payment.id, {
-      reason: "Voided from backoffice",
-      isManualVoid: !payment.canCaptureViaProvider,
-    });
-    if (!this.#isConnected) return;
-    this._processingPaymentId = null;
-
-    if (error) {
-      this.#notificationContext?.peek("danger", {
-        data: { headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"), message: error.message },
+    let voidedSuccessfully = false;
+    try {
+      const { error } = await MerchelloApi.voidPayment(payment.id, {
+        reason: "Voided from backoffice",
+        isManualVoid: !payment.canCaptureViaProvider,
       });
-      return;
+      if (!this.#isConnected) return;
+
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: { headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"), message: error.message },
+        });
+        return;
+      }
+      voidedSuccessfully = true;
+    } finally {
+      this._processingPaymentId = null;
     }
 
+    if (!voidedSuccessfully || !this.#isConnected) return;
     await this._loadPayments();
     this.#notificationContext?.peek("positive", {
       data: {

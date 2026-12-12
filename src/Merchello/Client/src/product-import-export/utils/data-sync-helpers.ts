@@ -54,16 +54,7 @@ export function formatFileSize(bytes: number): string {
   return `${formatNumber(bytes / (1024 * 1024), 2)} MB`;
 }
 
-export function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
+export { triggerBlobDownload } from "@shared/utils/file-download.js";
 
 export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto): MigrationStepStatus[] {
   const productsDone = overview.productRootCount > 0;

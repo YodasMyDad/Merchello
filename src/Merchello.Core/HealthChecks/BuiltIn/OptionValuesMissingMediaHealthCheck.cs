@@ -1,12 +1,16 @@
 using Merchello.Core.Data;
 using Merchello.Core.HealthChecks.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.HealthChecks.BuiltIn;
 
 public class OptionValuesMissingMediaHealthCheck(
-    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider) : IHealthCheck
+    IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IHealthCheck
 {
     public HealthCheckMetadata Metadata => new()
     {
@@ -19,6 +23,16 @@ public class OptionValuesMissingMediaHealthCheck(
 
     public async Task<HealthCheckResult> ExecuteAsync(CancellationToken ct = default)
     {
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new HealthCheckResult
+            {
+                Status = HealthCheckStatus.Success,
+                Summary = "All image-type option values have images assigned.",
+            };
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var count = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -26,10 +40,11 @@ public class OptionValuesMissingMediaHealthCheck(
             // filter on .Count in SQL. Load all roots with options and filter in memory.
             var roots = await db.RootProducts
                 .AsNoTracking()
-                .Select(pr => new { pr.ProductOptions })
+                .Select(pr => new { pr.Id, pr.ProductOptions })
                 .ToListAsync(ct);
 
             return roots
+                .Where(r => allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id))
                 .SelectMany(r => r.ProductOptions)
                 .Where(o => string.Equals(o.OptionUiAlias, "image", StringComparison.OrdinalIgnoreCase))
                 .SelectMany(o => o.ProductOptionValues)
@@ -60,6 +75,19 @@ public class OptionValuesMissingMediaHealthCheck(
         pageSize = Math.Clamp(pageSize, 1, 200);
         var skipLong = (long)(page - 1) * pageSize;
 
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new HealthCheckDetailPage
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0,
+            };
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -75,6 +103,7 @@ public class OptionValuesMissingMediaHealthCheck(
                 .ToListAsync(ct);
 
             var allMissing = roots
+                .Where(r => allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id))
                 .SelectMany(r => r.ProductOptions
                     .Where(o => string.Equals(o.OptionUiAlias, "image", StringComparison.OrdinalIgnoreCase))
                     .SelectMany(o => o.ProductOptionValues

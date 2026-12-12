@@ -284,6 +284,7 @@ export interface DataSyncRunSummaryDto {
   lineItemsHistoricalSnapshotCount: number;
   redirectEntriesCount: number;
   revertedRecordCount: number;
+  notRevertedRecordCount: number;
   verificationMessage: string | null;
 }
 

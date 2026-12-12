@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Vault 설정을 확인하지 못했습니다.",
     "noVaultedMethodAvailable": "사용 가능한 저장 결제 수단이 없습니다.",
     "failedToChargeVaultedMethod": "저장된 결제 수단으로 청구하지 못했습니다.",
-    "failedToDeleteVaultedMethod": "저장된 결제 수단을 삭제하지 못했습니다"
+    "failedToDeleteVaultedMethod": "저장된 결제 수단을 삭제하지 못했습니다",
+    "testDisabledLiveMode": "테스트를 실행하기 전에 공급자 설정에서 테스트 모드를 활성화하세요.",
+    "liveModeTestingBlocked": "이 공급자가 라이브 모드인 동안에는 테스트가 비활성화됩니다. 테스트를 실행하려면 공급자 설정에서 테스트 모드를 활성화하세요."
   },
   "merchelloTax": {
     "loadingProviders": "세금 공급자를 불러오는 중...",

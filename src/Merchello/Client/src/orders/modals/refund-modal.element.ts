@@ -22,6 +22,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   @state() private _reason: string = "";
   @state() private _isManualRefund: boolean = false;
   @state() private _isPreviewing: boolean = false;
+  @state() private _isPreviewPending: boolean = false;
   @state() private _isSaving: boolean = false;
   @state() private _errorMessage: string | null = null;
   @state() private _quickAmountPercentages: number[] = [50];
@@ -29,9 +30,22 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
   #previewRequestId = 0;
   #amountPreviewTimer?: ReturnType<typeof setTimeout>;
-  #idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? `refund-${crypto.randomUUID()}`
-    : `refund-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  #idempotencyKey = this.#generateIdempotencyKey();
+  #lastAttemptFingerprint: string | null = null;
+
+  #generateIdempotencyKey(): string {
+    return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? `refund-${crypto.randomUUID()}`
+      : `refund-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  #buildPayloadFingerprint(): string {
+    return JSON.stringify({
+      amount: this._amount,
+      reason: this._reason.trim(),
+      isManualRefund: this._isManualRefund,
+    });
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -104,10 +118,12 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     }
     const requestId = ++this.#previewRequestId;
     this._isPreviewing = true;
+    this._isPreviewPending = true;
     const { data, error } = await MerchelloApi.previewRefund(paymentId, { percentage });
 
     if (!this.isConnected || requestId !== this.#previewRequestId) return;
     this._isPreviewing = false;
+    this._isPreviewPending = false;
 
     if (error || !data) {
       this._errorMessage =
@@ -129,12 +145,14 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
   private async _previewRefundAmount(paymentId: string, amount: number, showBusy: boolean): Promise<void> {
     const requestId = ++this.#previewRequestId;
+    this._isPreviewPending = true;
     if (showBusy) {
       this._isPreviewing = true;
     }
 
     const { data } = await MerchelloApi.previewRefund(paymentId, { amount });
     if (!this.isConnected || requestId !== this.#previewRequestId) return;
+    this._isPreviewPending = false;
     if (showBusy) {
       this._isPreviewing = false;
     }
@@ -149,6 +167,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     // Cancel any in-flight preview so slow responses never overwrite manual input
     this.#previewRequestId++;
     this._isPreviewing = false;
+    this._preview = null;
     if (this.#amountPreviewTimer) {
       clearTimeout(this.#amountPreviewTimer);
       this.#amountPreviewTimer = undefined;
@@ -163,9 +182,13 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     const paymentId = this.data?.payment?.id;
     if (paymentId && Number.isFinite(this._amount) && this._amount > 0) {
       const targetAmount = this._amount;
+      this._isPreviewPending = true;
       this.#amountPreviewTimer = setTimeout(() => {
+        this.#amountPreviewTimer = undefined;
         void this._previewRefundAmount(paymentId, targetAmount, false);
       }, 250);
+    } else {
+      this._isPreviewPending = false;
     }
   }
 
@@ -175,9 +198,20 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     // Switching back to a full-refund-only provider resets the amount to the full refundable amount
     if (this._isFullRefundLocked) {
       this.#previewRequestId++;
+      if (this.#amountPreviewTimer) {
+        clearTimeout(this.#amountPreviewTimer);
+        this.#amountPreviewTimer = undefined;
+      }
       this._isPreviewing = false;
+      this._preview = null;
       this._amount = this._effectiveRefundableAmount;
       this._amountInput = String(this._effectiveRefundableAmount);
+      const paymentId = this.data?.payment?.id;
+      if (paymentId && this._amount > 0) {
+        void this._previewRefundAmount(paymentId, this._amount, false);
+      } else {
+        this._isPreviewPending = false;
+      }
     }
     this._errorMessage = null;
   }
@@ -188,7 +222,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
-    if (this._isSaving || this._isPreviewing) return;
+    if (this._isSaving || this._isPreviewing || this._isPreviewPending) return;
     const payment = this.data?.payment;
     if (!payment) return;
 
@@ -233,6 +267,12 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
     this._isSaving = true;
     this._errorMessage = null;
+
+    const payloadFingerprint = this.#buildPayloadFingerprint();
+    if (this.#lastAttemptFingerprint !== null && this.#lastAttemptFingerprint !== payloadFingerprint) {
+      this.#idempotencyKey = this.#generateIdempotencyKey();
+    }
+    this.#lastAttemptFingerprint = payloadFingerprint;
 
     const { error } = await MerchelloApi.processRefund(payment.id, {
       amount: this._amount,
@@ -671,7 +711,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
           label=${submitLabel}
           look="primary"
           color="danger"
-          ?disabled=${this._isSaving || this._isPreviewing || !Number.isFinite(this._amount) || this._amount <= 0 || exceedsRefundable || isRefundLimitExceeded || !this._reason.trim()}
+          ?disabled=${this._isSaving || this._isPreviewing || this._isPreviewPending || !Number.isFinite(this._amount) || this._amount <= 0 || exceedsRefundable || isRefundLimitExceeded || !this._reason.trim()}
         >
           ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
           ${submitLabel}

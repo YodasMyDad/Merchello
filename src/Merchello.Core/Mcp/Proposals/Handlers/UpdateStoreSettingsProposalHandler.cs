@@ -253,7 +253,16 @@ public class UpdateStoreSettingsProposalHandler(
             PatchString(checkoutEl, "headingFontFamily", "Checkout", target.Checkout.HeadingFontFamily, v => target.Checkout.HeadingFontFamily = v, changes);
             PatchString(checkoutEl, "bodyFontFamily", "Checkout", target.Checkout.BodyFontFamily, v => target.Checkout.BodyFontFamily = v, changes);
             PatchBool(checkoutEl, "billingPhoneRequired", "Checkout", target.Checkout.BillingPhoneRequired, v => target.Checkout.BillingPhoneRequired = v, changes);
-            PatchNullableString(checkoutEl, "confirmationRedirectUrl", "Checkout", target.Checkout.ConfirmationRedirectUrl, v => target.Checkout.ConfirmationRedirectUrl = v, changes);
+
+            if (HasPropertyCaseInsensitive(checkoutEl, "customScriptUrl"))
+            {
+                errors.AddErrorMessage("checkout.customScriptUrl cannot be modified through MCP proposals.");
+            }
+
+            if (HasPropertyCaseInsensitive(checkoutEl, "confirmationRedirectUrl"))
+            {
+                errors.AddErrorMessage("checkout.confirmationRedirectUrl cannot be modified through MCP proposals.");
+            }
 
             if (checkoutEl.TryGetProperty("orderTerms", out var termsEl) && termsEl.ValueKind == JsonValueKind.Object)
             {
@@ -443,6 +452,25 @@ public class UpdateStoreSettingsProposalHandler(
             AddChange(changes, entity, prop, existing.ToString(), next.ToString());
             apply(next);
         }
+    }
+
+    private static bool HasPropertyCaseInsensitive(JsonElement parent, string propertyName)
+    {
+        if (parent.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var prop in parent.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase) &&
+                prop.Value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void AddChange(List<McpProposalChangeItem> changes, string entity, string field, string? before, string? after)

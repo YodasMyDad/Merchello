@@ -66,22 +66,58 @@ public class MerchelloAutomateSettingsUxAuditTests
     {
         var assembly = typeof(OrderCreatedTrigger).Assembly;
 
-        var settingsTypes = assembly.GetTypes()
+        var discoveredFromGenericBases = assembly.GetTypes()
+            .Where(t => !t.IsAbstract && t.IsClass &&
+                        (typeof(ITrigger).IsAssignableFrom(t) || typeof(IAction).IsAssignableFrom(t)))
+            .SelectMany(t =>
+            {
+                var found = new List<Type>();
+                for (var cur = t.BaseType; cur != null && cur != typeof(object); cur = cur.BaseType)
+                {
+                    if (cur.IsGenericType)
+                    {
+                        foreach (var arg in cur.GetGenericArguments())
+                        {
+                            if (arg.Assembly == assembly && !arg.IsAbstract && arg.IsClass &&
+                                arg.Name.EndsWith("Settings", StringComparison.Ordinal))
+                            {
+                                found.Add(arg);
+                            }
+                        }
+                    }
+                }
+
+                return found;
+            });
+
+        var discoveredBySuffix = assembly.GetTypes()
             .Where(t => !t.IsAbstract && t.IsClass &&
                         (t.Name.EndsWith("TriggerSettings", StringComparison.Ordinal) ||
-                         t.Name.EndsWith("ActionSettings", StringComparison.Ordinal)))
+                         t.Name.EndsWith("ActionSettings", StringComparison.Ordinal)));
+
+        var settingsTypes = discoveredFromGenericBases
+            .Concat(discoveredBySuffix)
+            .Distinct()
             .OrderBy(t => t.FullName)
             .ToList();
 
         settingsTypes.Count.ShouldBeGreaterThanOrEqualTo(60);
 
         var violations = new List<string>();
+        var auditedInheritedStoreIdCount = 0;
 
         foreach (var settingsType in settingsTypes)
         {
-            var props = settingsType.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            // Audit both declared and inherited Merchello.Automate properties (including MerchelloTriggerSettingsBase.StoreId)
+            var props = settingsType
+                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.DeclaringType?.Assembly == assembly);
             foreach (var prop in props)
             {
+                if (prop.Name == "StoreId" && prop.DeclaringType != settingsType)
+                {
+                    auditedInheritedStoreIdCount++;
+                }
                 var fieldAttr = prop.GetCustomAttribute<FieldAttribute>();
                 if (fieldAttr is null)
                 {
@@ -136,6 +172,7 @@ public class MerchelloAutomateSettingsUxAuditTests
             }
         }
 
+        auditedInheritedStoreIdCount.ShouldBeGreaterThan(20, "Inherited MerchelloTriggerSettingsBase.StoreId must be audited across trigger settings.");
         violations.ShouldBeEmpty(string.Join(Environment.NewLine, violations));
     }
 

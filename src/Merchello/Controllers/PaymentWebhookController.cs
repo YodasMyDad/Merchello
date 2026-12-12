@@ -418,6 +418,7 @@ public class PaymentWebhookController(
                              (result.RiskScore.HasValue && !existingPayment.RiskScore.HasValue))
                     {
                         var postSettlementCt = CancellationToken.None;
+                        var isAuthToCaptureTransition = existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized && !result.IsAuthorizedOnly;
                         // Transition authorized -> captured or backfill settlement/risk data reported asynchronously by the webhook
                         var backfillResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
@@ -444,10 +445,22 @@ public class PaymentWebhookController(
 
                         if (!backfillResult.Success)
                         {
+                            var backfillError = backfillResult.Messages.FirstOrDefault()?.Message
+                                ?? "Failed to transition authorized payment to captured.";
+                            if (isAuthToCaptureTransition)
+                            {
+                                logger.LogError(
+                                    "Critical Authorized -> Captured transition failed for payment {TransactionId} (InvoiceId={InvoiceId}): {Error}",
+                                    result.TransactionId,
+                                    existingPayment.InvoiceId,
+                                    backfillError);
+                                return backfillError;
+                            }
+
                             logger.LogWarning(
                                 "Failed to update existing payment {TransactionId} from webhook: {Error}",
                                 result.TransactionId,
-                                backfillResult.Messages.FirstOrDefault()?.Message);
+                                backfillError);
                         }
 
                         if (existingPayment.PaymentSuccess || backfillResult.ResultObject?.PaymentSuccess == true)

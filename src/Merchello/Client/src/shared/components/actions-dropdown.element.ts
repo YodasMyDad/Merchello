@@ -6,6 +6,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import {
   getCurrentPermissionsUserId,
   subscribePermissions,
@@ -298,18 +299,7 @@ export class MerchelloActionsDropdownElement extends UmbElementMixin(LitElement)
       return;
     }
 
-    // Trigger browser download — stop propagation to prevent Umbraco's
-    // anchor interceptor from calling pushState with the blob URL.
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename ?? "download";
-    a.style.display = "none";
-    a.addEventListener("click", (e) => e.stopImmediatePropagation());
-    this.shadowRoot?.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename ?? "download");
   }
 
   private async _openSidebar(action: ActionDto): Promise<void> {

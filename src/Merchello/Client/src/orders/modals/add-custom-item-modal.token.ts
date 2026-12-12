@@ -19,6 +19,10 @@ export interface AddCustomItemModalData {
     countryCode: string;
     regionCode?: string;
   } | null;
+  /** Whether the parent invoice/order uses tax-inclusive (gross) catalog pricing */
+  pricesIncludeTax?: boolean;
+  /** Whether the parent invoice/order is currently tax-exempt */
+  isTaxExempt?: boolean;
 }
 
 export interface AddCustomItemModalValue {

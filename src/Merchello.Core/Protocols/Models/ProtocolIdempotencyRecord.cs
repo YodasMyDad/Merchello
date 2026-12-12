@@ -11,6 +11,11 @@ public class ProtocolIdempotencyRecord
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     /// <summary>
+    /// Optional store scope for multi-store UCP idempotency partitioning (null for default/unscoped store).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    /// <summary>
     /// SHA-256 hex digest of (protocol | agentId | httpMethod | normalizedPath | idempotencyKey).
     /// Enforced unique in the database for atomic single-flight protection.
     /// </summary>

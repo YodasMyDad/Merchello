@@ -376,13 +376,20 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
                   </uui-button>
                   <uui-button
                     look="secondary"
+                    ?disabled=${!setting.isTestMode}
                     label=${localizeTerm(this, "merchelloCommon_test", "Test")}
-                    title=${localizeTerm(
-                      this,
-                      "merchelloPayments_testProviderConfigTitle",
-                      "Test this provider configuration",
-                    )}
-                    @click=${() => this._openTestModal(setting)}
+                    title=${setting.isTestMode
+                      ? localizeTerm(
+                          this,
+                          "merchelloPayments_testProviderConfigTitle",
+                          "Test this provider configuration",
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloPayments_testDisabledLiveMode",
+                          "Switch provider to Test mode to run test actions",
+                        )}
+                    @click=${() => setting.isTestMode && this._openTestModal(setting)}
                   >
                     <uui-icon name="icon-lab"></uui-icon>
                     ${localizeTerm(this, "merchelloCommon_test", "Test")}

@@ -122,7 +122,6 @@ export interface AbandonedCheckoutDetailModalValue {
 
 export interface RegenerateRecoveryLinkResultDto {
   recoveryLink: string;
-  expiresUtc?: string | null;
 }
 
 export interface ResendRecoveryEmailResultDto {

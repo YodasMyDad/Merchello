@@ -179,11 +179,6 @@ public sealed class MerchelloAutomateAuthorizer(
         Guid storeId,
         CancellationToken cancellationToken = default)
     {
-        if (storeId == Guid.Empty)
-        {
-            return AutomationAuthorizationResult.Success;
-        }
-
         if (serviceAccount is null)
         {
             return AutomationAuthorizationResult.Fail(
@@ -198,10 +193,14 @@ public sealed class MerchelloAutomateAuthorizer(
             return AutomationAuthorizationResult.Success;
         }
 
-        var store = await multiStoreService.GetStoreByIdAsync(storeId, cancellationToken);
+        var store = storeId != Guid.Empty
+            ? await multiStoreService.GetStoreByIdAsync(storeId, cancellationToken)
+            : await multiStoreService.GetDefaultStoreAsync(cancellationToken);
         if (store is null)
         {
-            return AutomationAuthorizationResult.Fail($"Merchello store '{storeId}' was not found.");
+            return storeId != Guid.Empty
+                ? AutomationAuthorizationResult.Fail($"Merchello store '{storeId}' was not found.")
+                : AutomationAuthorizationResult.Fail("Unable to resolve default Merchello store for authorization.");
         }
 
         if (!evaluator.HasStoreAccess(serviceAccount, store))

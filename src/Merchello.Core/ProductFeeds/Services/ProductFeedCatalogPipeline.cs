@@ -8,6 +8,7 @@ using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
@@ -89,6 +90,7 @@ internal sealed class ProductFeedCatalogPipeline(
         public required Dictionary<string, string> ProviderDisplayNames { get; init; }
         public required Dictionary<Guid, int> VariantCountByRoot { get; init; }
         public HashSet<Guid>? AllowedProductRootIds { get; init; }
+        public HashSet<Guid>? AllowedWarehouseIds { get; init; }
         public required ProductFeedRunContext RunContext { get; init; }
         public Dictionary<Guid, decimal> TaxRatesByGroup { get; } = new();
         public Dictionary<Guid, decimal> HomeTaxRatesByGroup { get; } = new();
@@ -225,10 +227,11 @@ internal sealed class ProductFeedCatalogPipeline(
 
         Dictionary<Guid, int> variantCountByRoot;
         HashSet<Guid>? allowedProductRootIds = null;
+        HashSet<Guid>? allowedWarehouseIds = null;
         Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>> explodedBundleStock;
         using (var countScope = efCoreScopeProvider.CreateScope())
         {
-            (variantCountByRoot, allowedProductRootIds, explodedBundleStock) = await countScope.ExecuteWithContextAsync(async db =>
+            (variantCountByRoot, allowedProductRootIds, allowedWarehouseIds, explodedBundleStock) = await countScope.ExecuteWithContextAsync(async db =>
             {
                 var counts = await db.Products
                     .AsNoTracking()
@@ -237,26 +240,44 @@ internal sealed class ProductFeedCatalogPipeline(
                     .ToDictionaryAsync(x => x.RootId, x => x.Count, cancellationToken);
 
                 HashSet<Guid>? allowed = null;
-                if (feed.StoreId.HasValue && feed.StoreId.Value != Guid.Empty)
-                {
-                    var restrict = await db.MerchelloStores
+                HashSet<Guid>? allowedWarehouses = null;
+                Guid? effectiveStoreId = feed.StoreId.HasValue && feed.StoreId.Value != Guid.Empty
+                    ? feed.StoreId.Value
+                    : await db.MerchelloStores
                         .AsNoTracking()
-                        .Where(s => s.Id == feed.StoreId.Value)
-                        .Select(s => s.RestrictCatalogToAssignedProducts)
+                        .Where(s => s.IsDefault)
+                        .Select(s => (Guid?)s.Id)
                         .FirstOrDefaultAsync(cancellationToken);
 
-                    if (restrict)
+                if (effectiveStoreId.HasValue && effectiveStoreId.Value != Guid.Empty)
+                {
+                    var storeFlags = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.Id == effectiveStoreId.Value)
+                        .Select(s => new { s.RestrictCatalogToAssignedProducts, s.RestrictWarehousesToAssigned })
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    if (storeFlags?.RestrictCatalogToAssignedProducts == true)
                     {
                         allowed = (await db.MerchelloStoreProducts
                             .AsNoTracking()
-                            .Where(sp => sp.StoreId == feed.StoreId.Value)
+                            .Where(sp => sp.StoreId == effectiveStoreId.Value)
                             .Select(sp => sp.ProductRootId)
+                            .ToListAsync(cancellationToken)).ToHashSet();
+                    }
+
+                    if (storeFlags?.RestrictWarehousesToAssigned == true)
+                    {
+                        allowedWarehouses = (await db.MerchelloStoreWarehouses
+                            .AsNoTracking()
+                            .Where(sw => sw.StoreId == effectiveStoreId.Value)
+                            .Select(sw => sw.WarehouseId)
                             .ToListAsync(cancellationToken)).ToHashSet();
                     }
                 }
 
-                var bundleStock = await LoadExplodedBundleStockAsync(db, allowed, cancellationToken);
-                return (counts, allowed, bundleStock);
+                var bundleStock = await LoadExplodedBundleStockAsync(db, allowed, allowedWarehouses, cancellationToken);
+                return (counts, allowed, allowedWarehouses, bundleStock);
             });
             countScope.Complete();
         }
@@ -273,6 +294,10 @@ internal sealed class ProductFeedCatalogPipeline(
             LowStockThreshold = Math.Max(1, effectiveMerchello.LowStockThreshold),
             GeneratedAtUtc = DateTime.UtcNow
         };
+        if (allowedWarehouseIds != null)
+        {
+            runContext.SetState(ProductFeedValueHelpers.AllowedWarehouseIdsStateKey, allowedWarehouseIds);
+        }
         if (explodedBundleStock.Count > 0)
         {
             runContext.SetState(ProductFeedValueHelpers.ExplodedBundleStockStateKey, explodedBundleStock);
@@ -317,6 +342,7 @@ internal sealed class ProductFeedCatalogPipeline(
             ProviderDisplayNames = providerDisplayNames,
             VariantCountByRoot = variantCountByRoot,
             AllowedProductRootIds = allowedProductRootIds,
+            AllowedWarehouseIds = allowedWarehouseIds,
             RunContext = runContext
         };
     }
@@ -326,7 +352,8 @@ internal sealed class ProductFeedCatalogPipeline(
         Guid? lastProductId,
         int batchSize,
         CancellationToken cancellationToken,
-        HashSet<Guid>? allowedProductRootIds = null)
+        HashSet<Guid>? allowedProductRootIds = null,
+        HashSet<Guid>? allowedWarehouseIds = null)
     {
         if (allowedProductRootIds is { Count: 0 })
         {
@@ -364,7 +391,14 @@ internal sealed class ProductFeedCatalogPipeline(
 
             if (filterConfig.WarehouseIds.Count > 0)
             {
-                var warehouseIds = filterConfig.WarehouseIds;
+                var warehouseIds = allowedWarehouseIds != null
+                    ? filterConfig.WarehouseIds.Where(allowedWarehouseIds.Contains).ToList()
+                    : filterConfig.WarehouseIds;
+                if (warehouseIds.Count == 0)
+                {
+                    return [];
+                }
+
                 query = query.Where(p => p.ProductRoot.ProductRootWarehouses.Any(w => warehouseIds.Contains(w.WarehouseId)));
             }
 
@@ -943,7 +977,7 @@ internal sealed class ProductFeedCatalogPipeline(
         var rootWarehouses = product.ProductRoot.ProductRootWarehouses
             .OrderBy(x => x.PriorityOrder)
             .Select(x => x.Warehouse)
-            .Where(x => x != null)
+            .Where(x => x != null && (run.AllowedWarehouseIds == null || run.AllowedWarehouseIds.Contains(x.Id)))
             .Cast<Warehouse>()
             .ToList();
 
@@ -1079,6 +1113,7 @@ internal sealed class ProductFeedCatalogPipeline(
     private static async Task<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>> LoadExplodedBundleStockAsync(
         MerchelloDbContext db,
         HashSet<Guid>? allowedProductRootIds,
+        HashSet<Guid>? allowedWarehouseIds,
         CancellationToken cancellationToken)
     {
         var result = new Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>();
@@ -1172,6 +1207,11 @@ internal sealed class ProductFeedCatalogPipeline(
                     .Distinct()
                     .ToList();
 
+            if (allowedWarehouseIds != null)
+            {
+                whIds = whIds.Where(allowedWarehouseIds.Contains).ToList();
+            }
+
             var perWarehouse = new Dictionary<Guid, (int AvailableStock, bool IsTracked)>();
             foreach (var warehouseId in whIds)
             {
@@ -1231,40 +1271,81 @@ internal sealed class ProductFeedCatalogPipeline(
         Guid bundleProductId,
         Dictionary<Guid, List<ProductBundleComponent>> componentsByBundle)
     {
-        var leafTotals = new Dictionary<Guid, int>();
-        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
-        queue.Enqueue((bundleProductId, 1, [bundleProductId]));
-
-        const int maxDepthNodes = 256;
-        var expandedCount = 0;
-
-        while (queue.Count > 0 && expandedCount < maxDepthNodes)
+        var memo = new Dictionary<Guid, Dictionary<Guid, long>>();
+        var visiting = new HashSet<Guid>();
+        var raw = ExpandBundleLeavesMemoized(bundleProductId, componentsByBundle, memo, visiting, depth: 0);
+        var leafTotals = new Dictionary<Guid, int>(raw.Count);
+        foreach (var (compId, qty) in raw)
         {
-            var (currentId, currentMultiplier, path) = queue.Dequeue();
-            expandedCount++;
+            leafTotals[compId] = qty > int.MaxValue ? int.MaxValue : (int)qty;
+        }
 
+        return leafTotals;
+    }
+
+    private static Dictionary<Guid, long> ExpandBundleLeavesMemoized(
+        Guid currentId,
+        Dictionary<Guid, List<ProductBundleComponent>> componentsByBundle,
+        Dictionary<Guid, Dictionary<Guid, long>> memo,
+        HashSet<Guid> visiting,
+        int depth)
+    {
+        if (memo.TryGetValue(currentId, out var cached))
+        {
+            return cached;
+        }
+
+        var result = new Dictionary<Guid, long>();
+        if (depth >= 16 || !visiting.Add(currentId))
+        {
+            return result;
+        }
+
+        try
+        {
             if (!componentsByBundle.TryGetValue(currentId, out var comps))
             {
-                continue;
+                return result;
             }
 
             foreach (var comp in comps)
             {
-                var nextQty = Math.Max(1, comp.Quantity) * currentMultiplier;
+                long edgeQty = Math.Max(1, comp.Quantity);
                 if (comp.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
-                    !path.Contains(comp.ComponentProductId))
+                    !visiting.Contains(comp.ComponentProductId))
                 {
-                    var nextPath = new HashSet<Guid>(path) { comp.ComponentProductId };
-                    queue.Enqueue((comp.ComponentProductId, nextQty, nextPath));
+                    var childLeaves = ExpandBundleLeavesMemoized(comp.ComponentProductId, componentsByBundle, memo, visiting, depth + 1);
+                    foreach (var (leafId, leafQty) in childLeaves)
+                    {
+                        var scaled = MultiplySaturating(edgeQty, leafQty);
+                        result[leafId] = AddSaturating(result.GetValueOrDefault(leafId), scaled);
+                    }
                 }
                 else
                 {
-                    leafTotals[comp.ComponentProductId] = leafTotals.GetValueOrDefault(comp.ComponentProductId) + nextQty;
+                    result[comp.ComponentProductId] = AddSaturating(result.GetValueOrDefault(comp.ComponentProductId), edgeQty);
                 }
             }
         }
+        finally
+        {
+            visiting.Remove(currentId);
+        }
 
-        return leafTotals;
+        memo[currentId] = result;
+        return result;
+    }
+
+    private static long MultiplySaturating(long a, long b)
+    {
+        if (a <= 0 || b <= 0) return 0;
+        return a > int.MaxValue / b ? int.MaxValue : a * b;
+    }
+
+    private static long AddSaturating(long a, long b)
+    {
+        var sum = a + b;
+        return sum > int.MaxValue || sum < 0 ? int.MaxValue : sum;
     }
 
     private async Task<string?> ResolveConfiguredValueAsync(
@@ -1512,8 +1593,14 @@ internal sealed class ProductFeedCatalogPipeline(
             mediaUrlCache[imageReference] = resolved;
         }
 
-        return string.IsNullOrWhiteSpace(resolved)
-            ? null
+        if (string.IsNullOrWhiteSpace(resolved))
+        {
+            return null;
+        }
+
+        // Umbraco media paths (/media/...) are served at the host origin root, not under store path prefixes like /eu.
+        return resolved.TrimStart().StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
+            ? StoreUrlHelper.TryBuildOriginRootUrl(baseUrl, resolved)
             : ToAbsoluteUrl(baseUrl, resolved);
     }
 
@@ -1581,14 +1668,24 @@ internal sealed class ProductFeedCatalogPipeline(
             return appSettingsUrl;
         }
 
+        // Never persist an unvalidated public Host header into shared feed artifacts or DB snapshots (S09-09).
         var request = httpContextAccessor.HttpContext?.Request;
-        if (request != null && request.Host.HasValue)
+        if (request != null && request.Host.HasValue && IsTrustedLocalHost(request.Host.Host))
         {
             return $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
         }
 
+        logger.LogWarning(
+            "Store WebsiteUrl is not configured for product feed generation; refusing to persist untrusted request Host header into shared feed artifacts. Configure Store Settings > Website URL.");
         return "https://localhost";
     }
+
+    private static bool IsTrustedLocalHost(string? host) =>
+        !string.IsNullOrWhiteSpace(host) &&
+        (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(host, "127.0.0.1", StringComparison.Ordinal) ||
+         string.Equals(host, "::1", StringComparison.Ordinal) ||
+         string.Equals(host, "[::1]", StringComparison.Ordinal));
 
     private string ResolveStoreName(StoreSettings effectiveStore) =>
         FirstNonEmpty(effectiveStore.Name, settings.Value.Store?.Name, "Merchello")!;
@@ -1667,19 +1764,7 @@ internal sealed class ProductFeedCatalogPipeline(
             return null;
         }
 
-        var trimmed = value.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
-        {
-            return absoluteUri.ToString();
-        }
-
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri))
-        {
-            return null;
-        }
-
-        var relative = trimmed.StartsWith('/') ? trimmed : $"/{trimmed}";
-        return new Uri(baseUri, relative).ToString();
+        return StoreUrlHelper.TryBuildStorefrontUrl(baseUrl, value);
     }
 
     public static string? FirstNonEmpty(params string?[] values) =>

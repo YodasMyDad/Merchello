@@ -302,4 +302,67 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Store-aware services and controllers querying store-scoped DbSets must filter or verify StoreId to prevent cross-store data leaks.");
+
+    public static readonly DiagnosticDescriptor NoAsyncMethodReturningStoreScope = new(
+        id: DiagnosticIds.NoAsyncMethodReturningStoreScope,
+        title: "Do not mutate AsyncLocal store scope inside an async method returning IDisposable",
+        messageFormat: "Async method '{0}' calls '{1}' while returning a Task/ValueTask of IDisposable. AsyncLocal mutations revert when an async state machine returns; split resolution from synchronous BeginResolvedStoreScope or accept an async callback.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "In .NET, AsyncLocal<T> writes inside an async method do not flow back to the caller when the async state machine completes. Never return an IStoreContext scope lease from an async method.");
+
+    public static readonly DiagnosticDescriptor NoRootRelativeUriAgainstBaseUri = new(
+        id: DiagnosticIds.NoRootRelativeUriAgainstBaseUri,
+        title: "Do not pass a root-relative path starting with '/' to new Uri(baseUri, relativeUri)",
+        messageFormat: "new Uri(baseUri, {0}) strips any store path prefix (e.g. '/uk') from baseUri per RFC 3986. Use StoreRoutingHelper.CombineWebsiteUrl or trim leading slashes against a trailing-slash base URI.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "RFC 3986 URI resolution discards the base URI path when the relative URI starts with '/'. Path-prefix multi-stores break checkout, payment-link, recovery, and MCP links when root-relative paths are passed to new Uri(baseUri, relative).");
+
+    public static readonly DiagnosticDescriptor NoUnboundedCompositeKeyAssignment = new(
+        id: DiagnosticIds.NoUnboundedCompositeKeyAssignment,
+        title: "Do not assign unbounded composite interpolated strings to fixed-length key columns",
+        messageFormat: "Assignment to '{0}' uses an unbounded composite interpolated string that can exceed SQL Server nvarchar max length. Hash or bound the key via a deterministic SHA-256/length-bounding helper.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "SQLite ignores HasMaxLength(N), masking SQL Server truncation crashes (SqlException 2628) when unbounded interpolated strings with multiple GUIDs or external IDs are assigned to IdempotencyKey/WebhookEventId/MessageId.");
+
+    public static readonly DiagnosticDescriptor NoDirectAsyncCallUnderSuppressFlow = new(
+        id: DiagnosticIds.NoDirectAsyncCallUnderSuppressFlow,
+        title: "Wrap async work in Task.Run or Timer under ExecutionContext.SuppressFlow()",
+        messageFormat: "Direct async call '{0}' inside ExecutionContext.SuppressFlow() is incompatible with .NET 11 runtime async. Wrap background work in Task.Run(...), ThreadPool.QueueUserWorkItem(...), or Timer.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Under .NET 11 runtime async, invoking an async method directly under ExecutionContext.SuppressFlow() breaks flow restoration. Always wrap with Task.Run or Timer.");
+
+    public static readonly DiagnosticDescriptor NoTaskWhenAllOverDbTouchingServices = new(
+        id: DiagnosticIds.NoTaskWhenAllOverDbTouchingServices,
+        title: "Do not run Task.WhenAll over DB-touching services or EFCoreScope calls",
+        messageFormat: "Task.WhenAll in '{0}' executes DB-touching operation '{1}' concurrently, risking AsyncLocal EFCoreScope corruption and SQLite lock contention. Run sequentially or isolate workers under ExecutionContext.SuppressFlow() + Task.Run.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Umbraco EFCoreScope uses AsyncLocal ambient scopes. Concurrent Task.WhenAll execution over DB-touching services corrupts ambient scope state.");
+
+    public static readonly DiagnosticDescriptor NoDirectHttpClientWithoutSafeHandler = new(
+        id: DiagnosticIds.NoDirectHttpClientWithoutSafeHandler,
+        title: "Do not instantiate bare HttpClient in Merchello services, providers, or adapters",
+        messageFormat: "Direct 'new HttpClient()' in '{0}' bypasses IHttpClientFactory pooling and UrlSecurityValidator SSRF protections. Inject IHttpClientFactory or pass UrlSecurityValidator.CreateSafeSocketsHttpHandler().",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Instantiating parameterless HttpClient leaks sockets and bypasses SSRF / DNS-rebinding protections for outbound merchant URL requests.");
+
+    public static readonly DiagnosticDescriptor NoIsMultiStoreActiveSecurityGate = new(
+        id: DiagnosticIds.NoIsMultiStoreActiveSecurityGate,
+        title: "Do not gate multi-store tenant isolation filters on IStoreContext.IsMultiStoreActive",
+        messageFormat: "Method '{0}' branches on IsMultiStoreActive near store-isolation logic. IsMultiStoreActive defaults to false outside HTTP middleware (background jobs/webhooks); query IMerchelloMultiStoreService or ApplyStoreScope unconditionally instead.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "IStoreContext.IsMultiStoreActive is an HTTP middleware hint that defaults to false in background jobs, webhooks, and programmatic scopes. Never use it to bypass tenant isolation.");
 }

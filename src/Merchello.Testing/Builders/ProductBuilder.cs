@@ -60,6 +60,11 @@ public class ProductBuilder
     public ProductBuilder WithId(Guid productId)
     {
         _product.Id = productId;
+        foreach (var component in _product.BundleComponents)
+        {
+            component.BundleProductId = productId;
+        }
+
         return this;
     }
 

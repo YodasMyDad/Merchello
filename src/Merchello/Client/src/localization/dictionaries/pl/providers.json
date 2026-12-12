@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Nie udało się potwierdzić konfiguracji Vault.",
     "noVaultedMethodAvailable": "Brak dostępnej zapisanej metody płatności.",
     "failedToChargeVaultedMethod": "Nie udało się obciążyć zapisanej metody płatności.",
-    "failedToDeleteVaultedMethod": "Nie udało się usunąć zapisanej metody płatności"
+    "failedToDeleteVaultedMethod": "Nie udało się usunąć zapisanej metody płatności",
+    "testDisabledLiveMode": "Włącz tryb testowy w ustawieniach dostawcy przed uruchomieniem testów.",
+    "liveModeTestingBlocked": "Testowanie jest wyłączone, gdy dostawca działa w trybie produkcyjnym. Włącz tryb testowy w ustawieniach dostawcy."
   },
   "merchelloTax": {
     "loadingProviders": "Ładowanie dostawców podatkowych...",

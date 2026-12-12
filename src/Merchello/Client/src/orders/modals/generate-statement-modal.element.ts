@@ -6,6 +6,7 @@ import type {
   GenerateStatementModalValue,
 } from "@orders/modals/generate-statement-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -115,17 +116,7 @@ export class MerchelloGenerateStatementModalElement extends UmbModalBaseElement<
       return;
     }
 
-    // Trigger browser download
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename ?? "statement.pdf";
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.addEventListener("click", (e) => e.stopPropagation(), { once: true });
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    triggerBlobDownload(blob, filename ?? "statement.pdf");
 
     this.value = { downloaded: true };
     this.modalContext?.submit();

@@ -32,6 +32,36 @@ public class DataSyncApiController(
         }
 
         var overview = await dataSyncService.GetOverviewAsync(cancellationToken);
+        if (!CanReadEntityType(DataSyncEntityType.Products))
+        {
+            overview.ProductRootCount = 0;
+            overview.VariantCount = 0;
+            overview.WarehouseCount = 0;
+            overview.DefaultWarehouseId = null;
+        }
+
+        if (!CanReadEntityType(DataSyncEntityType.Customers))
+        {
+            overview.CustomerCount = 0;
+            overview.CustomerAddressCount = 0;
+        }
+
+        if (!CanReadEntityType(DataSyncEntityType.Orders))
+        {
+            overview.TotalInvoiceCount = 0;
+            overview.ImportedInvoiceCount = 0;
+        }
+
+        overview.RecentRuns = overview.RecentRuns
+            .Where(r => CanReadEntityType(r.EntityType))
+            .ToList();
+
+        if (overview.ActiveRun != null && !CanReadEntityType(overview.ActiveRun.EntityType))
+        {
+            overview.ActiveRun = overview.RecentRuns.FirstOrDefault(r =>
+                r.Status is DataSyncRunStatus.Running or DataSyncRunStatus.Queued);
+        }
+
         return Ok(overview);
     }
 
@@ -70,6 +100,10 @@ public class DataSyncApiController(
             return BadRequest("A CSV/TSV file is required.");
         }
 
+        var allowedEntityTypes = Enum.GetValues<DataSyncEntityType>()
+            .Where(CanImportEntityType)
+            .ToHashSet();
+
         var (userId, userName) = GetCurrentUser();
         await using var stream = file.OpenReadStream();
 
@@ -81,9 +115,16 @@ public class DataSyncApiController(
                 EntityType = entityType,
                 SourceAdapterAlias = sourceAdapterAlias,
                 RequestedByUserId = userId,
-                RequestedByUserName = userName
+                RequestedByUserName = userName,
+                AllowedEntityTypes = allowedEntityTypes
             },
             cancellationToken);
+
+        if (!result.Success &&
+            result.Messages.Any(m => m.Message?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            return Forbid();
+        }
 
         if (result.Success && result.ResultObject != null && !CanImportEntityType(result.ResultObject.EntityType))
         {
@@ -148,6 +189,11 @@ public class DataSyncApiController(
         }
 
         if (!CanImportEntityType(session.EntityType))
+        {
+            return Forbid();
+        }
+
+        if (request.EntityType.HasValue && !CanImportEntityType(request.EntityType.Value))
         {
             return Forbid();
         }
@@ -526,14 +572,14 @@ public class DataSyncApiController(
     [HttpGet("data-sync/templates/{entityType}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public IActionResult DownloadTemplate(DataSyncEntityType entityType)
+    public async Task<IActionResult> DownloadTemplate(DataSyncEntityType entityType, CancellationToken cancellationToken = default)
     {
         if (!CanReadEntityType(entityType))
         {
             return Forbid();
         }
 
-        var (bytes, fileName) = dataSyncService.GenerateTemplateCsv(entityType);
+        var (bytes, fileName) = await dataSyncService.GenerateTemplateCsvAsync(entityType, cancellationToken);
         return File(bytes, "text/csv; charset=utf-8", fileName);
     }
 

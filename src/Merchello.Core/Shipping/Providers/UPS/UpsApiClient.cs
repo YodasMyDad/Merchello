@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Merchello.Core.Shared.Security;
 using Merchello.Core.Shipping.Providers.UPS.Models;
 
 namespace Merchello.Core.Shipping.Providers.UPS;
@@ -56,10 +57,8 @@ public class UpsApiClient : IDisposable
         _useNegotiatedRates = useNegotiatedRates;
         _tokenCacheKey = ComputeTokenCacheKey(BaseUrl, clientId, clientSecret, accountNumber);
 
-        var handler = new HttpClientHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        };
+        var handler = UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli);
         _httpClient = new HttpClient(handler);
         _ownsHttpClient = true;
     }

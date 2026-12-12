@@ -37,6 +37,14 @@ public interface ICustomLineItemFileService
         Task.FromResult(false);
 
     /// <summary>
+    /// Returns <see langword="true"/> if at least one uploaded file on disk is older than <paramref name="minAge"/>
+    /// and is therefore a candidate for orphan cleanup. Allows background cleanup jobs to skip database scans
+    /// completely when there are no eligible files on disk.
+    /// </summary>
+    Task<bool> HasCandidateOrphanFilesAsync(TimeSpan minAge, CancellationToken ct = default) =>
+        Task.FromResult(true);
+
+    /// <summary>
     /// Deletes unreferenced uploaded files older than <paramref name="minAge"/>.
     /// </summary>
     Task<int> CleanupOrphanedUploadsAsync(

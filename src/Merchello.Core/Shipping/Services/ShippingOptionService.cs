@@ -4,6 +4,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.ShippingOptionNotifications;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -30,18 +31,8 @@ public class ShippingOptionService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IStoreContext? storeContext = null) : IShippingOptionService
 {
-    private async Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken ct)
-    {
-        if (multiStoreService == null ||
-            storeContext == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
-    }
+    private Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
 
     #region Shipping Options
 
@@ -2076,8 +2067,10 @@ public class ShippingOptionService(
     }
 
     /// <summary>
-    /// For flat-rate options, fixed cost is required and defaults to 0 (free shipping fallback).
-    /// External/live-rate providers keep nullable fixed costs.
+    /// <summary>
+    /// Validates fixed cost for flat-rate shipping options while preserving <c>null</c>
+    /// so <see cref="ShippingCostResolver"/> can treat unlisted destinations or tier gaps as ineligible
+    /// when destination-specific costs or tiers are configured.
     /// </summary>
     private static bool TryNormalizeFixedCostForProvider(
         CreateShippingOptionDto dto,
@@ -2093,8 +2086,7 @@ public class ShippingOptionService(
             return true;
         }
 
-        fixedCost ??= 0m;
-        if (fixedCost.Value < 0m)
+        if (fixedCost.HasValue && fixedCost.Value < 0m)
         {
             result.Messages.Add(new ResultMessage
             {

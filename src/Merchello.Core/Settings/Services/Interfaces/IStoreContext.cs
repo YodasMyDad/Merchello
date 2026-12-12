@@ -50,6 +50,13 @@ public interface IStoreContext
     IDisposable BeginScope(Guid storeId, string? storeKey = null, bool isDefaultStore = false);
 
     /// <summary>
+    /// Pushes an explicit store scope with an explicit multi-store active flag and restores the previous scope upon disposal.
+    /// Default implementation delegates to <see cref="BeginScope(Guid, string?, bool)"/> for backwards compatibility.
+    /// </summary>
+    IDisposable BeginScope(Guid storeId, string? storeKey, bool isDefaultStore, bool isMultiStoreActive)
+        => BeginScope(storeId, storeKey, isDefaultStore);
+
+    /// <summary>
     /// Pushes an "All Stores" aggregate query scope and restores the previous scope upon disposal.
     /// </summary>
     IDisposable BeginAllStoresScope();

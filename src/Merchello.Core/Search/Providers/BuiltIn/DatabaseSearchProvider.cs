@@ -39,9 +39,11 @@ public class DatabaseSearchProvider(
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
 
         HashSet<Guid>? allowedProductIds = null;
+        HashSet<Guid>? allowedWarehouseIds = null;
         if (multiStoreService != null && query.StoreId.HasValue && query.StoreId.Value != Guid.Empty)
         {
-            allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(query.StoreId.Value, ct);
+            var productTask = multiStoreService.GetAllowedProductRootIdsAsync(query.StoreId.Value, ct);
+            allowedProductIds = productTask != null ? await productTask : null;
             if (allowedProductIds is { Count: 0 })
             {
                 sw.Stop();
@@ -56,6 +58,9 @@ public class DatabaseSearchProvider(
                     Facets = []
                 };
             }
+
+            var warehouseTask = multiStoreService.GetAllowedWarehouseIdsAsync(query.StoreId.Value, ct);
+            allowedWarehouseIds = warehouseTask != null ? await warehouseTask : null;
         }
 
         var normalizedCulture = string.IsNullOrWhiteSpace(query.Culture) ? null : query.Culture.Trim();
@@ -74,21 +79,38 @@ public class DatabaseSearchProvider(
         Dictionary<Guid, ProductRootTranslation> translationsByRoot;
         Dictionary<Guid, double> scoresByRoot;
         List<SearchFacetGroup> facets;
+        Dictionary<Guid, HashSet<Guid>> explodedBundleInStockWarehouses;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (totalCount, pageRootIds, pageRoots, translationsByRoot, scoresByRoot, facets) =
+            (totalCount, pageRootIds, pageRoots, translationsByRoot, scoresByRoot, facets, explodedBundleInStockWarehouses) =
                 await scope.ExecuteWithContextAsync(async db =>
                 {
+                    var bundleInStockWarehouses = await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(
+                        db,
+                        targetBundleProductIds: null,
+                        ct);
+
+                    var inStockExplodedBundleIds = new HashSet<Guid>();
+                    foreach (var (bundleProductId, whIds) in bundleInStockWarehouses)
+                    {
+                        if (allowedWarehouseIds == null
+                            ? whIds.Count > 0
+                            : allowedWarehouseIds.Count > 0 && whIds.Overlaps(allowedWarehouseIds))
+                        {
+                            inStockExplodedBundleIds.Add(bundleProductId);
+                        }
+                    }
+
                     var q = BuildFilteredRootsQuery(
-                        db, query, allowedProductIds, tokens, normalizedCulture, neutralCulture, nowUtc);
+                        db, query, allowedProductIds, allowedWarehouseIds, inStockExplodedBundleIds, tokens, normalizedCulture, neutralCulture, nowUtc);
 
                     var matchedTotal = await q.CountAsync(ct);
                     if (matchedTotal == 0)
                     {
                         return (0, new List<Guid>(), new List<ProductRoot>(),
                             new Dictionary<Guid, ProductRootTranslation>(), new Dictionary<Guid, double>(),
-                            new List<SearchFacetGroup>());
+                            new List<SearchFacetGroup>(), bundleInStockWarehouses);
                     }
 
                     var computedFacets = query.IncludeFacets
@@ -348,7 +370,7 @@ public class DatabaseSearchProvider(
                     var (hydratedRoots, trMap) = await HydrateSearchRootsAsync(
                         db, winningIds, normalizedCulture, neutralCulture, ct);
 
-                    return (matchedTotal, winningIds, hydratedRoots, trMap, winningScores, computedFacets);
+                    return (matchedTotal, winningIds, hydratedRoots, trMap, winningScores, computedFacets, bundleInStockWarehouses);
                 });
             scope.Complete();
         }
@@ -365,10 +387,10 @@ public class DatabaseSearchProvider(
             translationsByRoot.TryGetValue(root.Id, out var translation);
             var minPrice = root.Products.Min(p => p.Price);
             var maxPrice = root.Products.Max(p => p.Price);
-            var inStock = root.IsDigitalProduct || root.Products.Any(p =>
-                p.AvailableForPurchase && p.CanPurchase &&
-                (!p.ProductWarehouses.Any(pw => pw.TrackStock) ||
-                 p.ProductWarehouses.Where(pw => pw.TrackStock).Sum(pw => Math.Max(0, pw.Stock - pw.ReservedStock)) > 0));
+            var inStock = SearchBundleAvailabilityHelper.IsRootInStock(
+                root,
+                allowedWarehouseIds,
+                explodedBundleInStockWarehouses);
 
             if (!scoresByRoot.TryGetValue(root.Id, out var score))
             {
@@ -524,6 +546,8 @@ public class DatabaseSearchProvider(
         MerchelloDbContext db,
         SearchQuery query,
         HashSet<Guid>? allowedProductIds,
+        HashSet<Guid>? allowedWarehouseIds,
+        HashSet<Guid> inStockExplodedBundleIds,
         string[] tokens,
         string? normalizedCulture,
         string? neutralCulture,
@@ -560,12 +584,39 @@ public class DatabaseSearchProvider(
 
         if (query.InStockOnly == true)
         {
-            q = q.Where(pr =>
-                pr.IsDigitalProduct ||
-                pr.Products.Any(p =>
-                    p.AvailableForPurchase && p.CanPurchase &&
-                    (!p.ProductWarehouses.Any(pw => pw.TrackStock) ||
-                     p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock))));
+            var bundleIdList = inStockExplodedBundleIds.ToList();
+            if (allowedWarehouseIds == null)
+            {
+                q = q.Where(pr =>
+                    pr.IsDigitalProduct ||
+                    pr.Products.Any(p =>
+                        p.AvailableForPurchase && p.CanPurchase &&
+                        ((p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                            ? bundleIdList.Contains(p.Id)
+                            : (!p.ProductWarehouses.Any(pw => pw.TrackStock) ||
+                               p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock) ||
+                               pr.ProductRootWarehouses.Any(prw => !p.ProductWarehouses.Any(pw => pw.WarehouseId == prw.WarehouseId))))));
+            }
+            else if (allowedWarehouseIds.Count == 0)
+            {
+                q = q.Where(pr => pr.IsDigitalProduct);
+            }
+            else
+            {
+                var allowedWarehouseList = allowedWarehouseIds.ToList();
+                q = q.Where(pr =>
+                    pr.IsDigitalProduct ||
+                    pr.Products.Any(p =>
+                        p.AvailableForPurchase && p.CanPurchase &&
+                        ((p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                            ? bundleIdList.Contains(p.Id)
+                            : (p.ProductWarehouses.Any(pw =>
+                                   allowedWarehouseList.Contains(pw.WarehouseId) &&
+                                   (!pw.TrackStock || pw.Stock > pw.ReservedStock)) ||
+                               pr.ProductRootWarehouses.Any(prw =>
+                                   allowedWarehouseList.Contains(prw.WarehouseId) &&
+                                   !p.ProductWarehouses.Any(pw => pw.WarehouseId == prw.WarehouseId))))));
+            }
         }
 
         if (query.MinPrice.HasValue)
@@ -694,6 +745,7 @@ public class DatabaseSearchProvider(
             .Where(pr => rootIds.Contains(pr.Id))
             .Include(pr => pr.ProductType)
             .Include(pr => pr.Collections)
+            .Include(pr => pr.ProductRootWarehouses)
             .Include(pr => pr.Products)
                 .ThenInclude(p => p.ProductWarehouses)
             .AsSplitQuery()

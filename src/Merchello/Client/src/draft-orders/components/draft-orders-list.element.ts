@@ -6,6 +6,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import {
   getActiveBackofficeLocale,
@@ -19,6 +20,8 @@ import type {
 } from "@draft-orders/types/draft-order.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import type { PageChangeEventDetail } from "@shared/types/pagination.types.js";
+import "@shared/components/pagination.element.js";
 
 @customElement("merchello-draft-orders-list")
 export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement) {
@@ -28,6 +31,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   @state() private _isBusy = false;
   @state() private _search = "";
   @state() private _statusFilter = "";
+  @state() private _page = 1;
+  @state() private _totalItems = 0;
+  @state() private _totalPages = 1;
+  private readonly _pageSize = 25;
   @state() private _showCreateForm = false;
   @state() private _editingDraftId: string | null = null;
 
@@ -60,6 +67,9 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this.#selectRequestId++;
     this._selected = null;
     this._items = [];
+    this._page = 1;
+    this._totalItems = 0;
+    this._totalPages = 1;
     void this._loadDrafts();
   };
 
@@ -100,6 +110,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   private _scheduleSearch(): void {
+    this._page = 1;
     if (this.#searchTimer !== null) {
       window.clearTimeout(this.#searchTimer);
     }
@@ -109,7 +120,13 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     }, 250);
   }
 
-  private async _loadDrafts(): Promise<void> {
+  private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    if (e.detail.page === this._page) return;
+    this._page = e.detail.page;
+    void this._loadDrafts();
+  }
+
+  private async _loadDrafts(isPageStepBack = false): Promise<void> {
     if (this.#searchTimer !== null) {
       window.clearTimeout(this.#searchTimer);
       this.#searchTimer = null;
@@ -120,8 +137,8 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       const { data, error } = await MerchelloApi.getDraftOrders({
         search: this._search.trim() || undefined,
         status: this._statusFilter || undefined,
-        page: 1,
-        pageSize: 100,
+        page: this._page,
+        pageSize: this._pageSize,
       });
       if (!this.isConnected || requestId !== this.#loadRequestId) return;
       if (error) {
@@ -131,6 +148,15 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         return;
       }
       this._items = data?.items ?? [];
+      this._totalItems = data?.totalItems ?? this._items.length;
+      this._totalPages = data?.totalPages ?? Math.max(1, Math.ceil(this._totalItems / this._pageSize));
+
+      // The server does not clamp the page: when the current page was emptied (e.g. its last row was deleted)
+      // but rows remain, step back once to the last page that still has rows instead of showing the empty state.
+      if (!isPageStepBack && this._items.length === 0 && this._page > 1 && this._totalItems > 0) {
+        this._page = Math.max(1, Math.min(this._totalPages, this._page - 1));
+        await this._loadDrafts(true);
+      }
     } finally {
       if (this.isConnected && requestId === this.#loadRequestId) {
         this._isLoading = false;
@@ -214,6 +240,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   private async _handleSaveDraft(): Promise<void> {
+    if (this._isBusy) return;
     const validItems = this._lineItems.filter((li) => li.name.trim() && li.quantity > 0);
     if (validItems.length === 0) {
       this.#notificationContext?.peek("warning", {
@@ -225,144 +252,163 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       return;
     }
     this._isBusy = true;
-    const reserveMins = Number.parseInt(this._reserveInventoryMinutes, 10);
-    const existing = this._editingDraftId ? this._editingDraftSnapshot : null;
-    const normalizedEmail = this._customerEmail.trim() || undefined;
-    const normalizedName = this._customerName.trim() || undefined;
-    const normalizedCountry = this._countryCode.trim().toUpperCase() || "US";
-    const mergedBillingAddress = {
-      ...(existing?.billingAddress ?? {}),
-      name: normalizedName,
-      email: normalizedEmail,
-      countryCode: normalizedCountry,
-    };
-    const payload = {
-      customerId: existing?.customerId ?? null,
-      customerEmail: this._customerEmail.trim() || null,
-      billingAddress: mergedBillingAddress,
-      shippingAddress: existing && !existing.shippingSameAsBilling
-        ? existing.shippingAddress ?? null
-        : undefined,
-      shippingSameAsBilling: existing ? existing.shippingSameAsBilling : true,
-      selectedShippingOptionId: existing?.selectedShippingOptionId ?? null,
-      shippingName: existing?.shippingName ?? null,
-      discountDescription: existing?.discountDescription ?? null,
-      shippingAmount: Number(this._shippingAmount) || 0,
-      discountAmount: Number(this._discountAmount) || 0,
-      purchaseOrder: this._purchaseOrder.trim() || null,
-      notes: this._notes.trim() || null,
-      taxExempt: this._taxExempt,
-      reserveInventory: this._reserveInventory,
-      reserveInventoryMinutes: this._reserveInventory && Number.isFinite(reserveMins) && reserveMins > 0 ? reserveMins : null,
-      lineItems: validItems,
-    };
+    try {
+      const reserveMins = Number.parseInt(this._reserveInventoryMinutes, 10);
+      const existing = this._editingDraftId ? this._editingDraftSnapshot : null;
+      const normalizedEmail = this._customerEmail.trim() || undefined;
+      const normalizedName = this._customerName.trim() || undefined;
+      const normalizedCountry = this._countryCode.trim().toUpperCase() || "US";
+      const mergedBillingAddress = {
+        ...(existing?.billingAddress ?? {}),
+        name: normalizedName,
+        email: normalizedEmail,
+        countryCode: normalizedCountry,
+      };
+      const payload = {
+        customerId: existing?.customerId ?? null,
+        customerEmail: this._customerEmail.trim() || null,
+        billingAddress: mergedBillingAddress,
+        shippingAddress: existing && !existing.shippingSameAsBilling
+          ? existing.shippingAddress ?? null
+          : undefined,
+        shippingSameAsBilling: existing ? existing.shippingSameAsBilling : true,
+        selectedShippingOptionId: existing?.selectedShippingOptionId ?? null,
+        shippingName: existing?.shippingName ?? null,
+        discountDescription: existing?.discountDescription ?? null,
+        shippingAmount: Number(this._shippingAmount) || 0,
+        discountAmount: Number(this._discountAmount) || 0,
+        purchaseOrder: this._purchaseOrder.trim() || null,
+        notes: this._notes.trim() || null,
+        taxExempt: this._taxExempt,
+        reserveInventory: this._reserveInventory,
+        reserveInventoryMinutes: this._reserveInventory && Number.isFinite(reserveMins) && reserveMins > 0 ? reserveMins : null,
+        lineItems: validItems,
+      };
 
-    const { data, error } = this._editingDraftId
-      ? await MerchelloApi.updateDraftOrder(this._editingDraftId, payload)
-      : await MerchelloApi.createDraftOrder(payload);
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
+      const { data, error } = this._editingDraftId
+        ? await MerchelloApi.updateDraftOrder(this._editingDraftId, payload)
+        : await MerchelloApi.createDraftOrder(payload);
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: this._editingDraftId
+              ? localizeTerm(this, "merchelloDraftOrders_updateFailed", "Update failed")
+              : localizeTerm(this, "merchelloDraftOrders_createFailed", "Create failed"),
+            message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this._showCreateForm = false;
+      this._editingDraftId = null;
+      this._editingDraftSnapshot = null;
+      this._selected = data;
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: this._editingDraftId
-            ? localizeTerm(this, "merchelloDraftOrders_updateFailed", "Update failed")
-            : localizeTerm(this, "merchelloDraftOrders_createFailed", "Create failed"),
-          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+          headline: localizeTerm(this, "merchelloDraftOrders_draftSaved", "Draft saved"),
+          message: localizeTerm(this, "merchelloDraftOrders_draftSavedMessage", "Draft %0% saved.", data.draftNumber),
         },
       });
-      return;
+      await this._loadDrafts();
+    } finally {
+      this._isBusy = false;
     }
-    this._showCreateForm = false;
-    this._editingDraftId = null;
-    this._editingDraftSnapshot = null;
-    this._selected = data;
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloDraftOrders_draftSaved", "Draft saved"),
-        message: localizeTerm(this, "merchelloDraftOrders_draftSavedMessage", "Draft %0% saved.", data.draftNumber),
-      },
-    });
-    await this._loadDrafts();
   }
 
   private async _handleGeneratePaymentLink(): Promise<void> {
-    if (!this._selected) return;
+    if (this._isBusy || !this._selected) return;
+    const draftId = this._selected.id;
     this._isBusy = true;
-    const expiryHours = Math.max(1, Number(this._linkExpiryHours) || 168);
-    const { data, error } = await MerchelloApi.generateDraftOrderPaymentLink(this._selected.id, {
-      expiryMinutes: expiryHours * 60,
-    });
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
+    let shouldReload = false;
+    try {
+      const expiryHours = Math.max(1, Number(this._linkExpiryHours) || 168);
+      const { data, error } = await MerchelloApi.generateDraftOrderPaymentLink(draftId, {
+        expiryMinutes: expiryHours * 60,
+      });
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloDraftOrders_linkGenerationFailed", "Link generation failed"),
+            message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloDraftOrders_linkGenerationFailed", "Link generation failed"),
-          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+          headline: localizeTerm(this, "merchelloDraftOrders_paymentLinkReady", "Payment link ready"),
+          message: data.paymentLinkUrl,
         },
       });
-      return;
+      shouldReload = true;
+    } finally {
+      this._isBusy = false;
     }
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloDraftOrders_paymentLinkReady", "Payment link ready"),
-        message: data.paymentLinkUrl,
-      },
-    });
-    await this._selectDraft(this._selected.id);
-    await this._loadDrafts();
+    if (shouldReload && this.isConnected) {
+      await this._selectDraft(draftId);
+      await this._loadDrafts();
+    }
   }
 
   private async _handleConvert(markAsPaid: boolean): Promise<void> {
-    if (!this._selected) return;
+    if (this._isBusy || !this._selected) return;
+    const draftId = this._selected.id;
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.convertDraftOrder(this._selected.id, {
-      markAsPaid,
-      paymentProviderAlias: markAsPaid ? "manual" : null,
-    });
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
+    let shouldReload = false;
+    try {
+      const { data, error } = await MerchelloApi.convertDraftOrder(draftId, {
+        markAsPaid,
+        paymentProviderAlias: markAsPaid ? "manual" : null,
+      });
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloDraftOrders_conversionFailed", "Conversion failed"),
+            message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloDraftOrders_conversionFailed", "Conversion failed"),
-          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+          headline: localizeTerm(this, "merchelloDraftOrders_convertedToOrder", "Converted to Order"),
+          message: localizeTerm(this, "merchelloDraftOrders_invoiceCreatedMessage", "Invoice %0% created.", data.invoiceNumber),
         },
       });
-      return;
+      shouldReload = true;
+    } finally {
+      this._isBusy = false;
     }
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloDraftOrders_convertedToOrder", "Converted to Order"),
-        message: localizeTerm(this, "merchelloDraftOrders_invoiceCreatedMessage", "Invoice %0% created.", data.invoiceNumber),
-      },
-    });
-    await this._selectDraft(this._selected.id);
-    await this._loadDrafts();
+    if (shouldReload && this.isConnected) {
+      await this._selectDraft(draftId);
+      await this._loadDrafts();
+    }
   }
 
   private async _handleDownloadQuotePdf(): Promise<void> {
-    if (!this._selected) return;
+    if (this._isBusy || !this._selected) return;
+    const draftId = this._selected.id;
+    const draftNumber = this._selected.draftNumber;
     this._isBusy = true;
-    const { blob, error } = await MerchelloApi.downloadDraftOrderQuotePdf(this._selected.id);
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error || !blob) {
-      this.#notificationContext?.peek("danger", {
-        data: {
-          headline: localizeTerm(this, "merchelloDraftOrders_pdfExportFailed", "PDF export failed"),
-          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
-        },
-      });
-      return;
+    try {
+      const { blob, error } = await MerchelloApi.downloadDraftOrderQuotePdf(draftId);
+      if (!this.isConnected) return;
+      if (error || !blob) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloDraftOrders_pdfExportFailed", "PDF export failed"),
+            message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+          },
+        });
+        return;
+      }
+      triggerBlobDownload(blob, `quote-${draftNumber}.pdf`);
+    } finally {
+      this._isBusy = false;
     }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `quote-${this._selected.draftNumber}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
   }
 
   private async _confirm(headline: string, content: string, confirmLabel: string): Promise<boolean> {
@@ -390,7 +436,9 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   private async _handleCancel(): Promise<void> {
-    if (!this._selected) return;
+    if (this._isBusy || !this._selected) return;
+    const draftId = this._selected.id;
+    const draftNumber = this._selected.draftNumber;
     if (
       !(await this._confirm(
         localizeTerm(this, "merchelloDraftOrders_cancelConfirmHeadline", "Cancel Draft Order"),
@@ -398,38 +446,48 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           this,
           "merchelloDraftOrders_cancelConfirmMessage",
           "Cancel draft %0%? Any held inventory will be released.",
-          this._selected.draftNumber
+          draftNumber
         ),
         localizeTerm(this, "merchelloDraftOrders_cancelDraft", "Cancel Draft")
       ))
     ) {
       return;
     }
+    if (this._isBusy || !this.isConnected) return;
     this._isBusy = true;
-    const { error } = await MerchelloApi.cancelDraftOrder(this._selected.id);
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error) {
-      this.#notificationContext?.peek("danger", {
+    let shouldReload = false;
+    try {
+      const { error } = await MerchelloApi.cancelDraftOrder(draftId);
+      if (!this.isConnected) return;
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloDraftOrders_cancelFailed", "Cancel failed"),
+            message: error.message,
+          },
+        });
+        return;
+      }
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloDraftOrders_cancelFailed", "Cancel failed"),
-          message: error.message,
+          headline: localizeTerm(this, "merchelloDraftOrders_draftCancelled", "Draft cancelled"),
+          message: localizeTerm(this, "merchelloDraftOrders_draftCancelledMessage", "The draft order has been cancelled."),
         },
       });
-      return;
+      shouldReload = true;
+    } finally {
+      this._isBusy = false;
     }
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloDraftOrders_draftCancelled", "Draft cancelled"),
-        message: localizeTerm(this, "merchelloDraftOrders_draftCancelledMessage", "The draft order has been cancelled."),
-      },
-    });
-    await this._selectDraft(this._selected.id);
-    await this._loadDrafts();
+    if (shouldReload && this.isConnected) {
+      await this._selectDraft(draftId);
+      await this._loadDrafts();
+    }
   }
 
   private async _handleDelete(): Promise<void> {
-    if (!this._selected) return;
+    if (this._isBusy || !this._selected) return;
+    const draftId = this._selected.id;
+    const draftNumber = this._selected.draftNumber;
     if (
       !(await this._confirm(
         localizeTerm(this, "merchelloDraftOrders_deleteConfirmHeadline", "Delete Draft Order"),
@@ -437,34 +495,38 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           this,
           "merchelloDraftOrders_deleteConfirmMessage",
           "Permanently delete draft %0%? This cannot be undone.",
-          this._selected.draftNumber
+          draftNumber
         ),
         localizeTerm(this, "merchelloDraftOrders_deleteDraft", "Delete Draft")
       ))
     ) {
       return;
     }
+    if (this._isBusy || !this.isConnected) return;
     this._isBusy = true;
-    const { error } = await MerchelloApi.deleteDraftOrder(this._selected.id);
-    if (!this.isConnected) return;
-    this._isBusy = false;
-    if (error) {
-      this.#notificationContext?.peek("danger", {
+    try {
+      const { error } = await MerchelloApi.deleteDraftOrder(draftId);
+      if (!this.isConnected) return;
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloDraftOrders_deleteFailed", "Delete failed"),
+            message: error.message,
+          },
+        });
+        return;
+      }
+      this._selected = null;
+      this.#notificationContext?.peek("positive", {
         data: {
-          headline: localizeTerm(this, "merchelloDraftOrders_deleteFailed", "Delete failed"),
-          message: error.message,
+          headline: localizeTerm(this, "merchelloDraftOrders_draftDeleted", "Draft deleted"),
+          message: localizeTerm(this, "merchelloDraftOrders_draftDeletedMessage", "The draft order was deleted."),
         },
       });
-      return;
+      await this._loadDrafts();
+    } finally {
+      this._isBusy = false;
     }
-    this._selected = null;
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloDraftOrders_draftDeleted", "Draft deleted"),
-        message: localizeTerm(this, "merchelloDraftOrders_draftDeletedMessage", "The draft order was deleted."),
-      },
-    });
-    await this._loadDrafts();
   }
 
   override render() {
@@ -486,6 +548,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
               .value=${this._statusFilter}
               @change=${(e: Event) => {
                 this._statusFilter = (e.target as HTMLSelectElement).value;
+                this._page = 1;
                 void this._loadDrafts();
               }}
             >
@@ -538,6 +601,16 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                         `,
                       )}
                     </uui-table>
+                    <merchello-pagination
+                      .state=${{
+                        page: this._page,
+                        pageSize: this._pageSize,
+                        totalItems: this._totalItems,
+                        totalPages: this._totalPages,
+                      }}
+                      ?disabled=${this._isLoading || this._isBusy}
+                      @page-change=${this._handlePageChange}
+                    ></merchello-pagination>
                   `}
           </uui-box>
 

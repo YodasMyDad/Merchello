@@ -2,7 +2,7 @@
 @inject IMerchelloStoreSettingsService StoreSettingsService
 @{
     Layout = null;
-    var theme = StoreSettingsService.GetRuntimeSettings().Email.Theme;
+    var theme = (await StoreSettingsService.GetRuntimeSettingsAsync()).Email.Theme;
 }
 <mjml>
   <mj-head>

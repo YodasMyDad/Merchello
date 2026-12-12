@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Vault セットアップの確認に失敗しました。",
     "noVaultedMethodAvailable": "利用可能な保存済み支払い方法がありません。",
     "failedToChargeVaultedMethod": "保存済み支払い方法への課金に失敗しました。",
-    "failedToDeleteVaultedMethod": "保存済み支払い方法の削除に失敗しました"
+    "failedToDeleteVaultedMethod": "保存済み支払い方法の削除に失敗しました",
+    "testDisabledLiveMode": "テストを実行する前に、プロバイダー設定でテストモードを有効にしてください。",
+    "liveModeTestingBlocked": "このプロバイダーが本番モードの間はテストが無効になっています。テストを実行するには、プロバイダー設定でテストモードを有効にしてください。"
   },
   "merchelloTax": {
     "loadingProviders": "税プロバイダーを読み込み中...",

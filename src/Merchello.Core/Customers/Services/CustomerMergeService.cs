@@ -34,7 +34,8 @@ public class CustomerMergeService(
     ILogger<CustomerMergeService> logger,
     ICustomLineItemFileService? customLineItemFileService = null) : ICustomerMergeService
 {
-    private const string MergedFromExtendedDataKey = "MergedFromCustomerIds";
+    internal const string MergedFromExtendedDataKey = "MergedFromCustomerIds";
+    internal const string MergedFromEmailsExtendedDataKey = "MergedFromEmails";
     private const int MaxNotesLength = 2000;
 
     /// <inheritdoc />
@@ -892,19 +893,37 @@ public class CustomerMergeService(
         target.SetTags(mergedTags);
 
         // Merge ExtendedData (assign a fresh dictionary so EF value-converter change detection picks it up)
+        // Union transitive merge lineage (IDs and emails) BEFORE merging keys so chained merges never drop history.
+        var targetMergedIds = ExtractStringList(target.ExtendedData, MergedFromExtendedDataKey);
+        var sourceMergedIds = ExtractStringList(source.ExtendedData, MergedFromExtendedDataKey);
+        var targetMergedEmails = ExtractStringList(target.ExtendedData, MergedFromEmailsExtendedDataKey);
+        var sourceMergedEmails = ExtractStringList(source.ExtendedData, MergedFromEmailsExtendedDataKey);
+
         var mergedExtendedData = new Dictionary<string, object>(target.ExtendedData, StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in source.ExtendedData)
         {
             mergedExtendedData.TryAdd(kvp.Key, kvp.Value);
         }
 
-        var mergedFromIds = ExtractMergedFromIds(mergedExtendedData);
-        if (!mergedFromIds.Contains(source.Id.ToString("D"), StringComparer.OrdinalIgnoreCase))
+        var mergedFromIds = targetMergedIds
+            .Concat(sourceMergedIds)
+            .Append(source.Id.ToString("D"))
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        mergedExtendedData[MergedFromExtendedDataKey] = mergedFromIds;
+
+        var mergedFromEmails = targetMergedEmails
+            .Concat(sourceMergedEmails)
+            .Append(source.Email?.Trim() ?? string.Empty)
+            .Where(e => !string.IsNullOrWhiteSpace(e) && !e.EndsWith("@deleted.invalid", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (mergedFromEmails.Count > 0)
         {
-            mergedFromIds.Add(source.Id.ToString("D"));
+            mergedExtendedData[MergedFromEmailsExtendedDataKey] = mergedFromEmails;
         }
 
-        mergedExtendedData[MergedFromExtendedDataKey] = mergedFromIds;
         target.ExtendedData = mergedExtendedData;
         target.DateUpdated = mergedAtUtc;
     }
@@ -945,18 +964,18 @@ public class CustomerMergeService(
         return $"{targetNotes.TrimEnd()}\n\n--- Merged from {sourceEmail} ---\n{sourceNotes.Trim()}";
     }
 
-    private static List<string> ExtractMergedFromIds(Dictionary<string, object> extendedData)
+    private static List<string> ExtractStringList(Dictionary<string, object> extendedData, string key)
     {
-        List<string> ids = [];
-        if (!extendedData.TryGetValue(MergedFromExtendedDataKey, out var raw) || raw == null)
+        List<string> values = [];
+        if (!extendedData.TryGetValue(key, out var raw) || raw == null)
         {
-            return ids;
+            return values;
         }
 
         var unwrapped = raw.UnwrapJsonElement();
         if (unwrapped is IEnumerable<string> stringList)
         {
-            ids.AddRange(stringList.Where(s => !string.IsNullOrWhiteSpace(s)));
+            values.AddRange(stringList.Where(s => !string.IsNullOrWhiteSpace(s)));
         }
         else if (unwrapped is IEnumerable<object> objectList)
         {
@@ -965,7 +984,7 @@ public class CustomerMergeService(
                 var str = item?.UnwrapJsonElement()?.ToString();
                 if (!string.IsNullOrWhiteSpace(str))
                 {
-                    ids.Add(str);
+                    values.Add(str);
                 }
             }
         }
@@ -978,21 +997,21 @@ public class CustomerMergeService(
                     var parsed = JsonSerializer.Deserialize<List<string>>(jsonOrSingle);
                     if (parsed != null)
                     {
-                        ids.AddRange(parsed.Where(s => !string.IsNullOrWhiteSpace(s)));
+                        values.AddRange(parsed.Where(s => !string.IsNullOrWhiteSpace(s)));
                     }
                 }
                 catch (JsonException)
                 {
-                    ids.Add(jsonOrSingle);
+                    values.Add(jsonOrSingle);
                 }
             }
             else if (!string.IsNullOrWhiteSpace(jsonOrSingle))
             {
-                ids.Add(jsonOrSingle);
+                values.Add(jsonOrSingle);
             }
         }
 
-        return ids;
+        return values;
     }
 
     private static bool HasDistinctMemberKeys(Customer source, Customer target) =>

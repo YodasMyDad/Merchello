@@ -194,6 +194,14 @@ export function hasPermission(verb: string): boolean {
 }
 
 /**
+ * Synchronously checks whether the current user is an Administrator (the server's `IsAdministrator`),
+ * for actions the server restricts to Administrators regardless of granular verbs.
+ */
+export function isCurrentUserAdmin(): boolean {
+  return cachedPermissions?.hasSectionAccess === true && cachedPermissions.isAdmin;
+}
+
+/**
  * Synchronously checks whether the current user has any of the supplied Merchello permission verbs.
  */
 export function hasAnyPermission(verbs: readonly string[]): boolean {

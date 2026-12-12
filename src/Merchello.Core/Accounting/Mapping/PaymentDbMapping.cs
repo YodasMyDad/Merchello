@@ -53,7 +53,7 @@ public class PaymentDbMapping : IEntityTypeConfiguration<Payment>
             .HasFilter("[TransactionId] IS NOT NULL");
 
         // Idempotency support columns
-        builder.Property(x => x.IdempotencyKey).HasMaxLength(100);
+        builder.Property(x => x.IdempotencyKey).HasMaxLength(256);
         builder.Property(x => x.WebhookEventId).HasMaxLength(255);
 
         // Unique index on IdempotencyKey for deduplication (filtered to exclude NULLs)

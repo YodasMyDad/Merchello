@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Confirmarea configurării vault a eșuat.",
     "noVaultedMethodAvailable": "Nicio metodă salvată disponibilă.",
     "failedToChargeVaultedMethod": "Încasarea metodei salvate a eșuat.",
-    "failedToDeleteVaultedMethod": "Ștergerea metodei salvate a eșuat"
+    "failedToDeleteVaultedMethod": "Ștergerea metodei salvate a eșuat",
+    "testDisabledLiveMode": "Activați modul de testare în setările furnizorului înainte de a rula teste.",
+    "liveModeTestingBlocked": "Testarea este dezactivată cât timp acest furnizor este în modul live. Activați modul de testare în setările furnizorului."
   },
   "merchelloTax": {
     "loadingProviders": "Se încarcă furnizorii de taxe...",

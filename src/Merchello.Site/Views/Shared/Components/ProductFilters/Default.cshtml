@@ -1,10 +1,11 @@
 @model Merchello.Site.Shared.Components.ProductFilters.ProductFiltersViewModel
 @using System.Text.Json
 @using Merchello.Core.Products.Models
+@using Merchello.Site.Shared.Helpers
 
 @{
     bool IsColorGroup(ProductFilterGroup group) =>
-        group.Filters.Any() && group.Filters.All(f => !string.IsNullOrEmpty(f.HexColour));
+        group.Filters.Any() && group.Filters.All(f => StorefrontSiteHelper.IsValidCssHexColor(f.HexColour));
 
     bool IsCompactPillGroup(ProductFilterGroup group) =>
         !IsColorGroup(group) &&
@@ -52,7 +53,7 @@
                                            checked="@isChecked"
                                            :checked="selectedFilters.includes('@filterId')"
                                            @@change="toggleFilter('@filterId')">
-                                    <span class="color-filter-dot" style="background-color: @filter.HexColour;" aria-hidden="true"></span>
+                                    <span class="color-filter-dot" style="background-color: @(StorefrontSiteHelper.SanitizeCssHexColor(filter.HexColour));" aria-hidden="true"></span>
                                     <span class="color-filter-label">@filter.Name</span>
                                     <svg class="color-filter-check" xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />

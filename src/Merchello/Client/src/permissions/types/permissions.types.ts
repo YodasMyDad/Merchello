@@ -25,6 +25,8 @@ export interface MerchelloRefundCapPermissionPresentationModel {
   isUnlimited: boolean;
   maxRefundAmount: number | null;
   enforcePerInvoiceCumulative: boolean;
+  /** ISO 4217 currency of `maxRefundAmount` (e.g. "JPY"); absent/null means the default store currency. */
+  currencyCode?: string | null;
   verbs: string[];
 }
 
@@ -37,5 +39,7 @@ export interface MerchelloRefundCapUserPermissionModel {
   isUnlimited: boolean;
   maxRefundAmount: number | null;
   enforcePerInvoiceCumulative: boolean;
+  /** ISO 4217 currency of `maxRefundAmount` (e.g. "JPY"); absent/null means the default store currency. */
+  currencyCode?: string | null;
   verbs: string[];
 }

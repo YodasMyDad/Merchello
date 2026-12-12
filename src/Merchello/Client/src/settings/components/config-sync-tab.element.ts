@@ -3,6 +3,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT, type UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
@@ -93,12 +94,7 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
 
     if (downloadFile) {
       const blob = new Blob([formatted], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `merchello-${data.storeKey || "default"}-config.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, `merchello-${data.storeKey || "default"}-config.json`);
     }
 
     this.#notificationContext?.peek("positive", {

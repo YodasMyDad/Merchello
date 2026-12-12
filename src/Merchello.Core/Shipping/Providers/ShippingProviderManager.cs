@@ -235,8 +235,8 @@ public class ShippingProviderManager(
             result = await PersistAsync();
         }
 
-        ClearCache();
-        await InvalidateShippingQuotesCacheAsync(cancellationToken);
+        await ClearCacheAsync(targetStoreId);
+        await InvalidateShippingQuotesCacheAsync();
 
         return new ShippingProviderConfiguration
         {
@@ -311,10 +311,10 @@ public class ShippingProviderManager(
             scope.Complete();
         }
 
-        ClearCache();
+        await ClearCacheAsync(targetStoreId);
         if (success)
         {
-            await InvalidateShippingQuotesCacheAsync(cancellationToken);
+            await InvalidateShippingQuotesCacheAsync();
         }
 
         return success;
@@ -339,24 +339,69 @@ public class ShippingProviderManager(
             {
                 success = await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    var configurations = await db.ProviderConfigurations
+                    var matchingConfigs = await db.ProviderConfigurations
                         .OfType<ShippingProviderConfiguration>()
-                        .Where(c => idList.Contains(c.Id) && c.StoreId == targetStoreId)
+                        .Where(c => idList.Contains(c.Id) &&
+                                    (c.StoreId == targetStoreId || (targetStoreId.HasValue && c.StoreId == null)))
                         .ToListAsync(cancellationToken);
 
-                    if (configurations.Count == 0)
+                    if (matchingConfigs.Count == 0)
                     {
                         result.AddErrorMessage("No matching shipping provider configurations were found for reordering.");
                         return false;
                     }
 
+                    Dictionary<string, ShippingProviderConfiguration> existingStoreOverridesByKey = new(StringComparer.OrdinalIgnoreCase);
+                    if (targetStoreId.HasValue)
+                    {
+                        var storeOverrides = await db.ProviderConfigurations
+                            .OfType<ShippingProviderConfiguration>()
+                            .Where(c => c.StoreId == targetStoreId)
+                            .ToListAsync(cancellationToken);
+                        foreach (var ov in storeOverrides)
+                        {
+                            existingStoreOverridesByKey[ov.ProviderKey] = ov;
+                        }
+                    }
+
+                    var now = DateTime.UtcNow;
                     for (var i = 0; i < idList.Count; i++)
                     {
-                        var config = configurations.FirstOrDefault(c => c.Id == idList[i]);
-                        if (config != null)
+                        var config = matchingConfigs.FirstOrDefault(c => c.Id == idList[i]);
+                        if (config == null)
+                        {
+                            continue;
+                        }
+
+                        if (targetStoreId.HasValue && !config.StoreId.HasValue)
+                        {
+                            if (existingStoreOverridesByKey.TryGetValue(config.ProviderKey, out var existingOverride))
+                            {
+                                existingOverride.SortOrder = i;
+                                existingOverride.UpdateDate = now;
+                            }
+                            else
+                            {
+                                var createdOverride = new ShippingProviderConfiguration
+                                {
+                                    Id = GuidExtensions.NewSequentialGuid,
+                                    StoreId = targetStoreId,
+                                    ProviderKey = config.ProviderKey,
+                                    DisplayName = config.DisplayName,
+                                    IsEnabled = config.IsEnabled,
+                                    SettingsJson = config.SettingsJson,
+                                    SortOrder = i,
+                                    CreateDate = now,
+                                    UpdateDate = now
+                                };
+                                db.ProviderConfigurations.Add(createdOverride);
+                                existingStoreOverridesByKey[config.ProviderKey] = createdOverride;
+                            }
+                        }
+                        else
                         {
                             config.SortOrder = i;
-                            config.UpdateDate = DateTime.UtcNow;
+                            config.UpdateDate = now;
                         }
                     }
 
@@ -374,8 +419,8 @@ public class ShippingProviderManager(
                 return result;
             }
 
-            ClearCache();
-            await InvalidateShippingQuotesCacheAsync(cancellationToken);
+            await ClearCacheAsync(targetStoreId);
+            await InvalidateShippingQuotesCacheAsync();
             return result;
         }
         catch (DbUpdateException ex)
@@ -417,16 +462,18 @@ public class ShippingProviderManager(
             scope.Complete();
         }
 
-        ClearCache();
+        await ClearCacheAsync(targetStoreId);
         if (success)
         {
-            await InvalidateShippingQuotesCacheAsync(cancellationToken);
+            await InvalidateShippingQuotesCacheAsync();
         }
 
         return success;
     }
 
-    private async Task InvalidateShippingQuotesCacheAsync(CancellationToken cancellationToken)
+    // Runs after the configuration write has committed: never observe the request token, or an aborted
+    // request would leave stale quotes cached.
+    private async Task InvalidateShippingQuotesCacheAsync()
     {
         if (cacheService == null)
         {
@@ -435,7 +482,7 @@ public class ShippingProviderManager(
 
         try
         {
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, cancellationToken);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -460,6 +507,50 @@ public class ShippingProviderManager(
         {
             if (Volatile.Read(ref _disposed) != 0) return;
             DisposeProviders();
+        }
+        finally
+        {
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    // Runs after the configuration write has committed: never observe the request token, or an aborted
+    // request would leave the just-saved configuration stale in this node's provider cache.
+    private async Task ClearCacheAsync(Guid? targetStoreId)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        try
+        {
+            await _cacheLock.WaitAsync(CancellationToken.None);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            if (targetStoreId.HasValue)
+            {
+                if (_storeCaches.TryRemove(targetStoreId.Value, out var slot))
+                {
+                    DisposeProviderList(slot.Providers);
+                    slot.ServiceScope.Dispose();
+                }
+            }
+            else
+            {
+                DisposeProviders();
+            }
         }
         finally
         {

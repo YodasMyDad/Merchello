@@ -6,6 +6,7 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -229,12 +230,7 @@ public class ProductBundleProposalHandler(
         IReadOnlyCollection<ProductBundleComponentInputDto> components,
         CancellationToken ct)
     {
-        if (multiStoreService == null || storeContext == null || storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        var allowedRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+        var allowedRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
         if (allowedRootIds == null)
         {
             return null;

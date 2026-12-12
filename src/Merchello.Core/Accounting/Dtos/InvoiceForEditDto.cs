@@ -104,5 +104,10 @@ public class InvoiceForEditDto
     /// Whether this invoice has already been marked tax-exempt (VAT exempted)
     /// </summary>
     public bool IsTaxExempt { get; set; }
+
+    /// <summary>
+    /// Whether this invoice uses tax-inclusive (gross) catalog pricing.
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
 }
 

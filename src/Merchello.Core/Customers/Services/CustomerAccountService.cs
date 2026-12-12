@@ -334,7 +334,7 @@ public class CustomerAccountService(
             };
         }
 
-        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        var basket = await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customerId }, ct);
         if (basket != null &&
             basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
             !string.IsNullOrWhiteSpace(draftVal))
@@ -360,12 +360,7 @@ public class CustomerAccountService(
             ? (await productService.GetVariantsByIds(productIds, ct)).ToDictionary(p => p.Id)
             : [];
 
-        var allowedProductRootIds = multiStoreService != null &&
-                                    storeContext != null &&
-                                    !storeContext.IsAllStoresScope &&
-                                    storeContext.CurrentStoreId != Guid.Empty
-            ? await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct)
-            : null;
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
 
         foreach (var item in productItems)
         {
@@ -384,17 +379,39 @@ public class CustomerAccountService(
                 continue;
             }
 
-            // Skip products requiring mandatory custom inputs that cannot be inferred during blind reorder
-            var hasRequiredCustomInputs = product.ProductRoot?.ProductOptions?
-                .Any(o => !o.IsVariant && o.InputType != Products.Models.OptionInputType.Select && o.IsRequired) == true;
-            if (hasRequiredCustomInputs)
+            // Skip products requiring ANY mandatory non-variant option (including paid Select add-ons)
+            // that cannot be reconstructed and validated during a blind reorder.
+            var hasRequiredAddons = product.ProductRoot?.ProductOptions?
+                .Any(o => !o.IsVariant && o.IsRequired) == true;
+            if (hasRequiredAddons)
             {
                 unavailable.Add(item.Name);
                 continue;
             }
 
+            var errorsBefore = basket.Errors.Count;
+            var qtyBefore = basket.LineItems
+                .Where(li => li.ProductId == product.Id)
+                .Sum(li => li.Quantity);
+
             var lineItem = checkoutService.CreateLineItem(product, item.Quantity);
             await checkoutService.AddToBasketAsync(basket, lineItem, basket.ShippingAddress?.CountryCode ?? Constants.FallbackCountryCode, ct);
+
+            var qtyAfter = basket.LineItems
+                .Where(li => li.ProductId == product.Id)
+                .Sum(li => li.Quantity);
+
+            if (basket.Errors.Count > errorsBefore || qtyAfter <= qtyBefore)
+            {
+                if (basket.Errors.Count > errorsBefore)
+                {
+                    basket.Errors.RemoveRange(errorsBefore, basket.Errors.Count - errorsBefore);
+                }
+
+                unavailable.Add(item.Name);
+                continue;
+            }
+
             added++;
         }
 

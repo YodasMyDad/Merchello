@@ -27,6 +27,9 @@ public class KlarnaPaymentProvider(
     private const string SkipValidationHeader = "X-Merchello-Skip-Validation";
     private const string IdempotencyKeyHeader = "Klarna-Idempotency-Key";
 
+    // Clock-skew allowance for the far-future sanity check on an event time inside a signed webhook body.
+    private static readonly TimeSpan MaxWebhookTimestampFutureSkew = TimeSpan.FromMinutes(15);
+
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(15),
@@ -255,7 +258,9 @@ public class KlarnaPaymentProvider(
                 invoiceRef,
                 currency,
                 minorAmount);
-            var cancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
+            var baseReturnUrl = BuildReturnUrl(request.ReturnUrl, request.InvoiceId);
+            var rawCancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
+            var cancelUrl = BuildReturnUrl(rawCancelUrl, request.InvoiceId);
 
             // Step 1: Create Klarna Payments v1 session
             var sessionPayload = new
@@ -315,7 +320,7 @@ public class KlarnaPaymentProvider(
 
             var hppMerchantUrls = new Dictionary<string, object?>
             {
-                ["success"] = AppendQueryParam(request.ReturnUrl, "order_id", "{{order_id}}", encodeValue: false),
+                ["success"] = AppendQueryParam(baseReturnUrl, "order_id", "{{order_id}}", encodeValue: false),
                 ["cancel"] = cancelUrl,
                 ["back"] = cancelUrl,
                 ["failure"] = cancelUrl,
@@ -873,26 +878,38 @@ public class KlarnaPaymentProvider(
             return Task.FromResult(false);
         }
 
-        // Enforce replay tolerance when Klarna sends a timestamp header
-        if ((TryGetHeader(headers, "Klarna-Webhook-Timestamp", out var tsHeader) ||
-             TryGetHeader(headers, "Klarna-Timestamp", out tsHeader)) &&
-            !IsTimestampWithinWindow(tsHeader, maxSkewSeconds: 300))
-        {
-            return Task.FromResult(false);
-        }
-
         var provided = signature.Trim().ToLowerInvariant();
         var secrets = config.WebhookSecret.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        // Klarna signs the raw request body only (HMAC-SHA256, lowercase hex). No timestamp header is part of that
+        // scheme and any such header is unauthenticated, so none is read: it must never decide whether a validly
+        // signed webhook is accepted.
+        var signatureValid = false;
         foreach (var secret in secrets)
         {
             var expected = ComputeHmacSha256Hex(payload, secret);
             if (FixedTimeEqualsExact(expected, provided))
             {
-                return Task.FromResult(true);
+                signatureValid = true;
+                break;
             }
         }
 
-        return Task.FromResult(false);
+        if (!signatureValid)
+        {
+            return Task.FromResult(false);
+        }
+
+        // Sanity-check any event time embedded inside the HMAC-protected JSON payload (occurred_at, created_at,
+        // event_time, or timestamp): it must parse and must not be implausibly far in the future. Klarna retries
+        // carry the identical body (attempts up to 12 hours apart), so the event's age is deliberately not limited:
+        // replays are stopped by event-id dedupe.
+        if (!HasPlausibleSignedPayloadTimestamp(payload))
+        {
+            return Task.FromResult(false);
+        }
+
+        return Task.FromResult(true);
     }
 
     public override async Task<WebhookProcessingResult> ProcessWebhookAsync(
@@ -920,15 +937,24 @@ public class KlarnaPaymentProvider(
                 ? eventName.Trim().ToUpperInvariant()
                 : hppStatus.Trim().ToUpperInvariant();
 
+            var eventType = effectiveEvent switch
+            {
+                "FRAUD_RISK_ACCEPTED" or "ORDER_CAPTURED" or "ORDER_AUTHORIZED" or "COMPLETED" => WebhookEventType.PaymentCompleted,
+                "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" or "FAILED" => WebhookEventType.PaymentFailed,
+                "ORDER_REFUNDED" => WebhookEventType.RefundCompleted,
+                "ORDER_CANCELLED" or "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
+                _ => WebhookEventType.Unknown
+            };
+
             string? authoritativeOrderStatus = null;
             long? authoritativeOrderMinor = null;
             long? authoritativeCapturedMinor = null;
 
-            // Fraud notifications (FRAUD_RISK_*) and HPP status_update omit order_amount and merchant_reference1;
-            // fetch the authoritative Klarna order to resolve InvoiceId, Amount, Currency, and capture state.
+            // Always verify authoritative Klarna order state on PaymentCompleted webhooks (and when enriching missing fields)
             var shouldFetchOrder = !string.IsNullOrWhiteSpace(orderId) &&
                 _config != null &&
-                (effectiveEvent is "FRAUD_RISK_ACCEPTED" or "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" or "COMPLETED" or "ORDER_AUTHORIZED" ||
+                (eventType == WebhookEventType.PaymentCompleted ||
+                 effectiveEvent is "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" ||
                  !invoiceId.HasValue ||
                  !payloadMinor.HasValue ||
                  string.IsNullOrWhiteSpace(currency));
@@ -954,19 +980,54 @@ public class KlarnaPaymentProvider(
                         invoiceId = fetchedInv;
                     }
                 }
+                else if (eventType == WebhookEventType.PaymentCompleted)
+                {
+                    logger.LogWarning(
+                        "Failing closed on Klarna {Event} webhook for order {OrderId}: authoritative order lookup failed ({Error}).",
+                        effectiveEvent,
+                        orderId,
+                        order.ErrorMessage);
+                    return WebhookProcessingResult.Failure(
+                        $"Failed to verify authoritative Klarna order state: {order.ErrorMessage ?? "API lookup failed."}");
+                }
             }
-
-            var eventType = effectiveEvent switch
-            {
-                "FRAUD_RISK_ACCEPTED" or "ORDER_CAPTURED" or "ORDER_AUTHORIZED" or "COMPLETED" => WebhookEventType.PaymentCompleted,
-                "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" or "FAILED" => WebhookEventType.PaymentFailed,
-                "ORDER_REFUNDED" => WebhookEventType.RefundCompleted,
-                "ORDER_CANCELLED" or "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
-                _ => WebhookEventType.Unknown
-            };
 
             var resolvedCurrency = currency ?? "EUR";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
+
+            // Fail closed when authoritative order status contradicts a PaymentCompleted event
+            if (eventType == WebhookEventType.PaymentCompleted && !string.IsNullOrEmpty(upperOrderStatus))
+            {
+                if (upperOrderStatus is "CANCELLED" or "EXPIRED")
+                {
+                    logger.LogWarning(
+                        "Remapping Klarna {Event} webhook for order {OrderId} to PaymentCancelled because authoritative status is {Status}.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                    eventType = WebhookEventType.PaymentCancelled;
+                }
+                else if (upperOrderStatus is "REJECTED" or "FAILED" or "STOPPED")
+                {
+                    logger.LogWarning(
+                        "Remapping Klarna {Event} webhook for order {OrderId} to PaymentFailed because authoritative status is {Status}.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                    eventType = WebhookEventType.PaymentFailed;
+                }
+                else if (upperOrderStatus is not ("AUTHORIZED" or "PART_CAPTURED" or "CAPTURED" or "CHECKOUT_COMPLETE"))
+                {
+                    logger.LogWarning(
+                        "Rejecting Klarna {Event} webhook for order {OrderId}: authoritative status '{Status}' does not confirm payment.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                    return WebhookProcessingResult.Failure(
+                        $"Klarna order status '{upperOrderStatus}' does not confirm payment completion.");
+                }
+            }
+
             var isCaptured = upperOrderStatus is "CAPTURED" or "PART_CAPTURED" ||
                              (string.IsNullOrEmpty(upperOrderStatus) && effectiveEvent == "ORDER_CAPTURED");
 
@@ -1367,6 +1428,42 @@ public class KlarnaPaymentProvider(
         _ => "physical"
     };
 
+    private string BuildReturnUrl(string url, Guid invoiceId)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return url;
+        }
+
+        var fragment = string.Empty;
+        var basePart = url;
+        var hashIndex = url.IndexOf('#');
+        if (hashIndex >= 0 && url.IndexOf('?', hashIndex) < 0)
+        {
+            basePart = url[..hashIndex];
+            fragment = url[hashIndex..];
+        }
+
+        var queryParts = new List<string>(2);
+        if (!basePart.Contains("invoiceId=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"invoiceId={invoiceId}");
+        }
+
+        if (!basePart.Contains("provider=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"provider={Uri.EscapeDataString(Metadata.Alias)}");
+        }
+
+        if (queryParts.Count == 0)
+        {
+            return url;
+        }
+
+        var separator = basePart.Contains('?') ? "&" : "?";
+        return $"{basePart}{separator}{string.Join("&", queryParts)}{fragment}";
+    }
+
     private static string AppendQueryParam(string url, string key, string value, bool encodeValue)
     {
         var sep = url.Contains('?') ? '&' : '?';
@@ -1374,17 +1471,56 @@ public class KlarnaPaymentProvider(
         return $"{url}{sep}{key}={encodedVal}";
     }
 
-    private static bool IsTimestampWithinWindow(string rawTimestamp, int maxSkewSeconds)
+    private static bool HasPlausibleSignedPayloadTimestamp(string payload)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return true;
+            }
+
+            ReadOnlySpan<string> candidateFields = ["occurred_at", "created_at", "event_time", "timestamp"];
+            foreach (var field in candidateFields)
+            {
+                if (!doc.RootElement.TryGetProperty(field, out var prop))
+                {
+                    continue;
+                }
+
+                string? raw = prop.ValueKind switch
+                {
+                    JsonValueKind.String => prop.GetString(),
+                    JsonValueKind.Number => prop.GetRawText(),
+                    _ => null
+                };
+
+                if (string.IsNullOrWhiteSpace(raw) || !IsParseableTimestampNotInFarFuture(raw))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsParseableTimestampNotInFarFuture(string rawTimestamp)
     {
         var trimmed = rawTimestamp.Trim();
         if (long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds))
         {
-            return Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds) <= maxSkewSeconds;
+            return unixSeconds <= DateTimeOffset.UtcNow.Add(MaxWebhookTimestampFutureSkew).ToUnixTimeSeconds();
         }
 
         if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
         {
-            return Math.Abs((DateTimeOffset.UtcNow - parsed).TotalSeconds) <= maxSkewSeconds;
+            return parsed <= DateTimeOffset.UtcNow.Add(MaxWebhookTimestampFutureSkew);
         }
 
         return false;

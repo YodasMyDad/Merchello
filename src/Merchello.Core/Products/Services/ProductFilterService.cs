@@ -1,10 +1,13 @@
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +21,9 @@ public class ProductFilterService(
     ProductFilterGroupFactory productFilterGroupFactory,
     ProductFilterFactory productFilterFactory,
     ILogger<ProductFilterService> logger,
-    IMerchelloNotificationPublisher? notificationPublisher = null) : IProductFilterService
+    IMerchelloNotificationPublisher? notificationPublisher = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IProductFilterService
 {
     public async Task<List<ProductFilterGroup>> GetFilterGroups(CancellationToken cancellationToken = default)
     {
@@ -39,13 +44,26 @@ public class ProductFilterService(
     /// </summary>
     public async Task<List<ProductFilterGroup>> GetFilterGroupsForCollection(Guid collectionId, CancellationToken cancellationToken = default)
     {
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return [];
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Get all filter IDs that have products in this collection
-            var relevantFilterIds = await db.Products
+            // Get all filter IDs that have products in this collection (scoped to active store catalog)
+            IQueryable<Product> productsQuery = db.Products
                 .Where(p => p.ProductRoot.Collections.Any(c => c.Id == collectionId))
-                .Where(p => p.AvailableForPurchase && p.CanPurchase)
+                .Where(p => p.AvailableForPurchase && p.CanPurchase);
+
+            if (allowedProductRootIds != null)
+            {
+                productsQuery = productsQuery.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
+            }
+
+            var relevantFilterIds = await productsQuery
                 .SelectMany(p => p.Filters)
                 .Select(f => f.Id)
                 .Distinct()
@@ -108,6 +126,12 @@ public class ProductFilterService(
     {
         var result = new CrudResult<ProductFilter>();
 
+        if (!ProductInputValidation.TryNormalizeCssHexColor(parameters.HexColour, out var normalizedHexColour))
+        {
+            result.AddErrorMessage($"Hex colour \"{parameters.HexColour}\" must be a valid CSS hex colour (e.g. #fff or #ff0000).");
+            return result;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -129,7 +153,7 @@ public class ProductFilterService(
                 parameters.Name,
                 parameters.FilterGroupId,
                 filterCount,
-                parameters.HexColour,
+                normalizedHexColour,
                 parameters.Image);
 
             db.ProductFilters.Add(filter);
@@ -308,6 +332,14 @@ public class ProductFilterService(
     {
         var result = new CrudResult<ProductFilter>();
 
+        string? normalizedHexColour = null;
+        if (parameters.HexColour != null &&
+            !ProductInputValidation.TryNormalizeCssHexColor(parameters.HexColour, out normalizedHexColour))
+        {
+            result.AddErrorMessage($"Hex colour \"{parameters.HexColour}\" must be a valid CSS hex colour (e.g. #fff or #ff0000).");
+            return result;
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWithContextAsync<bool>(async db =>
         {
@@ -321,7 +353,7 @@ public class ProductFilterService(
             }
 
             if (parameters.Name != null) filter.Name = parameters.Name;
-            if (parameters.HexColour != null) filter.HexColour = parameters.HexColour == "" ? null : parameters.HexColour;
+            if (parameters.HexColour != null) filter.HexColour = normalizedHexColour;
             if (parameters.Image.HasValue) filter.Image = parameters.Image.Value == Guid.Empty ? null : parameters.Image.Value;
             if (parameters.SortOrder.HasValue) filter.SortOrder = parameters.SortOrder.Value;
 
@@ -428,6 +460,12 @@ public class ProductFilterService(
     {
         var result = new CrudResult<bool>();
         Guid? productRootId = null;
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            result.AddErrorMessage($"Product with ID {productId} not found");
+            return result;
+        }
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -437,7 +475,8 @@ public class ProductFilterService(
                     .Include(p => p.Filters)
                     .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
 
-                if (product == null)
+                if (product == null ||
+                    (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
                 {
                     result.AddErrorMessage($"Product with ID {productId} not found");
                     return false;
@@ -493,6 +532,12 @@ public class ProductFilterService(
     /// </summary>
     public async Task<List<ProductFilter>> GetFiltersForProduct(Guid productId, CancellationToken cancellationToken = default)
     {
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return [];
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -501,7 +546,13 @@ public class ProductFilterService(
                 .Include(p => p.Filters)
                 .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
 
-            return product?.Filters.ToList() ?? [];
+            if (product == null ||
+                (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
+            {
+                return [];
+            }
+
+            return product.Filters.ToList();
         });
         scope.Complete();
         return result;
@@ -596,6 +647,12 @@ public class ProductFilterService(
             return [];
         }
 
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return idList.ToDictionary(id => id, _ => 0);
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var counts = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -603,11 +660,17 @@ public class ProductFilterService(
             foreach (var chunk in idList.Chunk(500))
             {
                 var chunkIds = chunk.ToList();
-                var batch = await db.ProductFilters
-                    .AsNoTracking()
-                    .Where(f => chunkIds.Contains(f.Id))
-                    .Select(f => new { f.Id, Count = f.Products.Count })
-                    .ToListAsync(cancellationToken);
+                var batch = allowedProductRootIds != null
+                    ? await db.ProductFilters
+                        .AsNoTracking()
+                        .Where(f => chunkIds.Contains(f.Id))
+                        .Select(f => new { f.Id, Count = f.Products.Count(p => allowedProductRootIds.Contains(p.ProductRootId)) })
+                        .ToListAsync(cancellationToken)
+                    : await db.ProductFilters
+                        .AsNoTracking()
+                        .Where(f => chunkIds.Contains(f.Id))
+                        .Select(f => new { f.Id, Count = f.Products.Count })
+                        .ToListAsync(cancellationToken);
 
                 foreach (var row in batch)
                 {

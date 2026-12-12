@@ -12,7 +12,7 @@ public class ReturnLineItemDbMapping : IEntityTypeConfiguration<ReturnLineItem>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
 
-        builder.Property(x => x.Sku).HasMaxLength(100);
+        builder.Property(x => x.Sku).HasMaxLength(200);
         builder.Property(x => x.Name).HasMaxLength(500);
         builder.Property(x => x.CustomerComments).HasMaxLength(2000);
 

@@ -37,15 +37,19 @@ public sealed class GetStockAlertsTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Catalog.Read);
         }
 
-        using var storeLease = await MerchelloAIStoreScopeHelper.EnterStoreScopeAsync(
+        var resolvedStore = await MerchelloAIStoreScopeHelper.ResolveStoreScopeAsync(
             scope.ServiceProvider,
             authorizer,
             args.StoreKey,
             cancellationToken);
-        if (storeLease.ErrorResult is not null)
+        if (resolvedStore.ErrorResult is not null)
         {
-            return storeLease.ErrorResult;
+            return resolvedStore.ErrorResult;
         }
+
+        using var storeScope = MerchelloAIStoreScopeHelper.BeginResolvedStoreScope(
+            scope.ServiceProvider,
+            resolvedStore);
 
         var warehouseService = scope.ServiceProvider.GetRequiredService<IWarehouseService>();
         var limit = Math.Clamp(args.Limit, 1, 100);

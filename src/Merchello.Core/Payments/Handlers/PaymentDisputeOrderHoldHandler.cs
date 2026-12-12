@@ -34,7 +34,7 @@ public class PaymentDisputeOrderHoldHandler(
 
             foreach (var order in invoice.Orders)
             {
-                if (order.Status is not (OrderStatus.Pending or OrderStatus.ReadyToFulfill or OrderStatus.Processing))
+                if (order.Status is not (OrderStatus.Pending or OrderStatus.AwaitingStock or OrderStatus.ReadyToFulfill or OrderStatus.Processing))
                 {
                     continue;
                 }

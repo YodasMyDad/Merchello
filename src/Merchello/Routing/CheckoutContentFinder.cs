@@ -91,6 +91,14 @@ public class CheckoutContentFinder(
 
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
+        // Exclude dedicated MVC/API checkout sub-routes handled by attribute-routed controllers so
+        // store-prefixed paths (e.g. /eu/checkout/reset-password, /eu/checkout/draft/{token},
+        // /eu/checkout/recovery/unsubscribe) are never swallowed as CheckoutStep.Information.
+        if (!isCustomRecoveryPath && segments.Length > 1 && IsDedicatedControllerSubRoute(segments))
+        {
+            return false;
+        }
+
         // Parse the checkout step from the URL
         var step = isCustomRecoveryPath ? CheckoutStep.Information : ParseCheckoutStep(segments);
         Guid? invoiceId = null;
@@ -161,6 +169,20 @@ public class CheckoutContentFinder(
         }
 
         return normalizedPath.StartsWith($"{basePrefix}/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsDedicatedControllerSubRoute(string[] segments)
+    {
+        var second = segments[1];
+        if (second.Equals("reset-password", StringComparison.OrdinalIgnoreCase) ||
+            second.Equals("draft", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return second.Equals("recovery", StringComparison.OrdinalIgnoreCase) &&
+               segments.Length > 2 &&
+               segments[2].Equals("unsubscribe", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

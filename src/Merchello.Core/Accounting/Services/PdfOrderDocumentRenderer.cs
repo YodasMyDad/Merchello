@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -7,6 +9,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -31,9 +34,22 @@ public class PdfOrderDocumentRenderer(
     IOptions<MerchelloSettings> settings,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IDocumentRazorViewRenderer? razorViewRenderer = null,
-    IProductBundleService? productBundleService = null) : IOrderDocumentRenderer
+    IProductBundleService? productBundleService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IOrderDocumentRenderer
 {
+    private const string HtmlDocumentSeparator = "\n<div style=\"page-break-after: always;\"></div>\n";
+
     private readonly MerchelloSettings _settings = settings.Value;
+
+    /// <summary>
+    /// Print template and legal branding resolved inside a document's owning store scope.
+    /// </summary>
+    private sealed record StoreDocumentContext(
+        (Guid StoreId, string? StoreKey, bool IsDefault)? ScopeTarget,
+        DocumentTemplate? Template,
+        string StoreName,
+        string? StoreAddress);
 
     /// <inheritdoc />
     public async Task<RenderedDocumentResult?> RenderInvoicePdfAsync(
@@ -104,10 +120,14 @@ public class PdfOrderDocumentRenderer(
             return null;
         }
 
-        var template = await ResolveTemplateAsync(null, templateAlias ?? DocumentTemplateService.PackingSlipPdfAlias, ct);
-        if (!string.IsNullOrWhiteSpace(template?.ViewPath) && razorViewRenderer != null && template.OutputFormat == DocumentOutputFormat.Html)
+        var effectiveTemplateAlias = templateAlias ?? DocumentTemplateService.PackingSlipPdfAlias;
+        var documentContext = await ResolveStoreDocumentContextAsync(
+            invoice.StoreId,
+            () => ResolveTemplateAsync(null, effectiveTemplateAlias, ct),
+            ct);
+        if (TryGetRazorHtmlViewPath(documentContext.Template) is { } viewPath)
         {
-            var html = await razorViewRenderer.RenderAsync(template.ViewPath, invoice, ct);
+            var html = await RenderViewInStoreScopeAsync(documentContext, viewPath, invoice, ct);
             return new RenderedDocumentResult
             {
                 Content = Encoding.UTF8.GetBytes(html),
@@ -116,10 +136,9 @@ public class PdfOrderDocumentRenderer(
             };
         }
 
-        var (storeName, storeAddress) = await GetStoreBrandingAsync(ct);
         var bundleLookup = await BuildBundleExplosionLookupAsync([invoice], ct);
         using var document = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}");
-        DrawPackingSlipPage(document, invoice, order, warehouseNames, storeName, storeAddress, hidePrices, pageNumber: 1, totalPages: 1, bundleLookup);
+        DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext.StoreName, documentContext.StoreAddress, hidePrices, pageNumber: 1, totalPages: 1, bundleLookup);
 
         return new RenderedDocumentResult
         {
@@ -139,9 +158,6 @@ public class PdfOrderDocumentRenderer(
         {
             return null;
         }
-
-        var template = await ResolveTemplateAsync(parameters.TemplateId, parameters.TemplateAlias, ct);
-        var effectiveAlias = template?.Alias ?? DocumentTemplateService.InvoicePdfAlias;
 
         List<Invoice> invoices;
         Dictionary<Guid, string> warehouseNames;
@@ -178,13 +194,50 @@ public class PdfOrderDocumentRenderer(
         var lookup = invoices.ToDictionary(i => i.Id);
         var orderedInvoices = ids.Where(lookup.ContainsKey).Select(id => lookup[id]).ToList();
 
-        // Optional Razor HTML print view override
-        if (!string.IsNullOrWhiteSpace(template?.ViewPath) &&
-            razorViewRenderer != null &&
-            template.OutputFormat == DocumentOutputFormat.Html)
+        // A template selected explicitly by ID is resolved (and authorized) once, under the caller's own scope.
+        // Alias/default templates and the legal branding are resolved per owning store, inside that store's scope:
+        // in "All Stores" mode the ambient context is anchored on a single store, which would otherwise put that
+        // store's template and legal name/address on every document.
+        var hasTemplateId = parameters.TemplateId is { } requestedTemplateId && requestedTemplateId != Guid.Empty;
+        var templateById = hasTemplateId ? await ResolveTemplateAsync(parameters.TemplateId, null, ct) : null;
+
+        var documentContexts = new Dictionary<Guid, StoreDocumentContext>();
+        foreach (var storeId in orderedInvoices.Select(i => i.StoreId).Distinct())
         {
-            object model = orderedInvoices.Count == 1 ? orderedInvoices[0] : orderedInvoices;
-            var html = await razorViewRenderer.RenderAsync(template.ViewPath, model, ct);
+            documentContexts[storeId ?? Guid.Empty] = await ResolveStoreDocumentContextAsync(
+                storeId,
+                hasTemplateId
+                    ? () => Task.FromResult(templateById)
+                    : () => ResolveTemplateAsync(null, parameters.TemplateAlias, ct),
+                ct);
+        }
+
+        StoreDocumentContext ContextFor(Invoice invoice) => documentContexts[invoice.StoreId ?? Guid.Empty];
+
+        // One output file means one document kind and format: the first requested invoice's store decides it.
+        var template = ContextFor(orderedInvoices[0]).Template;
+        var effectiveAlias = template?.Alias ?? DocumentTemplateService.InvoicePdfAlias;
+
+        // Optional Razor HTML print view override
+        if (TryGetRazorHtmlViewPath(template) is { } batchViewPath)
+        {
+            // Each store's invoices render with that store's own view (falling back to the batch view), inside its scope.
+            var viewGroups = orderedInvoices
+                .Select(invoice => (Invoice: invoice, Context: ContextFor(invoice)))
+                .GroupBy(x => (
+                    StoreId: x.Context.ScopeTarget?.StoreId,
+                    ViewPath: TryGetRazorHtmlViewPath(x.Context.Template) ?? batchViewPath))
+                .ToList();
+
+            var htmlParts = new List<string>(viewGroups.Count);
+            foreach (var viewGroup in viewGroups)
+            {
+                var groupInvoices = viewGroup.Select(x => x.Invoice).ToList();
+                object model = orderedInvoices.Count == 1 ? groupInvoices[0] : groupInvoices;
+                htmlParts.Add(await RenderViewInStoreScopeAsync(viewGroup.First().Context, viewGroup.Key.ViewPath, model, ct));
+            }
+
+            var html = string.Join(HtmlDocumentSeparator, htmlParts);
             var htmlName = orderedInvoices.Count == 1
                 ? $"{SanitizeFileName(effectiveAlias)}-{SanitizeFileName(orderedInvoices[0].InvoiceNumber)}.html"
                 : $"{SanitizeFileName(effectiveAlias)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.html";
@@ -197,12 +250,11 @@ public class PdfOrderDocumentRenderer(
             };
         }
 
-        var (storeName, storeAddress) = await GetStoreBrandingAsync(ct);
         var bundleLookup = await BuildBundleExplosionLookupAsync(orderedInvoices, ct);
 
         if (string.Equals(effectiveAlias, DocumentTemplateService.PickListPdfAlias, StringComparison.OrdinalIgnoreCase))
         {
-            return RenderPickListPdf(orderedInvoices, warehouseNames, storeName, storeAddress, bundleLookup);
+            return RenderPickListPdf(orderedInvoices, warehouseNames, ContextFor, bundleLookup);
         }
 
         if (string.Equals(effectiveAlias, DocumentTemplateService.PackingSlipPdfAlias, StringComparison.OrdinalIgnoreCase))
@@ -219,13 +271,14 @@ public class PdfOrderDocumentRenderer(
             using var slipDoc = pdfService.CreateDocument("Packing Slips");
             for (var i = 0; i < slipPairs.Count; i++)
             {
+                var slipContext = ContextFor(slipPairs[i].Invoice);
                 DrawPackingSlipPage(
                     slipDoc,
                     slipPairs[i].Invoice,
                     slipPairs[i].Order,
                     warehouseNames,
-                    storeName,
-                    storeAddress,
+                    slipContext.StoreName,
+                    slipContext.StoreAddress,
                     hidePrices: parameters.HidePrices,
                     pageNumber: i + 1,
                     totalPages: slipPairs.Count,
@@ -252,7 +305,8 @@ public class PdfOrderDocumentRenderer(
 
         for (var i = 0; i < orderedInvoices.Count; i++)
         {
-            DrawInvoicePage(document, orderedInvoices[i], storeName, storeAddress, pageNumber: i + 1, totalPages: orderedInvoices.Count);
+            var invoiceContext = ContextFor(orderedInvoices[i]);
+            DrawInvoicePage(document, orderedInvoices[i], invoiceContext.StoreName, invoiceContext.StoreAddress, pageNumber: i + 1, totalPages: orderedInvoices.Count);
         }
 
         var fileName = orderedInvoices.Count == 1
@@ -339,18 +393,42 @@ public class PdfOrderDocumentRenderer(
             var totalsX = page.Width.Point - pdfService.Margins.Right - 180;
             var valuesX = totalsX + 95;
 
+            var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
+            var effectiveSubTotal = invoice.SubTotal;
+            var effectiveDiscount = invoice.Discount;
+            if (InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice) &&
+                invoice.PricesIncludeTax &&
+                invoice.AdjustedSubTotal < invoice.SubTotal)
+            {
+                var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
+                var rawShippingDiscount = allInvoiceLines
+                    .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
+                    .Sum(li => Math.Abs(li.Amount));
+                var rawPaymentFeeDiscount = allInvoiceLines
+                    .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
+                    .Sum(li => Math.Abs(li.Amount));
+                var nonProductDiscount = Math.Min(rawPaymentFeeDiscount, invoice.Discount) +
+                    (shippingTotal > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoice.Discount - Math.Min(rawPaymentFeeDiscount, invoice.Discount))) : 0m);
+                (effectiveSubTotal, effectiveDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
+                    invoice.SubTotal,
+                    invoice.Discount,
+                    invoice.AdjustedSubTotal,
+                    nonProductDiscount,
+                    currencyCode,
+                    currencyService);
+            }
+
             pdfService.DrawText(graphics, "Subtotal:", totalsX, y);
-            pdfService.DrawText(graphics, FormatMoney(invoice.SubTotal, symbol, currencyCode), valuesX, y);
+            pdfService.DrawText(graphics, FormatMoney(effectiveSubTotal, symbol, currencyCode), valuesX, y);
             y += 16;
 
-            if (invoice.Discount > 0m)
+            if (effectiveDiscount > 0m)
             {
                 pdfService.DrawText(graphics, "Discount:", totalsX, y);
-                pdfService.DrawText(graphics, $"-{FormatMoney(invoice.Discount, symbol, currencyCode)}", valuesX, y);
+                pdfService.DrawText(graphics, $"-{FormatMoney(effectiveDiscount, symbol, currencyCode)}", valuesX, y);
                 y += 16;
             }
 
-            var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
             if (shippingTotal > 0m)
             {
                 pdfService.DrawText(graphics, "Shipping:", totalsX, y);
@@ -529,8 +607,7 @@ public class PdfOrderDocumentRenderer(
     private RenderedDocumentResult RenderPickListPdf(
         List<Invoice> invoices,
         Dictionary<Guid, string> warehouseNames,
-        string storeName,
-        string? storeAddress,
+        Func<Invoice, StoreDocumentContext> contextFor,
         Dictionary<Guid, List<BundleExplosionLine>>? bundleLookup = null)
     {
         var warehouseGroups = invoices
@@ -546,6 +623,7 @@ public class PdfOrderDocumentRenderer(
         {
             var group = warehouseGroups[i];
             var warehouseName = warehouseNames.GetValueOrDefault(group.Key, "Default Warehouse");
+            var (storeName, storeAddress) = ResolveSharedBranding(group.Select(x => contextFor(x.Invoice)));
             var (page, graphics) = pdfService.AddPage(document);
             using (graphics)
             {
@@ -666,6 +744,57 @@ public class PdfOrderDocumentRenderer(
         var all = await documentTemplateService.GetAllAsync(DocumentTemplateType.Print, ct);
         return all.FirstOrDefault(t => t.IsEnabled && t.IsDefault)
             ?? all.FirstOrDefault(t => t.IsEnabled);
+    }
+
+    /// <summary>
+    /// Resolves the print template and legal branding of a document inside its owning store's scope.
+    /// The scope is entered synchronously in this method (AsyncLocal state does not flow back out of an awaited
+    /// helper) and released before any drawing happens.
+    /// </summary>
+    private async Task<StoreDocumentContext> ResolveStoreDocumentContextAsync(
+        Guid? entityStoreId,
+        Func<Task<DocumentTemplate?>> resolveTemplate,
+        CancellationToken ct)
+    {
+        var scopeTarget = await storeContext.ResolveStoreScopeTargetAsync(entityStoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(scopeTarget);
+
+        var template = await resolveTemplate();
+        var (storeName, storeAddress) = await GetStoreBrandingAsync(ct);
+        return new StoreDocumentContext(scopeTarget, template, storeName, storeAddress);
+    }
+
+    /// <summary>
+    /// Renders a custom Razor print view inside the document's owning store scope, because custom views can read
+    /// store settings while they render.
+    /// </summary>
+    private async Task<string> RenderViewInStoreScopeAsync(
+        StoreDocumentContext documentContext,
+        string viewPath,
+        object model,
+        CancellationToken ct)
+    {
+        using var storeScope = storeContext.BeginResolvedStoreScope(documentContext.ScopeTarget);
+        return await razorViewRenderer!.RenderAsync(viewPath, model, ct);
+    }
+
+    private string? TryGetRazorHtmlViewPath(DocumentTemplate? template) =>
+        razorViewRenderer != null &&
+        template is { OutputFormat: DocumentOutputFormat.Html } &&
+        !string.IsNullOrWhiteSpace(template.ViewPath)
+            ? template.ViewPath
+            : null;
+
+    /// <summary>
+    /// A consolidated pick-list page can span stores that share a warehouse: name every store on it and only
+    /// print an address when it is unambiguous.
+    /// </summary>
+    private static (string StoreName, string? StoreAddress) ResolveSharedBranding(IEnumerable<StoreDocumentContext> contexts)
+    {
+        var brandings = contexts.Select(c => (c.StoreName, c.StoreAddress)).Distinct().ToList();
+        return brandings.Count == 1
+            ? brandings[0]
+            : (string.Join(" / ", brandings.Select(b => b.StoreName).Distinct()), null);
     }
 
     private async Task<(string StoreName, string? StoreAddress)> GetStoreBrandingAsync(CancellationToken ct)

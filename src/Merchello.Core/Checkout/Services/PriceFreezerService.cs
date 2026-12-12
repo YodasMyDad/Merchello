@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -7,6 +8,7 @@ using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -144,13 +146,23 @@ public class PriceFreezerService(
                         StorePricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? parameters.Basket.PricesIncludeTax
                     }, cancellationToken);
 
+                    if (resolved.MarketId.HasValue || resolved.PriceListId.HasValue)
+                    {
+                        parameters.Basket.MarketId = resolved.MarketId;
+                        parameters.Basket.PricesIncludeTax = resolved.PricesIncludeTax;
+                        var protectedData = parameters.Basket.GetProtectedExtendedData();
+                        protectedData[Constants.ExtendedDataKeys.PricesIncludeTaxOverride] = resolved.PricesIncludeTax ? "true" : "false";
+                        parameters.Basket.SetProtectedExtendedData(protectedData);
+                    }
+
                     if (resolved.IsFixedPresentmentOverride &&
                         string.Equals(resolved.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase))
                     {
-                        item.PresentmentUnitPriceOverride = resolved.UnitPrice;
-                        item.PriceListId = resolved.PriceListId;
                         if (string.Equals(storeCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
                         {
+                            item.PresentmentUnitPriceOverride = resolved.UnitPrice;
+                            item.PriceListId = resolved.PriceListId;
+                            item.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                             item.Amount = resolved.UnitPrice;
                         }
                         else if (exchangeRateCache != null)
@@ -158,17 +170,34 @@ public class PriceFreezerService(
                             var presentmentToStore = await exchangeRateCache.GetRateAsync(targetCurrency, storeCurrency, cancellationToken);
                             if (presentmentToStore is > 0m)
                             {
+                                item.PresentmentUnitPriceOverride = resolved.UnitPrice;
+                                item.PriceListId = resolved.PriceListId;
+                                item.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                                 var converted = resolved.UnitPrice * presentmentToStore.Value;
                                 item.Amount = currencyService != null
                                     ? currencyService.Round(converted, storeCurrency)
                                     : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
                             }
+                            else
+                            {
+                                // FX unavailable: do not leave a foreign fixed override paired with unconverted live store price.
+                                item.PresentmentUnitPriceOverride = null;
+                                item.PriceListId = null;
+                                item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                            }
+                        }
+                        else
+                        {
+                            item.PresentmentUnitPriceOverride = null;
+                            item.PriceListId = null;
+                            item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
                         }
                     }
                     else
                     {
                         item.PresentmentUnitPriceOverride = null;
                         item.PriceListId = null;
+                        item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
                     }
                 }
             }

@@ -1,4 +1,5 @@
 using Merchello.Core;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Web.Common;
@@ -175,4 +176,10 @@ public static class StorefrontSiteHelper
         var trimmed = pathPrefix.Trim().Trim('/');
         return string.IsNullOrEmpty(trimmed) ? string.Empty : "/" + trimmed;
     }
+
+    public static bool IsValidCssHexColor(string? value) =>
+        ProductInputValidation.IsValidCssHexColor(value);
+
+    public static string SanitizeCssHexColor(string? value, string fallback = ProductInputValidation.DefaultFallbackHexColor) =>
+        ProductInputValidation.SanitizeCssHexColor(value, fallback);
 }

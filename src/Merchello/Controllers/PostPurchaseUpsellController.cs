@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Services.Interfaces;
@@ -37,7 +38,8 @@ public class PostPurchaseUpsellController(
     ILogger<PostPurchaseUpsellController> logger,
     ICheckoutPaymentGuardService? guardService = null,
     IMediaUrlResolver? mediaUrlResolver = null,
-    IStoreContext? storeContext = null) : ControllerBase
+    IStoreContext? storeContext = null,
+    IRateLimiter? rateLimiter = null) : ControllerBase
 {
     /// <summary>
     /// Get available post-purchase upsells for an invoice.
@@ -46,6 +48,10 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchaseUpsellsDto>> GetUpsells(
         Guid invoiceId, CancellationToken ct)
     {
+        var rateLimited = CheckRateLimit("get", invoiceId, maxPerIp: 60, maxPerInvoice: 30, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+            return rateLimited;
+
         if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
@@ -63,6 +69,10 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchasePreviewDto>> Preview(
         Guid invoiceId, [FromBody] PreviewPostPurchaseDto request, CancellationToken ct)
     {
+        var rateLimited = CheckRateLimit("preview", invoiceId, maxPerIp: 60, maxPerInvoice: 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+            return rateLimited;
+
         if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
@@ -85,6 +95,10 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchaseResultDto>> AddToOrder(
         Guid invoiceId, [FromBody] AddPostPurchaseUpsellDto request, CancellationToken ct)
     {
+        var rateLimited = CheckRateLimit("add", invoiceId, maxPerIp: 30, maxPerInvoice: 10, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+            return rateLimited;
+
         if (!await IsAuthorizedForInvoiceAsync(invoiceId, requireAuthenticatedOwner: true, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
@@ -109,11 +123,52 @@ public class PostPurchaseUpsellController(
     [HttpPost("{invoiceId:guid}/skip")]
     public async Task<ActionResult> Skip(Guid invoiceId, CancellationToken ct)
     {
+        var rateLimited = CheckRateLimit("skip", invoiceId, maxPerIp: 30, maxPerInvoice: 10, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+            return rateLimited;
+
         if (!await IsAuthorizedForInvoiceAsync(invoiceId, ct))
             return StatusCode(StatusCodes.Status403Forbidden, "You do not have permission to access this post-purchase session.");
 
         var result = await postPurchaseService.SkipUpsellsAsync(invoiceId, ct);
         return result.Success ? NoContent() : BadRequest(result.ErrorMessage);
+    }
+
+    private ActionResult? CheckRateLimit(string action, Guid invoiceId, int maxPerIp, int maxPerInvoice, TimeSpan window)
+    {
+        if (rateLimiter == null)
+        {
+            return null;
+        }
+
+        var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+        var ipLimit = rateLimiter.TryAcquire($"post-purchase-ip:{action}:{clientIp}", maxPerIp, window);
+        if (!ipLimit.IsAllowed)
+        {
+            logger.LogWarning("Post-purchase {Action} IP rate limit exceeded for IP {ClientIp}", action, clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                success = false,
+                errorMessage = "Too many requests. Please try again later."
+            });
+        }
+
+        var invoiceLimit = rateLimiter.TryAcquire($"post-purchase:{action}:{clientIp}:{invoiceId}", maxPerInvoice, window);
+        if (!invoiceLimit.IsAllowed)
+        {
+            logger.LogWarning(
+                "Post-purchase {Action} rate limit exceeded for invoice {InvoiceId} from IP {ClientIp}",
+                action,
+                invoiceId,
+                clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                success = false,
+                errorMessage = "Too many requests. Please try again later."
+            });
+        }
+
+        return null;
     }
 
     private Task<bool> IsAuthorizedForInvoiceAsync(Guid invoiceId, CancellationToken ct)

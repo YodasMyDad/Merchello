@@ -1,3 +1,4 @@
+using Merchello.Core.Products.Extensions;
 using Merchello.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
@@ -20,6 +21,13 @@ public class MerchelloProductController(
 #pragma warning restore CS9107
 {
     /// <summary>
+    /// Validates that a product view alias is a safe single view-file name (no path separators, <c>..</c>, <c>:</c>,
+    /// leading <c>~</c> or control characters; at most 200 characters). Same rule as product saves
+    /// (<see cref="ProductInputValidation.IsValidViewAlias"/>).
+    /// </summary>
+    public static bool IsValidViewAlias(string? viewAlias) => ProductInputValidation.IsValidViewAlias(viewAlias);
+
+    /// <summary>
     /// Renders the product view using the ViewAlias from ProductRoot.
     /// Falls back to Umbraco's 404 page if the view is not found.
     /// </summary>
@@ -32,6 +40,10 @@ public class MerchelloProductController(
         }
 
         var viewPath = ResolveViewPath(product);
+        if (string.IsNullOrWhiteSpace(viewPath))
+        {
+            return NotFound();
+        }
 
         // Check if the view exists - if not, fall back to Umbraco's 404 handling
         // Use GetView for absolute paths (~/), FindView is for view name lookups
@@ -68,10 +80,19 @@ public class MerchelloProductController(
     /// Resolves the view path for the product. Override to customize view resolution logic.
     /// </summary>
     /// <param name="product">The MerchelloPublishedProduct from route hijacking</param>
-    /// <returns>The view path (e.g., ~/Views/Products/Gallery.cshtml)</returns>
+    /// <returns>The view path (e.g., ~/Views/Products/Gallery.cshtml), or empty string if the alias is invalid</returns>
     protected virtual string ResolveViewPath(MerchelloPublishedProduct product)
     {
-        var viewAlias = product.ViewAlias ?? "Default";
+        var viewAlias = string.IsNullOrWhiteSpace(product.ViewAlias) ? "Default" : product.ViewAlias.Trim();
+        if (!IsValidViewAlias(viewAlias))
+        {
+            logger.LogWarning(
+                "Rejected invalid ViewAlias '{ViewAlias}' for product {ProductName}",
+                product.ViewAlias,
+                product.Name);
+            return string.Empty;
+        }
+
         return $"~/Views/Products/{viewAlias}.cshtml";
     }
 }

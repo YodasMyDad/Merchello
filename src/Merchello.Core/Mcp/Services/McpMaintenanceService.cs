@@ -12,6 +12,7 @@ public class McpMaintenanceService(
     public async Task<McpMaintenanceResult> RunCleanupAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
+        var cutoff1Hour = now.AddHours(-1);
         var cutoff24Hours = now.AddHours(-24);
         var cutoff90Days = now.AddDays(-90);
 
@@ -22,6 +23,14 @@ public class McpMaintenanceService(
                 .Where(p => p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc <= now)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(p => p.Status, McpProposalStatus.Expired)
+                    .SetProperty(p => p.DateUpdatedUtc, now), ct);
+
+            // Reconcile proposals left stuck in Executing (e.g. abrupt host crash/disconnect) so they can also be scrubbed after 90 days.
+            var abandonedExecuting = await db.McpActionProposals
+                .Where(p => p.Status == McpProposalStatus.Executing && p.DateUpdatedUtc <= cutoff1Hour)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Status, McpProposalStatus.Failed)
+                    .SetProperty(p => p.ErrorCode, "execution_abandoned")
                     .SetProperty(p => p.DateUpdatedUtc, now), ct);
 
             var deletedAuthRequests = await db.McpOAuthAuthorizeRequests
@@ -47,13 +56,25 @@ public class McpMaintenanceService(
                             g.RefreshTokenExpiresAtUtc <= cutoff90Days)
                 .ExecuteDeleteAsync(ct);
 
+            // Prune orphaned DCR OAuth clients older than 90 days with no active grants or live authorize requests.
+            var purgedClients = await db.McpOAuthClients
+                .Where(c => c.DateCreatedUtc <= cutoff90Days &&
+                            !db.McpOAuthGrants.Any(g => g.ClientId == c.ClientId &&
+                                                        g.RevokedAtUtc == null &&
+                                                        g.RefreshTokenExpiresAtUtc > now) &&
+                            !db.McpOAuthAuthorizeRequests.Any(r => r.ClientId == c.ClientId &&
+                                                                   r.ExpiresAtUtc > now))
+                .ExecuteDeleteAsync(ct);
+
             return new McpMaintenanceResult
             {
                 ExpiredProposalsCount = expiredProposals,
                 DeletedAuthorizeRequestsCount = deletedAuthRequests,
                 DeletedAuthCodesCount = deletedAuthCodes,
                 ScrubbedProposalPayloadsCount = scrubbedProposals,
-                PurgedGrantsCount = purgedGrants
+                PurgedGrantsCount = purgedGrants,
+                AbandonedExecutingProposalsCount = abandonedExecuting,
+                PurgedClientsCount = purgedClients
             };
         });
         scope.Complete();

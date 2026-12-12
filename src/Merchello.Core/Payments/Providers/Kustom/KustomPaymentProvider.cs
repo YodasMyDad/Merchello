@@ -222,12 +222,14 @@ public class KustomPaymentProvider(
             var (country, locale) = ResolvePurchaseCountryAndLocale(currency, request.BillingCountryCode, request.Locale);
             var invoiceRef = request.InvoiceId.ToString("N");
             var (orderLines, orderTaxMinor) = BuildOrderLinesAndTax(request, invoiceRef, currency, minorAmount);
-            var cancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
+            var baseReturnUrl = BuildReturnUrl(request.ReturnUrl, request.InvoiceId);
+            var rawCancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
+            var cancelUrl = BuildReturnUrl(rawCancelUrl, request.InvoiceId);
 
-            var confirmationUrl = AppendQueryParam(request.ReturnUrl, "kustom_order_id", "{checkout.order.id}", encodeValue: false);
+            var confirmationUrl = AppendQueryParam(baseReturnUrl, "kustom_order_id", "{checkout.order.id}", encodeValue: false);
             var pushUrl = !string.IsNullOrWhiteSpace(request.WebhookUrl)
                 ? BuildPushUrl(request.WebhookUrl, invoiceRef, config.WebhookSecret)
-                : request.ReturnUrl;
+                : baseReturnUrl;
 
             // Step 1: Create Kustom Checkout v3 order
             var orderPayload = new
@@ -242,7 +244,7 @@ public class KustomPaymentProvider(
                 merchant_urls = new
                 {
                     terms = string.IsNullOrWhiteSpace(config.TermsUrl) ? request.ReturnUrl : config.TermsUrl,
-                    checkout = request.ReturnUrl,
+                    checkout = baseReturnUrl,
                     confirmation = confirmationUrl,
                     push = pushUrl
                 }
@@ -278,7 +280,7 @@ public class KustomPaymentProvider(
             // Step 2: Chain Kustom HPP session to obtain a genuine hosted redirect_url
             var hppMerchantUrls = new Dictionary<string, object?>
             {
-                ["success"] = AppendQueryParam(request.ReturnUrl, "kustomOrderId", orderId, encodeValue: true),
+                ["success"] = AppendQueryParam(baseReturnUrl, "kustomOrderId", orderId, encodeValue: true),
                 ["cancel"] = cancelUrl,
                 ["back"] = cancelUrl,
                 ["failure"] = cancelUrl,
@@ -754,6 +756,16 @@ public class KustomPaymentProvider(
                 ? inv
                 : null;
 
+            var effectiveEvent = !string.IsNullOrWhiteSpace(eventName) ? eventName.Trim().ToUpperInvariant() : hppStatus.Trim().ToUpperInvariant();
+            var eventType = effectiveEvent switch
+            {
+                "ORDER_CAPTURED" or "CHECKOUT_COMPLETE" or "ORDER_AUTHORIZED" or "COMPLETED" => WebhookEventType.PaymentCompleted,
+                "ORDER_REFUNDED" => WebhookEventType.RefundCompleted,
+                "ORDER_CANCELLED" or "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
+                "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" or "FAILED" => WebhookEventType.PaymentFailed,
+                _ => WebhookEventType.Unknown
+            };
+
             string? authoritativeOrderStatus = null;
             long? authoritativeOrderMinor = null;
             long? authoritativeCapturedMinor = null;
@@ -785,20 +797,54 @@ public class KustomPaymentProvider(
                         await AcknowledgeOrderAsync(config, orderId, cancellationToken);
                     }
                 }
+                else if (eventType == WebhookEventType.PaymentCompleted)
+                {
+                    logger.LogWarning(
+                        "Failing closed on Kustom {Event} webhook for order {OrderId}: authoritative order lookup failed ({Error}).",
+                        effectiveEvent,
+                        orderId,
+                        order.ErrorMessage);
+                    return WebhookProcessingResult.Failure(
+                        $"Failed to verify authoritative Kustom order state: {order.ErrorMessage ?? "API lookup failed."}");
+                }
             }
-
-            var effectiveEvent = !string.IsNullOrWhiteSpace(eventName) ? eventName.Trim().ToUpperInvariant() : hppStatus.Trim().ToUpperInvariant();
-            var eventType = effectiveEvent switch
-            {
-                "ORDER_CAPTURED" or "CHECKOUT_COMPLETE" or "ORDER_AUTHORIZED" or "COMPLETED" => WebhookEventType.PaymentCompleted,
-                "ORDER_REFUNDED" => WebhookEventType.RefundCompleted,
-                "ORDER_CANCELLED" or "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
-                "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" or "FAILED" => WebhookEventType.PaymentFailed,
-                _ => WebhookEventType.Unknown
-            };
 
             var resolvedCurrency = currency ?? "SEK";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
+
+            // Fail closed when authoritative order status contradicts a PaymentCompleted event
+            if (eventType == WebhookEventType.PaymentCompleted && !string.IsNullOrEmpty(upperOrderStatus))
+            {
+                if (upperOrderStatus is "CANCELLED" or "EXPIRED")
+                {
+                    logger.LogWarning(
+                        "Remapping Kustom {Event} webhook for order {OrderId} to PaymentCancelled because authoritative status is {Status}.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                    eventType = WebhookEventType.PaymentCancelled;
+                }
+                else if (upperOrderStatus is "REJECTED" or "FAILED" or "STOPPED")
+                {
+                    logger.LogWarning(
+                        "Remapping Kustom {Event} webhook for order {OrderId} to PaymentFailed because authoritative status is {Status}.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                    eventType = WebhookEventType.PaymentFailed;
+                }
+                else if (upperOrderStatus is not ("AUTHORIZED" or "PART_CAPTURED" or "CAPTURED" or "CHECKOUT_COMPLETE"))
+                {
+                    logger.LogWarning(
+                        "Rejecting Kustom {Event} webhook for order {OrderId}: authoritative status '{Status}' does not confirm payment.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                    return WebhookProcessingResult.Failure(
+                        $"Kustom order status '{upperOrderStatus}' does not confirm payment completion.");
+                }
+            }
+
             var isCaptured = upperOrderStatus is "CAPTURED" or "PART_CAPTURED" ||
                              (string.IsNullOrEmpty(upperOrderStatus) && effectiveEvent == "ORDER_CAPTURED");
 
@@ -1272,6 +1318,42 @@ public class KustomPaymentProvider(
         }
 
         return pushUrl;
+    }
+
+    private string BuildReturnUrl(string url, Guid invoiceId)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return url;
+        }
+
+        var fragment = string.Empty;
+        var basePart = url;
+        var hashIndex = url.IndexOf('#');
+        if (hashIndex >= 0 && url.IndexOf('?', hashIndex) < 0)
+        {
+            basePart = url[..hashIndex];
+            fragment = url[hashIndex..];
+        }
+
+        var queryParts = new List<string>(2);
+        if (!basePart.Contains("invoiceId=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"invoiceId={invoiceId}");
+        }
+
+        if (!basePart.Contains("provider=", StringComparison.OrdinalIgnoreCase))
+        {
+            queryParts.Add($"provider={Uri.EscapeDataString(Metadata.Alias)}");
+        }
+
+        if (queryParts.Count == 0)
+        {
+            return url;
+        }
+
+        var separator = basePart.Contains('?') ? "&" : "?";
+        return $"{basePart}{separator}{string.Join("&", queryParts)}{fragment}";
     }
 
     private static string AppendQueryParam(string url, string key, string value, bool encodeValue)

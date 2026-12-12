@@ -192,12 +192,15 @@ public class AbandonedCheckoutApiController(
             }).ToList();
         }
 
-        // Include existing valid recovery link without rotating token
+        // Include existing valid recovery link without mutating DB state or rotating token
         if (checkout.Status is AbandonedCheckoutStatus.Abandoned or AbandonedCheckoutStatus.Recovered &&
             checkout.BasketId.HasValue &&
-            (checkout.RecoveryTokenExpiresUtc == null || checkout.RecoveryTokenExpiresUtc > DateTime.UtcNow))
+            !string.IsNullOrWhiteSpace(checkout.RecoveryToken) &&
+            checkout.RecoveryTokenExpiresUtc.HasValue &&
+            checkout.RecoveryTokenExpiresUtc.Value > DateTime.UtcNow)
         {
-            dto.RecoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, forceRegenerate: false, ct);
+            var existingLinkTask = abandonedCheckoutService.GetExistingRecoveryLinkAsync(id, ct);
+            dto.RecoveryLink = existingLinkTask != null ? await existingLinkTask : null;
         }
 
         return Ok(dto);
@@ -243,7 +246,13 @@ public class AbandonedCheckoutApiController(
             return BadRequest(new { message = "The basket for this checkout no longer exists." });
         }
 
-        var recoveryLink = await abandonedCheckoutService.GenerateRecoveryLinkAsync(id, forceRegenerate: false, ct);
+        var existingLinkTask = abandonedCheckoutService.GetExistingRecoveryLinkAsync(id, ct);
+        var recoveryLink = existingLinkTask != null ? await existingLinkTask : null;
+        if (string.IsNullOrEmpty(recoveryLink))
+        {
+            return NotFound(new { message = "No active recovery link exists for this checkout. Regenerate the link to issue a new token." });
+        }
+
         return Ok(new RegenerateRecoveryLinkResultDto { RecoveryLink = recoveryLink });
     }
 

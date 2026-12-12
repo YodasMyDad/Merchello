@@ -739,6 +739,8 @@ export class MerchelloAddCustomItemModalElement extends UmbModalBaseElement<
           currencyCode: this.data?.currencyCode,
           shippingCountryCode: destination?.countryCode,
           shippingRegionCode: destination?.regionCode,
+          pricesIncludeTax: this.data?.pricesIncludeTax,
+          isTaxExempt: this.data?.isTaxExempt,
         });
 
         if (!this.isConnected || requestId !== this._taxPreviewRequestId) return;

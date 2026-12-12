@@ -43,7 +43,7 @@ for (const adapter of adapters) {
       },
       outDir: resolve(clientRoot, "../wwwroot/App_Plugins/Merchello/js/checkout/adapters"),
       emptyOutDir: false,
-      sourcemap: true,
+      sourcemap: process.env.MERCHELLO_SOURCEMAPS === "true",
       minify: "esbuild",
       rollupOptions: {
         external: [],

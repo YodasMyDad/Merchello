@@ -34,10 +34,38 @@ public class SigningKeyStore(
     private string? _currentKeyId;
     private DateTimeOffset _currentKeyIdLoadedAt;
     private volatile bool _initialized;
+    private volatile bool _cacheInvalidated;
     private volatile bool _disposed;
 
     /// <summary>
-    /// Clears in-memory cached key material so subsequent operations reload from the database.
+    /// Asynchronously clears in-memory cached key material so subsequent operations reload from the database.
+    /// </summary>
+    public async Task ClearCacheAsync(CancellationToken ct = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _keyLock.WaitAsync(ct);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ClearStateLocked();
+        }
+        finally
+        {
+            _keyLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Clears in-memory cached key material so subsequent operations reload from the database
+    /// without blocking the calling thread if an async operation currently holds the key lock.
     /// </summary>
     public void ClearCache()
     {
@@ -46,7 +74,14 @@ public class SigningKeyStore(
             return;
         }
 
-        _keyLock.Wait();
+        _cacheInvalidated = true;
+        _initialized = false;
+
+        if (!_keyLock.Wait(0))
+        {
+            return;
+        }
+
         try
         {
             if (_disposed)
@@ -54,14 +89,28 @@ public class SigningKeyStore(
                 return;
             }
 
-            ClearKeyParametersCacheLocked();
-            _currentKeyId = null;
-            _currentKeyIdLoadedAt = default;
-            _initialized = false;
+            ClearStateLocked();
         }
         finally
         {
             _keyLock.Release();
+        }
+    }
+
+    private void ClearStateLocked()
+    {
+        ClearKeyParametersCacheLocked();
+        _currentKeyId = null;
+        _currentKeyIdLoadedAt = default;
+        _initialized = false;
+        _cacheInvalidated = false;
+    }
+
+    private void ConsumePendingCacheInvalidationLocked()
+    {
+        if (_cacheInvalidated)
+        {
+            ClearStateLocked();
         }
     }
 
@@ -83,7 +132,7 @@ public class SigningKeyStore(
                 return;
             }
 
-            ClearKeyParametersCacheLocked();
+            ClearStateLocked();
             _disposed = true;
         }
         finally
@@ -96,7 +145,7 @@ public class SigningKeyStore(
     }
 
     /// <summary>
-    /// Synchronously clears cached key material and disposes synchronization primitives.
+    /// Synchronously clears cached key material and disposes synchronization primitives using a bounded wait.
     /// </summary>
     public void Dispose()
     {
@@ -105,16 +154,18 @@ public class SigningKeyStore(
             return;
         }
 
-        _keyLock.Wait();
+        _disposed = true;
+        _cacheInvalidated = true;
+
+        if (!_keyLock.Wait(TimeSpan.FromSeconds(2)))
+        {
+            GC.SuppressFinalize(this);
+            return;
+        }
+
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            ClearKeyParametersCacheLocked();
-            _disposed = true;
+            ClearStateLocked();
         }
         finally
         {
@@ -201,6 +252,7 @@ public class SigningKeyStore(
         await _keyLock.WaitAsync(ct);
         try
         {
+            ConsumePendingCacheInvalidationLocked();
             var now = DateTimeOffset.UtcNow;
             if (!string.IsNullOrEmpty(_currentKeyId) && now - _currentKeyIdLoadedAt < CurrentKeyCacheTtl)
             {
@@ -381,6 +433,7 @@ public class SigningKeyStore(
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            ConsumePendingCacheInvalidationLocked();
 
             if (_keyParametersCache.TryGetValue(keyId, out var cachedEntry))
             {
@@ -426,7 +479,7 @@ public class SigningKeyStore(
 
     private async Task EnsureInitializedAsync(CancellationToken ct = default)
     {
-        if (_initialized)
+        if (_initialized && !_cacheInvalidated)
         {
             return;
         }
@@ -434,6 +487,7 @@ public class SigningKeyStore(
         await _keyLock.WaitAsync(ct);
         try
         {
+            ConsumePendingCacheInvalidationLocked();
             if (_initialized)
             {
                 return;

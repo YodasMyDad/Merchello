@@ -134,6 +134,9 @@ public class PostPurchaseUpsellService(
         if (invoice == null)
             return OperationResult<bool>.Fail("Invoice not found.");
 
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
         if (invoice.IsDeleted || invoice.IsCancelled)
             return OperationResult<bool>.Fail("Post-purchase upsells cannot be initialized for a cancelled or deleted invoice.");
 
@@ -715,9 +718,10 @@ public class PostPurchaseUpsellService(
         if (chargeAmount <= 0)
             return OperationResult<PostPurchaseResultDto>.Fail("Nothing to charge.");
 
-        // Always use a server-deterministic idempotency key bound to saved method + charge amount
-        // so double-clicks cannot trigger duplicate charges while switching cards after a decline succeeds.
-        var idempotencyKey = $"pp:{parameters.InvoiceId:N}:{parameters.UpsellRuleId:N}:{parameters.ProductId:N}:{parameters.Quantity}:{parameters.SavedPaymentMethodId:N}:{chargeAmount.ToString(CultureInfo.InvariantCulture)}";
+        // Always use a server-deterministic bounded idempotency key (<= 51 chars) bound to saved method + charge amount
+        // so double-clicks cannot trigger duplicate charges while remaining safe for SQL Server and external gateways.
+        var rawIdempotencyInput = $"pp:{parameters.InvoiceId:N}:{parameters.UpsellRuleId:N}:{parameters.ProductId:N}:{parameters.Quantity}:{parameters.SavedPaymentMethodId:N}:{chargeAmount.ToString(CultureInfo.InvariantCulture)}";
+        var idempotencyKey = $"pp:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawIdempotencyInput))).ToLowerInvariant()[..48]}";
 
         // Charge saved payment method
         var chargeResult = await savedPaymentMethodService.ChargeAsync(new ChargeSavedMethodParameters
@@ -740,7 +744,8 @@ public class PostPurchaseUpsellService(
         }
 
         var paymentResult = chargeResult.ResultObject;
-        if (!paymentResult.Success || paymentResult.Status != PaymentResultStatus.Completed)
+        if (!paymentResult.Success ||
+            paymentResult.Status is not (PaymentResultStatus.Completed or PaymentResultStatus.Authorized))
         {
             var statusError = paymentResult.ErrorMessage ??
                 (paymentResult.Status == PaymentResultStatus.Pending
@@ -776,6 +781,9 @@ public class PostPurchaseUpsellService(
                 Amount = recordedChargeAmount,
                 CurrencyCode = invoice.CurrencyCode,
                 Description = "Post-purchase upsell",
+                CaptureStatus = paymentResult.Status == PaymentResultStatus.Authorized
+                    ? PaymentCaptureStatus.Authorized
+                    : PaymentCaptureStatus.Captured,
                 SettlementCurrencyCode = paymentResult.SettlementCurrency,
                 SettlementExchangeRate = paymentResult.SettlementExchangeRate,
                 SettlementAmount = paymentResult.SettlementAmount,

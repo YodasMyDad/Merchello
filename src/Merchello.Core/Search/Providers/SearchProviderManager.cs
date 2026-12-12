@@ -236,7 +236,8 @@ public class SearchProviderManager(
             return false;
         }
 
-        var sensitiveKeys = match.GetConfigurationFields()
+        var fields = match.GetConfigurationFields();
+        var sensitiveKeys = fields
             .Where(f => f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
             .Select(f => f.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -251,13 +252,33 @@ public class SearchProviderManager(
         }
 
         snapshot.SettingsByKey.TryGetValue(match.Metadata.Key, out var existingConfig);
+
+        // Stored secrets must never be re-attached to a changed endpoint: when the target changes, every stored
+        // secret must be re-entered (a masked or blank secret field is refused rather than silently dropped).
+        var submittedValues = ToStringValues(merged);
+        var existingValues = existingConfig != null ? ToStringValues(existingConfig) : null;
+        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+            submittedValues,
+            existingValues,
+            fields.Where(f => string.Equals(f.FieldType, "url", StringComparison.OrdinalIgnoreCase)).Select(f => f.Key));
+        if (targetChanged &&
+            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(submittedValues, sensitiveKeys) ||
+             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(submittedValues, existingValues, sensitiveKeys)))
+        {
+            logger.LogWarning(
+                "Refused to save settings for search provider {ProviderKey}: credentials must be re-entered when changing the provider target host or endpoint URL.",
+                match.Metadata.Key);
+            return false;
+        }
+
+        var secretSource = targetChanged ? null : existingConfig;
         foreach (var sensitiveKey in sensitiveKeys)
         {
             var submitted = merged.GetValueOrDefault(sensitiveKey);
             if (string.IsNullOrWhiteSpace(submitted) || ProviderSettingsMaskingHelper.IsMaskedValue(submitted))
             {
-                if (existingConfig != null &&
-                    existingConfig.TryGetValue(sensitiveKey, out var existingSecret) &&
+                if (secretSource != null &&
+                    secretSource.TryGetValue(sensitiveKey, out var existingSecret) &&
                     !string.IsNullOrEmpty(existingSecret))
                 {
                     merged[sensitiveKey] = existingSecret;
@@ -342,6 +363,17 @@ public class SearchProviderManager(
         }
 
         return true;
+    }
+
+    private static Dictionary<string, string> ToStringValues(IEnumerable<KeyValuePair<string, string?>> values)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in values)
+        {
+            result[kvp.Key] = kvp.Value ?? string.Empty;
+        }
+
+        return result;
     }
 
     public void RefreshCache()

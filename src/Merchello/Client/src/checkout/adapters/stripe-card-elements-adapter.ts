@@ -19,6 +19,7 @@ import {
   isConfirmedStripePaymentIntentStatus,
   parseJsonResponse,
   renderAdapterError,
+  resolveAdapterCheckoutPath,
 } from "./_shared.js";
 
 let stripeInstance: StripeSdkClient | null = null;
@@ -51,7 +52,10 @@ function setError(message: string): void {
 
 function buildReturnUrl(invoiceId: string, options: PaymentSubmitOptions): string {
   const sdkConfig = (currentSession?.sdkConfiguration ?? {}) as { returnUrl?: string };
-  const base = options.returnUrl || sdkConfig.returnUrl || `${window.location.origin}/checkout/return`;
+  const base =
+    options.returnUrl ||
+    sdkConfig.returnUrl ||
+    `${window.location.origin}${resolveAdapterCheckoutPath("return")}`;
   try {
     const url = new URL(base, window.location.origin);
     if (invoiceId && !url.searchParams.has("invoiceId")) {

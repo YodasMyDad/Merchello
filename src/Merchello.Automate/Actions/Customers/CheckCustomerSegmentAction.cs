@@ -44,7 +44,7 @@ public sealed class CheckCustomerSegmentAction(
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
-        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, storeIdOrKey: null, async () =>
+        return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
             var segmentService = scope.ServiceProvider.GetRequiredService<ICustomerSegmentService>();
 

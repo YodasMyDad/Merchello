@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
@@ -7,6 +8,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Controllers;
@@ -20,6 +22,7 @@ namespace Merchello.Controllers;
 [ApiController]
 [Route("merchello/mcp")]
 [AllowAnonymous]
+[EnableRateLimiting("mcp")]
 public class McpEndpointController(
     IMcpOAuthService oauthService,
     IMcpRequestAuthenticator authenticator,
@@ -136,8 +139,9 @@ public class McpEndpointController(
             });
         }
 
-        if (Encoding.UTF8.GetByteCount(rawBody) > maxStandardBytes &&
-            !rawBody.Contains("\"stage_product_import\"", StringComparison.Ordinal))
+        var bodyBytes = Encoding.UTF8.GetBytes(rawBody);
+        if (bodyBytes.Length > maxStandardBytes &&
+            !IsStageProductImportToolCall(bodyBytes))
         {
             return StatusCode(StatusCodes.Status413PayloadTooLarge, new
             {
@@ -248,5 +252,130 @@ public class McpEndpointController(
         }
 
         return (Encoding.UTF8.GetString(ms.ToArray()), false);
+    }
+
+    internal static bool IsStageProductImportToolCall(ReadOnlySpan<byte> utf8Bytes)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(utf8Bytes, new JsonReaderOptions
+            {
+                CommentHandling = JsonCommentHandling.Disallow,
+                AllowTrailingCommas = false
+            });
+
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return false;
+            }
+
+            var isToolsCall = false;
+            var isStageProductImport = false;
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    break;
+                }
+
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    return false;
+                }
+
+                if (reader.ValueTextEquals("method"))
+                {
+                    if (!reader.Read())
+                    {
+                        return false;
+                    }
+
+                    isToolsCall = reader.TokenType == JsonTokenType.String &&
+                                  reader.ValueTextEquals("tools/call");
+                    if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                    {
+                        reader.Skip();
+                    }
+                }
+                else if (reader.ValueTextEquals("params"))
+                {
+                    if (!reader.Read())
+                    {
+                        return false;
+                    }
+
+                    if (reader.TokenType == JsonTokenType.StartObject)
+                    {
+                        isStageProductImport = false;
+                        while (reader.Read())
+                        {
+                            if (reader.TokenType == JsonTokenType.EndObject)
+                            {
+                                break;
+                            }
+
+                            if (reader.TokenType != JsonTokenType.PropertyName)
+                            {
+                                return false;
+                            }
+
+                            if (reader.ValueTextEquals("name"))
+                            {
+                                if (!reader.Read())
+                                {
+                                    return false;
+                                }
+
+                                isStageProductImport = reader.TokenType == JsonTokenType.String &&
+                                                       reader.ValueTextEquals("stage_product_import");
+                                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                                {
+                                    reader.Skip();
+                                }
+                            }
+                            else
+                            {
+                                if (!reader.Read())
+                                {
+                                    return false;
+                                }
+
+                                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                                {
+                                    reader.Skip();
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        isStageProductImport = false;
+                        if (reader.TokenType == JsonTokenType.StartArray)
+                        {
+                            reader.Skip();
+                        }
+                    }
+                }
+                else
+                {
+                    if (!reader.Read())
+                    {
+                        return false;
+                    }
+
+                    if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                    {
+                        reader.Skip();
+                    }
+                }
+            }
+
+            return isToolsCall && isStageProductImport;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }

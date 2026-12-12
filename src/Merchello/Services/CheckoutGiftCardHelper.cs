@@ -4,8 +4,10 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Services;
@@ -17,11 +19,6 @@ namespace Merchello.Services;
 /// </summary>
 internal static class CheckoutGiftCardHelper
 {
-    private static readonly SemaphoreSlim[] GiftCardInvoiceLocks =
-        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-
-    private static SemaphoreSlim GetGiftCardInvoiceLock(Guid invoiceId) =>
-        GiftCardInvoiceLocks[(invoiceId.GetHashCode() & int.MaxValue) % GiftCardInvoiceLocks.Length];
 
     internal sealed record RedeemedGiftCardEntry(
         Guid GiftCardId,
@@ -92,9 +89,7 @@ internal static class CheckoutGiftCardHelper
             return (false, invoice.Total, "Gift cards cannot be used to purchase other gift cards.");
         }
 
-        var invoiceLock = GetGiftCardInvoiceLock(invoice.Id);
-        await invoiceLock.WaitAsync(ct);
-        try
+        return await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
         {
             var existingPayments = (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, ct)).ToList();
             var currentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
@@ -108,7 +103,7 @@ internal static class CheckoutGiftCardHelper
             var remaining = currentStatus.BalanceDue;
             if (remaining <= 0m)
             {
-                return (true, 0m, null);
+                return (true, 0m, (string?)null);
             }
 
             // Track unrefunded gift-card payments already recorded on this invoice per GiftCardId
@@ -151,17 +146,58 @@ internal static class CheckoutGiftCardHelper
                     continue;
                 }
 
-                // Uncapped cards (MaxApplyAmount == null) automatically cover up to the full remaining balance
-                // (GiftCardService.RedeemAsync caps to the card's live CurrentBalance).
-                var targetForCard = gc.MaxApplyAmount is > 0m ? gc.MaxApplyAmount.Value : remaining;
                 var alreadyAppliedForCard = alreadyRedeemedByCard.GetValueOrDefault(gc.GiftCardId);
-                var remainingForCard = Math.Max(0m, targetForCard - alreadyAppliedForCard);
-                if (remainingForCard <= 0m)
+                decimal requested;
+
+                if (gc.MaxApplyAmount is > 0m)
+                {
+                    var remainingForCap = Math.Max(0m, gc.MaxApplyAmount.Value - alreadyAppliedForCard);
+                    if (remainingForCap <= 0m)
+                    {
+                        continue;
+                    }
+
+                    if (alreadyAppliedForCard > 0m)
+                    {
+                        // On 3DS/redirect retry, if this card was already drained on Attempt 1, skip cleanly.
+                        var liveCheck = await giftCardService.CheckBalanceAsync(gc.Code, gc.Pin, ct);
+                        if (!liveCheck.IsValid || liveCheck.CurrentBalance <= 0m)
+                        {
+                            continue;
+                        }
+
+                        requested = Math.Min(Math.Min(remainingForCap, remaining), liveCheck.CurrentBalance);
+                    }
+                    else
+                    {
+                        requested = Math.Min(remainingForCap, remaining);
+                    }
+                }
+                else
+                {
+                    if (alreadyAppliedForCard > 0m)
+                    {
+                        // Uncapped card was already applied on Attempt 1 (e.g., $30 card on $100 invoice before 3DS).
+                        // Check live balance first so a depleted card is strictly idempotent on retry rather than failing.
+                        var liveCheck = await giftCardService.CheckBalanceAsync(gc.Code, gc.Pin, ct);
+                        if (!liveCheck.IsValid || liveCheck.CurrentBalance <= 0m)
+                        {
+                            continue;
+                        }
+
+                        requested = Math.Min(remaining, liveCheck.CurrentBalance);
+                    }
+                    else
+                    {
+                        requested = remaining;
+                    }
+                }
+
+                if (requested <= 0m)
                 {
                     continue;
                 }
 
-                var requested = Math.Min(remainingForCard, remaining);
                 var txRef = $"gc-chk-{invoice.Id:N}-{gc.GiftCardId:N}-{attemptId}";
                 var redemption = await giftCardService.RedeemAsync(new RedeemGiftCardParameters
                 {
@@ -179,18 +215,29 @@ internal static class CheckoutGiftCardHelper
                     return (false, remaining, redemption.ErrorMessage ?? "Unable to redeem applied gift card.");
                 }
 
-                var paymentRecord = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
+                // The gift card debit has committed: recording its payment row must never be aborted by the
+                // request token, and a failure must still hand the redemption to the caller's compensation.
+                CrudResult<Payment> paymentRecord;
+                try
                 {
-                    InvoiceId = invoice.Id,
-                    ProviderAlias = Constants.PaymentProviders.Aliases.GiftCard,
-                    MethodAlias = Constants.PaymentProviders.Aliases.GiftCard,
-                    MethodDisplayName = $"Gift Card ({gc.MaskedCode})",
-                    TransactionId = $"gc:{redemption.GiftCard.Id:N}:{redemption.Transaction.Id:N}",
-                    IdempotencyKey = txRef,
-                    Amount = redemption.AmountRedeemed,
-                    CurrencyCode = invoice.CurrencyCode,
-                    CaptureStatus = PaymentCaptureStatus.Captured
-                }, ct);
+                    paymentRecord = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
+                    {
+                        InvoiceId = invoice.Id,
+                        ProviderAlias = Constants.PaymentProviders.Aliases.GiftCard,
+                        MethodAlias = Constants.PaymentProviders.Aliases.GiftCard,
+                        MethodDisplayName = $"Gift Card ({gc.MaskedCode})",
+                        TransactionId = $"gc:{redemption.GiftCard.Id:N}:{redemption.Transaction.Id:N}",
+                        IdempotencyKey = txRef,
+                        Amount = redemption.AmountRedeemed,
+                        CurrencyCode = invoice.CurrencyCode,
+                        CaptureStatus = PaymentCaptureStatus.Captured
+                    }, CancellationToken.None);
+                }
+                catch (Exception)
+                {
+                    redeemedTracker.Add(new RedeemedGiftCardEntry(redemption.GiftCard.Id, redemption.AmountRedeemed, null, txRef));
+                    return (false, remaining, "Failed to record gift card payment.");
+                }
 
                 if (!paymentRecord.Success)
                 {
@@ -206,12 +253,8 @@ internal static class CheckoutGiftCardHelper
                 remaining = Math.Max(0m, remaining - redemption.AmountRedeemed);
             }
 
-            return (true, remaining, null);
-        }
-        finally
-        {
-            invoiceLock.Release();
-        }
+            return (true, remaining, (string?)null);
+        }, ct);
     }
 
     internal static async Task CompensateRedeemedGiftCardsAsync(
@@ -227,67 +270,82 @@ internal static class CheckoutGiftCardHelper
             return;
         }
 
-        foreach (var entry in redeemedTracker)
+        await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
         {
-            // 1. Void the recorded gift-card Payment row on the invoice so BalanceDue is restored
-            //    and the invoice returns to Unpaid (never Refunded, which would block retry/supersede/expiry).
-            if (entry.PaymentId.HasValue)
+            foreach (var entry in redeemedTracker)
             {
-                try
+                // 1. Void the recorded gift-card Payment row FIRST and fail closed if voiding fails.
+                //    NEVER credit the gift card balance back while a Captured payment row stays active
+                //    on the invoice (which would create a free-money double-value state).
+                if (entry.PaymentId.HasValue)
                 {
-                    var voidPayment = await paymentService.VoidAuthorizationAsync(new VoidPaymentParameters
+                    var voidSucceeded = false;
+                    try
                     {
-                        PaymentId = entry.PaymentId.Value,
-                        Reason = "Automatic split-tender reversal after primary payment failed",
-                        IsManualVoid = true,
-                        AllowCapturedGiftCardReversal = true
-                    }, ct);
+                        var voidPayment = await paymentService.VoidAuthorizationAsync(new VoidPaymentParameters
+                        {
+                            PaymentId = entry.PaymentId.Value,
+                            Reason = "Automatic split-tender reversal after primary payment failed",
+                            IsManualVoid = true,
+                            AllowCapturedGiftCardReversal = true
+                        }, ct);
 
-                    if (!voidPayment.Success)
+                        if (voidPayment.Success)
+                        {
+                            voidSucceeded = true;
+                        }
+                        else
+                        {
+                            logger.LogCritical(
+                                "CRITICAL: Failed to reverse gift card payment row {PaymentId} ({Amount}) on invoice {InvoiceId}: {Error}. Aborting gift card balance restoration to prevent double-value state.",
+                                entry.PaymentId.Value,
+                                entry.Amount,
+                                invoiceId,
+                                voidPayment.Messages.FirstOrDefault()?.Message);
+                        }
+                    }
+                    catch (Exception ex)
                     {
-                        logger.LogError(
-                            "CRITICAL: Failed to reverse gift card payment row {PaymentId} ({Amount}) on invoice {InvoiceId}: {Error}",
+                        logger.LogCritical(
+                            ex,
+                            "CRITICAL: Exception reversing gift card payment row {PaymentId} ({Amount}) on invoice {InvoiceId}. Aborting gift card balance restoration to prevent double-value state.",
                             entry.PaymentId.Value,
                             entry.Amount,
-                            invoiceId,
-                            voidPayment.Messages.FirstOrDefault()?.Message);
+                            invoiceId);
                     }
+
+                    if (!voidSucceeded)
+                    {
+                        continue;
+                    }
+                }
+
+                // 2. Credit the gift card balance back idempotently using attempt-scoped TransactionReference
+                try
+                {
+                    await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
+                    {
+                        GiftCardId = entry.GiftCardId,
+                        Amount = entry.Amount,
+                        InvoiceId = invoiceId,
+                        PaymentId = entry.PaymentId,
+                        Description = "Automatic reversal after primary payment failed",
+                        TransactionReference = $"gc-comp-{entry.TransactionReference}",
+                        PerformedBy = "System"
+                    }, ct);
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(
+                    logger.LogCritical(
                         ex,
-                        "CRITICAL: Exception reversing gift card payment row {PaymentId} ({Amount}) on invoice {InvoiceId}",
-                        entry.PaymentId.Value,
+                        "CRITICAL: Failed to compensate gift card {GiftCardId} ({Amount}) after payment row {PaymentId} was voided on invoice {InvoiceId}",
+                        entry.GiftCardId,
                         entry.Amount,
+                        entry.PaymentId,
                         invoiceId);
                 }
             }
-
-            // 2. Credit the gift card balance back idempotently using attempt-scoped TransactionReference
-            try
-            {
-                await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
-                {
-                    GiftCardId = entry.GiftCardId,
-                    Amount = entry.Amount,
-                    InvoiceId = invoiceId,
-                    PaymentId = entry.PaymentId,
-                    Description = "Automatic reversal after primary payment failed",
-                    TransactionReference = $"gc-comp-{entry.TransactionReference}",
-                    PerformedBy = "System"
-                }, ct);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(
-                    ex,
-                    "CRITICAL: Failed to compensate gift card {GiftCardId} ({Amount}) after split-payment failure on invoice {InvoiceId}",
-                    entry.GiftCardId,
-                    entry.Amount,
-                    invoiceId);
-            }
-        }
+        }, ct);
     }
 
     internal static async Task CompensateUnpaidInvoiceGiftCardPaymentsAsync(
@@ -297,9 +355,7 @@ internal static class CheckoutGiftCardHelper
         Guid invoiceId,
         CancellationToken ct)
     {
-        var invoiceLock = GetGiftCardInvoiceLock(invoiceId);
-        await invoiceLock.WaitAsync(ct);
-        try
+        await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
         {
             // Never reverse gift cards on an invoice that is already fully settled/paid (e.g. 100% gift-card order)
             var currentInvoiceStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct);
@@ -361,10 +417,6 @@ internal static class CheckoutGiftCardHelper
             {
                 await CompensateRedeemedGiftCardsAsync(giftCardService, paymentService, logger, invoiceId, entries, ct);
             }
-        }
-        finally
-        {
-            invoiceLock.Release();
-        }
+        }, ct);
     }
 }

@@ -490,17 +490,36 @@ public class RevolutPaymentProvider(
                 return PaymentCaptureResult.Failure(errorMessage, errorCode);
             }
 
-            RevolutOrderResponse? order = null;
-            if (!string.IsNullOrWhiteSpace(responseBody))
+            if (string.IsNullOrWhiteSpace(responseBody))
             {
-                try
-                {
-                    order = JsonSerializer.Deserialize<RevolutOrderResponse>(responseBody, RevolutJsonOptions.Default);
-                }
-                catch (JsonException)
-                {
-                    // Treat empty/non-JSON 2xx response as successful capture
-                }
+                logger.LogError(
+                    "Revolut capture for order {TransactionId} returned HTTP {StatusCode} with an empty body; failing closed.",
+                    transactionId,
+                    (int)response.StatusCode);
+                return PaymentCaptureResult.Failure("Revolut returned an empty response body for capture.", "invalid_response");
+            }
+
+            RevolutOrderResponse? order;
+            try
+            {
+                order = JsonSerializer.Deserialize<RevolutOrderResponse>(responseBody, RevolutJsonOptions.Default);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Revolut capture for order {TransactionId} returned HTTP {StatusCode} with unreadable JSON; failing closed.",
+                    transactionId,
+                    (int)response.StatusCode);
+                return PaymentCaptureResult.Failure("Revolut returned an unreadable response body for capture.", "invalid_response");
+            }
+
+            if (order is null)
+            {
+                logger.LogError(
+                    "Revolut capture for order {TransactionId} deserialized to null; failing closed.",
+                    transactionId);
+                return PaymentCaptureResult.Failure("Revolut returned an empty order payload for capture.", "invalid_response");
             }
 
             var captureState = order?.State?.Trim().ToLowerInvariant();
@@ -582,10 +601,31 @@ public class RevolutPaymentProvider(
                 {
                     order = JsonSerializer.Deserialize<RevolutOrderResponse>(responseBody, RevolutJsonOptions.Default);
                 }
-                catch (JsonException)
+                catch (JsonException ex)
                 {
-                    // Treat empty/non-JSON 2xx response as successful cancel
+                    logger.LogError(
+                        ex,
+                        "Revolut cancel/void for order {TransactionId} returned HTTP {StatusCode} with unreadable JSON; failing closed.",
+                        transactionId,
+                        (int)response.StatusCode);
+                    return PaymentVoidResult.Failure("Revolut returned an unreadable response body for cancel.", "invalid_response");
                 }
+
+                if (order is null)
+                {
+                    logger.LogError(
+                        "Revolut cancel/void for order {TransactionId} deserialized to null; failing closed.",
+                        transactionId);
+                    return PaymentVoidResult.Failure("Revolut returned an empty order payload for cancel.", "invalid_response");
+                }
+            }
+            else if (response.StatusCode != System.Net.HttpStatusCode.NoContent)
+            {
+                logger.LogError(
+                    "Revolut cancel/void for order {TransactionId} returned HTTP {StatusCode} with an empty body; failing closed.",
+                    transactionId,
+                    (int)response.StatusCode);
+                return PaymentVoidResult.Failure("Revolut returned an empty response body for cancel.", "invalid_response");
             }
 
             if (string.Equals(order?.State?.Trim(), "failed", StringComparison.OrdinalIgnoreCase))
@@ -709,58 +749,78 @@ public class RevolutPaymentProvider(
                 return RefundResult.Failure(errorMessage, errorCode);
             }
 
-            RevolutOrderResponse? refundOrder = null;
-            if (!string.IsNullOrWhiteSpace(responseBody))
+            if (string.IsNullOrWhiteSpace(responseBody))
             {
-                try
-                {
-                    refundOrder = JsonSerializer.Deserialize<RevolutOrderResponse>(responseBody, RevolutJsonOptions.Default);
-                }
-                catch (JsonException)
-                {
-                    // Fallback to caller-provided refund amount
-                }
+                logger.LogError(
+                    "Revolut refund for order {TransactionId} returned HTTP {StatusCode} with an empty body; failing closed.",
+                    request.TransactionId,
+                    (int)response.StatusCode);
+                return RefundResult.Failure("Revolut returned an empty response body for refund; refund status could not be verified.", "invalid_response");
             }
 
-            if (refundOrder is not null)
+            RevolutOrderResponse? refundOrder;
+            try
             {
-                var refundState = refundOrder.State?.Trim().ToLowerInvariant();
-                if (refundState is "failed" or "cancelled" or "canceled")
-                {
-                    var declineReason = refundOrder.Payments?
-                        .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.DeclineReason))
-                        ?.DeclineReason?.Trim();
-                    var message = !string.IsNullOrWhiteSpace(declineReason)
-                        ? $"Revolut refund {refundState}: {declineReason}"
-                        : $"Revolut refund {refundState}.";
-                    logger.LogWarning(
-                        "Revolut refund for {TransactionId} returned terminal state '{State}' (DeclineReason={DeclineReason})",
-                        request.TransactionId, refundOrder.State, declineReason);
-                    return RefundResult.Failure(message, declineReason ?? refundState);
-                }
-
-                // Revolut Merchant API 2026-09-22+ may return HTTP 200 for declined Revolut Pay refunds
-                // with decline_reason or failed/declined state on payments[].
-                var declinedPayment = refundOrder.Payments?.FirstOrDefault(p =>
-                    !string.IsNullOrWhiteSpace(p.DeclineReason) ||
-                    string.Equals(p.State?.Trim(), "failed", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(p.State?.Trim(), "declined", StringComparison.OrdinalIgnoreCase));
-
-                if (declinedPayment is not null)
-                {
-                    var reason = !string.IsNullOrWhiteSpace(declinedPayment.DeclineReason)
-                        ? declinedPayment.DeclineReason.Trim()
-                        : declinedPayment.State?.Trim() ?? "declined";
-                    logger.LogWarning(
-                        "Revolut refund for {TransactionId} was declined on payment {PaymentId} (State={State}, DeclineReason={DeclineReason})",
-                        request.TransactionId, declinedPayment.Id, declinedPayment.State, declinedPayment.DeclineReason);
-                    return RefundResult.Failure($"Revolut refund was declined: {reason}", reason);
-                }
+                refundOrder = JsonSerializer.Deserialize<RevolutOrderResponse>(responseBody, RevolutJsonOptions.Default);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Revolut refund for order {TransactionId} returned HTTP {StatusCode} with unreadable JSON; failing closed.",
+                    request.TransactionId,
+                    (int)response.StatusCode);
+                return RefundResult.Failure("Revolut returned an unreadable response body for refund; refund status could not be verified.", "invalid_response");
             }
 
-            var refundTransactionId = !string.IsNullOrWhiteSpace(refundOrder?.Id)
+            if (refundOrder is null)
+            {
+                logger.LogError(
+                    "Revolut refund for order {TransactionId} deserialized to null; failing closed.",
+                    request.TransactionId);
+                return RefundResult.Failure("Revolut returned an empty order payload for refund; refund status could not be verified.", "invalid_response");
+            }
+
+            var refundState = refundOrder.State?.Trim().ToLowerInvariant();
+            if (refundState is "failed" or "cancelled" or "canceled")
+            {
+                var declineReason = refundOrder.Payments?
+                    .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.DeclineReason))
+                    ?.DeclineReason?.Trim();
+                var message = !string.IsNullOrWhiteSpace(declineReason)
+                    ? $"Revolut refund {refundState}: {declineReason}"
+                    : $"Revolut refund {refundState}.";
+                logger.LogWarning(
+                    "Revolut refund for {TransactionId} returned terminal state '{State}' (DeclineReason={DeclineReason})",
+                    request.TransactionId, refundOrder.State, declineReason);
+                return RefundResult.Failure(message, declineReason ?? refundState);
+            }
+
+            // Revolut Merchant API 2026-09-22+ may return HTTP 200 for declined Revolut Pay refunds
+            // with decline_reason or failed/declined state on payments[].
+            var declinedPayment = refundOrder.Payments?.FirstOrDefault(p =>
+                !string.IsNullOrWhiteSpace(p.DeclineReason) ||
+                string.Equals(p.State?.Trim(), "failed", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p.State?.Trim(), "declined", StringComparison.OrdinalIgnoreCase));
+
+            if (declinedPayment is not null)
+            {
+                var reason = !string.IsNullOrWhiteSpace(declinedPayment.DeclineReason)
+                    ? declinedPayment.DeclineReason.Trim()
+                    : declinedPayment.State?.Trim() ?? "declined";
+                logger.LogWarning(
+                    "Revolut refund for {TransactionId} was declined on payment {PaymentId} (State={State}, DeclineReason={DeclineReason})",
+                    request.TransactionId, declinedPayment.Id, declinedPayment.State, declinedPayment.DeclineReason);
+                return RefundResult.Failure($"Revolut refund was declined: {reason}", reason);
+            }
+
+            var trimmedIdempotencyKey = request.IdempotencyKey?.Trim();
+            var refundSuffix = !string.IsNullOrEmpty(trimmedIdempotencyKey)
+                ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(trimmedIdempotencyKey)))[..12].ToLowerInvariant()
+                : Guid.NewGuid().ToString("N")[..12];
+            var refundTransactionId = !string.IsNullOrWhiteSpace(refundOrder.Id)
                 ? refundOrder.Id
-                : $"{request.TransactionId}-refund";
+                : $"{request.TransactionId}-refund-{refundSuffix}";
             var refundedAmount = ResolveOrderAmount(refundOrder, currency, refundAmount.Value);
 
             return RefundResult.Successful(refundTransactionId, refundedAmount);

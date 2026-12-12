@@ -129,7 +129,12 @@ public class FulfilmentSubmissionService(
         result.ResultObject = submitResult.ResultObject ?? order;
         result.Messages.AddRange(submitResult.Messages);
 
-        await PublishSubmissionNotificationsAsync(submitResult, providerConfig, cancellationToken);
+        var effectiveConfig = await ResolveEffectiveProviderConfigAsync(
+            submitResult.ResultObject?.FulfilmentProviderConfigurationId,
+            providerConfig,
+            cancellationToken);
+
+        await PublishSubmissionNotificationsAsync(submitResult, effectiveConfig, cancellationToken);
         return result;
     }
 
@@ -163,8 +168,15 @@ public class FulfilmentSubmissionService(
             return result;
         }
 
+        var staleCutoff = DateTime.UtcNow - TimeSpan.FromMinutes(15);
+        var isStaleProcessingClaim = order.Status == OrderStatus.Processing &&
+                                     order.FulfilmentProviderConfigurationId.HasValue &&
+                                     string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage) &&
+                                     order.DateUpdated <= staleCutoff;
+
         if (order.Status != OrderStatus.FulfilmentFailed &&
-            string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage))
+            string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage) &&
+            !isStaleProcessingClaim)
         {
             result.AddErrorMessage("Order is not in a retryable state.");
             return result;
@@ -181,7 +193,12 @@ public class FulfilmentSubmissionService(
         result.ResultObject = retryResult.ResultObject ?? order;
         result.Messages.AddRange(retryResult.Messages);
 
-        await PublishSubmissionNotificationsAsync(retryResult, providerConfig, cancellationToken);
+        var effectiveConfig = await ResolveEffectiveProviderConfigAsync(
+            retryResult.ResultObject?.FulfilmentProviderConfigurationId,
+            providerConfig,
+            cancellationToken);
+
+        await PublishSubmissionNotificationsAsync(retryResult, effectiveConfig, cancellationToken);
 
         if (order.Invoice != null && result.ResultObject != null)
         {
@@ -236,7 +253,14 @@ public class FulfilmentSubmissionService(
             return;
         }
 
-        // Preserve legacy handler behavior: any non-terminal outcome that did not return
+        // Do not publish failure notifications on benign warning-only idempotent skips
+        // (e.g., "Order submission is already in progress" or "Order has already been submitted").
+        if (submitResult.Success)
+        {
+            return;
+        }
+
+        // Preserve legacy handler behavior: any non-terminal failure outcome that did not return
         // a submitted reference should publish an attempt-failed notification for timeline visibility.
         if (submitResult.ResultObject != null)
         {
@@ -251,6 +275,27 @@ public class FulfilmentSubmissionService(
                     _settings.MaxRetryAttempts),
                 cancellationToken);
         }
+    }
+
+    private async Task<FulfilmentProviderConfiguration> ResolveEffectiveProviderConfigAsync(
+        Guid? effectiveConfigurationId,
+        FulfilmentProviderConfiguration fallbackConfig,
+        CancellationToken cancellationToken)
+    {
+        if (!effectiveConfigurationId.HasValue || effectiveConfigurationId.Value == fallbackConfig.Id)
+        {
+            return fallbackConfig;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var effective = await scope.ExecuteWithContextAsync(async db =>
+            await db.ProviderConfigurations
+                .OfType<FulfilmentProviderConfiguration>()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == effectiveConfigurationId.Value, cancellationToken));
+        scope.Complete();
+
+        return effective ?? fallbackConfig;
     }
 
     private static bool IsSourceAllowedForTrigger(

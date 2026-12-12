@@ -27,12 +27,22 @@ public class SavedPaymentMethodDbMapping : IEntityTypeConfiguration<SavedPayment
 
         builder.HasIndex(x => x.CustomerId);
 
+        builder.Property(x => x.StoreId).IsRequired(false);
+        builder.HasIndex(x => x.StoreId);
+
         // =====================================================
-        // Unique constraint: one provider method per customer
+        // Paired filtered unique constraints: one provider method per customer per store scope
         // =====================================================
 
         builder.HasIndex(x => new { x.CustomerId, x.ProviderAlias, x.ProviderMethodId })
-            .IsUnique();
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloSavedPaymentMethods_Customer_Provider_Method_Global");
+
+        builder.HasIndex(x => new { x.CustomerId, x.StoreId, x.ProviderAlias, x.ProviderMethodId })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloSavedPaymentMethods_Customer_Store_Provider_Method");
 
         // =====================================================
         // Provider identifiers

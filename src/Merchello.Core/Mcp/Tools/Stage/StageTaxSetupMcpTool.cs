@@ -28,6 +28,36 @@ public class StageTaxSetupMcpTool(IMcpProposalService proposalService) : IMcpToo
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,
         JsonElement arguments,
-        CancellationToken ct = default) =>
-        McpStageToolHelper.StageAsync(proposalService, McpActionKind.TaxSetup, context, arguments, ct);
+        CancellationToken ct = default)
+    {
+        if (HasManualProviderSettings(arguments) &&
+            (!context.Auth.HasScope(McpScopes.ProvidersStage) ||
+             !context.Auth.HasPermission(MerchelloPermissions.Providers.Manage)))
+        {
+            return Task.FromResult(McpToolResult.Error(
+                "forbidden",
+                "Modifying tax provider activation or settings via manualProviderSettings requires 'providers:stage' scope and 'Merchello.Providers.Manage' permission."));
+        }
+
+        return McpStageToolHelper.StageAsync(proposalService, McpActionKind.TaxSetup, context, arguments, ct);
+    }
+
+    private static bool HasManualProviderSettings(JsonElement arguments)
+    {
+        if (arguments.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var prop in arguments.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, "manualProviderSettings", StringComparison.OrdinalIgnoreCase) &&
+                prop.Value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

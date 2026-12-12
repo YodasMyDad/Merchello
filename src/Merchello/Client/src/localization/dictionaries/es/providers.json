@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Error al confirmar la configuración de bóveda.",
     "noVaultedMethodAvailable": "No hay ningún método guardado en bóveda disponible.",
     "failedToChargeVaultedMethod": "Error al realizar el cargo en el método guardado en bóveda.",
-    "failedToDeleteVaultedMethod": "Error al eliminar el método guardado en bóveda"
+    "failedToDeleteVaultedMethod": "Error al eliminar el método guardado en bóveda",
+    "testDisabledLiveMode": "Active el modo de prueba en la configuración del proveedor antes de ejecutar pruebas.",
+    "liveModeTestingBlocked": "Las pruebas están deshabilitadas mientras este proveedor esté en modo en vivo. Active el modo de prueba en la configuración del proveedor."
   },
   "merchelloTax": {
     "loadingProviders": "Cargando proveedores de impuestos...",

@@ -15,6 +15,7 @@ namespace Merchello.Core.ProductFeeds.Services;
 public static partial class ProductFeedValueHelpers
 {
     internal const string ExplodedBundleStockStateKey = "exploded-bundle-stock";
+    internal const string AllowedWarehouseIdsStateKey = "allowed-warehouse-ids";
 
     private const decimal KgToGrams = 1000m;
     private const decimal KgToPounds = 2.20462262185m;
@@ -68,18 +69,33 @@ public static partial class ProductFeedValueHelpers
         Product product,
         ProductRoot root,
         string? countryCode,
-        bool scopeToTargetCountry)
+        bool scopeToTargetCountry) =>
+        ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds: null);
+
+    private static IReadOnlyList<ProductWarehouse> ResolveRelevantProductWarehousesCore(
+        Product product,
+        ProductRoot root,
+        string? countryCode,
+        bool scopeToTargetCountry,
+        HashSet<Guid>? allowedWarehouseIds)
     {
-        var all = product.ProductWarehouses.ToList();
+        var all = allowedWarehouseIds != null
+            ? product.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList()
+            : product.ProductWarehouses.ToList();
+
+        var rootWarehouses = allowedWarehouseIds != null
+            ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId)).ToList()
+            : root.ProductRootWarehouses.ToList();
+
         if (!scopeToTargetCountry ||
             string.IsNullOrWhiteSpace(countryCode) ||
             root.IsDigitalProduct ||
-            root.ProductRootWarehouses.Count == 0)
+            rootWarehouses.Count == 0)
         {
             return all;
         }
 
-        var eligibleWarehouseIds = root.ProductRootWarehouses
+        var eligibleWarehouseIds = rootWarehouses
             .Where(prw => prw.Warehouse != null && prw.Warehouse.CanServeRegion(countryCode, null))
             .Select(prw => prw.WarehouseId)
             .ToHashSet();
@@ -88,7 +104,7 @@ public static partial class ProductFeedValueHelpers
         {
             // If warehouses are configured with explicit service regions and none serve the country,
             // return empty so availability reflects regional stock accurately.
-            var anyWarehouseHasRegions = root.ProductRootWarehouses.Any(prw =>
+            var anyWarehouseHasRegions = rootWarehouses.Any(prw =>
                 prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0);
             return anyWarehouseHasRegions ? [] : all;
         }
@@ -125,13 +141,25 @@ public static partial class ProductFeedValueHelpers
             return bundleHasUntracked || bundleTotalStock > 0 ? "in_stock" : "out_of_stock";
         }
 
-        var relevantWarehouses = ResolveRelevantProductWarehouses(product, root, countryCode, scopeToTargetCountry);
+        var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
+        var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
         if (relevantWarehouses.Count == 0)
         {
+            if (allowedWarehouseIds != null &&
+                (allowedWarehouseIds.Count == 0 ||
+                 product.ProductWarehouses.Count > 0 ||
+                 (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
+            {
+                return "out_of_stock";
+            }
+
             // When scoped warehouses were explicitly excluded by region, check if any warehouse had regions blocking the country.
+            var scopedRootWarehouses = allowedWarehouseIds != null
+                ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId))
+                : root.ProductRootWarehouses;
             if (scopeToTargetCountry &&
                 !string.IsNullOrWhiteSpace(countryCode) &&
-                root.ProductRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
+                scopedRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
             {
                 return "out_of_stock";
             }
@@ -181,7 +209,17 @@ public static partial class ProductFeedValueHelpers
             return bundleHasUntracked ? null : bundleTotalStock;
         }
 
-        var relevantWarehouses = ResolveRelevantProductWarehouses(product, root, countryCode, scopeToTargetCountry);
+        var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
+        var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
+        if (relevantWarehouses.Count == 0 &&
+            allowedWarehouseIds != null &&
+            (allowedWarehouseIds.Count == 0 ||
+             product.ProductWarehouses.Count > 0 ||
+             (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
+        {
+            return 0;
+        }
+
         var tracked = relevantWarehouses.Where(w => w.TrackStock).ToList();
         if (tracked.Count == 0)
         {
@@ -239,7 +277,8 @@ public static partial class ProductFeedValueHelpers
             return maxWarehouseBundleStock > bundleThreshold ? "in_stock" : "low_stock";
         }
 
-        var relevantWarehouses = ResolveRelevantProductWarehouses(product, root, countryCode, scopeToTargetCountry);
+        var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
+        var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
         var tracked = relevantWarehouses.Where(w => w.TrackStock).ToList();
         if (tracked.Count == 0)
         {
@@ -283,12 +322,17 @@ public static partial class ProductFeedValueHelpers
             return false;
         }
 
+        var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
+        var scopedRootWarehouses = allowedWarehouseIds != null
+            ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId)).ToList()
+            : root.ProductRootWarehouses.ToList();
+
         HashSet<Guid>? eligibleWarehouseIds = null;
         if (scopeToTargetCountry &&
             !string.IsNullOrWhiteSpace(countryCode) &&
-            root.ProductRootWarehouses.Count > 0)
+            scopedRootWarehouses.Count > 0)
         {
-            var matching = root.ProductRootWarehouses
+            var matching = scopedRootWarehouses
                 .Where(prw => prw.Warehouse != null && prw.Warehouse.CanServeRegion(countryCode, null))
                 .Select(prw => prw.WarehouseId)
                 .ToHashSet();
@@ -297,16 +341,25 @@ public static partial class ProductFeedValueHelpers
             {
                 eligibleWarehouseIds = matching;
             }
-            else if (root.ProductRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
+            else if (scopedRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
             {
                 // All configured warehouses explicitly exclude this country
                 return true;
             }
         }
 
-        var entries = eligibleWarehouseIds != null
-            ? perWarehouse.Where(kvp => eligibleWarehouseIds.Contains(kvp.Key)).Select(kvp => kvp.Value).ToList()
-            : perWarehouse.Values.ToList();
+        IEnumerable<KeyValuePair<Guid, (int AvailableStock, bool IsTracked)>> filtered = perWarehouse;
+        if (allowedWarehouseIds != null)
+        {
+            filtered = filtered.Where(kvp => allowedWarehouseIds.Contains(kvp.Key));
+        }
+
+        if (eligibleWarehouseIds != null)
+        {
+            filtered = filtered.Where(kvp => eligibleWarehouseIds.Contains(kvp.Key));
+        }
+
+        var entries = filtered.Select(kvp => kvp.Value).ToList();
 
         if (entries.Count == 0)
         {

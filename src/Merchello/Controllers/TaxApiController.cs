@@ -2,6 +2,7 @@ using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -10,6 +11,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -23,8 +26,20 @@ public class TaxApiController(
     ITaxCalculationService taxCalculationService,
     ILocalityCatalog localityCatalog,
     IOptions<MerchelloSettings> settings,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private Task<bool> CanMutateGlobalTaxGroupsAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
     /// <summary>
     /// Get all tax groups
     /// </summary>
@@ -75,17 +90,22 @@ public class TaxApiController(
             }
         }
 
+        var runtimeSettings = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var effectiveSettings = runtimeSettings?.Merchello ?? settings.Value;
         var currencyCode = !string.IsNullOrWhiteSpace(request.CurrencyCode)
             ? request.CurrencyCode.Trim().ToUpperInvariant()
-            : storeSettingsService != null
-                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
-                : settings.Value.StoreCurrencyCode;
+            : effectiveSettings.StoreCurrencyCode;
+        var effectivePricesIncludeTax = request.PricesIncludeTax ?? effectiveSettings.PricesIncludeTax;
 
         var result = taxCalculationService.PreviewTax(
             request.Price + request.AddonsTotal,
             request.Quantity,
             taxRate,
-            currencyCode);
+            currencyCode,
+            effectivePricesIncludeTax,
+            request.IsTaxExempt);
 
         return new PreviewCustomItemTaxResultDto
         {
@@ -126,8 +146,14 @@ public class TaxApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateTaxGroup([FromBody] CreateTaxGroupDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalTaxGroupsAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await taxService.CreateTaxGroup(dto.Name, dto.TaxPercentage, ct);
         if (!result.Success)
         {
@@ -152,9 +178,15 @@ public class TaxApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateTaxGroup(Guid id, [FromBody] UpdateTaxGroupDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalTaxGroupsAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await taxService.UpdateTaxGroup(id, dto.Name, dto.TaxPercentage, ct);
 
         if (!result.Success)
@@ -181,9 +213,15 @@ public class TaxApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteTaxGroup(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalTaxGroupsAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await taxService.DeleteTaxGroup(id, ct);
         if (!result.Success)
         {
@@ -242,12 +280,18 @@ public class TaxApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupRateDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CreateTaxGroupRate(
         Guid taxGroupId,
         [FromBody] CreateTaxGroupRateDto dto,
         CancellationToken ct)
     {
+        if (!await CanMutateGlobalTaxGroupsAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await taxService.CreateTaxGroupRate(
             taxGroupId,
             dto.CountryCode,
@@ -292,12 +336,18 @@ public class TaxApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TaxGroupRateDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateTaxGroupRate(
         Guid rateId,
         [FromBody] UpdateTaxGroupRateDto dto,
         CancellationToken ct)
     {
+        if (!await CanMutateGlobalTaxGroupsAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await taxService.UpdateTaxGroupRate(rateId, dto.TaxPercentage, ct);
 
         if (!result.Success)
@@ -334,9 +384,15 @@ public class TaxApiController(
     [HttpDelete("tax-groups/rates/{rateId:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteTaxGroupRate(Guid rateId, CancellationToken ct)
     {
+        if (!await CanMutateGlobalTaxGroupsAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await taxService.DeleteTaxGroupRate(rateId, ct);
 
         if (!result.Success)

@@ -251,7 +251,9 @@
     "failedToConfirmVaultSetup": "Не удалось подтвердить настройку Vault.",
     "noVaultedMethodAvailable": "Нет доступных сохранённых способов оплаты.",
     "failedToChargeVaultedMethod": "Не удалось выполнить списание с сохранённого способа оплаты.",
-    "failedToDeleteVaultedMethod": "Не удалось удалить сохранённый способ оплаты"
+    "failedToDeleteVaultedMethod": "Не удалось удалить сохранённый способ оплаты",
+    "testDisabledLiveMode": "Включите тестовый режим в настройках провайдера перед запуском тестов.",
+    "liveModeTestingBlocked": "Тестирование отключено, пока провайдер работает в боевом режиме. Включите тестовый режим в настройках провайдера."
   },
   "merchelloTax": {
     "loadingProviders": "Загрузка налоговых провайдеров...",

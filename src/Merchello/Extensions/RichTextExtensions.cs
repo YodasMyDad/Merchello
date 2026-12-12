@@ -18,4 +18,15 @@ public static class RichTextExtensions
     {
         return renderer.Render(richTextJson);
     }
+
+    /// <summary>
+    /// Asynchronously renders TipTap rich text content (RichTextEditorValue JSON) to HTML
+    /// without blocking thread-pool threads.
+    /// </summary>
+    public static Task<IHtmlEncodedString> ToTipTapHtmlAsync(
+        this string? richTextJson,
+        IRichTextRenderer renderer)
+    {
+        return renderer.RenderAsync(richTextJson);
+    }
 }

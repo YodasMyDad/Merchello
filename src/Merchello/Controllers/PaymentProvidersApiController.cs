@@ -15,6 +15,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
@@ -33,9 +34,36 @@ public class PaymentProvidersApiController(
     IMediaService mediaService,
     MediaUrlGeneratorCollection mediaUrlGenerators,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    ICurrencyService? currencyService = null) : MerchelloApiControllerBase
+    ICurrencyService? currencyService = null,
+    ILogger<PaymentProvidersApiController>? logger = null,
+    IStoreContext? storeContext = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
+
+    private IActionResult? EnsureTestModeEnabled(PaymentProviderSetting setting)
+    {
+        if (setting.IsTestMode)
+        {
+            return null;
+        }
+
+        return BadRequest(new
+        {
+            errorCode = "live_mode_blocked",
+            message = $"Payment provider '{setting.ProviderAlias}' is in Live mode. Switch the provider to Test mode before executing test actions."
+        });
+    }
+
+    private static string MaskTokenPrefix(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return "(empty)";
+        }
+
+        var trimmed = token.Trim();
+        return trimmed.Length <= 8 ? "****" : $"{trimmed[..6]}...";
+    }
 
     private async Task<string> GetStoreCurrencyCodeAsync(CancellationToken ct)
     {
@@ -151,6 +179,14 @@ public class PaymentProvidersApiController(
             return BadRequest($"Provider '{request.ProviderAlias}' is already configured.");
         }
 
+        string? serializedConfig = null;
+        if (request.Configuration != null)
+        {
+            var createFields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+            var filteredCreateConfig = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, createFields);
+            serializedConfig = JsonSerializer.Serialize(filteredCreateConfig);
+        }
+
         var setting = new PaymentProviderSetting
         {
             ProviderAlias = request.ProviderAlias,
@@ -158,7 +194,7 @@ public class PaymentProvidersApiController(
             IsEnabled = request.IsEnabled,
             IsTestMode = request.IsTestMode,
             IsVaultingEnabled = provider.Metadata.SupportsVaultedPayments && request.IsVaultingEnabled,
-            Configuration = request.Configuration != null ? JsonSerializer.Serialize(request.Configuration) : null,
+            Configuration = serializedConfig,
             SortOrder = existingSettings.GetNextSortOrder(s => s.SortOrder)
         };
 
@@ -215,13 +251,35 @@ public class PaymentProvidersApiController(
         if (request.Configuration != null)
         {
             var fields = provider != null
-                ? await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)
+                ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
                 : [];
+            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
             var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
             var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
-            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                request.Configuration,
+
+            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+                setting.StoreId,
+                storeContext);
+            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+                filteredSubmitted,
                 existingValues,
+                fields);
+
+            if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+            {
+                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+            }
+
+            if (targetChanged &&
+                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+            {
+                return BadRequest("Credentials must be re-entered when changing the provider target host or domain.");
+            }
+
+            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                filteredSubmitted,
+                (crossingGlobalToStore || targetChanged) ? null : existingValues,
                 sensitiveKeys);
 
             setting.Configuration = JsonSerializer.Serialize(mergedValues);
@@ -269,14 +327,25 @@ public class PaymentProvidersApiController(
         [FromBody] TogglePaymentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        var existingSetting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
+        var providerAlias = existingSetting?.ProviderAlias;
+
         var result = await providerManager.SetProviderEnabledAsync(id, request.IsEnabled, cancellationToken);
         if (!result.Success)
         {
             return NotFound();
         }
 
-        var setting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
-        var provider = await providerManager.GetProviderAsync(setting!.ProviderAlias, requireEnabled: false, cancellationToken);
+        var provider = !string.IsNullOrWhiteSpace(providerAlias)
+            ? await providerManager.GetProviderAsync(providerAlias, requireEnabled: false, cancellationToken)
+            : null;
+        var setting = provider?.Setting ?? await providerManager.GetProviderSettingAsync(id, cancellationToken);
+        if (setting == null)
+        {
+            return NotFound();
+        }
+
+        provider ??= await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         return Ok(await MapToSettingDtoAsync(setting, provider, cancellationToken));
     }
 
@@ -322,6 +391,11 @@ public class PaymentProvidersApiController(
         if (setting == null)
         {
             return NotFound("Provider setting not found.");
+        }
+
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
         }
 
         // 2. Get provider instance
@@ -415,6 +489,11 @@ public class PaymentProvidersApiController(
         if (setting == null)
         {
             return NotFound("Provider setting not found.");
+        }
+
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
         }
 
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
@@ -543,6 +622,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
+        }
+
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -650,6 +734,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
+        }
+
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -735,6 +824,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
+        }
+
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -802,6 +896,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
+        }
+
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -817,6 +916,12 @@ public class PaymentProvidersApiController(
         {
             return BadRequest("Setup session ID is required.");
         }
+
+        logger?.LogInformation(
+            "Backoffice user {User} invoked TestVaultConfirm on test-mode provider {ProviderAlias} (SetupSession={SetupPrefix}).",
+            User?.Identity?.Name ?? "unknown",
+            setting.ProviderAlias,
+            MaskTokenPrefix(request.SetupSessionId));
 
         try
         {
@@ -872,6 +977,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
+        }
+
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -882,6 +992,13 @@ public class PaymentProvidersApiController(
         {
             return BadRequest("This provider does not support vaulted payments.");
         }
+
+        logger?.LogInformation(
+            "Backoffice user {User} invoked TestVaultCharge on test-mode provider {ProviderAlias} (Method={MethodPrefix}, Amount={Amount}).",
+            User?.Identity?.Name ?? "unknown",
+            setting.ProviderAlias,
+            MaskTokenPrefix(request.ProviderMethodId),
+            request.Amount);
 
         try
         {
@@ -938,6 +1055,11 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
+        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        {
+            return testModeError;
+        }
+
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -948,6 +1070,12 @@ public class PaymentProvidersApiController(
         {
             return BadRequest("This provider does not support vaulted payments.");
         }
+
+        logger?.LogInformation(
+            "Backoffice user {User} invoked TestVaultDelete on test-mode provider {ProviderAlias} (Method={MethodPrefix}).",
+            User?.Identity?.Name ?? "unknown",
+            setting.ProviderAlias,
+            MaskTokenPrefix(providerMethodId));
 
         try
         {
@@ -1078,14 +1206,22 @@ public class PaymentProvidersApiController(
         [FromBody] UpdatePaymentMethodSettingDto request,
         CancellationToken cancellationToken = default)
     {
+        var existingSetting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
+        var providerAlias = existingSetting?.ProviderAlias;
+
         var result = await providerManager.UpdateMethodSettingAsync(id, alias, request, cancellationToken);
         if (!result.Success)
         {
             return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to update method.");
         }
 
-        // Return the updated method settings list
-        return await GetProviderMethods(id, cancellationToken);
+        var updatedProvider = !string.IsNullOrWhiteSpace(providerAlias)
+            ? await providerManager.GetProviderAsync(providerAlias, requireEnabled: false, cancellationToken)
+            : null;
+        var effectiveSettingId = updatedProvider?.Setting?.Id ?? id;
+
+        // Return the updated method settings list for the effective (possibly newly cloned store-override) setting
+        return await GetProviderMethods(effectiveSettingId, cancellationToken);
     }
 
     /// <summary>

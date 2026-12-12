@@ -24,6 +24,12 @@ public sealed class MerchelloRefundCapPermissionPresentationModel : IPermissionP
     /// </summary>
     public bool EnforcePerInvoiceCumulative { get; set; }
 
+    /// <summary>
+    /// Optional ISO 4217 currency code that <see cref="MaxRefundAmount"/> is denominated in (persisted as
+    /// <c>cap:10000@JPY</c>). <see langword="null"/> means the installation's default store currency.
+    /// </summary>
+    public string? CurrencyCode { get; set; }
+
     /// <inheritdoc />
     public ISet<string> Verbs { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 }

@@ -366,31 +366,42 @@ public class McpProposalService(
                     ?? "Proposal execution failed.";
                 var redactedErrorJson = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = errorMessage }, JsonOptions));
 
-                await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErrorJson, "execution_failed", completedAt, ct);
-                await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.failed", errorMessage, ct);
+                await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErrorJson, "execution_failed", completedAt, CancellationToken.None);
+                await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.failed", errorMessage, CancellationToken.None);
 
-                var failedDto = await GetProposalAsync(proposalId, ct);
+                var failedDto = await GetProposalAsync(proposalId, CancellationToken.None);
                 return McpProposalExecutionResult.Fail(400, "execution_failed", errorMessage, failedDto);
             }
 
             var resultJson = McpOutputFilter.RedactSecrets(
                 JsonSerializer.Serialize(execResult.ResultObject ?? new { applied = true }, JsonOptions));
 
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Executed, completedAt, resultJson, null, completedAt, ct);
-            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Completed, "mcp.proposal.executed", null, ct);
+            await FinalizeProposalAsync(proposalId, McpProposalStatus.Executed, completedAt, resultJson, null, completedAt, CancellationToken.None);
+            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Completed, "mcp.proposal.executed", null, CancellationToken.None);
 
-            var executedDto = await GetProposalAsync(proposalId, ct);
+            var executedDto = await GetProposalAsync(proposalId, CancellationToken.None);
             return McpProposalExecutionResult.Ok(executedDto!, execResult.ResultObject);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            logger.LogWarning("MCP proposal {ProposalId} ({ActionKind}) execution was cancelled before completion.", proposalId, proposal.ActionKind);
+            var cancelledAt = DateTime.UtcNow;
+            var cancelledJson = JsonSerializer.Serialize(new { error = "Proposal execution was cancelled." }, JsonOptions);
+            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, cancelledJson, "execution_cancelled", cancelledAt, CancellationToken.None);
+            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.cancelled", "Execution cancelled.", CancellationToken.None);
+
+            var cancelledDto = await GetProposalAsync(proposalId, CancellationToken.None);
+            return McpProposalExecutionResult.Fail(409, "execution_cancelled", "Proposal execution was cancelled before completion.", cancelledDto);
+        }
+        catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected failure executing MCP proposal {ProposalId} ({ActionKind}).", proposalId, proposal.ActionKind);
             var failedAt = DateTime.UtcNow;
             var redactedErr = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = ex.Message }, JsonOptions));
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErr, "execution_exception", failedAt, ct);
-            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.failed", ex.Message, ct);
+            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErr, "execution_exception", failedAt, CancellationToken.None);
+            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.failed", ex.Message, CancellationToken.None);
 
-            var failedDto = await GetProposalAsync(proposalId, ct);
+            var failedDto = await GetProposalAsync(proposalId, CancellationToken.None);
             return McpProposalExecutionResult.Fail(500, "execution_exception", "An unexpected error occurred while applying the proposal.", failedDto);
         }
     }
@@ -546,6 +557,13 @@ public class McpProposalService(
             }
         }
 
+        // Layer 9: Velocity & daily blast-radius caps (also enforced for provider handoffs)
+        var capError = await CheckVelocityCapsAsync(proposal.AffectedCount, opts, now, ct);
+        if (capError != null)
+        {
+            return capError;
+        }
+
         if (!_handlersByKind.TryGetValue(McpActionKind.ProviderHandoff, out var handler) ||
             handler is not IMcpProviderHandoffCompleter completer)
         {
@@ -599,28 +617,37 @@ public class McpProposalService(
                     .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
                     ?? "Failed to save provider configuration.";
                 var redactedErr = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = err }, JsonOptions));
-                await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErr, "handoff_failed", completedAt, ct);
-                await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.handoff_failed", err, ct);
-                return McpProposalExecutionResult.Fail(400, "handoff_failed", err, await GetProposalAsync(proposalId, ct));
+                await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, redactedErr, "handoff_failed", completedAt, CancellationToken.None);
+                await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.handoff_failed", err, CancellationToken.None);
+                return McpProposalExecutionResult.Fail(400, "handoff_failed", err, await GetProposalAsync(proposalId, CancellationToken.None));
             }
 
             // NEVER persist any secret values in ResultJson or AuditTrailEntries
             var safeResultJson = McpOutputFilter.RedactSecrets(
                 JsonSerializer.Serialize(saveResult.ResultObject ?? new { saved = true }, JsonOptions));
 
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Executed, completedAt, safeResultJson, null, completedAt, ct);
-            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Completed, "mcp.proposal.handoff_completed", null, ct);
+            await FinalizeProposalAsync(proposalId, McpProposalStatus.Executed, completedAt, safeResultJson, null, completedAt, CancellationToken.None);
+            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Completed, "mcp.proposal.handoff_completed", null, CancellationToken.None);
 
-            var dto = await GetProposalAsync(proposalId, ct);
+            var dto = await GetProposalAsync(proposalId, CancellationToken.None);
             return McpProposalExecutionResult.Ok(dto!, saveResult.ResultObject);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            logger.LogWarning("Provider handoff proposal {ProposalId} was cancelled before completion.", proposalId);
+            var cancelledAt = DateTime.UtcNow;
+            var cancelledJson = JsonSerializer.Serialize(new { error = "Provider handoff was cancelled." }, JsonOptions);
+            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, cancelledJson, "handoff_cancelled", cancelledAt, CancellationToken.None);
+            await RecordLifecycleAuditAsync(proposal, currentUser.Key, userName, AuditAction.Custom, "mcp.proposal.handoff_cancelled", "Handoff cancelled.", CancellationToken.None);
+            return McpProposalExecutionResult.Fail(409, "handoff_cancelled", "Provider handoff was cancelled before completion.", await GetProposalAsync(proposalId, CancellationToken.None));
+        }
+        catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected failure completing provider handoff proposal {ProposalId}.", proposalId);
             var failedAt = DateTime.UtcNow;
             var safeErr = McpOutputFilter.RedactSecrets(JsonSerializer.Serialize(new { error = ex.Message }, JsonOptions));
-            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, safeErr, "handoff_exception", failedAt, ct);
-            return McpProposalExecutionResult.Fail(500, "handoff_exception", "An unexpected error occurred saving provider credentials.", await GetProposalAsync(proposalId, ct));
+            await FinalizeProposalAsync(proposalId, McpProposalStatus.Failed, null, safeErr, "handoff_exception", failedAt, CancellationToken.None);
+            return McpProposalExecutionResult.Fail(500, "handoff_exception", "An unexpected error occurred saving provider credentials.", await GetProposalAsync(proposalId, CancellationToken.None));
         }
     }
 
@@ -921,14 +948,18 @@ public class McpProposalService(
                 .ApplyStoreScope(storeContext, p => p.StoreId);
 
             var hourly = await storeProposals
-                .CountAsync(p => p.Status == McpProposalStatus.Executed &&
-                                 p.ExecutedAtUtc != null &&
-                                 p.ExecutedAtUtc >= oneHourAgo, ct);
+                .CountAsync(p => (p.Status == McpProposalStatus.Executed &&
+                                  p.ExecutedAtUtc != null &&
+                                  p.ExecutedAtUtc >= oneHourAgo) ||
+                                 (p.Status == McpProposalStatus.Executing &&
+                                  (p.ConfirmedAtUtc ?? p.DateUpdatedUtc) >= oneHourAgo), ct);
 
             var dailyRows = await storeProposals
-                .Where(p => p.Status == McpProposalStatus.Executed &&
-                            p.ExecutedAtUtc != null &&
-                            p.ExecutedAtUtc >= oneDayAgo)
+                .Where(p => (p.Status == McpProposalStatus.Executed &&
+                             p.ExecutedAtUtc != null &&
+                             p.ExecutedAtUtc >= oneDayAgo) ||
+                            (p.Status == McpProposalStatus.Executing &&
+                             (p.ConfirmedAtUtc ?? p.DateUpdatedUtc) >= oneDayAgo))
                 .Select(p => p.AffectedCount)
                 .ToListAsync(ct);
 

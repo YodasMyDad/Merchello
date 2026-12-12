@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Merchello.Core.Shared.Security;
 using Merchello.Core.Shipping.Providers.DHL.Models;
 
 namespace Merchello.Core.Shipping.Providers.DHL;
@@ -43,10 +44,8 @@ public class DhlApiClient : IDisposable
         _isCustomsDeclarable = isCustomsDeclarable;
         _plannedShippingDaysOffset = Math.Clamp(plannedShippingDaysOffset, 0, 3);
 
-        var handler = new HttpClientHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        };
+        var handler = UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli);
         _httpClient = new HttpClient(handler);
         _ownsHttpClient = true;
     }
