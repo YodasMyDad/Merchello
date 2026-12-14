@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Verranno importati come Pronti per l'evasione così potrai spedirli dopo il passaggio.",
     "optionsLabel": "Opzioni",
     "orderRangePrefix": "Intervallo numeri ordine:",
+    "ordersUpdateModeHint": "In caso di reimportazione, gli aggiornamenti sincronizzano l'avanzamento dello stato, le spedizioni, il tracciamento, i pagamenti, i rimborsi e gli annullamenti solo per gli ordini importati.",
     "pageOfRows": "Pagina %0% di %1% (%2% righe)",
     "paymentFxPolicyLabel": "Politica pagamenti e arrotondamento FX",
     "paymentModeStrict": "Importi di origine rigorosi (colonne Residuo/Rimborso esatte)",

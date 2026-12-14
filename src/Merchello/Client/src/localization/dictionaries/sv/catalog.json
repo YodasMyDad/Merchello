@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Dessa importeras som Redo att expedieras så att du kan skicka dem efter övergången.",
     "optionsLabel": "Alternativ",
     "orderRangePrefix": "Beställningsnummerintervall:",
+    "ordersUpdateModeHint": "Vid omimport synkroniserar uppdateringar statusframsteg, leveranser, spårning, betalningar, återbetalningar och avbokningar endast för importerade beställningar.",
     "pageOfRows": "Sida %0% av %1% (%2% rader)",
     "paymentFxPolicyLabel": "Policy för betalning och valutakursavrundning",
     "paymentModeStrict": "Exakta källbelopp (exakta kolumner för utestående/återbetalning)",

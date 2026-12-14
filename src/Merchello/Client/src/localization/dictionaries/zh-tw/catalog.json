@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — 這些訂單將會匯入為「待出貨」狀態，方便您在系統切換後安排出貨。",
     "optionsLabel": "選項",
     "orderRangePrefix": "訂單編號範圍：",
+    "ordersUpdateModeHint": "重新匯入時，更新僅同步已匯入訂單的狀態推進、出貨、物流追蹤、付款、退款與取消紀錄。",
     "pageOfRows": "第 %0% 頁，共 %1% 頁（%2% 列）",
     "paymentFxPolicyLabel": "付款與匯率四捨五入原則",
     "paymentModeStrict": "嚴格來源金額（完全依照 Outstanding/Refund 欄位）",

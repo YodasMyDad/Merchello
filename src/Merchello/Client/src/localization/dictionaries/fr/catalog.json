@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Celles-ci seront importées avec le statut Prêt à traiter afin que vous puissiez les expédier après la bascule.",
     "optionsLabel": "Options",
     "orderRangePrefix": "Plage de numéros de commande :",
+    "ordersUpdateModeHint": "Lors d'une réimportation, les mises à jour synchronisent l'avancement du statut, les expéditions, le suivi, les paiements, les remboursements et les annulations uniquement pour les commandes importées.",
     "pageOfRows": "Page %0% sur %1% (%2% lignes)",
     "paymentFxPolicyLabel": "Politique de paiement et d'arrondi de change (FX)",
     "paymentModeStrict": "Montants source stricts (colonnes Solde dû / Remboursement exactes)",

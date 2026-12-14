@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Disse importeres som Klar til levering, så du kan afsende dem efter overgangen.",
     "optionsLabel": "Valgmuligheder",
     "orderRangePrefix": "Ordrenummerinterval:",
+    "ordersUpdateModeHint": "Ved genimport synkroniserer opdateringer fremadrettet status, forsendelser, sporing, betalinger, refusioner og annulleringer kun for importerede ordrer.",
     "pageOfRows": "Side %0% af %1% (%2% rækker)",
     "paymentFxPolicyLabel": "Politik for betaling og kursafrunding",
     "paymentModeStrict": "Strenge kildebeløb (nøjagtige kolonner for udestående/refusion)",

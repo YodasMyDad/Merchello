@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Se importarán como Listo para preparar para que puedas enviarlos tras la transición.",
     "optionsLabel": "Opciones",
     "orderRangePrefix": "Rango de números de pedido:",
+    "ordersUpdateModeHint": "Al reimportar, las actualizaciones sincronizan el avance de estado, envíos, seguimiento, pagos, reembolsos y cancelaciones solo para pedidos importados.",
     "pageOfRows": "Página %0% de %1% (%2% filas)",
     "paymentFxPolicyLabel": "Política de pagos y redondeo FX",
     "paymentModeStrict": "Importes de origen estrictos (columnas exactas Pendiente/Reembolso)",

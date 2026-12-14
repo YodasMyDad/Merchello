@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Các đơn hàng này sẽ được nhập ở trạng thái Sẵn sàng xử lý để bạn có thể giao hàng sau khi chuyển đổi.",
     "optionsLabel": "Tùy chọn",
     "orderRangePrefix": "Phạm vi số đơn hàng:",
+    "ordersUpdateModeHint": "Khi nhập lại, các bản cập nhật chỉ đồng bộ tiến trình trạng thái, lô hàng, theo dõi, thanh toán, hoàn tiền và hủy bỏ cho các đơn hàng đã nhập.",
     "pageOfRows": "Trang %0% / %1% (%2% hàng)",
     "paymentFxPolicyLabel": "Chính sách làm tròn thanh toán & FX",
     "paymentModeStrict": "Số tiền nguồn nghiêm ngặt (chính xác theo cột Còn nợ/Hoàn tiền)",
