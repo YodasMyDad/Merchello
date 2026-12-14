@@ -355,6 +355,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IDataSyncEntityProcessor, InventoryDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncEntityProcessor, CustomerDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncEntityProcessor, OrderDataSyncProcessor>();
+        builder.Services.AddScoped<IDataSyncEntityProcessor, ShippingDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncService, DataSyncService>();
 
         // Digital Products

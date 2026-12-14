@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Shared.Security;
@@ -21,7 +22,7 @@ public class ShopifyAdminApiSourceAdapter(
 
     public override string Alias => AdapterAlias;
     public override string DisplayName => "Shopify Admin GraphQL API";
-    public override string Description => "Connect directly to a Shopify store using a read-only Admin API token to pull Products, Inventory, Customers (all addresses), and Orders (including tracking numbers & carriers) into the staged workbench.";
+    public override string Description => "Connect directly to a Shopify store using a read-only Admin API token to pull Products, Inventory, Customers (all addresses), Orders (including tracking numbers & carriers), and Shipping Profiles/Zones/Rates into the staged workbench.";
     public override bool SupportsApiPull => true;
     public override bool SupportsExport => false;
 
@@ -61,6 +62,7 @@ public class ShopifyAdminApiSourceAdapter(
             DataSyncEntityType.Inventory => await PullInventoryAsync(endpoint, request.AccessToken, maxItems, cancellationToken),
             DataSyncEntityType.Customers => await PullCustomersAsync(endpoint, request.AccessToken, maxItems, cancellationToken),
             DataSyncEntityType.Orders => await PullOrdersAsync(endpoint, request.AccessToken, maxItems, cancellationToken),
+            DataSyncEntityType.Shipping => await PullShippingProfilesAsync(endpoint, request.AccessToken, maxItems, cancellationToken),
             _ => throw new InvalidOperationException($"Unsupported entity type '{request.EntityType}'.")
         };
     }
@@ -912,6 +914,483 @@ public class ShopifyAdminApiSourceAdapter(
         }
 
         return BuildApiDocument(headers, rows);
+    }
+
+    private async Task<DataSyncTableDocument> PullShippingProfilesAsync(
+        Uri endpoint,
+        string accessToken,
+        int maxItems,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($cursor: String) {
+              deliveryProfiles(first: 25, after: $cursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  id
+                  name
+                  default
+                  profileLocationGroups {
+                    locationGroup {
+                      id
+                      locations(first: 25) {
+                        nodes {
+                          id
+                          name
+                        }
+                      }
+                    }
+                    locationGroupZones(first: 50) {
+                      nodes {
+                        zone {
+                          id
+                          name
+                          countries {
+                            code {
+                              countryCode
+                              restOfWorld
+                            }
+                            provinces {
+                              code
+                              name
+                            }
+                          }
+                        }
+                        methodDefinitions(first: 50) {
+                          nodes {
+                            id
+                            name
+                            active
+                            description
+                            methodConditions {
+                              field
+                              operator
+                              conditionCriteria {
+                                __typename
+                                ... on MoneyV2 {
+                                  amount
+                                  currencyCode
+                                }
+                                ... on Weight {
+                                  unit
+                                  value
+                                }
+                              }
+                            }
+                            rateProvider {
+                              __typename
+                              ... on DeliveryRateDefinition {
+                                price {
+                                  amount
+                                  currencyCode
+                                }
+                              }
+                              ... on DeliveryParticipant {
+                                carrierService {
+                                  name
+                                }
+                                fixedFee {
+                                  amount
+                                  currencyCode
+                                }
+                                percentageOfRateFee
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        string[] headers =
+        [
+            "Shipping Option", "Warehouse / Location", "Profile", "Zone", "Country Code", "State / Province Code",
+            "Rate Type", "Rate", "Currency", "Rate Mode",
+            "Min Order Value", "Max Order Value", "Min Weight (kg)", "Max Weight (kg)",
+            "Min Quantity", "Max Quantity", "Min Delivery Days", "Max Delivery Days",
+            "Next Day", "Enabled", "Provider", "Service Code", "Description"
+        ];
+
+        var rows = new List<DataSyncTableRow>();
+        var rowNum = 2;
+        var pulledMethods = 0;
+        string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        var pageCount = 0;
+
+        while (pulledMethods < maxItems)
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { cursor }, cancellationToken);
+            if (!doc.RootElement.TryGetProperty("data", out var dataEl) ||
+                !dataEl.TryGetProperty("deliveryProfiles", out var profilesEl) ||
+                !profilesEl.TryGetProperty("nodes", out var nodesEl))
+            {
+                break;
+            }
+
+            var pageNodeCount = nodesEl.GetArrayLength();
+            foreach (var profile in nodesEl.EnumerateArray())
+            {
+                if (pulledMethods >= maxItems)
+                {
+                    break;
+                }
+
+                var profileName = GetStr(profile, "name") ?? "General profile";
+                if (!profile.TryGetProperty("profileLocationGroups", out var groupsEl) ||
+                    groupsEl.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var group in groupsEl.EnumerateArray())
+                {
+                    if (pulledMethods >= maxItems)
+                    {
+                        break;
+                    }
+
+                    // Resolve fulfilment location names attached to this location group
+                    var locationNames = new List<string>();
+                    if (group.TryGetProperty("locationGroup", out var lgEl) &&
+                        lgEl.ValueKind == JsonValueKind.Object &&
+                        lgEl.TryGetProperty("locations", out var locsEl) &&
+                        locsEl.TryGetProperty("nodes", out var locNodes) &&
+                        locNodes.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var loc in locNodes.EnumerateArray())
+                        {
+                            var locName = GetStr(loc, "name");
+                            if (!string.IsNullOrWhiteSpace(locName))
+                            {
+                                locationNames.Add(locName.Trim());
+                            }
+                        }
+                    }
+
+                    if (locationNames.Count == 0)
+                    {
+                        locationNames.Add(string.Empty);
+                    }
+
+                    if (!group.TryGetProperty("locationGroupZones", out var lgzEl) ||
+                        !lgzEl.TryGetProperty("nodes", out var zoneNodes) ||
+                        zoneNodes.ValueKind != JsonValueKind.Array)
+                    {
+                        continue;
+                    }
+
+                    var zoneList = zoneNodes.EnumerateArray().ToList();
+
+                    // Count how many zones in this location group reference each country.
+                    // If a country is split across multiple zones (e.g. Contiguous US vs AK/HI), emit state/province rows;
+                    // otherwise emit a clean country-level row so checkout does not depend on province codes.
+                    var countryZoneCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var lgz in zoneList)
+                    {
+                        if (!lgz.TryGetProperty("zone", out var zEl) ||
+                            !zEl.TryGetProperty("countries", out var cArr) ||
+                            cArr.ValueKind != JsonValueKind.Array)
+                        {
+                            continue;
+                        }
+
+                        var zoneCountries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var c in cArr.EnumerateArray())
+                        {
+                            if (c.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.Object)
+                            {
+                                var cc = GetStr(codeEl, "countryCode");
+                                if (!string.IsNullOrWhiteSpace(cc))
+                                {
+                                    zoneCountries.Add(cc.Trim().ToUpperInvariant());
+                                }
+                            }
+                        }
+
+                        foreach (var cc in zoneCountries)
+                        {
+                            countryZoneCounts[cc] = countryZoneCounts.GetValueOrDefault(cc) + 1;
+                        }
+                    }
+
+                    foreach (var lgz in zoneList)
+                    {
+                        if (pulledMethods >= maxItems)
+                        {
+                            break;
+                        }
+
+                        var zoneName = string.Empty;
+                        var destinations = new List<(string CountryCode, string RegionCode)>();
+
+                        if (lgz.TryGetProperty("zone", out var zEl) && zEl.ValueKind == JsonValueKind.Object)
+                        {
+                            zoneName = GetStr(zEl, "name") ?? string.Empty;
+                            if (zEl.TryGetProperty("countries", out var cArr) && cArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var c in cArr.EnumerateArray())
+                                {
+                                    if (!c.TryGetProperty("code", out var codeEl) || codeEl.ValueKind != JsonValueKind.Object)
+                                    {
+                                        continue;
+                                    }
+
+                                    var restOfWorld = codeEl.TryGetProperty("restOfWorld", out var rowEl) &&
+                                                      rowEl.ValueKind == JsonValueKind.True;
+                                    var countryCode = GetStr(codeEl, "countryCode")?.Trim().ToUpperInvariant();
+
+                                    if (restOfWorld || string.IsNullOrWhiteSpace(countryCode))
+                                    {
+                                        destinations.Add(("*", string.Empty));
+                                        continue;
+                                    }
+
+                                    var isSplitCountry = countryZoneCounts.GetValueOrDefault(countryCode) > 1;
+                                    var provinces = new List<string>();
+                                    if (isSplitCountry &&
+                                        c.TryGetProperty("provinces", out var provArr) &&
+                                        provArr.ValueKind == JsonValueKind.Array)
+                                    {
+                                        foreach (var p in provArr.EnumerateArray())
+                                        {
+                                            var pCode = GetStr(p, "code");
+                                            if (!string.IsNullOrWhiteSpace(pCode))
+                                            {
+                                                provinces.Add(pCode.Trim().ToUpperInvariant());
+                                            }
+                                        }
+                                    }
+
+                                    if (provinces.Count > 0)
+                                    {
+                                        foreach (var pCode in provinces)
+                                        {
+                                            destinations.Add((countryCode, pCode));
+                                        }
+                                    }
+                                    else
+                                    {
+                                        destinations.Add((countryCode, string.Empty));
+                                    }
+                                }
+                            }
+                        }
+
+                        if (destinations.Count == 0 ||
+                            !lgz.TryGetProperty("methodDefinitions", out var mdEl) ||
+                            !mdEl.TryGetProperty("nodes", out var methodNodes) ||
+                            methodNodes.ValueKind != JsonValueKind.Array)
+                        {
+                            continue;
+                        }
+
+                        foreach (var method in methodNodes.EnumerateArray())
+                        {
+                            if (pulledMethods >= maxItems)
+                            {
+                                break;
+                            }
+
+                            var optionName = GetStr(method, "name");
+                            if (string.IsNullOrWhiteSpace(optionName))
+                            {
+                                continue;
+                            }
+
+                            pulledMethods++;
+                            var isActive = !method.TryGetProperty("active", out var actEl) || actEl.ValueKind != JsonValueKind.False;
+                            var description = GetStr(method, "description") ?? string.Empty;
+
+                            // Parse rateProvider (DeliveryRateDefinition vs DeliveryParticipant)
+                            var rateType = "flat";
+                            var rateAmount = string.Empty;
+                            var currencyCode = string.Empty;
+                            var providerKey = "flat-rate";
+
+                            if (method.TryGetProperty("rateProvider", out var rpEl) && rpEl.ValueKind == JsonValueKind.Object)
+                            {
+                                var rpType = GetStr(rpEl, "__typename");
+                                if (string.Equals(rpType, "DeliveryParticipant", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    rateType = "carrier_calculated";
+                                    var carrierName = rpEl.TryGetProperty("carrierService", out var csEl) && csEl.ValueKind == JsonValueKind.Object
+                                        ? GetStr(csEl, "name")
+                                        : null;
+                                    providerKey = !string.IsNullOrWhiteSpace(carrierName) ? carrierName : "carrier";
+                                    if (string.IsNullOrWhiteSpace(description))
+                                    {
+                                        description = $"Carrier-calculated in Shopify ({providerKey}) — configure a live carrier provider in Merchello.";
+                                    }
+                                }
+                                else if (rpEl.TryGetProperty("price", out var priceEl) && priceEl.ValueKind == JsonValueKind.Object)
+                                {
+                                    rateAmount = GetStr(priceEl, "amount") ?? "0.00";
+                                    currencyCode = GetStr(priceEl, "currencyCode") ?? string.Empty;
+                                }
+                            }
+
+                            // Parse methodConditions (TOTAL_PRICE / TOTAL_WEIGHT)
+                            string minOrder = string.Empty;
+                            string maxOrder = string.Empty;
+                            string minWeight = string.Empty;
+                            string maxWeight = string.Empty;
+
+                            if (rateType != "carrier_calculated" &&
+                                method.TryGetProperty("methodConditions", out var condArr) &&
+                                condArr.ValueKind == JsonValueKind.Array &&
+                                condArr.GetArrayLength() > 0)
+                            {
+                                foreach (var cond in condArr.EnumerateArray())
+                                {
+                                    var field = (GetStr(cond, "field") ?? string.Empty).ToUpperInvariant();
+                                    var op = (GetStr(cond, "operator") ?? string.Empty).ToUpperInvariant();
+                                    if (!cond.TryGetProperty("conditionCriteria", out var critEl) || critEl.ValueKind != JsonValueKind.Object)
+                                    {
+                                        continue;
+                                    }
+
+                                    if (field == "TOTAL_PRICE")
+                                    {
+                                        var amtStr = GetStr(critEl, "amount");
+                                        if (decimal.TryParse(amtStr, NumberStyles.Any, CultureInfo.InvariantCulture, out var amt))
+                                        {
+                                            rateType = "price_tier";
+                                            if (op == "GREATER_THAN_OR_EQUAL_TO")
+                                            {
+                                                minOrder = amt.ToString("0.00", CultureInfo.InvariantCulture);
+                                            }
+                                            else if (op == "LESS_THAN_OR_EQUAL_TO")
+                                            {
+                                                // Shopify upper bounds are inclusive (e.g. <= 49.99); Merchello MaxOrderTotal is exclusive (< 50.00).
+                                                maxOrder = (amt + 0.01m).ToString("0.00", CultureInfo.InvariantCulture);
+                                            }
+                                        }
+
+                                        if (string.IsNullOrEmpty(currencyCode))
+                                        {
+                                            currencyCode = GetStr(critEl, "currencyCode") ?? string.Empty;
+                                        }
+                                    }
+                                    else if (field == "TOTAL_WEIGHT")
+                                    {
+                                        if (critEl.TryGetProperty("value", out var valEl) && valEl.TryGetDecimal(out var weightVal))
+                                        {
+                                            var unit = GetStr(critEl, "unit") ?? "GRAMS";
+                                            var kg = Math.Round(ConvertWeightToGrams(weightVal, unit) / 1000m, 4, MidpointRounding.AwayFromZero);
+                                            rateType = "weight_tier";
+                                            if (op == "GREATER_THAN_OR_EQUAL_TO")
+                                            {
+                                                minWeight = kg.ToString("0.###", CultureInfo.InvariantCulture);
+                                            }
+                                            else if (op == "LESS_THAN_OR_EQUAL_TO")
+                                            {
+                                                // Shopify upper bounds are inclusive; Merchello MaxWeightKg is exclusive (+1g avoids boundary gaps).
+                                                maxWeight = (kg + 0.001m).ToString("0.###", CultureInfo.InvariantCulture);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (rateType == "price_tier" && string.IsNullOrEmpty(minOrder))
+                                {
+                                    minOrder = "0.00";
+                                }
+
+                                if (rateType == "weight_tier" && string.IsNullOrEmpty(minWeight))
+                                {
+                                    minWeight = "0";
+                                }
+                            }
+
+                            var (daysFrom, daysTo, isNextDay) = ParseDeliveryEstimate(optionName, description);
+
+                            foreach (var locName in locationNames)
+                            {
+                                foreach (var (destCountry, destRegion) in destinations)
+                                {
+                                    var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+                                    {
+                                        ["Shipping Option"] = optionName.Trim(),
+                                        ["Warehouse / Location"] = locName,
+                                        ["Profile"] = profileName,
+                                        ["Zone"] = zoneName,
+                                        ["Country Code"] = destCountry,
+                                        ["State / Province Code"] = destRegion,
+                                        ["Rate Type"] = rateType,
+                                        ["Rate"] = rateAmount,
+                                        ["Currency"] = currencyCode,
+                                        ["Rate Mode"] = "fixed",
+                                        ["Min Order Value"] = minOrder,
+                                        ["Max Order Value"] = maxOrder,
+                                        ["Min Weight (kg)"] = minWeight,
+                                        ["Max Weight (kg)"] = maxWeight,
+                                        ["Min Quantity"] = string.Empty,
+                                        ["Max Quantity"] = string.Empty,
+                                        ["Min Delivery Days"] = daysFrom.ToString(CultureInfo.InvariantCulture),
+                                        ["Max Delivery Days"] = daysTo.ToString(CultureInfo.InvariantCulture),
+                                        ["Next Day"] = isNextDay ? "true" : "false",
+                                        ["Enabled"] = isActive ? "true" : "false",
+                                        ["Provider"] = providerKey,
+                                        ["Service Code"] = string.Empty,
+                                        ["Description"] = description
+                                    };
+
+                                    rows.Add(new DataSyncTableRow(rowNum++, values));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!TryAdvanceCursor(profilesEl, pageNodeCount, seenCursors, ref pageCount, out cursor))
+            {
+                break;
+            }
+        }
+
+        return BuildApiDocument(headers, rows);
+    }
+
+    private static (int DaysFrom, int DaysTo, bool IsNextDay) ParseDeliveryEstimate(string optionName, string description)
+    {
+        var combined = $"{optionName} {description}";
+        if (combined.Contains("next day", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("next-day", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("overnight", StringComparison.OrdinalIgnoreCase))
+        {
+            return (1, 1, true);
+        }
+
+        var rangeMatch = Regex.Match(
+            combined,
+            @"(?<!\d)(\d{1,2})\s*(?:-|–|—|to)\s*(\d{1,2})\s*(?:working|business)?\s*days?\b",
+            RegexOptions.IgnoreCase);
+        if (rangeMatch.Success &&
+            int.TryParse(rangeMatch.Groups[1].Value, CultureInfo.InvariantCulture, out var from) &&
+            int.TryParse(rangeMatch.Groups[2].Value, CultureInfo.InvariantCulture, out var to) &&
+            from >= 1 && to >= from && to <= 90)
+        {
+            return (from, to, false);
+        }
+
+        var singleMatch = Regex.Match(
+            combined,
+            @"(?<!\d)(\d{1,2})\s*(?:working|business)?\s*days?\b",
+            RegexOptions.IgnoreCase);
+        if (singleMatch.Success &&
+            int.TryParse(singleMatch.Groups[1].Value, CultureInfo.InvariantCulture, out var days) &&
+            days >= 1 && days <= 90)
+        {
+            return (days, days, days == 1);
+        }
+
+        return (3, 5, false);
     }
 
     private static DataSyncTableDocument BuildApiDocument(string[] headers, List<DataSyncTableRow> rows) =>

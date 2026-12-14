@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Adapters;
@@ -44,7 +45,8 @@ public class DataSyncService(
     ILogger<DataSyncService> logger,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ICustomerService? customerService = null) : IDataSyncService
+    ICustomerService? customerService = null,
+    ICacheService? cacheService = null) : IDataSyncService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -103,6 +105,16 @@ public class DataSyncService(
 
             var warehouses = await warehouseQuery.OrderBy(w => w.Name).Select(w => w.Id).ToListAsync(cancellationToken);
 
+            var shippingOptionQuery = db.ShippingOptions.AsNoTracking();
+            if (allowedWarehouseIds != null)
+            {
+                shippingOptionQuery = allowedWarehouseIds.Count == 0
+                    ? shippingOptionQuery.Where(_ => false)
+                    : shippingOptionQuery.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+            }
+
+            var shippingOptionCount = await shippingOptionQuery.CountAsync(cancellationToken);
+
             var scopedInvoices = db.Invoices.AsNoTracking().ApplyStoreScope(storeContext, i => i.StoreId);
             var totalInvoiceCount = await scopedInvoices.CountAsync(cancellationToken);
 
@@ -158,6 +170,7 @@ public class DataSyncService(
                 ProductRootCount = rootCount,
                 VariantCount = variantCount,
                 WarehouseCount = warehouses.Count,
+                ShippingOptionCount = shippingOptionCount,
                 CustomerCount = customerCount,
                 CustomerAddressCount = addressCount,
                 TotalInvoiceCount = totalInvoiceCount,
@@ -578,6 +591,7 @@ public class DataSyncService(
             DataSyncEntityType.Inventory => "Sku",
             DataSyncEntityType.Customers => "Email",
             DataSyncEntityType.Orders => "OrderNumber",
+            DataSyncEntityType.Shipping => "OptionName",
             _ => "Handle"
         };
 
@@ -1103,7 +1117,7 @@ public class DataSyncService(
             tally.Skip(
                 "created record(s) of a kind that cannot be reverted",
                 records.Count(r => r.Action == DataSyncRecordAction.Created &&
-                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot")));
+                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot" or "ShippingOption" or "Warehouse")));
 
             // 1. Revert created Invoices first (cascades Orders, LineItems, Shipments and the payments the import created).
             //    An invoice that gained payments, shipments, returns or subscription links after the import is kept:
@@ -1530,6 +1544,143 @@ public class DataSyncService(
                 tally.Note("HS codes and package dimensions set by the import are not restored.");
             }
 
+            // 5. Revert created ShippingOptions (only when no Order references them)
+            var createdShippingOptionIds = records
+                .Where(r => r.EntityKind == "ShippingOption" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            var removedAnyShippingOption = false;
+            if (createdShippingOptionIds.Count > 0)
+            {
+                int removedOptions;
+                int keptOptions;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (removedOptions, keptOptions) = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        var kept = 0;
+                        foreach (var chunk in createdShippingOptionIds.Chunk(100))
+                        {
+                            var referencedIds = (await db.Orders.AsNoTracking()
+                                    .Where(o => chunk.Contains(o.ShippingOptionId))
+                                    .Select(o => o.ShippingOptionId)
+                                    .Distinct()
+                                    .ToListAsync(cancellationToken))
+                                .ToHashSet();
+
+                            var optionsToCheck = await db.ShippingOptions
+                                .Where(o => chunk.Contains(o.Id))
+                                .ToListAsync(cancellationToken);
+
+                            foreach (var opt in optionsToCheck)
+                            {
+                                if (referencedIds.Contains(opt.Id))
+                                {
+                                    kept++;
+                                    continue;
+                                }
+
+                                db.ShippingOptions.Remove(opt);
+                                removed++;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return (removed, kept);
+                    });
+                    scope.Complete();
+                }
+
+                removedAnyShippingOption = removedOptions > 0;
+                tally.Reverted += removedOptions;
+                tally.Skip("imported shipping option(s) already referenced by orders", keptOptions);
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
+            // 6. Revert auto-created Warehouses (only when zero shipping options, stock, product links, or orders reference them)
+            var createdWarehouseIds = records
+                .Where(r => r.EntityKind == "Warehouse" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            if (createdWarehouseIds.Count > 0)
+            {
+                int removedWarehouses;
+                int keptWarehouses;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (removedWarehouses, keptWarehouses) = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        var kept = 0;
+                        foreach (var chunk in createdWarehouseIds.Chunk(100))
+                        {
+                            var protectedIds = new HashSet<Guid>();
+                            foreach (var id in await db.ShippingOptions.AsNoTracking()
+                                .Where(o => chunk.Contains(o.WarehouseId))
+                                .Select(o => o.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.Orders.AsNoTracking()
+                                .Where(o => chunk.Contains(o.WarehouseId))
+                                .Select(o => o.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.ProductWarehouses.AsNoTracking()
+                                .Where(pw => chunk.Contains(pw.WarehouseId))
+                                .Select(pw => pw.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.ProductRootWarehouses.AsNoTracking()
+                                .Where(prw => chunk.Contains(prw.WarehouseId))
+                                .Select(prw => prw.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            var warehousesToCheck = await db.Warehouses
+                                .Where(w => chunk.Contains(w.Id))
+                                .ToListAsync(cancellationToken);
+
+                            foreach (var wh in warehousesToCheck)
+                            {
+                                if (protectedIds.Contains(wh.Id))
+                                {
+                                    kept++;
+                                    continue;
+                                }
+
+                                db.Warehouses.Remove(wh);
+                                removed++;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return (removed, kept);
+                    });
+                    scope.Complete();
+                }
+
+                tally.Reverted += removedWarehouses;
+                tally.Skip("auto-created warehouse(s) still referenced by shipping options, products, or orders", keptWarehouses);
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
+            if (removedAnyShippingOption && cacheService != null)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, cancellationToken);
+            }
+
             // Update run status to Reverted. There is no "partially reverted" status, so the stage message and the
             // summary carry the truth: how many records were rolled back and how many could not be, and why.
             var stageMessage = tally.BuildStageMessage();
@@ -1903,6 +2054,43 @@ public class DataSyncService(
                     ["Default Address Zip"] = "SW1A 1AA"
                 },
                 "merchello-customers-template.csv"),
+
+            DataSyncEntityType.Shipping => (
+                new[]
+                {
+                    "Shipping Option", "Warehouse / Location", "Profile", "Zone", "Country Code", "State / Province Code",
+                    "Rate Type", "Rate", "Currency", "Rate Mode",
+                    "Min Order Value", "Max Order Value", "Min Weight (kg)", "Max Weight (kg)",
+                    "Min Quantity", "Max Quantity", "Min Delivery Days", "Max Delivery Days",
+                    "Next Day", "Enabled", "Provider", "Service Code", "Description"
+                },
+                new Dictionary<string, string?>
+                {
+                    ["Shipping Option"] = "Standard Shipping",
+                    ["Warehouse / Location"] = "Main Warehouse",
+                    ["Profile"] = "General profile",
+                    ["Zone"] = "Domestic",
+                    ["Country Code"] = "GB",
+                    ["State / Province Code"] = "",
+                    ["Rate Type"] = "flat",
+                    ["Rate"] = "4.99",
+                    ["Currency"] = "GBP",
+                    ["Rate Mode"] = "fixed",
+                    ["Min Order Value"] = "",
+                    ["Max Order Value"] = "",
+                    ["Min Weight (kg)"] = "",
+                    ["Max Weight (kg)"] = "",
+                    ["Min Quantity"] = "",
+                    ["Max Quantity"] = "",
+                    ["Min Delivery Days"] = "2",
+                    ["Max Delivery Days"] = "4",
+                    ["Next Day"] = "false",
+                    ["Enabled"] = "true",
+                    ["Provider"] = "flat-rate",
+                    ["Service Code"] = "",
+                    ["Description"] = "2-4 business days"
+                },
+                "merchello-shipping-template.csv"),
 
             _ => (
                 new[]
@@ -2888,6 +3076,8 @@ public class DataSyncService(
         "Customer" => "customer",
         "ProductRoot" => "product",
         "Invoice" => "invoice",
+        "ShippingOption" => "shipping option",
+        "Warehouse" => "warehouse",
         _ => entityKind
     };
 

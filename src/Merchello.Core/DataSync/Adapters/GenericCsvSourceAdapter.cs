@@ -75,7 +75,30 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["LineitemQuantity"] = ["lineitemquantity", "quantity", "qty", "itemqty"],
         ["LineitemPrice"] = ["lineitemprice", "unitprice", "itemprice", "price"],
         ["TrackingNumber"] = ["trackingnumber", "tracking", "trackingno", "awb"],
-        ["TrackingCompany"] = ["carrier", "courier", "trackingcompany", "shippingcarrier"]
+        ["TrackingCompany"] = ["carrier", "courier", "trackingcompany", "shippingcarrier"],
+
+        // Shipping
+        ["OptionName"] = ["shippingoption", "optionname", "shippingmethod", "ratename", "methodname", "servicename"],
+        ["ProfileName"] = ["profile", "profilename", "shippingprofile", "deliveryprofile"],
+        ["ZoneName"] = ["zone", "zonename", "shippingzone"],
+        ["CountryCode"] = ["countrycode", "country", "destinationcountry", "iso2"],
+        ["RegionCode"] = ["regioncode", "statecode", "provincecode", "stateprovincecode", "state", "province", "region"],
+        ["RateType"] = ["ratetype", "ruletype", "tiertype", "conditiontype"],
+        ["Cost"] = ["rate", "cost", "shippingcost", "shippingrate", "price", "surcharge", "amount"],
+        ["RateMode"] = ["ratemode", "calculationmode", "mode"],
+        ["MinOrderTotal"] = ["minordervalue", "minordertotal", "minprice", "minsubtotal"],
+        ["MaxOrderTotal"] = ["maxordervalue", "maxordertotal", "maxprice", "maxsubtotal"],
+        ["MinWeightKg"] = ["minweightkg", "minweight"],
+        ["MaxWeightKg"] = ["maxweightkg", "maxweight"],
+        ["MinQuantity"] = ["minquantity", "minqty", "minitems"],
+        ["MaxQuantity"] = ["maxquantity", "maxqty", "maxitems"],
+        ["DaysFrom"] = ["mindeliverydays", "daysfrom", "mindays"],
+        ["DaysTo"] = ["maxdeliverydays", "daysto", "maxdays"],
+        ["IsNextDay"] = ["nextday", "isnextday", "nextdaydelivery"],
+        ["IsEnabled"] = ["enabled", "isenabled", "active"],
+        ["ProviderKey"] = ["provider", "providerkey", "shippingprovider"],
+        ["ServiceType"] = ["servicecode", "servicetype", "carrierservice"],
+        ["Description"] = ["description", "notes", "deliverynote"]
     };
 
     public string Alias => AdapterAlias;
@@ -86,7 +109,8 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         DataSyncEntityType.Products,
         DataSyncEntityType.Inventory,
         DataSyncEntityType.Customers,
-        DataSyncEntityType.Orders
+        DataSyncEntityType.Orders,
+        DataSyncEntityType.Shipping
     ];
     public bool SupportsApiPull => false;
     public bool SupportsExport => false;
@@ -110,6 +134,14 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         {
             detectedEntityType = DataSyncEntityType.Orders;
             confidence = 0.65;
+            return true;
+        }
+
+        if (normalized.Any(h => h is "shippingoption" or "optionname" or "shippingzone" or "ratetype") &&
+            normalized.Any(h => h is "countrycode" or "country" or "destinationcountry" or "zone" or "zonename"))
+        {
+            detectedEntityType = DataSyncEntityType.Shipping;
+            confidence = 0.70;
             return true;
         }
 

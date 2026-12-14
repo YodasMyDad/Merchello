@@ -172,15 +172,83 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["Shipping Phone"] = "ShippingPhone"
     };
 
+    private static readonly Dictionary<string, string> ShippingHeaderMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Shipping Option"] = "OptionName",
+        ["Option Name"] = "OptionName",
+        ["OptionName"] = "OptionName",
+        ["Shipping Method"] = "OptionName",
+        ["Warehouse / Location"] = "Location",
+        ["Warehouse"] = "Location",
+        ["Location"] = "Location",
+        ["Profile"] = "ProfileName",
+        ["Profile Name"] = "ProfileName",
+        ["Shipping Profile"] = "ProfileName",
+        ["Zone"] = "ZoneName",
+        ["Zone Name"] = "ZoneName",
+        ["Shipping Zone"] = "ZoneName",
+        ["Country Code"] = "CountryCode",
+        ["CountryCode"] = "CountryCode",
+        ["Country"] = "CountryCode",
+        ["State / Province Code"] = "RegionCode",
+        ["State/Province Code"] = "RegionCode",
+        ["Region Code"] = "RegionCode",
+        ["RegionCode"] = "RegionCode",
+        ["Province Code"] = "RegionCode",
+        ["State Code"] = "RegionCode",
+        ["Rate Type"] = "RateType",
+        ["RateType"] = "RateType",
+        ["Rate"] = "Cost",
+        ["Cost"] = "Cost",
+        ["Price"] = "Cost",
+        ["Currency"] = "Currency",
+        ["Rate Mode"] = "RateMode",
+        ["RateMode"] = "RateMode",
+        ["Min Order Value"] = "MinOrderTotal",
+        ["MinOrderTotal"] = "MinOrderTotal",
+        ["Max Order Value"] = "MaxOrderTotal",
+        ["MaxOrderTotal"] = "MaxOrderTotal",
+        ["Min Weight (kg)"] = "MinWeightKg",
+        ["Min Weight"] = "MinWeightKg",
+        ["MinWeightKg"] = "MinWeightKg",
+        ["Max Weight (kg)"] = "MaxWeightKg",
+        ["Max Weight"] = "MaxWeightKg",
+        ["MaxWeightKg"] = "MaxWeightKg",
+        ["Min Quantity"] = "MinQuantity",
+        ["MinQuantity"] = "MinQuantity",
+        ["Max Quantity"] = "MaxQuantity",
+        ["MaxQuantity"] = "MaxQuantity",
+        ["Min Delivery Days"] = "DaysFrom",
+        ["Days From"] = "DaysFrom",
+        ["DaysFrom"] = "DaysFrom",
+        ["Max Delivery Days"] = "DaysTo",
+        ["Days To"] = "DaysTo",
+        ["DaysTo"] = "DaysTo",
+        ["Next Day"] = "IsNextDay",
+        ["Is Next Day"] = "IsNextDay",
+        ["IsNextDay"] = "IsNextDay",
+        ["Enabled"] = "IsEnabled",
+        ["Is Enabled"] = "IsEnabled",
+        ["IsEnabled"] = "IsEnabled",
+        ["Provider"] = "ProviderKey",
+        ["Provider Key"] = "ProviderKey",
+        ["ProviderKey"] = "ProviderKey",
+        ["Service Code"] = "ServiceType",
+        ["Service Type"] = "ServiceType",
+        ["ServiceType"] = "ServiceType",
+        ["Description"] = "Description"
+    };
+
     public virtual string Alias => AdapterAlias;
     public virtual string DisplayName => "Shopify CSV (2025/2026 Native)";
-    public virtual string Description => "Native Shopify exports for Products, Inventory, Customers, and Orders including modern metafields, markets, barcodes, and packed dimensions.";
+    public virtual string Description => "Native Shopify exports for Products, Inventory, Customers, Orders, and Shipping profiles/rates including modern metafields, markets, barcodes, and packed dimensions.";
     public virtual IReadOnlyList<DataSyncEntityType> SupportedEntities =>
     [
         DataSyncEntityType.Products,
         DataSyncEntityType.Inventory,
         DataSyncEntityType.Customers,
-        DataSyncEntityType.Orders
+        DataSyncEntityType.Orders,
+        DataSyncEntityType.Shipping
     ];
     public virtual bool SupportsApiPull => false;
     public virtual bool SupportsExport => true;
@@ -207,6 +275,15 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         {
             detectedEntityType = DataSyncEntityType.Orders;
             confidence = 0.98;
+            return true;
+        }
+
+        // Shipping signature: Shipping Option + Country Code
+        if ((headerSet.Contains("Shipping Option") || headerSet.Contains("OptionName")) &&
+            (headerSet.Contains("Country Code") || headerSet.Contains("CountryCode")))
+        {
+            detectedEntityType = DataSyncEntityType.Shipping;
+            confidence = 0.97;
             return true;
         }
 
@@ -304,6 +381,7 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
             DataSyncEntityType.Inventory => InventoryHeaderMap,
             DataSyncEntityType.Customers => CustomerHeaderMap,
             DataSyncEntityType.Orders => OrderHeaderMap,
+            DataSyncEntityType.Shipping => ShippingHeaderMap,
             _ => ProductHeaderMap
         };
 

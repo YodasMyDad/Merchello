@@ -42,6 +42,8 @@ export function getEntityLabel(entityType: DataSyncEntityType): string {
       return lookupLocalizedTerm("merchello_customers") ?? "Customers";
     case DataSyncEntityType.Orders:
       return lookupLocalizedTerm("merchello_orders") ?? "Orders";
+    case DataSyncEntityType.Shipping:
+      return lookupLocalizedTerm("merchelloImportExport_entityShipping") ?? "Shipping";
     default:
       return lookupLocalizedTerm("merchelloImportExport_entityRecords") ?? "Records";
   }
@@ -61,6 +63,8 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
   const inventoryDone = overview.warehouseCount > 0 && overview.variantCount > 0;
   const customersDone = overview.customerCount > 0;
   const ordersDone = overview.totalInvoiceCount > 0;
+  const shippingOptionCount = overview.shippingOptionCount ?? 0;
+  const shippingDone = shippingOptionCount > 0;
 
   let nextEntity: DataSyncEntityType = DataSyncEntityType.Products;
   if (productsDone && !customersDone) {
@@ -69,11 +73,14 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
     nextEntity = DataSyncEntityType.Orders;
   } else if (productsDone && !inventoryDone) {
     nextEntity = DataSyncEntityType.Inventory;
+  } else if (productsDone && customersDone && ordersDone && !shippingDone) {
+    nextEntity = DataSyncEntityType.Shipping;
   }
 
   const productRootCountText = formatNumber(overview.productRootCount, 0);
   const variantCountText = formatNumber(overview.variantCount, 0);
   const warehouseCountText = formatNumber(overview.warehouseCount, 0);
+  const shippingOptionCountText = formatNumber(shippingOptionCount, 0);
   const customerCountText = formatNumber(overview.customerCount, 0);
   const addressCountText = formatNumber(overview.customerAddressCount, 0);
   const totalInvoiceCountText = formatNumber(overview.totalInvoiceCount, 0);
@@ -88,6 +95,9 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
   const warehouseCountLabel = overview.warehouseCount === 1
     ? (lookupLocalizedTerm("merchelloImportExport_countWarehouseSingular", warehouseCountText) ?? `${warehouseCountText} warehouse`)
     : (lookupLocalizedTerm("merchelloImportExport_countWarehousePlural", warehouseCountText) ?? `${warehouseCountText} warehouses`);
+  const shippingCountLabel = shippingOptionCount === 1
+    ? (lookupLocalizedTerm("merchelloImportExport_countShippingOptionSingular", shippingOptionCountText) ?? `${shippingOptionCountText} shipping option`)
+    : (lookupLocalizedTerm("merchelloImportExport_countShippingOptionPlural", shippingOptionCountText) ?? `${shippingOptionCountText} shipping options`);
   const customerPart = overview.customerCount === 1
     ? (lookupLocalizedTerm("merchelloImportExport_countCustomerSingular", customerCountText) ?? `${customerCountText} customer`)
     : (lookupLocalizedTerm("merchelloImportExport_countCustomerPlural", customerCountText) ?? `${customerCountText} customers`);
@@ -151,6 +161,19 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
       isComplete: ordersDone,
       isRecommendedNext: nextEntity === DataSyncEntityType.Orders,
     },
+    {
+      stepNumber: 5,
+      entityType: DataSyncEntityType.Shipping,
+      title: lookupLocalizedTerm("merchelloImportExport_stepShippingTitle") ?? "Shipping Profiles & Rates",
+      subtitle:
+        lookupLocalizedTerm("merchelloImportExport_stepShippingSubtitle") ??
+        "Import shipping zones, country/state flat rates, price/weight/quantity tiers, and warehouse service regions.",
+      icon: "icon-truck",
+      currentCount: shippingOptionCount,
+      countLabel: shippingCountLabel,
+      isComplete: shippingDone,
+      isRecommendedNext: nextEntity === DataSyncEntityType.Shipping,
+    },
   ];
 }
 
@@ -188,6 +211,8 @@ export function getNextMigrationEntity(current: DataSyncEntityType): DataSyncEnt
       return DataSyncEntityType.Customers;
     case DataSyncEntityType.Customers:
       return DataSyncEntityType.Orders;
+    case DataSyncEntityType.Orders:
+      return DataSyncEntityType.Shipping;
     default:
       return null;
   }
@@ -205,6 +230,8 @@ export function canImportDataSyncEntity(
       return permissions.has(MERCHELLO_PERMISSIONS.customersWrite);
     case DataSyncEntityType.Orders:
       return permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
+    case DataSyncEntityType.Shipping:
+      return permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     default:
       return false;
   }
@@ -222,6 +249,8 @@ export function canExportDataSyncEntity(
       return permissions.has(MERCHELLO_PERMISSIONS.customersExport);
     case DataSyncEntityType.Orders:
       return permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport]);
+    case DataSyncEntityType.Shipping:
+      return permissions.has(MERCHELLO_PERMISSIONS.settingsRead);
     default:
       return false;
   }
@@ -239,6 +268,8 @@ export function canRevertDataSyncEntity(
       return permissions.has(MERCHELLO_PERMISSIONS.customersErase);
     case DataSyncEntityType.Orders:
       return permissions.has(MERCHELLO_PERMISSIONS.ordersDelete);
+    case DataSyncEntityType.Shipping:
+      return permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     default:
       return false;
   }

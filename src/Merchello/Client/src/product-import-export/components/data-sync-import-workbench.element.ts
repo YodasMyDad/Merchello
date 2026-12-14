@@ -709,6 +709,11 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         value: String(DataSyncEntityType.Orders),
         selected: this._entityType === DataSyncEntityType.Orders,
       },
+      {
+        name: localizeTerm(this, "merchelloImportExport_stepShippingTitle", "Shipping Profiles & Rates"),
+        value: String(DataSyncEntityType.Shipping),
+        selected: this._entityType === DataSyncEntityType.Shipping,
+      },
     ];
 
     const adapterSelectOptions = [
@@ -1363,6 +1368,17 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   </span>
                 `
               : nothing}
+            ${session.entityType === DataSyncEntityType.Shipping
+              ? html`
+                  <span class="muted">
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_shippingUpdateModeHint",
+                      "Matches existing shipping options by Warehouse + Name. Update replaces rates/tiers while preserving postcode rules and delivery-date schedules.",
+                    )}
+                  </span>
+                `
+              : nothing}
           </div>
 
           ${session.entityType !== DataSyncEntityType.Customers && this._warehouses.length > 0
@@ -1637,6 +1653,43 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     @change=${(e: Event) =>
                       this._updateOption("backfillLineItemCostFromProduct", (e.target as HTMLInputElement).checked)}>
                     ${localizeTerm(this, "merchelloImportExport_backfillCogsLabel", "Backfill COGS from linked catalogue products")}
+                  </uui-toggle>
+                </div>
+              `
+            : nothing}
+
+          ${session.entityType === DataSyncEntityType.Shipping
+            ? html`
+                <div class="toggle-group">
+                  <uui-toggle
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_syncWarehouseRegionsAria",
+                      "Add imported shipping countries and regions to warehouse service regions",
+                    )}
+                    .checked=${opts.syncWarehouseServiceRegions}
+                    @change=${(e: Event) =>
+                      this._updateOption("syncWarehouseServiceRegions", (e.target as HTMLInputElement).checked)}>
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_syncWarehouseRegionsLabel",
+                      "Sync warehouse service regions from imported destinations",
+                    )}
+                  </uui-toggle>
+                  <uui-toggle
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_createMissingWarehousesAria",
+                      "Automatically create warehouses for unmatched source fulfilment locations",
+                    )}
+                    .checked=${opts.createMissingWarehouses}
+                    @change=${(e: Event) =>
+                      this._updateOption("createMissingWarehouses", (e.target as HTMLInputElement).checked)}>
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_createMissingWarehousesLabel",
+                      "Auto-create missing warehouses from source locations",
+                    )}
                   </uui-toggle>
                 </div>
               `

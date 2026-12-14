@@ -5,6 +5,7 @@ public class DataSyncMigrationOverviewDto
     public int ProductRootCount { get; set; }
     public int VariantCount { get; set; }
     public int WarehouseCount { get; set; }
+    public int ShippingOptionCount { get; set; }
     public int CustomerCount { get; set; }
     public int CustomerAddressCount { get; set; }
     public int TotalInvoiceCount { get; set; }

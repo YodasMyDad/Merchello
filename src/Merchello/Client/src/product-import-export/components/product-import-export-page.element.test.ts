@@ -149,5 +149,15 @@ describe("product import/export page", () => {
     expect(canImportDataSyncEntity(perms, DataSyncEntityType.Orders)).toBe(true);
     expect(canExportDataSyncEntity(perms, DataSyncEntityType.Orders)).toBe(true);
     expect(canRevertDataSyncEntity(perms, DataSyncEntityType.Orders)).toBe(true);
+    expect(canImportDataSyncEntity(perms, DataSyncEntityType.Shipping)).toBe(false);
+    expect(canExportDataSyncEntity(perms, DataSyncEntityType.Shipping)).toBe(false);
+
+    permState.granted = new Set<string>([
+      MERCHELLO_PERMISSIONS.settingsRead,
+      MERCHELLO_PERMISSIONS.settingsWrite,
+    ]);
+    expect(canImportDataSyncEntity(perms, DataSyncEntityType.Shipping)).toBe(true);
+    expect(canExportDataSyncEntity(perms, DataSyncEntityType.Shipping)).toBe(true);
+    expect(canRevertDataSyncEntity(perms, DataSyncEntityType.Shipping)).toBe(true);
   });
 });
