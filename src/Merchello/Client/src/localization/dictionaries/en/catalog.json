@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — These will import as Ready to Fulfil so you can ship them after cutover.",
     "optionsLabel": "Options",
     "orderRangePrefix": "Order Number Range:",
+    "ordersUpdateModeHint": "On re-import, updates sync forward status, shipments, tracking, payments, refunds & cancellations for imported orders only.",
     "pageOfRows": "Page %0% of %1% (%2% rows)",
     "paymentFxPolicyLabel": "Payment & FX Rounding Policy",
     "paymentModeStrict": "Strict Source Amounts (exact Outstanding/Refund columns)",

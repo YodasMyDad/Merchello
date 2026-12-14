@@ -1,8 +1,10 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -805,7 +807,7 @@ public class DataSyncValidator(
         var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Orders };
         var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
 
-        HashSet<string> existingInvoices;
+        Dictionary<string, ExistingOrderSyncSnapshot> existingInvoices;
         HashSet<string> existingCustomerEmails;
         HashSet<string> existingSkus;
         Dictionary<string, Guid> catalogTitleLookup;
@@ -814,13 +816,75 @@ public class DataSyncValidator(
         {
             (existingInvoices, existingCustomerEmails, existingSkus, catalogTitleLookup) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var invoices = new HashSet<string>(
-                    await db.Invoices
-                        .AsNoTracking()
-                        .ApplyStoreScope(storeContext, i => i.StoreId)
-                        .Select(i => i.InvoiceNumber)
-                        .ToListAsync(cancellationToken),
-                    StringComparer.OrdinalIgnoreCase);
+                var invoiceSnapshots = new Dictionary<string, ExistingOrderSyncSnapshot>(StringComparer.OrdinalIgnoreCase);
+
+                var rawInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .AsSplitQuery()
+                    .Select(i => new
+                    {
+                        i.Id,
+                        i.InvoiceNumber,
+                        i.Source,
+                        i.IsCancelled,
+                        i.Total,
+                        Orders = i.Orders!.Select(o => new
+                        {
+                            o.Status,
+                            Shipments = o.Shipments!.Select(s => new
+                            {
+                                s.Status,
+                                s.TrackingNumber,
+                                s.TrackingUrl,
+                                s.Carrier
+                            }).ToList()
+                        }).ToList(),
+                        Payments = i.Payments!.Select(p => new
+                        {
+                            p.PaymentSuccess,
+                            p.PaymentType,
+                            p.Amount
+                        }).ToList()
+                    })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var inv in rawInvoices)
+                {
+                    if (string.IsNullOrWhiteSpace(inv.InvoiceNumber))
+                    {
+                        continue;
+                    }
+
+                    var firstOrder = inv.Orders.FirstOrDefault();
+                    var firstShipment = firstOrder?.Shipments.FirstOrDefault();
+                    var paidTotal = inv.Payments
+                        .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                        .Sum(p => p.Amount);
+                    var refundedTotal = inv.Payments
+                        .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                        .Sum(p => Math.Abs(p.Amount));
+                    var hasSuccessfulPayment = inv.Payments.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment);
+
+                    invoiceSnapshots.TryAdd(
+                        inv.InvoiceNumber,
+                        new ExistingOrderSyncSnapshot(
+                            InvoiceId: inv.Id,
+                            InvoiceNumber: inv.InvoiceNumber,
+                            IsImported: string.Equals(inv.Source?.Type, Constants.InvoiceSources.Import, StringComparison.OrdinalIgnoreCase),
+                            IsCancelled: inv.IsCancelled,
+                            Total: inv.Total,
+                            PrimaryOrderStatus: firstOrder?.Status,
+                            HasOrders: inv.Orders.Count > 0,
+                            HasShipments: (firstOrder?.Shipments.Count ?? 0) > 0,
+                            PrimaryShipmentStatus: firstShipment?.Status,
+                            PrimaryTrackingNumber: firstShipment?.TrackingNumber,
+                            PrimaryTrackingUrl: firstShipment?.TrackingUrl,
+                            PrimaryCarrier: firstShipment?.Carrier,
+                            ExistingPaidTotal: paidTotal,
+                            ExistingRefundedTotal: refundedTotal,
+                            HasSuccessfulPayment: hasSuccessfulPayment));
+                }
 
                 var emails = new HashSet<string>(
                     await db.Customers.AsNoTracking().Select(c => c.Email).ToListAsync(cancellationToken),
@@ -858,7 +922,7 @@ public class DataSyncValidator(
                     }
                 }
 
-                return (invoices, emails, skus, titleLookup);
+                return (invoiceSnapshots, emails, skus, titleLookup);
             });
             scope.Complete();
         }
@@ -885,12 +949,20 @@ public class DataSyncValidator(
 
         foreach (var group in grouped)
         {
-            var orderNumber = group.Key;
+            var rawOrderNumber = group.Key.Trim();
+            var orderNumber = OrderDataSyncResyncHelper.ResolveInvoiceNumber(rawOrderNumber, importOptions);
             var primary = group.First();
 
-            if (existingInvoices.Contains(orderNumber))
+            if (existingInvoices.TryGetValue(orderNumber, out var existingSnapshot))
             {
-                preview.WillSkipCount++;
+                if (OrderDataSyncResyncHelper.HasPendingResyncChanges(existingSnapshot, primary, importOptions))
+                {
+                    preview.WillUpdateCount++;
+                }
+                else
+                {
+                    preview.WillSkipCount++;
+                }
             }
             else
             {
@@ -991,7 +1063,8 @@ public class DataSyncValidator(
         preview.HistoricalSafetyGuarantees.Add("Zero customer emails, webhooks, or 3PL fulfilment submissions will fire.");
         preview.HistoricalSafetyGuarantees.Add("Zero warehouse stock mutations (historical orders do not decrement live inventory).");
         preview.HistoricalSafetyGuarantees.Add("Unpaid expiration & invoice reminder jobs will ignore all imported invoices (BasketId = null, DueDate = null).");
-        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') is recorded for every imported invoice.");
+        preview.HistoricalSafetyGuarantees.Add("Re-importing orders syncs forward lifecycle updates (status, shipments, tracking, payments, refunds, cancellations) on previously imported orders only; live checkout orders and line-item totals are never altered.");
+        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') is recorded for every newly imported invoice.");
 
         return preview;
     }

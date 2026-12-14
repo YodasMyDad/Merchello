@@ -3003,6 +3003,14 @@ Need to ingest WooCommerce, Magento, BigCommerce, or a custom ERP feed? See **[C
 5. **Commit with real-time progress:** Committing queues an asynchronous `DataSyncRun` (`Queued` &rarr; `Running` &rarr; `Completed` / `CompletedWithErrors` / `Failed` / `Cancelled` / `Reverted`) with live progress streamed over SignalR (`MerchelloDataSyncHub`).
 6. **Download artifacts or revert:** Under **Run History**, inspect per-row `DataSyncIssue` logs, download error/export artifacts, or click **Revert Run** (`POST /data-sync/runs/{runId}/revert`) to roll back a committed import cleanly.
 
+### Staged Migration Cutovers &amp; Order Re-Sync
+
+When migrating from a live store (such as Shopify) over several days, you can safely re-export and re-import your latest **Products**, **Inventory**, **Customers**, and **Historical Orders** CSVs (or pull via Shopify Admin GraphQL) right before DNS cutover:
+
+- **Duplicate-safe across all 4 entities:** Products match by handle/SKU without regenerating variant IDs, Inventory updates stock in place, Customers merge by email, and Orders match by resolved `InvoiceNumber`.
+- **Forward-only Order lifecycle sync:** With **Update Mode** set to **Create new &amp; update existing** (default) or **Patch non-empty fields only**, re-importing previously imported orders advances `Order.Status` monotonically (`Pending` &rarr; `ReadyToFulfill` &rarr; `PartiallyShipped` &rarr; `Completed` / `Cancelled`), creates missing historical `Shipment` records or upgrades `Shipped` &rarr; `Delivered` with tracking backfill/updates, and appends delta payments/refunds using the invoice's locked exchange rate.
+- **Custom statuses &amp; live orders protected:** Unchanged orders are skipped cleanly (`ItemsSkipped`), `CustomOrderStatusId` is preserved whenever core `Order.Status` does not advance (and cleared only when core status transitions), older exports never regress statuses or line items, and native non-imported Merchello checkout orders (`Source.Type != "import"`) are never modified. Choose **Create new only (skip existing)** if you only want to add brand-new orders.
+
 !!! tip "AI-Assisted Catalog Imports via MCP &amp; Umbraco.AI"
     Both the [Built-In MCP Server](../ai/mcp-server.md) and [`Umbraco.Community.Merchello.AI`](../ai/umbraco-ai.md) (`merchello_stage_product_import`) stage products into an uncommitted `DataSyncSession` so a human reviews diffs and clicks **Commit** (or **Revert**) inside **Import &amp; Export**—AI never writes products directly to the database.
 

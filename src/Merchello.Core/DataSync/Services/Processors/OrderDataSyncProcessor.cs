@@ -85,7 +85,7 @@ public class OrderDataSyncProcessor(
         var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
 
         // Preload existing Invoices, Customers, and 2-tier Product Catalog lookup
-        HashSet<string> existingInvoiceNumbers;
+        Dictionary<string, Guid> existingInvoiceIdsByNumber;
         Dictionary<string, Guid> customerByEmail;
         HashSet<Guid> currentStoreCustomerIds;
         HashSet<Guid> otherStoreCustomerIds;
@@ -95,16 +95,22 @@ public class OrderDataSyncProcessor(
 
         using (var preloadScope = efCoreScopeProvider.CreateScope())
         {
-            (existingInvoiceNumbers, customerByEmail, currentStoreCustomerIds, otherStoreCustomerIds, productBySku, productByNormalizedTitle, runPersistedInDb) =
+            (existingInvoiceIdsByNumber, customerByEmail, currentStoreCustomerIds, otherStoreCustomerIds, productBySku, productByNormalizedTitle, runPersistedInDb) =
                 await preloadScope.ExecuteWithContextAsync(async db =>
                 {
-                    var invNums = new HashSet<string>(
-                        await db.Invoices
-                            .AsNoTracking()
-                            .ApplyStoreScope(storeContext, i => i.StoreId)
-                            .Select(i => i.InvoiceNumber)
-                            .ToListAsync(ct),
-                        StringComparer.OrdinalIgnoreCase);
+                    var existingInvRows = await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Select(i => new { i.Id, i.InvoiceNumber })
+                        .ToListAsync(ct);
+                    var invMap = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var invRow in existingInvRows)
+                    {
+                        if (!string.IsNullOrWhiteSpace(invRow.InvoiceNumber))
+                        {
+                            invMap.TryAdd(invRow.InvoiceNumber, invRow.Id);
+                        }
+                    }
 
                     var customers = await db.Customers.AsNoTracking()
                         .Where(c => !c.IsAnonymized && !string.IsNullOrWhiteSpace(c.Email))
@@ -203,7 +209,7 @@ public class OrderDataSyncProcessor(
 
                     var hasRunRow = await db.DataSyncRuns.AsNoTracking().AnyAsync(r => r.Id == context.Run.Id, ct);
 
-                    return (invNums, custMap, inCurrentStore, inOtherStore, bySku, byTitle, hasRunRow);
+                    return (invMap, custMap, inCurrentStore, inOtherStore, bySku, byTitle, hasRunRow);
                 });
             preloadScope.Complete();
         }
@@ -235,27 +241,132 @@ public class OrderDataSyncProcessor(
         var unlinkedHistoricalTotal = 0;
         var autoCreatedCustomersTotal = 0;
         var fxDriftOrdersTotal = 0;
+        var ordersStatusSyncedTotal = 0;
+        var shipmentsCreatedOnSyncTotal = 0;
 
         for (var batchStart = 0; batchStart < orderGroups.Count; batchStart += BatchSize)
         {
             ct.ThrowIfCancellationRequested();
             var batch = orderGroups.Skip(batchStart).Take(BatchSize).ToList();
 
+            var batchExistingIds = new List<Guid>();
+            if (opts.UpdateMode != DataSyncUpdateMode.CreateOnly)
+            {
+                foreach (var group in batch)
+                {
+                    var invNum = OrderDataSyncResyncHelper.ResolveInvoiceNumber(group.Key.Trim(), opts);
+                    if (existingInvoiceIdsByNumber.TryGetValue(invNum, out var existingId))
+                    {
+                        batchExistingIds.Add(existingId);
+                    }
+                }
+            }
+
             using (var scope = efCoreScopeProvider.CreateScope())
             {
                 await scope.ExecuteWithContextAsync(async db =>
             {
+                var batchExistingInvoicesById = new Dictionary<Guid, Invoice>();
+                if (batchExistingIds.Count > 0)
+                {
+                    var loadedExisting = await db.Invoices
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .AsSplitQuery()
+                        .Include(i => i.Orders!)
+                            .ThenInclude(o => o.LineItems)
+                        .Include(i => i.Orders!)
+                            .ThenInclude(o => o.Shipments)
+                        .Include(i => i.Payments)
+                        .Where(i => batchExistingIds.Contains(i.Id))
+                        .ToListAsync(ct);
+
+                    foreach (var inv in loadedExisting)
+                    {
+                        batchExistingInvoicesById[inv.Id] = inv;
+                    }
+                }
+
                 var batchRecords = new List<DataSyncRunRecord>();
                 foreach (var group in batch)
                 {
                     var rawOrderNumber = group.Key.Trim();
-                    var invoiceNumber = ResolveInvoiceNumber(rawOrderNumber, opts);
+                    var invoiceNumber = OrderDataSyncResyncHelper.ResolveInvoiceNumber(rawOrderNumber, opts);
                     var rows = group.ToList();
                     var primary = rows[0];
 
-                    if (existingInvoiceNumbers.Contains(invoiceNumber))
+                    if (existingInvoiceIdsByNumber.TryGetValue(invoiceNumber, out var existingInvoiceId))
                     {
-                        result.ItemsSkipped++;
+                        if (opts.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                        {
+                            result.ItemsSkipped++;
+                            continue;
+                        }
+
+                        if (!batchExistingInvoicesById.TryGetValue(existingInvoiceId, out var existingInvoice))
+                        {
+                            result.ItemsSkipped++;
+                            continue;
+                        }
+
+                        if (!OrderDataSyncResyncHelper.IsImportedInvoice(existingInvoice))
+                        {
+                            result.ItemsSkipped++;
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Info,
+                                DataSyncStage.Import,
+                                "native_order_skipped",
+                                $"Order '{invoiceNumber}' skipped: existing invoice was not created by DataSync import and will not be modified.",
+                                primary.RowNumber,
+                                invoiceNumber));
+                            continue;
+                        }
+
+                        try
+                        {
+                            if (TrySyncExistingImportedInvoice(
+                                    db,
+                                    existingInvoice,
+                                    primary,
+                                    context.Run.Id,
+                                    opts,
+                                    out var createdShipmentOnSync))
+                            {
+                                result.ItemsUpdated++;
+                                ordersStatusSyncedTotal++;
+                                if (createdShipmentOnSync)
+                                {
+                                    shipmentsCreatedOnSyncTotal++;
+                                }
+
+                                var updatedRecord = recordFactory.Create(
+                                    context.Run.Id,
+                                    "Invoice",
+                                    existingInvoice.Id,
+                                    DataSyncRecordAction.Updated,
+                                    invoiceNumber);
+                                batchRecords.Add(updatedRecord);
+                                result.Records.Add(updatedRecord);
+                                context.SharedRecords.Add(updatedRecord);
+                            }
+                            else
+                            {
+                                result.ItemsSkipped++;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogError(ex, "Order re-sync failed for order '{OrderNumber}'", rawOrderNumber);
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Error,
+                                DataSyncStage.Import,
+                                "order_resync_exception",
+                                $"Failed to sync existing order '{rawOrderNumber}': {ex.Message}",
+                                primary.RowNumber,
+                                rawOrderNumber));
+                        }
+
                         continue;
                     }
 
@@ -685,7 +796,7 @@ public class OrderDataSyncProcessor(
                         }
 
                         db.Invoices.Add(invoice);
-                        existingInvoiceNumbers.Add(invoiceNumber);
+                        existingInvoiceIdsByNumber[invoiceNumber] = invoice.Id;
                         result.ItemsCreated++;
                         var invoiceRecord = recordFactory.Create(context.Run.Id, "Invoice", invoice.Id, DataSyncRecordAction.Created, invoiceNumber);
                         batchRecords.Add(invoiceRecord);
@@ -746,9 +857,11 @@ public class OrderDataSyncProcessor(
         result.SummaryMetrics["LineItemsHistoricalUnlinked"] = unlinkedHistoricalTotal;
         result.SummaryMetrics["AutoCreatedCustomers"] = autoCreatedCustomersTotal;
         result.SummaryMetrics["FxDriftOrdersReconciled"] = fxDriftOrdersTotal;
+        result.SummaryMetrics["OrdersStatusSynced"] = ordersStatusSyncedTotal;
+        result.SummaryMetrics["ShipmentsCreatedOnSync"] = shipmentsCreatedOnSyncTotal;
 
-        logger.LogInformation("Order import run {RunId}: created {Created}, skipped {Skipped}, SKU-linked {SkuLinked}, Title-linked {TitleLinked}",
-            context.Run.Id, result.ItemsCreated, result.ItemsSkipped, linkedBySkuTotal, linkedByTitleTotal);
+        logger.LogInformation("Order import run {RunId}: created {Created}, updated {Updated}, skipped {Skipped}, SKU-linked {SkuLinked}, Title-linked {TitleLinked}",
+            context.Run.Id, result.ItemsCreated, result.ItemsUpdated, result.ItemsSkipped, linkedBySkuTotal, linkedByTitleTotal);
 
         return result;
     }
@@ -971,7 +1084,14 @@ public class OrderDataSyncProcessor(
         DataSyncPaymentReconciliationMode mode)
     {
         var list = new List<Payment>();
-        if (financialStatus is "pending" or "authorized" or "voided" or "unpaid")
+        var (paymentAmount, effectiveRefund, isPartial) = OrderDataSyncResyncHelper.CalculateDesiredPaymentAmounts(
+            financialStatus,
+            total,
+            refundedAmount,
+            outstandingBalance,
+            mode);
+
+        if (paymentAmount <= 0m)
         {
             return list;
         }
@@ -982,31 +1102,6 @@ public class OrderDataSyncProcessor(
         var description = string.IsNullOrWhiteSpace(rawRef)
             ? $"Imported payment ({method})"
             : DataSyncHelpers.Truncate($"Imported payment ({method}) Ref: {rawRef}", 1000);
-
-        decimal paymentAmount;
-        if (mode == DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus)
-        {
-            paymentAmount = financialStatus switch
-            {
-                "paid" or "refunded" or "partially_refunded" => total,
-                "partially_paid" => Math.Max(0m, total - Math.Max(0m, outstandingBalance)),
-                _ => 0m
-            };
-        }
-        else
-        {
-            paymentAmount = financialStatus switch
-            {
-                "paid" or "partially_paid" => Math.Max(0m, total - Math.Max(0m, outstandingBalance)),
-                "refunded" or "partially_refunded" => total,
-                _ => 0m
-            };
-        }
-
-        if (paymentAmount <= 0m)
-        {
-            return list;
-        }
 
         var payment = paymentFactory.CreatePayment(
             invoice.Id,
@@ -1021,50 +1116,303 @@ public class OrderDataSyncProcessor(
         payment.DateCreated = paidAtUtc;
         list.Add(payment);
 
-        if (financialStatus is "refunded" or "partially_refunded")
+        if (effectiveRefund > 0m)
         {
-            decimal effectiveRefund;
-            bool isPartial;
+            var refundTxId = DataSyncHelpers.Truncate($"IMPORT:{invoice.InvoiceNumber}:REF:1", 350)!;
+            var refund = paymentFactory.CreateRefund(
+                payment,
+                effectiveRefund,
+                reason: "Imported historical refund",
+                transactionId: refundTxId,
+                currencyCode: currencyCode,
+                storeCurrencyCode: storeCurrency,
+                pricingExchangeRate: fxRate,
+                isPartialRefund: isPartial);
+            refund.DateCreated = paidAtUtc;
+            list.Add(refund);
+        }
 
-            if (mode == DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus)
+        return list;
+    }
+
+    private bool TrySyncExistingImportedInvoice(
+        MerchelloDbContext db,
+        Invoice existingInvoice,
+        DataSyncMappedRow primary,
+        Guid runId,
+        DataSyncImportOptionsDto opts,
+        out bool createdShipment)
+    {
+        createdShipment = false;
+        var changed = false;
+
+        var financialStatus = (primary.Get("FinancialStatus") ?? "pending").Trim().ToLowerInvariant();
+        var fulfillmentStatus = (primary.Get("FulfillmentStatus") ?? "unfulfilled").Trim().ToLowerInvariant();
+        var paidAtUtc = primary.GetDateTimeUtc("PaidAt");
+        var fulfilledAtUtc = primary.GetDateTimeUtc("FulfilledAt");
+        var cancelledAtUtc = primary.GetDateTimeUtc("CancelledAt");
+        var refundedAmount = Math.Max(0m, primary.GetDecimal("RefundedAmount") ?? 0m);
+        var outstandingBalance = primary.GetDecimal("OutstandingBalance") ?? 0m;
+        var isCancelled = cancelledAtUtc.HasValue;
+
+        var orders = existingInvoice.Orders?.ToList() ?? [];
+        var primaryOrder = orders.FirstOrDefault();
+
+        // 1. Cancellation sync (forward-only; never un-cancels an already cancelled invoice)
+        if (isCancelled && !existingInvoice.IsCancelled)
+        {
+            var cancelDate = cancelledAtUtc ?? DateTime.UtcNow;
+            existingInvoice.IsCancelled = true;
+            existingInvoice.DateCancelled = cancelDate;
+            if (string.IsNullOrWhiteSpace(existingInvoice.CancellationReason))
             {
-                if (financialStatus == "refunded")
+                existingInvoice.CancellationReason = "Cancelled in source store";
+            }
+
+            foreach (var order in orders)
+            {
+                if (order.Status != OrderStatus.Cancelled)
                 {
-                    effectiveRefund = paymentAmount;
-                    isPartial = false;
+                    order.Status = OrderStatus.Cancelled;
+                    order.CustomOrderStatusId = null;
+                    order.CustomOrderStatus = null;
+                    order.CancelledDate ??= cancelDate;
+                    order.CancellationReason ??= "Cancelled in source store";
+                    order.DateUpdated = cancelDate;
                 }
-                else
+            }
+
+            changed = true;
+        }
+
+        // 2. Forward-only core OrderStatus sync (preserves CustomOrderStatusId if core status does not advance)
+        var targetStatus = OrderDataSyncResyncHelper.ResolveOrderStatus(financialStatus, fulfillmentStatus, isCancelled);
+        if (primaryOrder != null && OrderDataSyncResyncHelper.ShouldAdvanceOrderStatus(primaryOrder.Status, targetStatus))
+        {
+            var transitionDate = targetStatus switch
+            {
+                OrderStatus.Cancelled => cancelledAtUtc ?? DateTime.UtcNow,
+                OrderStatus.Completed or OrderStatus.PartiallyShipped => fulfilledAtUtc ?? DateTime.UtcNow,
+                _ => paidAtUtc ?? DateTime.UtcNow
+            };
+
+            primaryOrder.Status = targetStatus;
+            primaryOrder.CustomOrderStatusId = null;
+            primaryOrder.CustomOrderStatus = null;
+            primaryOrder.DateUpdated = transitionDate;
+
+            if (targetStatus == OrderStatus.Completed)
+            {
+                primaryOrder.ShippedDate ??= transitionDate;
+                primaryOrder.CompletedDate ??= transitionDate;
+            }
+            else if (targetStatus == OrderStatus.PartiallyShipped)
+            {
+                primaryOrder.ShippedDate ??= transitionDate;
+            }
+            else if (targetStatus == OrderStatus.Cancelled)
+            {
+                primaryOrder.CancelledDate ??= transitionDate;
+                primaryOrder.CancellationReason ??= "Cancelled in source store";
+            }
+
+            changed = true;
+        }
+
+        // 3. Shipment creation, delivery upgrade, and tracking backfill/update
+        if (primaryOrder != null && !isCancelled && !existingInvoice.IsCancelled)
+        {
+            var incomingTrackingNumber = DataSyncHelpers.Truncate(primary.Get("TrackingNumber"), 200);
+            var incomingTrackingUrl = DataSyncHelpers.Truncate(primary.Get("TrackingUrl"), 1000);
+            var incomingCarrier = DataSyncHelpers.Truncate(primary.Get("TrackingCompany"), 100);
+            var shipDate = fulfilledAtUtc ?? DateTime.UtcNow;
+
+            var existingShipments = primaryOrder.Shipments?.ToList() ?? [];
+            if (existingShipments.Count == 0)
+            {
+                if (targetStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped)
                 {
-                    var minStep = 0.01m;
-                    var maxPartial = Math.Max(minStep, paymentAmount - minStep);
-                    effectiveRefund = refundedAmount > 0m ? Math.Clamp(refundedAmount, minStep, maxPartial) : Math.Round(paymentAmount / 2m, 2);
-                    isPartial = effectiveRefund < paymentAmount;
+                    var shippedItems = (primaryOrder.LineItems ?? [])
+                        .Where(li => li.LineItemType == LineItemType.Product)
+                        .Select(li => LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity))
+                        .ToList();
+
+                    var shipment = shipmentFactory.Create(
+                        primaryOrder,
+                        primaryOrder.WarehouseId,
+                        existingInvoice.ShippingAddress,
+                        shippedItems,
+                        trackingNumber: incomingTrackingNumber,
+                        trackingUrl: incomingTrackingUrl,
+                        carrier: incomingCarrier);
+
+                    var isDelivered = targetStatus == OrderStatus.Completed || primaryOrder.Status == OrderStatus.Completed;
+                    shipment.DateCreated = shipDate;
+                    shipment.ShippedDate = shipDate;
+                    shipment.Status = isDelivered ? ShipmentStatus.Delivered : ShipmentStatus.Shipped;
+                    if (isDelivered)
+                    {
+                        shipment.ActualDeliveryDate = shipDate;
+                    }
+
+                    db.Shipments.Add(shipment);
+                    primaryOrder.Shipments ??= [];
+                    primaryOrder.Shipments.Add(shipment);
+                    createdShipment = true;
+                    changed = true;
                 }
             }
             else
             {
-                effectiveRefund = Math.Min(paymentAmount, refundedAmount);
-                isPartial = effectiveRefund > 0m && effectiveRefund < paymentAmount;
-            }
+                var primaryShipment = existingShipments[0];
+                var shipmentModified = false;
 
-            if (effectiveRefund > 0m)
-            {
-                var refundTxId = DataSyncHelpers.Truncate($"IMPORT:{invoice.InvoiceNumber}:REF:1", 350)!;
-                var refund = paymentFactory.CreateRefund(
-                    payment,
-                    effectiveRefund,
-                    reason: "Imported historical refund",
-                    transactionId: refundTxId,
-                    currencyCode: currencyCode,
-                    storeCurrencyCode: storeCurrency,
-                    pricingExchangeRate: fxRate,
-                    isPartialRefund: isPartial);
-                refund.DateCreated = paidAtUtc;
-                list.Add(refund);
+                if (targetStatus == OrderStatus.Completed && primaryShipment.Status != ShipmentStatus.Delivered)
+                {
+                    primaryShipment.Status = ShipmentStatus.Delivered;
+                    primaryShipment.ShippedDate ??= shipDate;
+                    primaryShipment.ActualDeliveryDate ??= shipDate;
+                    shipmentModified = true;
+                }
+
+                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingNumber, incomingTrackingNumber, opts.UpdateMode))
+                {
+                    primaryShipment.TrackingNumber = incomingTrackingNumber;
+                    shipmentModified = true;
+                }
+
+                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingUrl, incomingTrackingUrl, opts.UpdateMode))
+                {
+                    primaryShipment.TrackingUrl = incomingTrackingUrl;
+                    shipmentModified = true;
+                }
+
+                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.Carrier, incomingCarrier, opts.UpdateMode))
+                {
+                    primaryShipment.Carrier = incomingCarrier;
+                    shipmentModified = true;
+                }
+
+                if (shipmentModified)
+                {
+                    primaryShipment.RowVersion = Guid.NewGuid().ToByteArray();
+                    changed = true;
+                }
             }
         }
 
-        return list;
+        // 4. Payment capture & refund delta reconciliation (reuses invoice's locked currency & FX rate)
+        var (desiredPaid, desiredRefund, _) = OrderDataSyncResyncHelper.CalculateDesiredPaymentAmounts(
+            financialStatus,
+            existingInvoice.Total,
+            refundedAmount,
+            outstandingBalance,
+            opts.PaymentReconciliationMode);
+
+        existingInvoice.Payments ??= [];
+        var existingPaid = existingInvoice.Payments
+            .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+            .Sum(p => p.Amount);
+
+        if (desiredPaid > existingPaid + OrderDataSyncResyncHelper.ReconciliationEpsilon)
+        {
+            var payDelta = currencyService.Round(desiredPaid - existingPaid, existingInvoice.CurrencyCode);
+            if (payDelta > 0m)
+            {
+                var method = DataSyncHelpers.Truncate(primary.Get("PaymentMethod") ?? "Imported Payment", 350);
+                var rawRef = primary.Get("PaymentReferences") ?? primary.Get("PaymentReference") ?? primary.Get("PaymentId");
+                var txId = NextImportTransactionId(existingInvoice.Payments, $"IMPORT:{existingInvoice.InvoiceNumber}:PAY:");
+                var description = string.IsNullOrWhiteSpace(rawRef)
+                    ? $"Imported payment synced ({method})"
+                    : DataSyncHelpers.Truncate($"Imported payment synced ({method}) Ref: {rawRef}", 1000);
+
+                var payment = paymentFactory.CreatePayment(
+                    existingInvoice.Id,
+                    payDelta,
+                    existingInvoice.CurrencyCode,
+                    existingInvoice.StoreCurrencyCode,
+                    existingInvoice.PricingExchangeRate,
+                    providerAlias: "imported",
+                    transactionId: txId,
+                    description: description,
+                    methodDisplayName: method);
+                payment.DateCreated = paidAtUtc ?? DateTime.UtcNow;
+
+                db.Payments.Add(payment);
+                existingInvoice.Payments.Add(payment);
+                existingPaid += payDelta;
+                changed = true;
+            }
+        }
+
+        var existingRefunded = existingInvoice.Payments
+            .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+            .Sum(p => Math.Abs(p.Amount));
+
+        var parentPayment = existingInvoice.Payments
+            .FirstOrDefault(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment);
+
+        if (parentPayment != null && desiredRefund > existingRefunded + OrderDataSyncResyncHelper.ReconciliationEpsilon)
+        {
+            var maxAdditionalRefund = Math.Max(0m, existingPaid - existingRefunded);
+            var refundDelta = currencyService.Round(
+                Math.Min(desiredRefund - existingRefunded, maxAdditionalRefund),
+                existingInvoice.CurrencyCode);
+
+            if (refundDelta > 0m)
+            {
+                var isPartial = (existingRefunded + refundDelta) < (existingPaid - OrderDataSyncResyncHelper.ReconciliationEpsilon);
+                var refundTxId = NextImportTransactionId(existingInvoice.Payments, $"IMPORT:{existingInvoice.InvoiceNumber}:REF:");
+
+                var refund = paymentFactory.CreateRefund(
+                    parentPayment,
+                    refundDelta,
+                    reason: "Imported historical refund (synced)",
+                    transactionId: refundTxId,
+                    currencyCode: existingInvoice.CurrencyCode,
+                    storeCurrencyCode: existingInvoice.StoreCurrencyCode,
+                    pricingExchangeRate: existingInvoice.PricingExchangeRate,
+                    isPartialRefund: isPartial);
+                refund.DateCreated = cancelledAtUtc ?? DateTime.UtcNow;
+
+                db.Payments.Add(refund);
+                existingInvoice.Payments.Add(refund);
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            var updatedExtended = new Dictionary<string, object>(existingInvoice.ExtendedData, StringComparer.OrdinalIgnoreCase)
+            {
+                ["Shopify:FinancialStatus"] = financialStatus,
+                ["Shopify:FulfillmentStatus"] = fulfillmentStatus,
+                ["DataSync:LastSyncRunId"] = runId.ToString()
+            };
+            existingInvoice.ExtendedData = updatedExtended;
+            existingInvoice.DateUpdated = DateTime.UtcNow;
+        }
+
+        return changed;
+    }
+
+    private static string NextImportTransactionId(ICollection<Payment> existingPayments, string prefix)
+    {
+        var usedIds = existingPayments
+            .Where(p => !string.IsNullOrWhiteSpace(p.TransactionId))
+            .Select(p => p.TransactionId!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 1; i < 1000; i++)
+        {
+            var candidate = DataSyncHelpers.Truncate($"{prefix}{i}", 350)!;
+            if (!usedIds.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return DataSyncHelpers.Truncate($"{prefix}{Guid.NewGuid():N}", 350)!;
     }
 
     private decimal? ConvertToStoreCurrency(decimal amount, decimal? pricingExchangeRate, string storeCurrencyCode)
@@ -1096,31 +1444,8 @@ public class OrderDataSyncProcessor(
         !string.IsNullOrWhiteSpace(row.Get($"{prefix}City")) ||
         !string.IsNullOrWhiteSpace(row.Get($"{prefix}Country"));
 
-    private static string ResolveInvoiceNumber(string rawOrderNumber, DataSyncImportOptionsDto opts)
-    {
-        if (!string.IsNullOrWhiteSpace(opts.InvoiceNumberPrefixOverride))
-        {
-            var trimmedNum = rawOrderNumber.TrimStart('#');
-            return DataSyncHelpers.Truncate($"{opts.InvoiceNumberPrefixOverride.Trim()}{trimmedNum}", 50)!;
-        }
-
-        return DataSyncHelpers.Truncate(rawOrderNumber, 50)!;
-    }
-
-    private static OrderStatus ResolveOrderStatus(string financialStatus, string fulfillmentStatus, bool isCancelled)
-    {
-        if (isCancelled)
-        {
-            return OrderStatus.Cancelled;
-        }
-
-        return fulfillmentStatus switch
-        {
-            "fulfilled" => OrderStatus.Completed,
-            "partial" or "partially_fulfilled" => OrderStatus.PartiallyShipped,
-            _ => financialStatus == "paid" ? OrderStatus.ReadyToFulfill : OrderStatus.Pending
-        };
-    }
+    private static OrderStatus ResolveOrderStatus(string financialStatus, string fulfillmentStatus, bool isCancelled) =>
+        OrderDataSyncResyncHelper.ResolveOrderStatus(financialStatus, fulfillmentStatus, isCancelled);
 
     private static Guid ResolveWarehouseId(
         string? locationName,

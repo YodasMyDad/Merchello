@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — 这些订单将导入为“待履约”状态，以便您在切换上线后进行发货。",
     "optionsLabel": "选项",
     "orderRangePrefix": "订单号范围：",
+    "ordersUpdateModeHint": "重新导入时，更新仅同步已导入订单的状态推进、发货、物流追踪、付款、退款和取消记录。",
     "pageOfRows": "第 %0% / %1% 页（共 %2% 行）",
     "paymentFxPolicyLabel": "付款与汇率舍入策略",
     "paymentModeStrict": "严格采用源金额（精确使用待付/退款列）",

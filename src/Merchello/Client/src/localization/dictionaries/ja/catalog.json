@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — これらは切り替え後に発送できるよう「発送準備完了」としてインポートされます。",
     "optionsLabel": "オプション",
     "orderRangePrefix": "注文番号範囲:",
+    "ordersUpdateModeHint": "再インポート時、インポート済み注文のみを対象にステータスの進行、出荷、追跡、支払い、返金、キャンセルを同期します。",
     "pageOfRows": "%0% / %1% ページ（%2% 行）",
     "paymentFxPolicyLabel": "支払い・為替端数処理ポリシー",
     "paymentModeStrict": "厳密なソース金額（正確な未払金/返金列）",

@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — 전환(컷오버) 후 배송할 수 있도록 '출고 준비 완료' 상태로 가져옵니다.",
     "optionsLabel": "옵션",
     "orderRangePrefix": "주문 번호 범위:",
+    "ordersUpdateModeHint": "다시 가져올 때 가져온 주문에 한해 상태 진행, 배송, 추적, 결제, 환불 및 취소를 동기화합니다.",
     "pageOfRows": "%0% / %1% 페이지 (%2%행)",
     "paymentFxPolicyLabel": "결제 및 환차 반올림 정책",
     "paymentModeStrict": "엄격한 원본 금액(정확한 미수금/환불 열 기준)",

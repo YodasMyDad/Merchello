@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Disse importeres som Klar til oppfylling slik at du kan sende dem etter omleggingen.",
     "optionsLabel": "Alternativer",
     "orderRangePrefix": "Ordrenummerintervall:",
+    "ordersUpdateModeHint": "Ved ny import synkroniserer oppdateringer statusfremdrift, forsendelser, sporing, betalinger, refusjoner og kanselleringer kun for importerte ordrer.",
     "pageOfRows": "Side %0% av %1% (%2% rader)",
     "paymentFxPolicyLabel": "Retningslinjer for betaling og valutaavrunding",
     "paymentModeStrict": "Strenge kildebeløp (nøyaktige kolonner for utestående/refusjon)",

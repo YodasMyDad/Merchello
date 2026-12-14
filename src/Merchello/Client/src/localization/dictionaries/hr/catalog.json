@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Uvest će se kao spremne za ispunjenje kako biste ih mogli otpremiti nakon prijelaza.",
     "optionsLabel": "Mogućnosti",
     "orderRangePrefix": "Raspon brojeva narudžbi:",
+    "ordersUpdateModeHint": "Prilikom ponovnog uvoza ažuriranja sinkroniziraju napredovanje statusa, pošiljke, praćenje, plaćanja, povrate i otkazivanja samo za uvezene narudžbe.",
     "pageOfRows": "Stranica %0% od %1% (%2% redaka)",
     "paymentFxPolicyLabel": "Pravila za plaćanja i zaokruživanje tečaja",
     "paymentModeStrict": "Strogi izvorni iznosi (točni stupci dugovanja/povrata)",

@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Deze worden geïmporteerd als Klaar voor verzending zodat u ze na de overstap kunt verzenden.",
     "optionsLabel": "Opties",
     "orderRangePrefix": "Ordernummerbereik:",
+    "ordersUpdateModeHint": "Bij opnieuw importeren synchroniseren updates statusvoortgang, zendingen, tracking, betalingen, terugbetalingen en annuleringen alleen voor geïmporteerde bestellingen.",
     "pageOfRows": "Pagina %0% van %1% (%2% rijen)",
     "paymentFxPolicyLabel": "Beleid voor betalingen en koersafronding",
     "paymentModeStrict": "Strikte bronbedragen (exacte kolommen voor openstaand/terugbetaling)",

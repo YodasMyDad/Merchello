@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Tyto objednávky se naimportují jako Připraveno k vyřízení, abyste je mohli po přechodu odeslat.",
     "optionsLabel": "Možnosti",
     "orderRangePrefix": "Rozsah čísel objednávek:",
+    "ordersUpdateModeHint": "Při opakovaném importu aktualizace synchronizují postup stavu, zásilky, sledování, platby, refundace a zrušení pouze u importovaných objednávek.",
     "pageOfRows": "Stránka %0% z %1% (%2% řádků)",
     "paymentFxPolicyLabel": "Zásady plateb a kurzového zaokrouhlování (FX)",
     "paymentModeStrict": "Přesné zdrojové částky (přesné sloupce Nedoplatek/Refundace)",

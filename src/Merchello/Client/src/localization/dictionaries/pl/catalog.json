@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Zostaną zaimportowane ze statusem Gotowe do realizacji, aby można było je wysłać po przełączeniu.",
     "optionsLabel": "Opcje",
     "orderRangePrefix": "Zakres numerów zamówień:",
+    "ordersUpdateModeHint": "Podczas ponownego importu aktualizacje synchronizują postęp statusu, przesyłki, śledzenie, płatności, zwroty i anulowania tylko dla zaimportowanych zamówień.",
     "pageOfRows": "Strona %0% z %1% (wiersze: %2%)",
     "paymentFxPolicyLabel": "Polityka płatności i zaokrągleń walutowych (FX)",
     "paymentModeStrict": "Ścisłe kwoty źródłowe (dokładne kolumny Outstanding/Refund)",

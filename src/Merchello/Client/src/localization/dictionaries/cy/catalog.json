@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Bydd y rhain yn mewnforio fel Barod i'w Cyflawni fel y gallwch eu hanfon ar ôl trosglwyddo.",
     "optionsLabel": "Opsiynau",
     "orderRangePrefix": "Ystod Rhifau Archebion:",
+    "ordersUpdateModeHint": "Wrth ail-fewnforio, mae diweddariadau yn cydamseru cynnydd statws, llwythi, olrhain, taliadau, ad-daliadau a chanslo ar gyfer archebion a fewnforiwyd yn unig.",
     "pageOfRows": "Tudalen %0% o %1% (%2% o resi)",
     "paymentFxPolicyLabel": "Polisi Talu a Thalgrynnu FX",
     "paymentModeStrict": "Symiau Ffynhonnell Llym (colofnau Dyledus/Ad-daliad union)",
