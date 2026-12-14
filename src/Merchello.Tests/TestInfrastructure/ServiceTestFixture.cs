@@ -591,6 +591,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IDataSyncEntityProcessor, InventoryDataSyncProcessor>();
         services.AddScoped<IDataSyncEntityProcessor, CustomerDataSyncProcessor>();
         services.AddScoped<IDataSyncEntityProcessor, OrderDataSyncProcessor>();
+        services.AddScoped<IDataSyncEntityProcessor, ShippingDataSyncProcessor>();
         services.AddScoped<IDataSyncService, DataSyncService>();
 
         // Additional services

@@ -228,6 +228,16 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
         ),
         icon: "icon-receipt-dollar",
       },
+      {
+        value: DataSyncEntityType.Shipping,
+        label: localizeTerm(this, "merchelloImportExport_entityShipping", "Shipping"),
+        desc: localizeTerm(
+          this,
+          "merchelloImportExport_exportShippingDesc",
+          "Shipping options, country/state rates, price/weight/quantity tiers, and exclusions.",
+        ),
+        icon: "icon-truck",
+      },
     ];
 
     const run = this._activeExportRun;

@@ -11,6 +11,7 @@ public static class DataSyncTargetSchema
             DataSyncEntityType.Inventory => InventoryFields,
             DataSyncEntityType.Customers => CustomerFields,
             DataSyncEntityType.Orders => OrderFields,
+            DataSyncEntityType.Shipping => ShippingFields,
             _ => []
         };
 
@@ -183,5 +184,32 @@ public static class DataSyncTargetSchema
         new() { Key = "ShippingCountry", Label = "Shipping Country Code", Group = "Shipping Address", MaxLength = 10 },
         new() { Key = "ShippingZip", Label = "Shipping Postal Code", Group = "Shipping Address", MaxLength = 20 },
         new() { Key = "ShippingPhone", Label = "Shipping Phone", Group = "Shipping Address", MaxLength = 50 }
+    ];
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> ShippingFields { get; } =
+    [
+        new() { Key = "OptionName", Label = "Shipping Option Name", Group = "Shipping Method", Required = true, MaxLength = 200, Description = "Customer-facing shipping option name (e.g. Standard Shipping, Free UK Delivery)." },
+        new() { Key = "Location", Label = "Warehouse / Location", Group = "Shipping Method", MaxLength = 200, Description = "Source fulfilment location or Merchello warehouse name." },
+        new() { Key = "ProfileName", Label = "Shipping Profile", Group = "Shipping Method", MaxLength = 200, Description = "Optional source shipping profile (e.g. Shopify General profile)." },
+        new() { Key = "ZoneName", Label = "Shipping Zone", Group = "Destination", MaxLength = 200, Description = "Human-readable zone name (e.g. Domestic, Europe, Rest of World)." },
+        new() { Key = "CountryCode", Label = "Country Code", Group = "Destination", Required = true, MaxLength = 10, Description = "ISO 3166-1 alpha-2 country code (e.g. GB, US) or * for Rest of World." },
+        new() { Key = "RegionCode", Label = "State / Province Code", Group = "Destination", MaxLength = 20, Description = "Optional state/province code (e.g. CA, NY); leave blank for whole country." },
+        new() { Key = "RateType", Label = "Rate Type", Group = "Pricing & Conditions", MaxLength = 30, Description = "flat (default), price_tier, weight_tier, quantity_tier, exclude, or carrier_calculated." },
+        new() { Key = "Cost", Label = "Rate / Cost", Group = "Pricing & Conditions", DataType = "decimal", Description = "Rate amount in store currency (0.00 = free shipping), or percentage when Rate Mode is percent." },
+        new() { Key = "Currency", Label = "Currency", Group = "Pricing & Conditions", MaxLength = 3, Description = "ISO 4217 currency code of the rate amount." },
+        new() { Key = "RateMode", Label = "Rate Mode", Group = "Pricing & Conditions", MaxLength = 30, Description = "fixed (default), percent (price_tier), or per_item (quantity_tier)." },
+        new() { Key = "MinOrderTotal", Label = "Min Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum order subtotal for price_tier rows." },
+        new() { Key = "MaxOrderTotal", Label = "Max Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum order subtotal for price_tier rows (blank = unlimited)." },
+        new() { Key = "MinWeightKg", Label = "Min Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum parcel weight in kg for weight_tier rows." },
+        new() { Key = "MaxWeightKg", Label = "Max Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum parcel weight in kg for weight_tier rows (blank = unlimited)." },
+        new() { Key = "MinQuantity", Label = "Min Quantity", Group = "Pricing & Conditions", DataType = "int", Description = "Inclusive minimum item quantity for quantity_tier rows." },
+        new() { Key = "MaxQuantity", Label = "Max Quantity", Group = "Pricing & Conditions", DataType = "int", Description = "Exclusive maximum item quantity for quantity_tier rows (blank = unlimited)." },
+        new() { Key = "DaysFrom", Label = "Min Delivery Days", Group = "Delivery Estimate", DataType = "int" },
+        new() { Key = "DaysTo", Label = "Max Delivery Days", Group = "Delivery Estimate", DataType = "int" },
+        new() { Key = "IsNextDay", Label = "Next Day Delivery", Group = "Delivery Estimate", DataType = "bool" },
+        new() { Key = "IsEnabled", Label = "Enabled", Group = "Shipping Method", DataType = "bool" },
+        new() { Key = "ProviderKey", Label = "Shipping Provider", Group = "Shipping Method", MaxLength = 50, Description = "Defaults to flat-rate." },
+        new() { Key = "ServiceType", Label = "Carrier Service Code", Group = "Shipping Method", MaxLength = 100 },
+        new() { Key = "Description", Label = "Description / Notes", Group = "Shipping Method", MaxLength = 500 }
     ];
 }
