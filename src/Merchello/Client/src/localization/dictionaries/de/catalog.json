@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Diese werden als Versandbereit importiert, damit Sie sie nach der Umstellung versenden können.",
     "optionsLabel": "Optionen",
     "orderRangePrefix": "Bestellnummernbereich:",
+    "ordersUpdateModeHint": "Beim erneuten Import synchronisieren Aktualisierungen nur für importierte Bestellungen Statusfortschritte, Sendungen, Sendungsverfolgung, Zahlungen, Erstattungen und Stornierungen.",
     "pageOfRows": "Seite %0% von %1% (%2% Zeilen)",
     "paymentFxPolicyLabel": "Zahlungs- & Wechselkurs-Rundungsrichtlinie",
     "paymentModeStrict": "Strikte Quellbeträge (exakte Spalten für Ausstehend/Erstattung)",

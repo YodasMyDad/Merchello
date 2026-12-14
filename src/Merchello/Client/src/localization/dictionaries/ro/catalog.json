@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Acestea vor fi importate ca Gata de onorare, astfel încât să le puteți expedia după migrare.",
     "optionsLabel": "Opțiuni",
     "orderRangePrefix": "Interval numere de comandă:",
+    "ordersUpdateModeHint": "La reimport, actualizările sincronizează progresul stării, expedierile, urmărirea, plățile, rambursările și anulările doar pentru comenzile importate.",
     "pageOfRows": "Pagina %0% din %1% (%2% rânduri)",
     "paymentFxPolicyLabel": "Politica de plăți și rotunjire FX",
     "paymentModeStrict": "Sume stricte din sursă (coloanele exacte Outstanding/Refund)",

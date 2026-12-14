@@ -1644,6 +1644,7 @@
     "openUnfulfilledPaidOrdersMessage": "%0% — Bunlar geçiş sonrası kargolayabilmeniz için Karşılanmaya Hazır olarak içe aktarılacaktır.",
     "optionsLabel": "Seçenekler",
     "orderRangePrefix": "Sipariş Numarası Aralığı:",
+    "ordersUpdateModeHint": "Yeniden içe aktarımda güncellemeler yalnızca içe aktarılan siparişler için durum ilerlemesini, gönderileri, takibi, ödemeleri, iadeleri ve iptalleri eşitler.",
     "pageOfRows": "Sayfa %0% / %1% (%2% satır)",
     "paymentFxPolicyLabel": "Ödeme ve Döviz Kuru Yuvarlama İlkesi",
     "paymentModeStrict": "Katı Kaynak Tutarları (tam Kalan/İade sütunları)",

@@ -1352,6 +1352,17 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 ${localizeTerm(this, "merchelloImportExport_updateModePatchNonEmpty", "Patch non-empty fields only")}
               </option>
             </select>
+            ${session.entityType === DataSyncEntityType.Orders
+              ? html`
+                  <span class="muted">
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_ordersUpdateModeHint",
+                      "On re-import, updates sync forward status, shipments, tracking, payments, refunds & cancellations for imported orders only.",
+                    )}
+                  </span>
+                `
+              : nothing}
           </div>
 
           ${session.entityType !== DataSyncEntityType.Customers && this._warehouses.length > 0
