@@ -254,6 +254,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
                 { name: localizeTerm(this, "merchelloImportExport_entityInventory", "Inventory"), value: String(DataSyncEntityType.Inventory), selected: this._entityFilter === String(DataSyncEntityType.Inventory) },
                 { name: localizeTerm(this, "merchello_customers", "Customers"), value: String(DataSyncEntityType.Customers), selected: this._entityFilter === String(DataSyncEntityType.Customers) },
                 { name: localizeTerm(this, "merchello_orders", "Orders"), value: String(DataSyncEntityType.Orders), selected: this._entityFilter === String(DataSyncEntityType.Orders) },
+                { name: localizeTerm(this, "merchelloImportExport_entityShipping", "Shipping"), value: String(DataSyncEntityType.Shipping), selected: this._entityFilter === String(DataSyncEntityType.Shipping) },
               ]}
               @change=${(e: Event) => {
                 this._entityFilter = (e.target as HTMLSelectElement).value;

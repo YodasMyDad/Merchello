@@ -36,6 +36,10 @@ public class DataSyncApiController(
         {
             overview.ProductRootCount = 0;
             overview.VariantCount = 0;
+        }
+
+        if (!CanReadEntityType(DataSyncEntityType.Products) && !CanReadEntityType(DataSyncEntityType.Shipping))
+        {
             overview.WarehouseCount = 0;
             overview.DefaultWarehouseId = null;
         }
@@ -50,6 +54,11 @@ public class DataSyncApiController(
         {
             overview.TotalInvoiceCount = 0;
             overview.ImportedInvoiceCount = 0;
+        }
+
+        if (!CanReadEntityType(DataSyncEntityType.Shipping))
+        {
+            overview.ShippingOptionCount = 0;
         }
 
         overview.RecentRuns = overview.RecentRuns
@@ -588,14 +597,16 @@ public class DataSyncApiController(
         currentUserPermissionService.HasAnyPermission(
             MerchelloPermissions.Catalog.Read,
             MerchelloPermissions.Customers.Read,
-            MerchelloPermissions.Orders.Read);
+            MerchelloPermissions.Orders.Read,
+            MerchelloPermissions.Settings.Read);
 
     private bool HasAnyDataSyncWritePermission() =>
         currentUserPermissionService != null &&
         currentUserPermissionService.HasAnyPermission(
             MerchelloPermissions.Catalog.Write,
             MerchelloPermissions.Customers.Write,
-            MerchelloPermissions.Orders.Write);
+            MerchelloPermissions.Orders.Write,
+            MerchelloPermissions.Settings.Write);
 
     private bool CanReadEntityType(DataSyncEntityType entityType) =>
         currentUserPermissionService != null &&
@@ -607,6 +618,8 @@ public class DataSyncApiController(
                 currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Read),
             DataSyncEntityType.Orders =>
                 currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Read),
+            DataSyncEntityType.Shipping =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Settings.Read),
             _ => false
         };
 
@@ -620,6 +633,8 @@ public class DataSyncApiController(
                 currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Write),
             DataSyncEntityType.Orders =>
                 currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Write),
+            DataSyncEntityType.Shipping =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Settings.Write),
             _ => false
         };
 
@@ -635,6 +650,8 @@ public class DataSyncApiController(
                 currentUserPermissionService.HasAllPermissions(
                     MerchelloPermissions.Orders.Read,
                     MerchelloPermissions.Customers.Export),
+            DataSyncEntityType.Shipping =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Settings.Read),
             _ => false
         };
 
@@ -648,6 +665,8 @@ public class DataSyncApiController(
                 currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Erase),
             DataSyncEntityType.Orders =>
                 currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Delete),
+            DataSyncEntityType.Shipping =>
+                currentUserPermissionService.HasPermission(MerchelloPermissions.Settings.Write),
             _ => false
         };
 

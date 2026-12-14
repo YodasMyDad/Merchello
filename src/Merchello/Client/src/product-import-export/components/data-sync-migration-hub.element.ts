@@ -58,6 +58,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
       MERCHELLO_PERMISSIONS.catalogWrite,
       MERCHELLO_PERMISSIONS.customersWrite,
       MERCHELLO_PERMISSIONS.ordersWrite,
+      MERCHELLO_PERMISSIONS.settingsWrite,
     ]);
   }
 
@@ -397,6 +398,9 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
                     <option value=${DataSyncEntityType.Orders}>
                       ${localizeTerm(this, "merchelloImportExport_shopifyEntityOrders", "Orders, Payments & Tracking")}
                     </option>
+                    <option value=${DataSyncEntityType.Shipping}>
+                      ${localizeTerm(this, "merchelloImportExport_shopifyEntityShipping", "Shipping Profiles, Zones & Rates")}
+                    </option>
                   </select>
                 </div>
                 <div class="form-row toggle-align">
@@ -456,6 +460,14 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
                   this,
                   "merchelloImportExport_checklistOrdersBody",
                   "Orders -> Export -> All orders (Plain CSV). Historical orders preserve original order numbers, never email customers, never decrement stock, and reconcile FX rounding cleanly.",
+                )}
+              </li>
+              <li>
+                <strong>${localizeTerm(this, "merchelloImportExport_checklistShippingTitle", "5. Shipping Profiles:")}</strong>
+                ${localizeTerm(
+                  this,
+                  "merchelloImportExport_checklistShippingBody",
+                  "Shopify does not export shipping to CSV — use Direct Shopify Admin API Pull (read_shipping scope) to pull zones & rates automatically, or download and edit the Shipping CSV template.",
                 )}
               </li>
             </ul>

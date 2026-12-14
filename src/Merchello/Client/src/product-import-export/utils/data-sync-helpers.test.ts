@@ -23,10 +23,12 @@ describe("data-sync-helpers", () => {
 
   it("returns entity labels and next migration step in canonical order", () => {
     expect(getEntityLabel(DataSyncEntityType.Products)).toBe("Products");
+    expect(getEntityLabel(DataSyncEntityType.Shipping)).toBe("Shipping");
     expect(getNextMigrationEntity(DataSyncEntityType.Products)).toBe(DataSyncEntityType.Inventory);
     expect(getNextMigrationEntity(DataSyncEntityType.Inventory)).toBe(DataSyncEntityType.Customers);
     expect(getNextMigrationEntity(DataSyncEntityType.Customers)).toBe(DataSyncEntityType.Orders);
-    expect(getNextMigrationEntity(DataSyncEntityType.Orders)).toBeNull();
+    expect(getNextMigrationEntity(DataSyncEntityType.Orders)).toBe(DataSyncEntityType.Shipping);
+    expect(getNextMigrationEntity(DataSyncEntityType.Shipping)).toBeNull();
   });
 
   it("computes migration pipeline recommendations based on current store state", () => {
@@ -34,6 +36,7 @@ describe("data-sync-helpers", () => {
       productRootCount: 7,
       variantCount: 60,
       warehouseCount: 1,
+      shippingOptionCount: 0,
       customerCount: 0,
       customerAddressCount: 0,
       totalInvoiceCount: 0,
@@ -48,10 +51,12 @@ describe("data-sync-helpers", () => {
     };
 
     const steps = getMigrationPipelineSteps(overview);
-    expect(steps).toHaveLength(4);
+    expect(steps).toHaveLength(5);
     expect(steps[0].isComplete).toBe(true);
     expect(steps[2].entityType).toBe(DataSyncEntityType.Customers);
     expect(steps[2].isRecommendedNext).toBe(true);
+    expect(steps[4].entityType).toBe(DataSyncEntityType.Shipping);
+    expect(steps[4].isComplete).toBe(false);
   });
 
   it("computes column mapping stats including missing required fields", () => {

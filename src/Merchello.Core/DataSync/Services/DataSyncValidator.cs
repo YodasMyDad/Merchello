@@ -4,6 +4,7 @@ using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Processors;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -75,6 +76,9 @@ public class DataSyncValidator(
             case DataSyncEntityType.Orders:
                 distinctEntities = ValidateOrders(mappedRows, importOptions, issues);
                 break;
+            case DataSyncEntityType.Shipping:
+                distinctEntities = await ValidateShippingAsync(mappedRows, importOptions, issues, cancellationToken);
+                break;
         }
 
         var errorRows = issues
@@ -141,6 +145,7 @@ public class DataSyncValidator(
             DataSyncEntityType.Inventory => await BuildInventoryPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Customers => await BuildCustomersPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Orders => await BuildOrdersPreviewAsync(mappedRows, importOptions, cancellationToken),
+            DataSyncEntityType.Shipping => await BuildShippingPreviewAsync(mappedRows, importOptions, cancellationToken),
             _ => new DataSyncDryRunPreviewDto { EntityType = entityType }
         };
     }
@@ -523,6 +528,163 @@ public class DataSyncValidator(
         }
 
         return ordersByNumber.Count;
+    }
+
+    private async Task<int> ValidateShippingAsync(
+        List<DataSyncMappedRow> rows,
+        DataSyncImportOptionsDto importOptions,
+        List<DataSyncIssueDto> issues,
+        CancellationToken cancellationToken)
+    {
+        var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var storeCurrency = storeSettings.Merchello.StoreCurrencyCode;
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
+
+        int existingWarehouseCount;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            existingWarehouseCount = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var query = db.Warehouses.AsNoTracking();
+                if (allowedWarehouseIds != null)
+                {
+                    query = allowedWarehouseIds.Count == 0
+                        ? query.Where(_ => false)
+                        : query.Where(w => allowedWarehouseIds.Contains(w.Id));
+                }
+
+                return await query.CountAsync(cancellationToken);
+            });
+            scope.Complete();
+        }
+
+        if (existingWarehouseCount == 0 && !importOptions.CreateMissingWarehouses)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "missing_warehouse",
+                "No warehouse exists in this store. Create a warehouse first or enable 'Auto-create missing warehouses' in Step 3.");
+        }
+
+        var distinctOptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var distinctProfiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var foreignCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var carrierCalculatedRows = 0;
+
+        foreach (var row in rows)
+        {
+            var optionName = row.Get("OptionName")?.Trim();
+            if (string.IsNullOrWhiteSpace(optionName))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "missing_shipping_option_name",
+                    "Shipping Option Name is required.", row.RowNumber, field: "OptionName");
+                continue;
+            }
+
+            var location = row.Get("Location")?.Trim() ?? string.Empty;
+            distinctOptions.Add($"{location}||{optionName}");
+
+            var profile = row.Get("ProfileName")?.Trim();
+            if (!string.IsNullOrWhiteSpace(profile))
+            {
+                distinctProfiles.Add(profile);
+            }
+
+            var countryRaw = row.Get("CountryCode");
+            var country = ShippingDataSyncProcessor.NormalizeCountry(countryRaw);
+            if (string.IsNullOrEmpty(country) || (country != "*" && (country.Length != 2 || !country.All(char.IsAsciiLetter))))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_country_code",
+                    $"Row {row.RowNumber}: Country Code '{countryRaw}' must be a 2-letter ISO code (e.g. GB, US) or '*' for Rest of World.",
+                    row.RowNumber, optionName, "CountryCode", countryRaw);
+            }
+
+            var rateType = ShippingDataSyncProcessor.NormalizeRateType(row.Get("RateType"));
+            if (rateType is not ("flat" or "price_tier" or "weight_tier" or "quantity_tier" or "exclude" or "carrier_calculated"))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_rate_type",
+                    $"Row {row.RowNumber}: Unsupported Rate Type '{row.Get("RateType")}'. Use flat, price_tier, weight_tier, quantity_tier, exclude, or carrier_calculated.",
+                    row.RowNumber, optionName, "RateType", row.Get("RateType"));
+                continue;
+            }
+
+            if (rateType == "carrier_calculated")
+            {
+                carrierCalculatedRows++;
+                continue;
+            }
+
+            if (rateType != "exclude")
+            {
+                var cost = row.GetDecimal("Cost");
+                if (cost.HasValue && cost.Value < 0m)
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_shipping_cost",
+                        $"Row {row.RowNumber}: Shipping rate cannot be negative.",
+                        row.RowNumber, optionName, "Cost", row.Get("Cost"));
+                }
+
+                var rowCurrency = row.Get("Currency")?.Trim().ToUpperInvariant();
+                if (!string.IsNullOrWhiteSpace(rowCurrency) &&
+                    rowCurrency.Length == 3 &&
+                    !string.Equals(rowCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    foreignCurrencies.Add(rowCurrency);
+                }
+            }
+
+            if (rateType == "price_tier")
+            {
+                var minOrder = row.GetDecimal("MinOrderTotal") ?? 0m;
+                var maxOrder = row.GetDecimal("MaxOrderTotal");
+                if (minOrder < 0m || (maxOrder.HasValue && maxOrder.Value <= minOrder))
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_tier_range",
+                        $"Row {row.RowNumber}: Price tier Max Order Value must be greater than Min Order Value.",
+                        row.RowNumber, optionName, "MaxOrderTotal", row.Get("MaxOrderTotal"));
+                }
+            }
+            else if (rateType == "weight_tier")
+            {
+                var minKg = row.GetDecimal("MinWeightKg") ?? 0m;
+                var maxKg = row.GetDecimal("MaxWeightKg");
+                if (minKg < 0m || (maxKg.HasValue && maxKg.Value <= minKg))
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_tier_range",
+                        $"Row {row.RowNumber}: Weight tier Max Weight (kg) must be greater than Min Weight (kg).",
+                        row.RowNumber, optionName, "MaxWeightKg", row.Get("MaxWeightKg"));
+                }
+            }
+            else if (rateType == "quantity_tier")
+            {
+                var minQty = row.GetInt("MinQuantity") ?? 1;
+                var maxQty = row.GetInt("MaxQuantity");
+                if (minQty < 1 || (maxQty.HasValue && maxQty.Value <= minQty))
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_tier_range",
+                        $"Row {row.RowNumber}: Quantity tier Max Quantity must be greater than Min Quantity.",
+                        row.RowNumber, optionName, "MaxQuantity", row.Get("MaxQuantity"));
+                }
+            }
+        }
+
+        if (carrierCalculatedRows > 0)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "carrier_calculated_rates_present",
+                $"{carrierCalculatedRows} row(s) are live carrier-calculated rates and will be skipped. Configure live carriers (FedEx, UPS, DHL, EasyPost, Shipmondo) under Shipping Providers.");
+        }
+
+        if (foreignCurrencies.Count > 0)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "shipping_currency_mismatch",
+                $"Detected shipping rates in {string.Join(", ", foreignCurrencies.OrderBy(c => c))}, while this store uses {storeCurrency}. Review imported rate amounts before going live.");
+        }
+
+        if (distinctProfiles.Count > 1)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Info, DataSyncStage.Validation, "multiple_shipping_profiles",
+                $"Detected {distinctProfiles.Count} shipping profiles ({string.Join(", ", distinctProfiles.OrderBy(p => p))}). Merchello imports these as warehouse shipping options; review product-specific warehouse assignments if needed.");
+        }
+
+        return distinctOptions.Count;
     }
 
     private async Task<DataSyncDryRunPreviewDto> BuildProductsPreviewAsync(
@@ -1065,6 +1227,152 @@ public class DataSyncValidator(
         preview.HistoricalSafetyGuarantees.Add("Unpaid expiration & invoice reminder jobs will ignore all imported invoices (BasketId = null, DueDate = null).");
         preview.HistoricalSafetyGuarantees.Add("Re-importing orders syncs forward lifecycle updates (status, shipments, tracking, payments, refunds, cancellations) on previously imported orders only; live checkout orders and line-item totals are never altered.");
         preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') is recorded for every newly imported invoice.");
+
+        return preview;
+    }
+
+    private async Task<DataSyncDryRunPreviewDto> BuildShippingPreviewAsync(
+        List<DataSyncMappedRow> rows,
+        DataSyncImportOptionsDto importOptions,
+        CancellationToken cancellationToken)
+    {
+        var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Shipping };
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
+
+        Dictionary<string, Guid> warehousesByName;
+        HashSet<Guid> allowedWarehouseIdSet;
+        Guid defaultWarehouseId;
+        HashSet<(Guid WarehouseId, string OptionKey)> existingOptionKeys;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (warehousesByName, allowedWarehouseIdSet, defaultWarehouseId, existingOptionKeys) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var whQuery = db.Warehouses.AsNoTracking();
+                if (allowedWarehouseIds != null)
+                {
+                    whQuery = allowedWarehouseIds.Count == 0
+                        ? whQuery.Where(_ => false)
+                        : whQuery.Where(w => allowedWarehouseIds.Contains(w.Id));
+                }
+
+                var whs = await whQuery
+                    .OrderBy(w => w.Name)
+                    .Select(w => new { w.Id, w.Name })
+                    .ToListAsync(cancellationToken);
+
+                var whIdSet = whs.Select(w => w.Id).ToHashSet();
+                var byName = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+                foreach (var w in whs)
+                {
+                    if (!string.IsNullOrWhiteSpace(w.Name))
+                    {
+                        byName.TryAdd(w.Name.Trim(), w.Id);
+                    }
+                }
+
+                var defWhId = importOptions.DefaultWarehouseId.HasValue && whIdSet.Contains(importOptions.DefaultWarehouseId.Value)
+                    ? importOptions.DefaultWarehouseId.Value
+                    : whs.FirstOrDefault()?.Id ?? Guid.Empty;
+
+                var existingOpts = await db.ShippingOptions.AsNoTracking()
+                    .Where(o => whIdSet.Contains(o.WarehouseId) && o.Name != null)
+                    .Select(o => new { o.WarehouseId, o.Name })
+                    .ToListAsync(cancellationToken);
+
+                var optSet = existingOpts
+                    .Select(o => (o.WarehouseId, o.Name!.Trim().ToUpperInvariant()))
+                    .ToHashSet();
+
+                return (byName, whIdSet, defWhId, optSet);
+            });
+            scope.Complete();
+        }
+
+        var locations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var carrierOnlyCount = 0;
+
+        var grouped = rows
+            .Where(r => !string.IsNullOrWhiteSpace(r.Get("OptionName")))
+            .GroupBy(r =>
+            {
+                var loc = r.Get("Location")?.Trim() ?? string.Empty;
+                if (!string.IsNullOrEmpty(loc))
+                {
+                    locations.Add(loc);
+                }
+
+                Guid resolvedWhId;
+                if (!string.IsNullOrEmpty(loc) &&
+                    importOptions.LocationWarehouseMap.TryGetValue(loc, out var mappedId) &&
+                    allowedWarehouseIdSet.Contains(mappedId))
+                {
+                    resolvedWhId = mappedId;
+                }
+                else if (!string.IsNullOrEmpty(loc) && warehousesByName.TryGetValue(loc, out var exactId))
+                {
+                    resolvedWhId = exactId;
+                }
+                else if (!string.IsNullOrEmpty(loc) && importOptions.CreateMissingWarehouses)
+                {
+                    resolvedWhId = Guid.Empty;
+                }
+                else
+                {
+                    resolvedWhId = defaultWarehouseId;
+                }
+
+                var whKey = resolvedWhId != Guid.Empty ? resolvedWhId.ToString("N") : $"new:{loc.ToUpperInvariant()}";
+                return (ResolvedWarehouseId: resolvedWhId, WhKey: whKey, OptionKey: r.Get("OptionName")!.Trim().ToUpperInvariant());
+            })
+            .ToList();
+
+        foreach (var group in grouped)
+        {
+            var hasActionable = group.Any(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) != "carrier_calculated");
+            if (!hasActionable)
+            {
+                carrierOnlyCount++;
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            if (group.Key.ResolvedWarehouseId == Guid.Empty && !importOptions.CreateMissingWarehouses)
+            {
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            var isExisting = group.Key.ResolvedWarehouseId != Guid.Empty &&
+                             existingOptionKeys.Contains((group.Key.ResolvedWarehouseId, group.Key.OptionKey));
+
+            if (isExisting)
+            {
+                if (importOptions.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                {
+                    preview.WillSkipCount++;
+                }
+                else
+                {
+                    preview.WillUpdateCount++;
+                }
+            }
+            else
+            {
+                preview.WillCreateCount++;
+            }
+        }
+
+        preview.DetectedLocations = [.. locations.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)];
+
+        if (carrierOnlyCount > 0)
+        {
+            preview.Warnings.Add($"{carrierOnlyCount} carrier-calculated shipping option(s) will be skipped — configure live carriers under Settings > Shipping Providers.");
+        }
+
+        preview.HistoricalSafetyGuarantees.Add("Existing postcode rules and delivery-date schedules on updated shipping options are preserved.");
+        preview.HistoricalSafetyGuarantees.Add("Shipping quote cache is invalidated automatically after import so checkout rates update immediately.");
+        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') removes newly created shipping options (skipping any already used by orders).");
 
         return preview;
     }
