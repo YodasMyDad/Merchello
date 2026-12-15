@@ -79,6 +79,13 @@ public class PaymentMethodDto
     public PaymentIntegrationType IntegrationType { get; set; }
 
     /// <summary>
+    /// For DirectForm methods, indicates whether checkout must wait for valid contact/address/shipping details
+    /// and create/reuse an unpaid invoice before initializing the form session, and re-initialize when totals change.
+    /// </summary>
+    [JsonPropertyName("requiresInvoiceBeforeSession")]
+    public bool RequiresInvoiceBeforeSession { get; set; }
+
+    /// <summary>
     /// Whether this method supports saving payment methods (vaulting) during checkout.
     /// True only when the provider supports vaulting, vaulting is enabled, and the method is HostedFields.
     /// </summary>

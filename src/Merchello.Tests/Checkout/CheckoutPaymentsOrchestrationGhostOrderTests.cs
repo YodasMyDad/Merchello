@@ -716,6 +716,244 @@ public class CheckoutPaymentsOrchestrationGhostOrderTests : IClassFixture<Servic
         _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
     }
 
+    [Fact]
+    public async Task InitiateAndProcessDirectForm_WithRequiresInvoiceBeforeSession_CreatesInvoicePassesRealQuoteAndProcessesSameInvoice()
+    {
+        PaymentRequest? capturedSessionRequest = null;
+        ProcessPaymentRequest? capturedProcessRequest = null;
+
+        var provider = new Mock<IPaymentProvider>();
+        provider.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "quoted-direct",
+            DisplayName = "Invoice-Quoted Direct Form"
+        });
+        provider.Setup(x => x.GetAvailablePaymentMethods())
+            .Returns([
+                new PaymentMethodDefinition
+                {
+                    Alias = "quoted-direct",
+                    DisplayName = "Invoice-Quoted Direct Form",
+                    IntegrationType = PaymentIntegrationType.DirectForm,
+                    RequiresInvoiceBeforeSession = true,
+                    ShowInCheckoutByDefault = true
+                }
+            ]);
+        provider.Setup(x => x.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<PaymentRequest, CancellationToken>((req, _) => capturedSessionRequest = req)
+            .ReturnsAsync((PaymentRequest req, CancellationToken _) => PaymentSessionResult.DirectForm(
+                [
+                    new CheckoutFormField
+                    {
+                        Key = "paymentRef",
+                        Label = "Payment Reference",
+                        Description = $"Send {req.Amount} {req.Currency} for invoice {req.InvoiceId}",
+                        FieldType = CheckoutFieldType.Text,
+                        IsRequired = true
+                    }
+                ],
+                sessionId: $"qd_{req.InvoiceId:N}"));
+        provider.Setup(x => x.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessPaymentRequest, CancellationToken>((req, _) => capturedProcessRequest = req)
+            .ReturnsAsync((ProcessPaymentRequest req, CancellationToken _) => new PaymentResult
+            {
+                Success = true,
+                Status = PaymentResultStatus.Completed,
+                TransactionId = $"qd_tx_{req.InvoiceId:N}",
+                Amount = req.Amount
+            });
+
+        var registeredProvider = new RegisteredPaymentProvider(
+            provider.Object,
+            new PaymentProviderSetting
+            {
+                ProviderAlias = "quoted-direct",
+                DisplayName = "Invoice-Quoted Direct Form",
+                IsEnabled = true
+            });
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("quoted-direct", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registeredProvider);
+
+        var service = CreateService();
+        var (basket, session) = await CreateCheckoutReadyBasketAsync();
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var initRequest = new InitiatePaymentDto
+        {
+            ProviderAlias = "quoted-direct",
+            MethodAlias = "quoted-direct",
+            ReturnUrl = "https://example.test/checkout/return",
+            CancelUrl = "https://example.test/checkout/cancel"
+        };
+
+        var firstInit = await service.InitiatePaymentAsync(initRequest);
+        firstInit.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var firstPayload = firstInit.Payload.ShouldBeOfType<PaymentSessionResultDto>();
+        firstPayload.Success.ShouldBeTrue(firstPayload.ErrorMessage);
+        firstPayload.IntegrationType.ShouldBe(PaymentIntegrationType.DirectForm);
+        firstPayload.InvoiceId.ShouldNotBeNull();
+        firstPayload.InvoiceId.Value.ShouldNotBe(Guid.Empty);
+        firstPayload.FormFields.ShouldNotBeNull().ShouldHaveSingleItem();
+
+        capturedSessionRequest.ShouldNotBeNull();
+        capturedSessionRequest.InvoiceId.ShouldBe(firstPayload.InvoiceId.Value);
+        capturedSessionRequest.Amount.ShouldBeGreaterThan(0m);
+        capturedSessionRequest.Currency.ShouldBe("GBP");
+
+        // Second initiate must reuse the same unpaid invoice
+        var secondInit = await service.InitiatePaymentAsync(initRequest);
+        secondInit.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var secondPayload = secondInit.Payload.ShouldBeOfType<PaymentSessionResultDto>();
+        secondPayload.InvoiceId.ShouldBe(firstPayload.InvoiceId);
+
+        // ProcessDirectPayment must verify and settle the exact same invoice and quoted amount
+        var processResult = await service.ProcessDirectPaymentAsync(new ProcessDirectPaymentDto
+        {
+            InvoiceId = firstPayload.InvoiceId,
+            ProviderAlias = "quoted-direct",
+            MethodAlias = "quoted-direct",
+            FormData = new Dictionary<string, string> { ["paymentRef"] = "TX-REF-123" }
+        });
+        processResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var processPayload = processResult.Payload.ShouldBeOfType<ProcessPaymentResultDto>();
+        processPayload.Success.ShouldBeTrue(processPayload.ErrorMessage);
+        processPayload.InvoiceId.ShouldBe(firstPayload.InvoiceId.Value);
+
+        capturedProcessRequest.ShouldNotBeNull();
+        capturedProcessRequest.InvoiceId.ShouldBe(capturedSessionRequest.InvoiceId);
+        capturedProcessRequest.Amount.ShouldBe(capturedSessionRequest.Amount);
+        capturedProcessRequest.CurrencyCode.ShouldBe(capturedSessionRequest.Currency);
+        capturedProcessRequest.FormData.ShouldNotBeNull()["paymentRef"].ShouldBe("TX-REF-123");
+    }
+
+    [Fact]
+    public async Task ProcessDirectPaymentAsync_WithRequiresInvoiceBeforeSessionAndUnknownInvoiceId_ReturnsNotFoundWithoutCreatingInvoice()
+    {
+        var provider = new Mock<IPaymentProvider>();
+        provider.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "quoted-direct-missing",
+            DisplayName = "Invoice-Quoted Direct Form"
+        });
+        provider.Setup(x => x.GetAvailablePaymentMethods())
+            .Returns([
+                new PaymentMethodDefinition
+                {
+                    Alias = "quoted-direct-missing",
+                    DisplayName = "Invoice-Quoted Direct Form",
+                    IntegrationType = PaymentIntegrationType.DirectForm,
+                    RequiresInvoiceBeforeSession = true,
+                    ShowInCheckoutByDefault = true
+                }
+            ]);
+
+        var registeredProvider = new RegisteredPaymentProvider(
+            provider.Object,
+            new PaymentProviderSetting
+            {
+                ProviderAlias = "quoted-direct-missing",
+                DisplayName = "Invoice-Quoted Direct Form",
+                IsEnabled = true
+            });
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("quoted-direct-missing", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registeredProvider);
+
+        var service = CreateService();
+        var (basket, session) = await CreateCheckoutReadyBasketAsync();
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var result = await service.ProcessDirectPaymentAsync(new ProcessDirectPaymentDto
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "quoted-direct-missing",
+            MethodAlias = "quoted-direct-missing",
+            FormData = new Dictionary<string, string> { ["paymentRef"] = "TX-REF-123" }
+        });
+
+        result.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+        _fixture.DbContext.ChangeTracker.Clear();
+        _fixture.DbContext.Invoices.Count(i => i.BasketId == basket.Id).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task InitiatePaymentAsync_WithDeferredDirectForm_DefersInvoiceCreationAndPassesEmptyQuote()
+    {
+        PaymentRequest? capturedSessionRequest = null;
+
+        var provider = new Mock<IPaymentProvider>();
+        provider.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "deferred-direct",
+            DisplayName = "Deferred Direct Form"
+        });
+        provider.Setup(x => x.GetAvailablePaymentMethods())
+            .Returns([
+                new PaymentMethodDefinition
+                {
+                    Alias = "deferred-direct",
+                    DisplayName = "Deferred Direct Form",
+                    IntegrationType = PaymentIntegrationType.DirectForm,
+                    RequiresInvoiceBeforeSession = false,
+                    ShowInCheckoutByDefault = true
+                }
+            ]);
+        provider.Setup(x => x.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<PaymentRequest, CancellationToken>((req, _) => capturedSessionRequest = req)
+            .ReturnsAsync(PaymentSessionResult.DirectForm(
+                [
+                    new CheckoutFormField
+                    {
+                        Key = "poNumber",
+                        Label = "PO Number",
+                        FieldType = CheckoutFieldType.Text,
+                        IsRequired = true
+                    }
+                ],
+                sessionId: "deferred-1"));
+
+        var registeredProvider = new RegisteredPaymentProvider(
+            provider.Object,
+            new PaymentProviderSetting
+            {
+                ProviderAlias = "deferred-direct",
+                DisplayName = "Deferred Direct Form",
+                IsEnabled = true
+            });
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("deferred-direct", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registeredProvider);
+
+        var service = CreateService();
+        var (basket, session) = await CreateCheckoutReadyBasketAsync();
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var initResult = await service.InitiatePaymentAsync(new InitiatePaymentDto
+        {
+            ProviderAlias = "deferred-direct",
+            MethodAlias = "deferred-direct",
+            ReturnUrl = "https://example.test/checkout/return",
+            CancelUrl = "https://example.test/checkout/cancel"
+        });
+
+        initResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var payload = initResult.Payload.ShouldBeOfType<PaymentSessionResultDto>();
+        payload.Success.ShouldBeTrue();
+        payload.InvoiceId.ShouldBeNull();
+
+        capturedSessionRequest.ShouldNotBeNull();
+        capturedSessionRequest.InvoiceId.ShouldBe(Guid.Empty);
+        capturedSessionRequest.Amount.ShouldBe(0m);
+        capturedSessionRequest.Currency.ShouldBe(string.Empty);
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        _fixture.DbContext.Invoices.Count(i => i.BasketId == basket.Id).ShouldBe(0);
+    }
+
     private static ExpressCheckoutAddressDto MapToExpressAddress(Address address) => new()
     {
         AddressOne = address.AddressOne,

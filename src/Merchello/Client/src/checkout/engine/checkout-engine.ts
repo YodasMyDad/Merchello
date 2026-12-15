@@ -566,6 +566,13 @@ export class CheckoutEngine extends EventTarget {
     return true;
   }
 
+  private _isDeferredDirectForm(method: PaymentMethodDto | null | undefined): boolean {
+    return (
+      method?.integrationType === IntegrationType.DirectForm &&
+      !method.requiresInvoiceBeforeSession
+    );
+  }
+
   public canInitializePaymentForm(method: PaymentMethodDto | null = this.selectedPaymentMethod): boolean {
     if (this.isZeroTotalOrder || this.showInterstitial) {
       return false;
@@ -573,7 +580,7 @@ export class CheckoutEngine extends EventTarget {
     if (!method || method.integrationType === IntegrationType.Redirect) {
       return false;
     }
-    if (method.integrationType === IntegrationType.DirectForm) {
+    if (this._isDeferredDirectForm(method)) {
       return true;
     }
     return (
@@ -2023,8 +2030,8 @@ export class CheckoutEngine extends EventTarget {
         return null;
       }
 
-      // For HostedFields / Widget, persist complete addresses so session validation passes cleanly
-      if (method.integrationType !== IntegrationType.DirectForm) {
+      // For HostedFields / Widget / invoice-backed DirectForm, persist complete addresses so session validation passes cleanly
+      if (!this._isDeferredDirectForm(method)) {
         await this.captureCurrentAddresses();
       }
 
@@ -3337,9 +3344,11 @@ export class CheckoutEngine extends EventTarget {
     }
 
     const activeMethod = this.selectedPaymentMethod;
-    // DirectForm (e.g. Purchase Order) defers invoice creation to ProcessDirectPayment;
+    // Deferred DirectForm (e.g. Purchase Order) defers invoice creation to ProcessDirectPayment;
     // preserve the rendered form and user-typed values when shipping/discount totals change.
-    if (activeMethod?.integrationType === IntegrationType.DirectForm) {
+    // Invoice-backed DirectForm methods (requiresInvoiceBeforeSession: true) MUST invalidate and
+    // re-initialize so invoice-bound instructions/amounts stay accurate.
+    if (this._isDeferredDirectForm(activeMethod)) {
       return;
     }
 
@@ -3349,6 +3358,10 @@ export class CheckoutEngine extends EventTarget {
       paymentSession: null,
       invoiceId: null,
     });
+
+    if (hadSession && activeMethod?.integrationType === IntegrationType.DirectForm) {
+      void this._paymentHost.teardownCurrentAdapter();
+    }
 
     if ((!hadSession && !forceReinit) || !activeMethod || !this.canInitializePaymentForm(activeMethod)) {
       return;

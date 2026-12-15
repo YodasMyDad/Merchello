@@ -506,6 +506,110 @@ describe("CheckoutEngine", () => {
     container.remove();
   });
 
+  it("gates invoice-backed DirectForm on contact/address details and tears down + re-initializes on shipping change", async () => {
+    vi.useFakeTimers();
+    try {
+      const payload = createPayload({
+        email: "",
+        paymentMethods: [
+          {
+            providerAlias: "quoted-direct",
+            methodAlias: "quoted-direct",
+            displayName: "Quoted Direct Form",
+            integrationType: IntegrationType.DirectForm,
+            requiresInvoiceBeforeSession: true,
+            supportsVaulting: false,
+            isExpressCheckout: false,
+            sortOrder: 1,
+            showInCheckout: true,
+          },
+        ],
+      });
+
+      const captureEmailSpy = vi.spyOn(api, "captureEmail").mockResolvedValue({ success: true });
+      const captureAddressSpy = vi.spyOn(api, "captureAddress").mockResolvedValue({ success: true });
+      const initPaySpy = vi
+        .spyOn(api, "initiatePayment")
+        .mockResolvedValueOnce({
+          success: true,
+          invoiceId: "inv-quote-1",
+          providerAlias: "quoted-direct",
+          methodAlias: "quoted-direct",
+          integrationType: IntegrationType.DirectForm,
+          formFields: [
+            {
+              key: "txHash",
+              label: "Transaction Hash",
+              description: "Send 10.00 for inv-quote-1",
+              fieldType: "text",
+              isRequired: true,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          invoiceId: "inv-quote-2",
+          providerAlias: "quoted-direct",
+          methodAlias: "quoted-direct",
+          integrationType: IntegrationType.DirectForm,
+          formFields: [
+            {
+              key: "txHash",
+              label: "Transaction Hash",
+              description: "Send 15.00 for inv-quote-2",
+              fieldType: "text",
+              isRequired: true,
+            },
+          ],
+        });
+      vi.spyOn(api, "saveShipping").mockResolvedValue({
+        success: true,
+        basket: { ...payload.state.basket, displayShipping: 15, displayTotal: 55 },
+      });
+
+      const container = document.createElement("div");
+      container.id = "direct-form-container";
+      document.body.appendChild(container);
+
+      const engine = createEngine(payload, api, new PaymentHost());
+      // Must wait for email + address before initializing
+      expect(engine.canInitializePaymentForm()).toBe(false);
+
+      engine.setEmail("buyer@example.com");
+      engine.updateAddressField("shipping", "name", "Jane Doe");
+      engine.updateAddressField("shipping", "addressOne", "123 Main St");
+      engine.updateAddressField("shipping", "townCity", "Los Angeles");
+      engine.updateAddressField("shipping", "postalCode", "90001");
+      expect(engine.canInitializePaymentForm()).toBe(true);
+
+      const initPromise = engine.initializeSelectedPaymentForm();
+      await vi.advanceTimersByTimeAsync(50);
+      await initPromise;
+
+      expect(captureEmailSpy).toHaveBeenCalledWith("buyer@example.com");
+      expect(captureAddressSpy).toHaveBeenCalled();
+      expect(initPaySpy).toHaveBeenCalledTimes(1);
+      expect(engine.state.invoiceId).toBe("inv-quote-1");
+      expect(container.textContent).toContain("Send 10.00 for inv-quote-1");
+
+      // Changing shipping MUST immediately invalidate + tear down stale quote DOM, then re-initialize
+      const expressOpt = engine.state.shippingGroups[0].shippingOptions[1];
+      await engine.selectShippingOption("group-1", expressOpt);
+      expect(engine.state.paymentSession).toBeNull();
+      expect(engine.state.invoiceId).toBeNull();
+      expect(container.textContent).not.toContain("Send 10.00 for inv-quote-1");
+
+      await vi.advanceTimersByTimeAsync(350);
+      expect(initPaySpy).toHaveBeenCalledTimes(2);
+      expect(engine.state.invoiceId).toBe("inv-quote-2");
+      expect(container.textContent).toContain("Send 15.00 for inv-quote-2");
+
+      container.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not prematurely call initiatePayment for HostedFields on email blur when delivery address is blank", async () => {
     const payload = createPayload({ email: "" });
     const captureEmailSpy = vi.spyOn(api, "captureEmail").mockResolvedValue({ success: true });

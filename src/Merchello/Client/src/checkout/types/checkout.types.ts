@@ -236,6 +236,7 @@ export interface PaymentMethodDto {
   checkoutStyle?: PaymentMethodCheckoutStyleDto | null;
   description?: string | null;
   integrationType: number;
+  requiresInvoiceBeforeSession?: boolean;
   supportsVaulting: boolean;
   isExpressCheckout: boolean;
   sortOrder: number;
