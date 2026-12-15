@@ -3,6 +3,7 @@ using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Models;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
@@ -218,7 +219,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var keyExists = await db.MerchelloStores
                     .AnyAsync(s => s.StoreKey == normalizedKey, ct);
@@ -305,7 +306,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == parameters.StoreId, ct);
                 if (store == null)
@@ -380,7 +381,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
                 if (store == null)
@@ -424,7 +425,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var exists = await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct);
                 if (!exists)
@@ -544,7 +545,7 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<bool>();
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
                 if (store == null)
@@ -602,7 +603,7 @@ public class MerchelloMultiStoreService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            inserted = await scope.ExecuteWithContextAsync(async db =>
+            inserted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var restrictCatalog = await db.MerchelloStores
                     .AsNoTracking()
@@ -666,7 +667,7 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<bool>();
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existing = await db.MerchelloStoreProducts
                     .Where(sp => sp.ProductRootId == productRootId)
@@ -715,7 +716,7 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<bool>();
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
                 if (store == null)
@@ -836,7 +837,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var removed = await scope.ExecuteWithContextAsync(async db =>
+            var removed = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var matches = await db.ProviderConfigurations
                     .Where(c => c.StoreId == storeId &&
@@ -1026,7 +1027,7 @@ public class MerchelloMultiStoreService(
         bool changed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            changed = await scope.ExecuteWithContextAsync(async db =>
+            changed = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existingDefault = await db.MerchelloStores
                     .FirstOrDefaultAsync(s => s.IsDefault, ct);

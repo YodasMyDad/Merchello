@@ -1,4 +1,5 @@
 using Merchello.Controllers;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Transport;
@@ -15,6 +16,8 @@ using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Models.Membership;
+using Umbraco.Cms.Core.Security;
 using Xunit;
 
 namespace Merchello.Tests.Suppliers;
@@ -357,6 +360,14 @@ public class WarehousesApiControllerTests
         IFtpClientFactory? ftpClientFactory = null,
         ISupplierService? supplierService = null)
     {
+        var adminUser = new Mock<IUser>();
+        var backOfficeSecurity = new Mock<IBackOfficeSecurity>();
+        backOfficeSecurity.SetupGet(x => x.CurrentUser).Returns(adminUser.Object);
+        var backOfficeAccessor = new Mock<IBackOfficeSecurityAccessor>();
+        backOfficeAccessor.SetupGet(x => x.BackOfficeSecurity).Returns(backOfficeSecurity.Object);
+        var permissionEvaluator = new Mock<IMerchelloPermissionEvaluator>();
+        permissionEvaluator.Setup(x => x.IsAdministrator(adminUser.Object)).Returns(true);
+
         return new WarehousesApiController(
             new Mock<IWarehouseService>().Object,
             supplierService ?? new Mock<ISupplierService>().Object,
@@ -364,6 +375,8 @@ public class WarehousesApiControllerTests
             new Mock<IShippingService>().Object,
             new Mock<IProductService>().Object,
             ftpClientFactory ?? new Mock<IFtpClientFactory>().Object,
-            new AddressFactory());
+            new AddressFactory(),
+            backOfficeSecurityAccessor: backOfficeAccessor.Object,
+            permissionEvaluator: permissionEvaluator.Object);
     }
 }

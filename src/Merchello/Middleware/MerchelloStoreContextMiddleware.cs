@@ -395,6 +395,7 @@ public class MerchelloStoreContextMiddleware(
             || route.StartsWith("/exchange-rate-providers", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/address-lookup-providers", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/search-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/review-providers", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/upgrade", StringComparison.OrdinalIgnoreCase)
             || (route.StartsWith("/tax-groups", StringComparison.OrdinalIgnoreCase) &&
                 !route.StartsWith("/tax-groups/preview-custom-item", StringComparison.OrdinalIgnoreCase));

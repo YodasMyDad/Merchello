@@ -365,4 +365,13 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "IStoreContext.IsMultiStoreActive is an HTTP middleware hint that defaults to false in background jobs, webhooks, and programmatic scopes. Never use it to bypass tenant isolation.");
+
+    public static readonly DiagnosticDescriptor RequireWriteScopeForEfCoreMutations = new(
+        id: DiagnosticIds.RequireWriteScopeForEfCoreMutations,
+        title: "Use ExecuteWriteWithContextAsync for EFCoreScope mutations",
+        messageFormat: "EFCoreScope mutation in '{0}' uses ExecuteWithContextAsync without SQLite write promotion. Use ExecuteWriteWithContextAsync() so SQLite deferred transactions cannot hit 30s SQLITE_BUSY_SNAPSHOT lock timeouts.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Umbraco wraps SQLite connections with BEGIN DEFERRED. Mutating inside ExecuteWithContextAsync without promoting the transaction before the first SELECT causes 30-second SQLITE_BUSY_SNAPSHOT lock timeouts under WAL concurrency.");
 }

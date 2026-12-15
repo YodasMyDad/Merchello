@@ -681,8 +681,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 : null;
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, notification.WarehouseId, cancellationToken);
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateLowStockNotification
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateLowStockNotification
                 {
                     ProductId = notification.ProductId,
                     ProductRootId = product?.ProductRootId,
@@ -695,7 +695,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
+                product?.ProductRootId,
+                notification.WarehouseId,
                 scope.ServiceProvider,
                 cancellationToken);
         }
@@ -872,8 +873,9 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                         ? "Decreased"
                         : "Unchanged";
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateStockAdjustedNotification
+            var adjustedAtUtc = DateTime.UtcNow;
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateStockAdjustedNotification
                 {
                     ProductId = notification.ProductId,
                     ProductRootId = product?.ProductRootId,
@@ -886,11 +888,12 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     Change = notification.Change,
                     Direction = direction,
                     Reason = notification.Reason,
-                    AdjustedAtUtc = DateTime.UtcNow,
+                    AdjustedAtUtc = adjustedAtUtc,
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
+                product?.ProductRootId,
+                notification.WarehouseId,
                 scope.ServiceProvider,
                 cancellationToken);
         }
@@ -914,8 +917,13 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var variants = root.Products?.ToList() ?? [];
             var prices = variants.Select(v => v.Price).ToList();
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateProductCreatedNotification
+            var occurredAtUtc = DateTime.UtcNow;
+            var primarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku;
+            decimal? minPrice = prices.Count > 0 ? prices.Min() : null;
+            decimal? maxPrice = prices.Count > 0 ? prices.Max() : null;
+
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateProductCreatedNotification
                 {
                     ProductRootId = root.Id,
                     RootName = root.RootName,
@@ -923,15 +931,16 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     IsDigitalProduct = root.IsDigitalProduct,
                     AllowExternalCarrierShipping = root.AllowExternalCarrierShipping,
                     VariantCount = variants.Count,
-                    PrimarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku,
-                    MinPrice = prices.Count > 0 ? prices.Min() : null,
-                    MaxPrice = prices.Count > 0 ? prices.Max() : null,
-                    OccurredAtUtc = DateTime.UtcNow,
+                    PrimarySku = primarySku,
+                    MinPrice = minPrice,
+                    MaxPrice = maxPrice,
+                    OccurredAtUtc = occurredAtUtc,
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
-                null,
+                root.Id,
+                warehouseId: null,
+                existingScopeProvider: null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -954,8 +963,13 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var variants = root.Products?.ToList() ?? [];
             var prices = variants.Select(v => v.Price).ToList();
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateProductSavedNotification
+            var occurredAtUtc = DateTime.UtcNow;
+            var primarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku;
+            decimal? minPrice = prices.Count > 0 ? prices.Min() : null;
+            decimal? maxPrice = prices.Count > 0 ? prices.Max() : null;
+
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateProductSavedNotification
                 {
                     ProductRootId = root.Id,
                     RootName = root.RootName,
@@ -963,15 +977,16 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     IsDigitalProduct = root.IsDigitalProduct,
                     AllowExternalCarrierShipping = root.AllowExternalCarrierShipping,
                     VariantCount = variants.Count,
-                    PrimarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku,
-                    MinPrice = prices.Count > 0 ? prices.Min() : null,
-                    MaxPrice = prices.Count > 0 ? prices.Max() : null,
-                    OccurredAtUtc = DateTime.UtcNow,
+                    PrimarySku = primarySku,
+                    MinPrice = minPrice,
+                    MaxPrice = maxPrice,
+                    OccurredAtUtc = occurredAtUtc,
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
-                null,
+                root.Id,
+                warehouseId: null,
+                existingScopeProvider: null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1815,6 +1830,86 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         catch (Exception ex)
         {
             LogBridgeError(ex, nameof(SubscriptionCancelledNotification));
+        }
+    }
+
+    private async Task PublishForCatalogOrWarehouseStoresAsync<TNotification>(
+        Func<TNotification> createNotification,
+        Guid? productRootId,
+        Guid? warehouseId,
+        IServiceProvider? existingScopeProvider,
+        CancellationToken cancellationToken)
+        where TNotification : MerchelloAutomateBridgeNotificationBase
+    {
+        IServiceScope? ownedScope = null;
+        try
+        {
+            var provider = existingScopeProvider;
+            if (provider is null)
+            {
+                ownedScope = serviceScopeFactory.CreateScope();
+                provider = ownedScope.ServiceProvider;
+            }
+
+            var storeContext = provider.GetService<IStoreContext>();
+            var ambientStoreId = storeContext is { IsAllStoresScope: false }
+                ? storeContext.GetStampStoreId()
+                : null;
+
+            if (ambientStoreId.HasValue && ambientStoreId.Value != Guid.Empty)
+            {
+                await PublishBridgedAsync(createNotification(), ambientStoreId, provider, cancellationToken);
+                return;
+            }
+
+            var multiStoreService = provider.GetService<IMerchelloMultiStoreService>();
+            if (multiStoreService is null)
+            {
+                await PublishBridgedAsync(createNotification(), null, provider, cancellationToken);
+                return;
+            }
+
+            var activeStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, cancellationToken);
+            if (activeStores.Count == 0)
+            {
+                await PublishBridgedAsync(createNotification(), null, provider, cancellationToken);
+                return;
+            }
+
+            List<(Guid StoreId, string StoreKey)> targetStores = [];
+            foreach (var store in activeStores)
+            {
+                if (productRootId.HasValue && store.RestrictCatalogToAssignedProducts)
+                {
+                    var allowedProducts = await multiStoreService.GetAllowedProductRootIdsAsync(store.Id, cancellationToken);
+                    if (allowedProducts != null && !allowedProducts.Contains(productRootId.Value))
+                    {
+                        continue;
+                    }
+                }
+
+                if (warehouseId.HasValue && store.RestrictWarehousesToAssigned)
+                {
+                    var allowedWarehouses = await multiStoreService.GetAllowedWarehouseIdsAsync(store.Id, cancellationToken);
+                    if (allowedWarehouses != null && !allowedWarehouses.Contains(warehouseId.Value))
+                    {
+                        continue;
+                    }
+                }
+
+                targetStores.Add((store.Id, store.StoreKey));
+            }
+
+            foreach (var (storeId, storeKey) in targetStores)
+            {
+                var notification = createNotification();
+                notification.StoreKey = storeKey;
+                await PublishBridgedAsync(notification, storeId, provider, cancellationToken);
+            }
+        }
+        finally
+        {
+            ownedScope?.Dispose();
         }
     }
 

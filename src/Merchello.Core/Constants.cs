@@ -83,6 +83,8 @@ public static class Constants
         public const string DiscountName = "DiscountName";
         public const string DiscountCategory = "DiscountCategory";
         public const string ApplyAfterTax = "ApplyAfterTax";
+        public const string IsNonTaxReducingDiscount = "IsNonTaxReducingDiscount";
+        public const string PostTaxAdjustmentsAmount = "PostTaxAdjustmentsAmount";
 
         // Product metadata for discount matching
         public const string ProductRootId = "ProductRootId";

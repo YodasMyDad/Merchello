@@ -1000,4 +1000,80 @@ describe("Storefront widgets utilities and extended components", () => {
     const reorderHeaders = (reorderCall![1] as RequestInit).headers as Record<string, string>;
     expect(reorderHeaders["X-Requested-With"]).toBe("fetch");
   });
+
+  it("S06-01 merchello-account-portal transitions to sign-in CTA and clears cached state on mid-session 401", async () => {
+    let sessionExpired = false;
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (sessionExpired) {
+        return Promise.resolve(new Response(JSON.stringify({ error: "Sign in required." }), { status: 401 }));
+      }
+      if (url.endsWith("/profile") && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "c-1",
+              email: "buyer@example.com",
+              firstName: "Ada",
+              lastName: "Lovelace",
+              acceptsMarketing: false,
+              dateCreated: "2026-01-01T00:00:00Z",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders?page=")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-401-1",
+                  invoiceNumber: "INV-4010",
+                  dateCreated: "2026-05-01T00:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 99,
+                  formattedTotal: "$99.00",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Fulfilled",
+                  itemCount: 1,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const portal = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    portal.setAttribute("login-url", "/member-login");
+    document.body.appendChild(portal);
+    await portal.refresh();
+    await portal.updateComplete;
+
+    // Authenticated initially and showing order INV-4010
+    expect(portal.shadowRoot?.textContent).toContain("INV-4010");
+    expect(portal.shadowRoot?.querySelector(".auth-card")).toBeNull();
+
+    // Expire session mid-interaction and trigger reorder (POST /orders/inv-401-1/reorder -> 401)
+    sessionExpired = true;
+    const reorderBtn = Array.from(portal.shadowRoot?.querySelectorAll("button") ?? []).find((b) =>
+      (b.textContent ?? "").toLowerCase().includes("reorder"),
+    ) as HTMLButtonElement | undefined;
+    expect(reorderBtn).toBeDefined();
+    reorderBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await portal.updateComplete;
+
+    // Must render Sign-In CTA card and clear stale order/profile data
+    const authCard = portal.shadowRoot?.querySelector(".auth-card");
+    expect(authCard).not.toBeNull();
+    expect(authCard?.querySelector("a")?.getAttribute("href")).toBe("/member-login");
+    expect(portal.shadowRoot?.textContent).not.toContain("INV-4010");
+  });
 });

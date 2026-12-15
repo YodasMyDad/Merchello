@@ -42,4 +42,5 @@ internal static class DiagnosticIds
     public const string NoTaskWhenAllOverDbTouchingServices = "MERCH038";
     public const string NoDirectHttpClientWithoutSafeHandler = "MERCH039";
     public const string NoIsMultiStoreActiveSecurityGate = "MERCH040";
+    public const string RequireWriteScopeForEfCoreMutations = "MERCH041";
 }

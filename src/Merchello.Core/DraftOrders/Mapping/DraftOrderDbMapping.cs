@@ -51,7 +51,7 @@ public class DraftOrderDbMapping : IEntityTypeConfiguration<DraftOrder>
             addr.OwnsOne(a => a.CountyState, cs =>
             {
                 cs.Property(c => c.Name).HasColumnName("BillingCountyStateName").HasMaxLength(200);
-                cs.Property(c => c.RegionCode).HasColumnName("BillingCountyStateCode").HasMaxLength(10);
+                cs.Property(c => c.RegionCode).HasColumnName("BillingCountyStateCode").HasMaxLength(20);
             });
         });
 
@@ -70,7 +70,7 @@ public class DraftOrderDbMapping : IEntityTypeConfiguration<DraftOrder>
             addr.OwnsOne(a => a.CountyState, cs =>
             {
                 cs.Property(c => c.Name).HasColumnName("ShippingCountyStateName").HasMaxLength(200);
-                cs.Property(c => c.RegionCode).HasColumnName("ShippingCountyStateCode").HasMaxLength(10);
+                cs.Property(c => c.RegionCode).HasColumnName("ShippingCountyStateCode").HasMaxLength(20);
             });
         });
 

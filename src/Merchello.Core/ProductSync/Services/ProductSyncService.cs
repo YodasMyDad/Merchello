@@ -8,6 +8,7 @@ using Ganss.Xss;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ProductSync.Dtos;
 using Merchello.Core.ProductSync.Factories;
 using Merchello.Core.ProductSync.Models;
@@ -218,7 +219,7 @@ public class ProductSyncService(
             try
             {
                 using var scope = efCoreScopeProvider.CreateScope();
-                queued = await scope.ExecuteWithContextAsync(async db =>
+                queued = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var hasActiveImport = await db.ProductSyncRuns
                         .AnyAsync(
@@ -287,7 +288,7 @@ public class ProductSyncService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.ProductSyncRuns.Add(run);
                 await db.SaveChangesAsync(cancellationToken);
@@ -467,7 +468,7 @@ public class ProductSyncService(
         Guid? claimedRunId;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            claimedRunId = await scope.ExecuteWithContextAsync(async db =>
+            claimedRunId = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var queuedRuns = await db.ProductSyncRuns
                     .AsNoTracking()
@@ -629,7 +630,7 @@ public class ProductSyncService(
 
         var recoveredCount = 0;
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var runningRuns = await db.ProductSyncRuns
                 .Where(x => x.Status == ProductSyncRunStatus.Running)
@@ -727,7 +728,7 @@ public class ProductSyncService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (artifactRuns.Count > 0)
                 {
@@ -1740,7 +1741,7 @@ public class ProductSyncService(
         var errors = issues.Count(x => x.Severity == ProductSyncIssueSeverity.Error);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var run = await db.ProductSyncRuns.FirstOrDefaultAsync(x => x.Id == runId, cancellationToken);
             if (run == null)
@@ -2690,7 +2691,7 @@ public class ProductSyncService(
         CancellationToken cancellationToken)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var root = await db.RootProducts.FirstOrDefaultAsync(x => x.Id == productRootId, cancellationToken);
             if (root == null)

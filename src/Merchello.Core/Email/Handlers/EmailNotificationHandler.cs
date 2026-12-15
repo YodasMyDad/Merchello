@@ -418,7 +418,7 @@ public class EmailNotificationHandler(
             return Task.FromResult<(Guid StoreId, string? StoreKey, bool IsDefault)?>(null);
         }
 
-        if (storeContext.IsAllStoresScope)
+        if (storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
         {
             return ResolveEntityStoreScopeTargetAsync(null, ct);
         }

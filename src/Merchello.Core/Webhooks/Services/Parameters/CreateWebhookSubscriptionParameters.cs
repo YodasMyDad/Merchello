@@ -16,4 +16,9 @@ public class CreateWebhookSubscriptionParameters
     public int TimeoutSeconds { get; set; } = 30;
     public string? FilterExpression { get; set; }
     public Dictionary<string, string> Headers { get; set; } = [];
+
+    /// <summary>
+    /// Optional explicit target store ID (required when creating under All Stores scope).
+    /// </summary>
+    public Guid? StoreId { get; set; }
 }

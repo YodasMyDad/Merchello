@@ -7,6 +7,8 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -23,7 +25,9 @@ public class DraftOrderCheckoutCompletionHandler(
     IInvoiceService invoiceService,
     IDraftOrderService draftOrderService,
     ILogger<DraftOrderCheckoutCompletionHandler> logger,
-    IPaymentService? paymentService = null)
+    IPaymentService? paymentService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>
@@ -99,6 +103,10 @@ public class DraftOrderCheckoutCompletionHandler(
 
             if (draftOrderId.HasValue)
             {
+                // Resolve and enter the invoice's owning store scope before completing the draft order
+                // so DraftOrderService.CompleteFromCheckoutAsync's ApplyStoreScope filter always matches (S07-03).
+                var scopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, ct);
+                using var resolvedStoreScope = storeContext.BeginResolvedStoreScope(scopeTarget);
                 await draftOrderService.CompleteFromCheckoutAsync(draftOrderId.Value, invoice.Id, ct);
             }
         }

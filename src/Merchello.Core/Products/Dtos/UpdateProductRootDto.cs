@@ -66,7 +66,7 @@ public class UpdateProductRootDto
     public string? PageTitle { get; set; }
     public bool? NoIndex { get; set; }
 
-    [MaxLength(50)]
+    [MaxLength(255)]
     public string? OpenGraphImage { get; set; }
 
     [MaxLength(1000)]

@@ -484,19 +484,20 @@ public sealed class NoTaskWhenAllOverDbTouchingServicesAnalyzer : DiagnosticAnal
         var ns = containingType.ContainingNamespace?.ToDisplayString() ?? string.Empty;
 
         // Direct EF Core scope / DbContext / EntityFrameworkQueryableExtensions async calls
-        if (typeName is "IEfCoreScope" or "IEFCoreScopeProvider" or "MerchelloDbContext" or "DbContext" or "EntityFrameworkQueryableExtensions")
+        if (typeName is "IEfCoreScope" or "IEFCoreScope" or "IEFCoreScopeProvider" or "MerchelloDbContext" or "DbContext" or "EntityFrameworkQueryableExtensions")
         {
             return true;
         }
 
-        if (invocation.TargetMethod.Name == "ExecuteWithContextAsync")
+        if (invocation.TargetMethod.Name is "ExecuteWithContextAsync" or "ExecuteWriteWithContextAsync")
         {
             return true;
         }
 
-        // Merchello Core data-access services (excluding known non-DB helpers/caches/HTTP dispatchers)
+        // Merchello Core data-access services and provider managers (excluding known non-DB helpers/caches/HTTP dispatchers)
         if (ns.StartsWith("Merchello.Core.", StringComparison.Ordinal) &&
-            typeName.EndsWith("Service", StringComparison.Ordinal) &&
+            (typeName.EndsWith("Service", StringComparison.Ordinal) ||
+             typeName.EndsWith("ProviderManager", StringComparison.Ordinal)) &&
             !NonDbMerchelloServiceNames.Contains(typeName))
         {
             return true;

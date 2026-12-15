@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Payment;
@@ -609,9 +611,16 @@ public class PaymentService(
         // captures, voids, refunds, webhooks, and invoice expiration (re-entrant when already held).
         await InvoicePaymentLocks.ExecuteLockedAsync(parameters.InvoiceId, async () =>
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-                {
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            {
+                result = new CrudResult<Payment>();
+                createdPayment = null;
+                capturedTransitionPayment = null;
+                capturedTransitionAmount = 0m;
+
+                using var scope = efCoreScopeProvider.CreateScope();
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
                     var invoice = await db.Invoices
                         .AsNoTracking()
                         .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
@@ -903,9 +912,10 @@ public class PaymentService(
                             "Payment recorded: {PaymentId} for invoice {InvoiceId}, amount {Amount}, transaction {TransactionId}",
                             payment.Id, parameters.InvoiceId, parameters.Amount, parameters.TransactionId);
                     }
-                    catch (DbUpdateException) when (!string.IsNullOrEmpty(parameters.TransactionId) ||
-                                                    !string.IsNullOrEmpty(idempotencyKey) ||
-                                                    !string.IsNullOrEmpty(parameters.WebhookEventId))
+                    catch (DbUpdateException dbEx) when (!HostedServiceRuntimeGate.IsTransientSqliteLockException(dbEx) &&
+                                                         (!string.IsNullOrEmpty(parameters.TransactionId) ||
+                                                          !string.IsNullOrEmpty(idempotencyKey) ||
+                                                          !string.IsNullOrEmpty(parameters.WebhookEventId)))
                     {
                         // Unique constraint violation - concurrent insert detected
                         // Fetch the existing payment and return it (idempotent behavior)
@@ -956,9 +966,10 @@ public class PaymentService(
                         }
                     }
 
-                    return true;
-                });
+                        return true;
+                    }, cancellationToken);
                 scope.Complete();
+            }, logger, $"PaymentService.RecordPaymentAsync({parameters.InvoiceId})", cancellationToken);
         }, cancellationToken);
 
         // Clear in-flight idempotency marker as soon as the payment is durably committed,
@@ -974,13 +985,18 @@ public class PaymentService(
                 });
         }
 
-        // Publish notification AFTER scope completion using CancellationToken.None and fault isolation
-        // so a committed payment is never reported as failed due to hydration/notification errors or disconnect.
+        // Publish notification AFTER scope completion using CancellationToken.None, resolved invoice store scope,
+        // and fault isolation so committed payments are never reported as failed or mis-scoped (S07-03, XB-04).
         if (createdPayment != null)
         {
             try
             {
                 await HydratePaymentInvoiceAsync(createdPayment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    createdPayment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(createdPayment), CancellationToken.None);
             }
             catch (Exception ex)
@@ -996,6 +1012,11 @@ public class PaymentService(
             try
             {
                 await HydratePaymentInvoiceAsync(capturedTransitionPayment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    capturedTransitionPayment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(
                     new PaymentCapturedNotification(capturedTransitionPayment, capturedTransitionAmount),
                     CancellationToken.None);
@@ -1253,7 +1274,7 @@ public class PaymentService(
             try
             {
                 using var writeScope = efCoreScopeProvider.CreateScope();
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var refundTxId = refundResult.RefundTransactionId;
                     var existingConcurrent = await db.Payments
@@ -1320,7 +1341,7 @@ public class PaymentService(
             catch (DbUpdateException ex)
             {
                 using var reconcileScope = efCoreScopeProvider.CreateScope();
-                var reconciled = await reconcileScope.ExecuteWithContextAsync(async db =>
+                var reconciled = await reconcileScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var refundTxId = refundResult.RefundTransactionId;
                     var existing = await db.Payments
@@ -1889,7 +1910,7 @@ public class PaymentService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var invoice = await db.Invoices
                             .AsNoTracking()
@@ -1992,12 +2013,18 @@ public class PaymentService(
             }
         }, cancellationToken);
 
-        // Publish notification AFTER scope completion using CancellationToken.None and fault isolation
+        // Publish notification AFTER scope completion using CancellationToken.None, resolved invoice store scope,
+        // and fault isolation (S07-03, XB-04).
         if (createdPayment != null)
         {
             try
             {
                 await HydratePaymentInvoiceAsync(createdPayment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    createdPayment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(createdPayment), CancellationToken.None);
             }
             catch (Exception ex)
@@ -2186,7 +2213,7 @@ public class PaymentService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var isPartialRefund = roundedAmount < originalPayment.Amount || existingRefunds > 0;
                     var invoice = await db.Invoices
@@ -2515,7 +2542,7 @@ public class PaymentService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     // Load all invoices with their payments (chunked for SQL Server parameter limits)
                     var invoices = new List<Invoice>();
@@ -2606,12 +2633,18 @@ public class PaymentService(
             }
         }, cancellationToken);
 
-        // Publish notifications AFTER scope completion with CancellationToken.None and fault isolation
+        // Publish notifications AFTER scope completion with CancellationToken.None, resolved invoice store scope,
+        // and fault isolation (S07-03, XB-04).
         foreach (var payment in createdPayments)
         {
             try
             {
                 await HydratePaymentInvoiceAsync(payment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    payment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(payment), CancellationToken.None);
             }
             catch (Exception ex)
@@ -2904,7 +2937,7 @@ public class PaymentService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId, postCaptureCt);
                     if (tracked == null)
@@ -3112,7 +3145,7 @@ public class PaymentService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId, postVoidCt);
                     if (tracked == null)
@@ -3258,7 +3291,7 @@ public class PaymentService(
         await InvoicePaymentLocks.ExecuteLockedAsync(parentInvoiceId.Value, async () =>
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     if (!string.IsNullOrWhiteSpace(parameters.WebhookEventId))
                     {
@@ -3477,7 +3510,7 @@ public class PaymentService(
         await InvoicePaymentLocks.ExecuteLockedAsync(lockInvoiceId ?? Guid.Empty, async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var payment = await FindOriginalPaymentForWebhookAsync(
                         db,
@@ -3497,12 +3530,29 @@ public class PaymentService(
                         return true;
                     }
 
+                    var owningInvoice = await db.Invoices.FirstOrDefaultAsync(
+                        i => i.Id == payment.InvoiceId,
+                        cancellationToken);
+                    var processedDisputeEvents = owningInvoice != null
+                        ? ReadBoundedStringSet(owningInvoice.ExtendedData, "Merchello:ProcessedDisputeEvents")
+                        : [];
+                    var disputeIdNormalized = string.IsNullOrWhiteSpace(parameters.DisputeId)
+                        ? null
+                        : parameters.DisputeId.Trim();
+                    var disputeEventKey = disputeIdNormalized != null
+                        ? $"{payment.Id:N}:{disputeIdNormalized}:{(parameters.IsResolved ? "resolved" : "opened")}"
+                        : null;
+                    var disputeResolvedKey = disputeIdNormalized != null
+                        ? $"{payment.Id:N}:{disputeIdNormalized}:resolved"
+                        : null;
+
                     if (parameters.IsResolved)
                     {
                         var outcome = string.IsNullOrWhiteSpace(parameters.Outcome) ? "resolved" : parameters.Outcome.Trim();
                         var normalizedOutcome = outcome.Length > 100 ? outcome[..100] : outcome;
-                        if (!payment.IsDisputed &&
-                            string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase))
+                        if ((!payment.IsDisputed &&
+                             string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase)) ||
+                            (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)))
                         {
                             result.ResultObject = payment;
                             logger.LogInformation(
@@ -3517,19 +3567,28 @@ public class PaymentService(
                     }
                     else
                     {
-                        if (payment.IsDisputed &&
-                            string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase))
+                        // Never allow a replayed DisputeOpened webhook to re-open a dispute that is already open or already resolved.
+                        if ((payment.IsDisputed &&
+                             string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase)) ||
+                            (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)) ||
+                            (disputeResolvedKey != null && processedDisputeEvents.Contains(disputeResolvedKey)) ||
+                            (disputeIdNormalized == null && !payment.IsDisputed && !string.IsNullOrWhiteSpace(payment.DisputeStatus)))
                         {
                             result.ResultObject = payment;
                             logger.LogInformation(
-                                "Dispute already open for payment {PaymentId}; skipping duplicate update and notification.",
-                                payment.Id);
+                                "Dispute event already recorded or resolved for payment {PaymentId} (DisputeId={DisputeId}, Status={Status}); skipping duplicate update and notification.",
+                                payment.Id, parameters.DisputeId, payment.DisputeStatus);
                             return true;
                         }
 
                         payment.IsDisputed = true;
                         payment.DisputeStatus = "open";
                         payment.DateDisputedUtc = DateTime.UtcNow;
+                    }
+
+                    if (disputeEventKey != null && owningInvoice != null)
+                    {
+                        RecordBoundedStringSetEntry(owningInvoice.ExtendedData, "Merchello:ProcessedDisputeEvents", processedDisputeEvents, disputeEventKey);
                     }
 
                     if (!string.IsNullOrWhiteSpace(parameters.Reason))
@@ -3591,6 +3650,48 @@ public class PaymentService(
         return result;
     }
 
+    private static List<string> ReadBoundedStringSet(Dictionary<string, object> extendedData, string key)
+    {
+        if (!extendedData.TryGetValue(key, out var raw))
+        {
+            return [];
+        }
+
+        var text = raw?.UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(text) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static void RecordBoundedStringSetEntry(
+        Dictionary<string, object> extendedData,
+        string key,
+        List<string> existing,
+        string entry,
+        int maxEntries = 25)
+    {
+        if (!existing.Contains(entry, StringComparer.Ordinal))
+        {
+            existing.Add(entry);
+            while (existing.Count > maxEntries)
+            {
+                existing.RemoveAt(0);
+            }
+        }
+
+        extendedData[key] = JsonSerializer.Serialize(existing);
+    }
+
     /// <inheritdoc />
     public async Task<CrudResult<Payment?>> RecordPaymentFailureAsync(
         RecordPaymentFailureParameters parameters,
@@ -3598,7 +3699,11 @@ public class PaymentService(
     {
         var result = new CrudResult<Payment?>();
         Payment? voidedAuthorizedPayment = null;
+        var isDuplicateFailureWebhook = false;
         Guid? resolvedInvoiceId = parameters.InvoiceId;
+        var failureWebhookKey = !string.IsNullOrWhiteSpace(parameters.WebhookEventId)
+            ? $"{parameters.ProviderAlias.Trim().ToLowerInvariant()}:{parameters.WebhookEventId.Trim()}"
+            : null;
 
         if (!resolvedInvoiceId.HasValue && !string.IsNullOrWhiteSpace(parameters.TransactionId))
         {
@@ -3619,7 +3724,7 @@ public class PaymentService(
         await InvoicePaymentLocks.ExecuteLockedAsync(resolvedInvoiceId ?? Guid.Empty, async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     Payment? matched = null;
                     if (!string.IsNullOrWhiteSpace(parameters.TransactionId))
@@ -3670,26 +3775,50 @@ public class PaymentService(
                         result.ResultObject = matched;
                     }
 
-                    // Clear pending async payment marker when the provider reports failure/cancellation
-                    // so the invoice can return to normal unpaid expiration rules.
+                    // Clear pending async payment marker and durably record WebhookEventId on the invoice
+                    // so replayed failure/cancellation webhooks across restarts or load-balanced nodes never re-fire notifications.
                     if (resolvedInvoiceId.HasValue && resolvedInvoiceId.Value != Guid.Empty)
                     {
                         var pendingInvoice = await db.Invoices.FirstOrDefaultAsync(
                             i => i.Id == resolvedInvoiceId.Value && !i.IsDeleted && !i.IsCancelled,
                             cancellationToken);
-                        if (pendingInvoice != null &&
-                            pendingInvoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc))
+                        if (pendingInvoice != null)
                         {
-                            var recordedTx = pendingInvoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.PendingPaymentTransactionId, out var rawTx)
-                                ? rawTx.UnwrapJsonElement()?.ToString()
-                                : null;
-                            if (string.IsNullOrWhiteSpace(recordedTx) ||
-                                string.IsNullOrWhiteSpace(parameters.TransactionId) ||
-                                string.Equals(recordedTx, parameters.TransactionId, StringComparison.Ordinal))
+                            var invoiceModified = false;
+                            if (failureWebhookKey != null)
                             {
-                                pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc);
-                                pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentProviderAlias);
-                                pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentTransactionId);
+                                var processedFailures = ReadBoundedStringSet(pendingInvoice.ExtendedData, "Merchello:ProcessedFailureWebhooks");
+                                if (processedFailures.Contains(failureWebhookKey))
+                                {
+                                    isDuplicateFailureWebhook = true;
+                                    logger.LogInformation(
+                                        "Skipping duplicate payment failure webhook {WebhookEventId} for invoice {InvoiceId}.",
+                                        parameters.WebhookEventId, resolvedInvoiceId);
+                                    return true;
+                                }
+
+                                RecordBoundedStringSetEntry(pendingInvoice.ExtendedData, "Merchello:ProcessedFailureWebhooks", processedFailures, failureWebhookKey);
+                                invoiceModified = true;
+                            }
+
+                            if (pendingInvoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc))
+                            {
+                                var recordedTx = pendingInvoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.PendingPaymentTransactionId, out var rawTx)
+                                    ? rawTx.UnwrapJsonElement()?.ToString()
+                                    : null;
+                                if (string.IsNullOrWhiteSpace(recordedTx) ||
+                                    string.IsNullOrWhiteSpace(parameters.TransactionId) ||
+                                    string.Equals(recordedTx, parameters.TransactionId, StringComparison.Ordinal))
+                                {
+                                    pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc);
+                                    pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentProviderAlias);
+                                    pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentTransactionId);
+                                    invoiceModified = true;
+                                }
+                            }
+
+                            if (invoiceModified)
+                            {
                                 pendingInvoice.DateUpdated = DateTime.UtcNow;
                                 await db.SaveChangesAsync(cancellationToken);
                             }
@@ -3700,6 +3829,11 @@ public class PaymentService(
                 });
             scope.Complete();
         }, cancellationToken);
+
+        if (isDuplicateFailureWebhook)
+        {
+            return result;
+        }
 
         if (voidedAuthorizedPayment != null)
         {
@@ -3762,7 +3896,7 @@ public class PaymentService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var invoice = await db.Invoices.FirstOrDefaultAsync(
                     i => i.Id == invoiceId && !i.IsDeleted && !i.IsCancelled,

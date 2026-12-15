@@ -61,6 +61,7 @@ dotnet_diagnostic.MERCH037.severity = error
 dotnet_diagnostic.MERCH038.severity = error
 dotnet_diagnostic.MERCH039.severity = error
 dotnet_diagnostic.MERCH040.severity = error
+dotnet_diagnostic.MERCH041.severity = warning
 dotnet_diagnostic.IDE0005.severity = suggestion
 
 ##########################################

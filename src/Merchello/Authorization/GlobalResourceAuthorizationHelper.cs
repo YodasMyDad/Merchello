@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Providers;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Security.Authorization;
@@ -90,5 +91,25 @@ public static class GlobalResourceAuthorizationHelper
 
         var accessible = permissionEvaluator.FilterAccessibleStores(currentUser, allStores);
         return accessible.Count >= allStores.Count;
+    }
+
+    public static bool RequiresGlobalProviderAuthorization(
+        Guid? existingProviderStoreId,
+        IStoreContext? storeContext)
+    {
+        if (ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(existingProviderStoreId, storeContext))
+        {
+            return true;
+        }
+
+        return storeContext != null &&
+            !existingProviderStoreId.HasValue &&
+            (storeContext.IsAllStoresScope || (!storeContext.IsDefaultStore && storeContext.CurrentStoreId == Guid.Empty));
+    }
+
+    public static bool RequiresGlobalMutationAuthorization(IStoreContext? storeContext)
+    {
+        return storeContext != null &&
+            (storeContext.IsAllStoresScope || (!storeContext.IsDefaultStore && storeContext.CurrentStoreId == Guid.Empty));
     }
 }

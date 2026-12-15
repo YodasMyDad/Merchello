@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.Notifications.Interfaces;
@@ -89,7 +90,7 @@ public class ProductService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    var saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var productWarehouse = await db.ProductWarehouses
                             .Include(pw => pw.Product)
@@ -584,7 +585,7 @@ public class ProductService(
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var variants = await db.Products
                 .Include(p => p.ExcludedShippingOptions)
@@ -662,7 +663,7 @@ public class ProductService(
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Find the variant with warehouse stock data for availability check
             var targetVariant = await db.Products
@@ -714,7 +715,7 @@ public class ProductService(
         var result = new CrudResult<bool>();
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Get all variants with their warehouse stock
             var variants = await db.Products
@@ -1853,7 +1854,7 @@ public class ProductService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
             if (taxGroup == null)
@@ -2162,7 +2163,7 @@ public class ProductService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 productRoot = await db.RootProducts
                 .Include(pr => pr.Collections)
@@ -2239,7 +2240,16 @@ public class ProductService(
             if (request.MetaDescription != null) productRoot.MetaDescription = request.MetaDescription;
             if (request.PageTitle != null) productRoot.PageTitle = request.PageTitle;
             if (request.NoIndex.HasValue) productRoot.NoIndex = request.NoIndex.Value;
-            if (request.OpenGraphImage != null) productRoot.OpenGraphImage = request.OpenGraphImage;
+            if (request.OpenGraphImage != null)
+            {
+                if (request.OpenGraphImage.Length > 255)
+                {
+                    result.AddErrorMessage("Open Graph image value cannot exceed 255 characters.");
+                    return false;
+                }
+
+                productRoot.OpenGraphImage = request.OpenGraphImage;
+            }
             if (request.CanonicalUrl != null) productRoot.CanonicalUrl = request.CanonicalUrl;
 
             if (request.ElementTypeAlias != null)
@@ -2498,7 +2508,7 @@ public class ProductService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var productRoot = await db.RootProducts
                     .Include(pr => pr.Products)
@@ -2624,7 +2634,7 @@ public class ProductService(
                 bool saveCompleted;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    saveCompleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    saveCompleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         variant = await db.Products
                             .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
@@ -2934,7 +2944,7 @@ public class ProductService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            committed = await scope.ExecuteWithContextAsync<bool>(async db =>
+            committed = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var productRoot = await db.RootProducts
                     .AsSplitQuery()

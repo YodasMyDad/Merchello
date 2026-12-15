@@ -37,7 +37,7 @@ public sealed class ProductCreatedTrigger(TriggerInfrastructure infrastructure)
             OccurredAtUtc = notification.OccurredAtUtc
         };
 
-        yield return CreateTriggerEvent(notification, output, notification.ProductRootId);
+        yield return CreateTriggerEvent(notification, output, notification.ProductRootId, notification.StoreId);
     }
 
     protected override bool CanHandle(ProductCreatedTriggerOutput output, ProductCreatedTriggerSettings? settings) =>

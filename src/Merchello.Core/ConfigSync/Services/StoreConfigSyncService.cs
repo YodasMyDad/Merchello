@@ -6,6 +6,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.ConfigSync.Dtos;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
@@ -310,7 +311,7 @@ public class StoreConfigSyncService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            diff = await scope.ExecuteWithContextAsync(async db =>
+            diff = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var report = new ConfigSyncDiffResultDto { DryRun = !persist };
 

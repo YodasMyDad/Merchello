@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Dtos;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers;
@@ -13,6 +14,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -26,9 +29,32 @@ public class ExchangeRateProvidersApiController(
     IExchangeRateCache exchangeRateCache,
     IOptions<MerchelloSettings> merchelloSettings,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
+
+    private async Task<IActionResult?> EnsureProviderScopeAllowedAsync(
+        Guid? existingProviderStoreId,
+        CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(existingProviderStoreId, storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
 
     /// <summary>
     /// Get all available exchange rate providers discovered from assemblies
@@ -209,6 +235,7 @@ public class ExchangeRateProvidersApiController(
     [HttpPost("exchange-rate-providers/{alias}/test")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestExchangeRateProviderResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(string alias, CancellationToken cancellationToken = default)
     {
@@ -219,6 +246,11 @@ public class ExchangeRateProvidersApiController(
         if (provider == null)
         {
             return NotFound($"Provider '{alias}' not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var runtimeCurrency = storeSettingsService != null
@@ -275,9 +307,17 @@ public class ExchangeRateProvidersApiController(
     [HttpPost("exchange-rate-providers/refresh")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> RefreshRates(CancellationToken cancellationToken = default)
     {
+        var activeProvider = await providerManager.GetActiveProviderAsync(cancellationToken);
+        if (activeProvider != null &&
+            await EnsureProviderScopeAllowedAsync(activeProvider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var success = await exchangeRateCache.RefreshAsync(cancellationToken);
         if (!success)
         {

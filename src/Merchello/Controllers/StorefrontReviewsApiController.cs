@@ -128,9 +128,11 @@ public class StorefrontReviewsApiController(
     [RequestFormLimits(MultipartBodyLengthLimit = 22_020_096)]
     [ProducesResponseType<ReviewPhotoUploadResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> UploadPhoto(
         IFormFile? file,
+        [FromQuery] string? invitationToken = null,
         CancellationToken cancellationToken = default)
     {
         var ip = GetClientIp();
@@ -144,6 +146,24 @@ public class StorefrontReviewsApiController(
         if (!runtimeSettings.Reviews.Enabled || !runtimeSettings.Reviews.AllowPhotoUploads)
         {
             return BadRequest(new { message = "Photo uploads are disabled for this store." });
+        }
+
+        if (!runtimeSettings.Reviews.AllowGuestReviews || runtimeSettings.Reviews.RequireVerifiedToReview)
+        {
+            var customer = await TryGetAuthenticatedCustomerAsync(cancellationToken);
+            if (customer == null)
+            {
+                var token = ResolvePhotoUploadInvitationToken(invitationToken);
+                var invitation = !string.IsNullOrWhiteSpace(token)
+                    ? await reviewService.GetInvitationByTokenAsync(token, cancellationToken)
+                    : null;
+                if (invitation == null || invitation.IsExpired || invitation.IsCompleted)
+                {
+                    return StatusCode(
+                        StatusCodes.Status401Unauthorized,
+                        new { message = "Please sign in or use a valid review invitation link to upload photos." });
+                }
+            }
         }
 
         if (file == null)
@@ -233,6 +253,29 @@ public class StorefrontReviewsApiController(
 
     private string GetClientIp() =>
         HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    private string? ResolvePhotoUploadInvitationToken(string? queryToken)
+    {
+        if (!string.IsNullOrWhiteSpace(queryToken))
+        {
+            return queryToken.Trim();
+        }
+
+        if (Request.Headers.TryGetValue("X-Merchello-Review-Invitation-Token", out var headerToken) &&
+            !string.IsNullOrWhiteSpace(headerToken))
+        {
+            return headerToken.ToString().Trim();
+        }
+
+        if (Request.HasFormContentType &&
+            Request.Form.TryGetValue("invitationToken", out var formToken) &&
+            !string.IsNullOrWhiteSpace(formToken))
+        {
+            return formToken.ToString().Trim();
+        }
+
+        return null;
+    }
 
     private async Task<Customer?> TryGetAuthenticatedCustomerAsync(CancellationToken ct)
     {

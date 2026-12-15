@@ -1950,7 +1950,7 @@ public class StorefrontCatalogService(
         if (displayCtx != null && matchesDisplayCountry)
         {
             displayPricesIncTax = displayCtx.DisplayPricesIncTax;
-            storePricesIncludeTax = displayCtx.CatalogPricesIncludeTax || storePricesIncludeTax;
+            storePricesIncludeTax = displayCtx.CatalogPricesIncludeTax;
         }
         else if (trimmedRequestedCountry != null && marketService != null)
         {

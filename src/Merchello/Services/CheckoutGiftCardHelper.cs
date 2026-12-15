@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
+using Merchello.Core.Payments.Helpers;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -227,7 +228,7 @@ internal static class CheckoutGiftCardHelper
                         MethodAlias = Constants.PaymentProviders.Aliases.GiftCard,
                         MethodDisplayName = $"Gift Card ({gc.MaskedCode})",
                         TransactionId = $"gc:{redemption.GiftCard.Id:N}:{redemption.Transaction.Id:N}",
-                        IdempotencyKey = txRef,
+                        IdempotencyKey = PaymentIdempotencyKeyHelper.Normalize(txRef),
                         Amount = redemption.AmountRedeemed,
                         CurrencyCode = invoice.CurrencyCode,
                         CaptureStatus = PaymentCaptureStatus.Captured

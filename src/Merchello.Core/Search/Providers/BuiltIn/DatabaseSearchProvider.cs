@@ -94,9 +94,10 @@ public class DatabaseSearchProvider(
                     var inStockExplodedBundleIds = new HashSet<Guid>();
                     foreach (var (bundleProductId, whIds) in bundleInStockWarehouses)
                     {
-                        if (allowedWarehouseIds == null
-                            ? whIds.Count > 0
-                            : allowedWarehouseIds.Count > 0 && whIds.Overlaps(allowedWarehouseIds))
+                        if (whIds.Contains(SearchBundleAvailabilityHelper.DigitalOnlyBundleSentinel) ||
+                            (allowedWarehouseIds == null
+                                ? whIds.Count > 0
+                                : allowedWarehouseIds.Count > 0 && whIds.Overlaps(allowedWarehouseIds)))
                         {
                             inStockExplodedBundleIds.Add(bundleProductId);
                         }

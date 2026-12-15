@@ -7,6 +7,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
@@ -15,6 +16,10 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Reviews.Models;
+using Merchello.Core.Reviews.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -33,7 +38,8 @@ public class CustomerService(
     CustomerFactory customerFactory,
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<CustomerService> logger,
-    IServiceProvider? serviceProvider = null) : ICustomerService
+    IServiceProvider? serviceProvider = null,
+    IStoreContext? storeContext = null) : ICustomerService
 {
     private const int SqlInClauseChunkSize = 500;
     private static readonly SemaphoreSlim[] CustomerDeleteLocks =
@@ -66,9 +72,11 @@ public class CustomerService(
                 return null;
             }
 
-            var orderCount = await db.Invoices.CountAsync(
-                i => i.CustomerId == customer.Id && !i.IsDeleted && !i.IsCancelled,
-                ct);
+            var orderCount = await db.Invoices
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .CountAsync(
+                    i => i.CustomerId == customer.Id && !i.IsDeleted && !i.IsCancelled,
+                    ct);
 
             return MapToCustomerListItemDto(customer, orderCount);
         });
@@ -274,7 +282,7 @@ public class CustomerService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            customer = await scope.ExecuteWithContextAsync(async db =>
+            customer = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Check uniqueness inside the scope for better concurrency handling
                 // The unique index on Email will catch any race conditions
@@ -347,7 +355,7 @@ public class CustomerService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var customer = await scope.ExecuteWithContextAsync(async db =>
+            var customer = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Try to find existing customer
                 var existing = await db.Customers
@@ -378,7 +386,7 @@ public class CustomerService(
             logger.LogWarning(ex, "Concurrent customer auto-creation detected for email {Email}; re-fetching existing customer", normalizedEmail);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var existing = await retryScope.ExecuteWithContextAsync(async db =>
+            var existing = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var customer = await db.Customers
                     .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct)
@@ -542,7 +550,7 @@ public class CustomerService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            customer = await scope.ExecuteWithContextAsync(async db =>
+            customer = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var toUpdate = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.Id, ct);
                 if (toUpdate == null)
@@ -732,13 +740,15 @@ public class CustomerService(
         var deletedCustomer = customer;
         List<Guid> deletedDeliveryIds = [];
         HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> reviewPhotoTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
         var customLineItemFileService = serviceProvider?.GetService<Checkout.Services.Interfaces.ICustomLineItemFileService>();
+        var reviewPhotoService = serviceProvider?.GetService<IReviewPhotoService>();
 
         bool deleted;
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            deleted = await scope.ExecuteWithContextAsync(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
                 if (toDelete == null) return false;
@@ -846,20 +856,123 @@ public class CustomerService(
                     db.DownloadLinks.RemoveRange(downloadLinks);
                 }
 
+                var originalFullName = $"{toDelete.FirstName} {toDelete.LastName}".Trim();
+                var anonEmail = $"deleted-{customerId:N}@deleted.invalid";
+                var scrubbedAtUtc = DateTime.UtcNow;
+                string[] redactionEmails = string.IsNullOrWhiteSpace(normalizedEmail) ? [] : [toDelete.Email.Trim()];
+
                 var productReviews = await db.ProductReviews
-                    .Where(r => r.CustomerId == customerId)
+                    .Where(r => r.CustomerId == customerId ||
+                                (!string.IsNullOrEmpty(normalizedEmail) && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedEmail))
                     .ToListAsync(ct);
                 foreach (var review in productReviews)
                 {
                     review.CustomerId = null;
+                    review.AuthorEmail = null;
+                    review.AuthorName = "Anonymous";
+                    review.ReviewerLocation = null;
+                    if (!string.IsNullOrWhiteSpace(review.Title))
+                    {
+                        review.Title = CustomerPrivacyService.RedactCustomerTokens(review.Title, redactionEmails, originalFullName);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(review.Body))
+                    {
+                        review.Body = CustomerPrivacyService.RedactCustomerTokens(review.Body, redactionEmails, originalFullName) ?? string.Empty;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(review.MerchantReply))
+                    {
+                        review.MerchantReply = CustomerPrivacyService.RedactCustomerTokens(review.MerchantReply, redactionEmails, originalFullName);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(review.PhotosJson))
+                    {
+                        var photos = reviewPhotoService != null
+                            ? reviewPhotoService.ParsePhotosJson(review.PhotosJson)
+                            : CustomerPrivacyService.ParseReviewPhotosFallback(review.PhotosJson);
+                        foreach (var photo in photos)
+                        {
+                            if (!string.IsNullOrWhiteSpace(photo.StorageToken))
+                            {
+                                reviewPhotoTokensToDelete.Add(photo.StorageToken.Trim());
+                            }
+                        }
+
+                        review.PhotosJson = null;
+                    }
+
+                    review.ExtendedData = [];
+                    review.IsAnonymized = true;
+                    review.DateUpdatedUtc = scrubbedAtUtc;
                 }
 
                 var reviewInvitations = await db.ReviewInvitations
-                    .Where(i => i.CustomerId == customerId)
+                    .Where(i => i.CustomerId == customerId ||
+                                (!string.IsNullOrEmpty(normalizedEmail) && i.CustomerEmail.ToLower() == normalizedEmail))
                     .ToListAsync(ct);
                 foreach (var invitation in reviewInvitations)
                 {
                     invitation.CustomerId = null;
+                    invitation.CustomerEmail = anonEmail;
+                    invitation.CustomerName = "Anonymous";
+                    invitation.TokenHash = $"erased-{invitation.Id:N}";
+                    invitation.LastError = null;
+                    if (invitation.Status is ReviewInvitationStatus.Scheduled or ReviewInvitationStatus.Sent)
+                    {
+                        invitation.Status = ReviewInvitationStatus.Cancelled;
+                    }
+                }
+
+                // Scrub AuditTrailEntries for this customer so no PII persists after hard-delete
+                var auditEntries = await db.AuditTrailEntries
+                    .Where(e =>
+                        (e.EntityType == "Customer" && e.EntityId == customerId) ||
+                        (e.ParentEntityType == "Customer" && e.ParentEntityId == customerId) ||
+                        (!string.IsNullOrEmpty(normalizedEmail) &&
+                         ((e.EntityReference != null && e.EntityReference.ToLower().Contains(normalizedEmail)) ||
+                          (e.UserEmail != null && e.UserEmail.ToLower().Contains(normalizedEmail)) ||
+                          (e.OldValue != null && e.OldValue.ToLower().Contains(normalizedEmail)) ||
+                          (e.NewValue != null && e.NewValue.ToLower().Contains(normalizedEmail)) ||
+                          (e.ChangesJson != null && e.ChangesJson.ToLower().Contains(normalizedEmail)) ||
+                          (e.ActionDescription != null && e.ActionDescription.ToLower().Contains(normalizedEmail)))))
+                    .ToListAsync(ct);
+                foreach (var entry in auditEntries)
+                {
+                    var isDirectCustomerEntry =
+                        (entry.EntityType == "Customer" && entry.EntityId == customerId) ||
+                        (entry.ParentEntityType == "Customer" && entry.ParentEntityId == customerId);
+
+                    var redactedUserEmail = CustomerPrivacyService.RedactCustomerTokens(entry.UserEmail, redactionEmails, originalFullName);
+                    var redactedUserName = CustomerPrivacyService.RedactCustomerTokens(entry.UserName, redactionEmails, originalFullName);
+
+                    if (isDirectCustomerEntry)
+                    {
+                        entry.EntityReference = anonEmail;
+                        entry.OldValue = null;
+                        entry.NewValue = null;
+                        entry.ChangesJson = null;
+                        entry.ActionDescription = "[GDPR Redacted]";
+                        entry.UserEmail = redactedUserEmail;
+                        entry.UserName = redactedUserName;
+                        entry.IpAddress = null;
+                        entry.UserAgent = null;
+                        entry.ExtendedData = [];
+                    }
+                    else
+                    {
+                        entry.EntityReference = CustomerPrivacyService.RedactCustomerTokens(entry.EntityReference, redactionEmails, originalFullName);
+                        entry.OldValue = CustomerPrivacyService.RedactCustomerTokens(entry.OldValue, redactionEmails, originalFullName);
+                        entry.NewValue = CustomerPrivacyService.RedactCustomerTokens(entry.NewValue, redactionEmails, originalFullName);
+                        entry.ChangesJson = CustomerPrivacyService.RedactCustomerTokens(entry.ChangesJson, redactionEmails, originalFullName);
+                        entry.ActionDescription = CustomerPrivacyService.RedactCustomerTokens(entry.ActionDescription, redactionEmails, originalFullName);
+                        entry.UserEmail = redactedUserEmail;
+                        entry.UserName = redactedUserName;
+                        if (entry.ExtendedData is { Count: > 0 })
+                        {
+                            entry.ExtendedData = CustomerPrivacyService.ScrubPiiExtendedData(entry.ExtendedData, redactionEmails, originalFullName);
+                        }
+                    }
                 }
 
                 var discountUsages = await db.DiscountUsages
@@ -1002,6 +1115,21 @@ public class CustomerService(
                     catch (Exception ex)
                     {
                         logger.LogWarning(ex, "Failed to delete custom upload {Token} while deleting customer {CustomerId}", token, customerId);
+                    }
+                }
+            }
+
+            if (reviewPhotoService != null && reviewPhotoTokensToDelete.Count > 0)
+            {
+                foreach (var token in reviewPhotoTokensToDelete)
+                {
+                    try
+                    {
+                        reviewPhotoService.DeletePhoto(token);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to delete review photo {Token} while deleting customer {CustomerId}", token, customerId);
                     }
                 }
             }
@@ -1154,6 +1282,7 @@ public class CustomerService(
                     var pageOrderCounts = pageIds.Count > 0
                         ? await db.Invoices
                             .AsNoTracking()
+                            .ApplyStoreScope(storeContext, i => i.StoreId)
                             .Where(i => pageIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
                             .GroupBy(i => i.CustomerId)
                             .Select(g => new { g.Key, Count = g.Count() })
@@ -1188,6 +1317,7 @@ public class CustomerService(
             var orderCounts = customerIds.Count > 0
                 ? await db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => customerIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
                     .GroupBy(i => i.CustomerId)
                     .Select(g => new { g.Key, Count = g.Count() })
@@ -1321,7 +1451,7 @@ public class CustomerService(
     public async Task SetCustomerTagsAsync(Guid customerId, List<string> tags, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var customer = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
             if (customer == null) return false;
@@ -1455,6 +1585,7 @@ public class CustomerService(
                     var chunkIds = chunk.ToList();
                     var batchInvoices = await db.Invoices
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted)
                         .OrderByDescending(i => i.DateCreated)
                         .ToListAsync(ct);
@@ -1513,6 +1644,7 @@ public class CustomerService(
                 // Query invoices matching the search criteria
                 var query = db.Invoices
                     .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => !i.IsDeleted);
 
                 // Apply search filters for invoice-based search

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
@@ -90,7 +91,7 @@ public class ShippingDataSyncProcessor(
             {
                 using (var createWhScope = efCoreScopeProvider.CreateScope())
                 {
-                    await createWhScope.ExecuteWithContextAsync(async db =>
+                    await createWhScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var whRecords = new List<DataSyncRunRecord>();
                         foreach (var locName in missingLocationNames)
@@ -193,7 +194,7 @@ public class ShippingDataSyncProcessor(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync(async db =>
+                await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var trackedWarehouses = await db.Warehouses
                         .Where(w => targetWarehouseIds.Contains(w.Id))

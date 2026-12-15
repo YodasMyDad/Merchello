@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
@@ -111,6 +112,9 @@ public class CheckoutProtocolStateService(
             ? basket.PricesIncludeTax
             : (basket.PricesIncludeTax || effectiveSettings.PricesIncludeTax);
         var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate);
+        var effectiveShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(
+            basket,
+            effectiveSettings);
         var totals = MapTotals(
             basket,
             lineItems,
@@ -118,7 +122,7 @@ public class CheckoutProtocolStateService(
             effectiveStoreCurrency,
             displayRate,
             effectivePricesIncludeTax,
-            effectiveSettings.ShippingPricesIncludeTax);
+            effectiveShippingPricesIncludeTax);
         var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate);
 
         var isTerminal = status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled;

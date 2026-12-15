@@ -1,5 +1,6 @@
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Models;
@@ -147,7 +148,7 @@ public class WarehouseProviderConfigService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var warehouse = await db.Warehouses
                     .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
@@ -208,7 +209,7 @@ public class WarehouseProviderConfigService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var warehouse = await db.Warehouses
                     .FirstOrDefaultAsync(w => w.Id == config.WarehouseId, ct);
@@ -274,7 +275,7 @@ public class WarehouseProviderConfigService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var warehouses = await db.Warehouses
                     .ToListAsync(ct);

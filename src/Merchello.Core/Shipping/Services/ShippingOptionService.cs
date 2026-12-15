@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.ShippingOptionNotifications;
@@ -336,7 +337,7 @@ public class ShippingOptionService(
 
         using (var scope = scopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.ShippingOptions.Add(option);
                 await db.SaveChangesAsync(ct);
@@ -443,7 +444,7 @@ public class ShippingOptionService(
         bool updated;
         using (var scope = scopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync<bool>(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FindAsync([id], ct);
                 if (option == null)
@@ -558,7 +559,7 @@ public class ShippingOptionService(
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FindAsync([id], ct);
                 if (option == null) return false;
@@ -609,7 +610,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
                 if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
@@ -684,7 +685,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingCostAsync(db, costId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -764,7 +765,7 @@ public class ShippingOptionService(
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingCostAsync(db, costId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -820,7 +821,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
                 if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
@@ -893,7 +894,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingWeightTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -971,7 +972,7 @@ public class ShippingOptionService(
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingWeightTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -1027,7 +1028,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
                 if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
@@ -1114,7 +1115,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingPostcodeRuleAsync(db, ruleId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -1206,7 +1207,7 @@ public class ShippingOptionService(
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingPostcodeRuleAsync(db, ruleId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -1266,7 +1267,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
                 if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
@@ -1329,7 +1330,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingPriceTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -1387,7 +1388,7 @@ public class ShippingOptionService(
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingPriceTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -1441,7 +1442,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var option = await db.ShippingOptions.FirstOrDefaultAsync(o => o.Id == optionId, ct);
                 if (option == null || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(option.WarehouseId)))
@@ -1503,7 +1504,7 @@ public class ShippingOptionService(
         bool saved;
         using (var scope = scopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingQuantityTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)
@@ -1560,7 +1561,7 @@ public class ShippingOptionService(
         bool deleted;
         using (var scope = scopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var found = await FindShippingQuantityTierAsync(db, tierId, allowedWarehouseIds, ct);
                 if (found == null)

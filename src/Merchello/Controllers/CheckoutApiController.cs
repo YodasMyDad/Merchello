@@ -725,40 +725,73 @@ public class CheckoutApiController(
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayDiscountBefore = checkoutDtoMapper.MapBasketToDto(basket, displayContext).DisplayDiscount;
 
-        var result = await checkoutDiscountService.ApplyDiscountCodeAsync(
-            basket,
-            request.Code.Trim(),
-            basket.ShippingAddress?.CountryCode,
-            ct);
-
-        if (!result.Success)
+        const int maxConcurrencyRetries = 3;
+        Core.Shared.Models.CrudResult<Core.Checkout.Models.Basket> result = new();
+        Core.Checkout.Models.Basket? updatedBasket = null;
+        var currentBasket = basket;
+        for (var attempt = 0; attempt < maxConcurrencyRetries; attempt++)
         {
-            var errorMessage = result.Messages
-                .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
-                ?? "Failed to apply discount code.";
-
-            if (errorMessage.Contains("Too many discount code attempts", StringComparison.OrdinalIgnoreCase))
+            if (attempt > 0)
             {
-                return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyDiscountResponseDto
+                currentBasket = await checkoutService.GetBasketByIdAsync(
+                    new GetBasketByIdParameters { BasketId = basket.Id }, ct);
+                if (currentBasket == null)
+                {
+                    return BadRequest(new ApplyDiscountResponseDto
+                    {
+                        Success = false,
+                        Message = "No basket found."
+                    });
+                }
+            }
+
+            result = await checkoutDiscountService.ApplyDiscountCodeAsync(
+                currentBasket,
+                request.Code.Trim(),
+                currentBasket.ShippingAddress?.CountryCode,
+                ct);
+
+            if (!result.Success)
+            {
+                var errorMessage = result.Messages
+                    .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
+                    ?? "Failed to apply discount code.";
+
+                if (errorMessage.Contains("Too many discount code attempts", StringComparison.OrdinalIgnoreCase))
+                {
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyDiscountResponseDto
+                    {
+                        Success = false,
+                        Message = errorMessage
+                    });
+                }
+
+                return BadRequest(new ApplyDiscountResponseDto
                 {
                     Success = false,
                     Message = errorMessage
                 });
             }
 
-            return BadRequest(new ApplyDiscountResponseDto
+            // Persist updated basket to DB and update per-request cache
+            updatedBasket = result.ResultObject;
+            if (updatedBasket == null)
             {
-                Success = false,
-                Message = errorMessage
-            });
-        }
+                break;
+            }
 
-        // Persist updated basket to DB and update per-request cache
-        var updatedBasket = result.ResultObject;
-        if (updatedBasket != null)
-        {
-            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
-            checkoutSessionService.CacheBasket(updatedBasket);
+            try
+            {
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
+                checkoutSessionService.CacheBasket(updatedBasket);
+                break;
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException) when (attempt < maxConcurrencyRetries - 1)
+            {
+                logger.LogWarning(
+                    "Basket {BasketId} was modified concurrently while applying discount code {Code} (attempt {Attempt}). Reloading.",
+                    basket.Id, request.Code, attempt + 1);
+            }
         }
 
         logger.LogInformation("Discount code {Code} applied to basket {BasketId}", request.Code, basket.Id);
@@ -1149,31 +1182,64 @@ public class CheckoutApiController(
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayDiscountBefore = checkoutDtoMapper.MapBasketToDto(basket, displayContext).DisplayDiscount;
 
-        var result = await checkoutDiscountService.RemovePromotionalDiscountAsync(
-            basket,
-            discountId,
-            basket.ShippingAddress?.CountryCode,
-            ct);
-
-        if (!result.Success)
+        const int maxConcurrencyRetries = 3;
+        Core.Shared.Models.CrudResult<Core.Checkout.Models.Basket> result = new();
+        Core.Checkout.Models.Basket? updatedBasket = null;
+        var currentBasket = basket;
+        for (var attempt = 0; attempt < maxConcurrencyRetries; attempt++)
         {
-            var errorMessage = result.Messages
-                .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
-                ?? "Failed to remove discount.";
-
-            return BadRequest(new ApplyDiscountResponseDto
+            if (attempt > 0)
             {
-                Success = false,
-                Message = errorMessage
-            });
-        }
+                currentBasket = await checkoutService.GetBasketByIdAsync(
+                    new GetBasketByIdParameters { BasketId = basket.Id }, ct);
+                if (currentBasket == null)
+                {
+                    return BadRequest(new ApplyDiscountResponseDto
+                    {
+                        Success = false,
+                        Message = "No basket found."
+                    });
+                }
+            }
 
-        // Persist updated basket to DB and update per-request cache
-        var updatedBasket = result.ResultObject;
-        if (updatedBasket != null)
-        {
-            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
-            checkoutSessionService.CacheBasket(updatedBasket);
+            result = await checkoutDiscountService.RemovePromotionalDiscountAsync(
+                currentBasket,
+                discountId,
+                currentBasket.ShippingAddress?.CountryCode,
+                ct);
+
+            if (!result.Success)
+            {
+                var errorMessage = result.Messages
+                    .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
+                    ?? "Failed to remove discount.";
+
+                return BadRequest(new ApplyDiscountResponseDto
+                {
+                    Success = false,
+                    Message = errorMessage
+                });
+            }
+
+            // Persist updated basket to DB and update per-request cache
+            updatedBasket = result.ResultObject;
+            if (updatedBasket == null)
+            {
+                break;
+            }
+
+            try
+            {
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
+                checkoutSessionService.CacheBasket(updatedBasket);
+                break;
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException) when (attempt < maxConcurrencyRetries - 1)
+            {
+                logger.LogWarning(
+                    "Basket {BasketId} was modified concurrently while removing discount {DiscountId} (attempt {Attempt}). Reloading.",
+                    basket.Id, discountId, attempt + 1);
+            }
         }
 
         logger.LogInformation("Discount {DiscountId} removed from basket {BasketId}", discountId, basket.Id);
@@ -1639,9 +1705,35 @@ public class CheckoutApiController(
         // Save email to checkout session for payment initialization
         await checkoutSessionService.SaveEmailAsync(basket.Id, email, ct);
 
-        // Save email to basket for persistence across sessions
-        basket.BillingAddress.Email = email;
-        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
+        // Save email to basket for persistence across sessions (reload & re-apply on concurrent basket edits)
+        const int maxConcurrencyRetries = 3;
+        var currentBasket = basket;
+        for (var attempt = 0; attempt < maxConcurrencyRetries; attempt++)
+        {
+            if (attempt > 0)
+            {
+                currentBasket = await checkoutService.GetBasketByIdAsync(
+                    new GetBasketByIdParameters { BasketId = basket.Id }, ct);
+                if (currentBasket == null || currentBasket.LineItems.Count == 0)
+                {
+                    return BadRequest(new { success = false, message = "No items in basket." });
+                }
+            }
+
+            currentBasket.BillingAddress.Email = email;
+            try
+            {
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = currentBasket }, ct);
+                basket = currentBasket;
+                break;
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException) when (attempt < maxConcurrencyRetries - 1)
+            {
+                logger.LogWarning(
+                    "Basket {BasketId} was modified concurrently while capturing email (attempt {Attempt}). Reloading.",
+                    basket.Id, attempt + 1);
+            }
+        }
 
         // Track for abandoned checkout (optional service)
         if (abandonedCheckoutService != null)

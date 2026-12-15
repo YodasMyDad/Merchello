@@ -1,6 +1,7 @@
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
@@ -116,7 +117,7 @@ public class PriceListService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var duplicate = await db.PriceLists.AnyAsync(
                     pl => pl.StoreId == storeId && pl.Alias == priceList.Alias,
@@ -170,7 +171,7 @@ public class PriceListService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var updated = await scope.ExecuteWithContextAsync(async db =>
+            var updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var priceList = await db.PriceLists
                     .Include(pl => pl.Assignments)
@@ -234,7 +235,7 @@ public class PriceListService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var deleted = await scope.ExecuteWithContextAsync(async db =>
+            var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var priceList = await db.PriceLists
                     .ApplyStoreScope(storeContext, pl => pl.StoreId)
@@ -275,7 +276,7 @@ public class PriceListService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var priceList = await db.PriceLists
                     .Include(pl => pl.Entries)
@@ -355,7 +356,7 @@ public class PriceListService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var entry = await db.PriceListEntries
                     .Include(e => e.PriceList)

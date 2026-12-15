@@ -212,6 +212,25 @@ public static class StoreScopeFilterExtensions
     }
 
     /// <summary>
+    /// Synchronously enters the resolved store scope with an explicit <c>IsMultiStoreActive</c> flag.
+    /// </summary>
+    public static IDisposable? BeginResolvedStoreScope(
+        this IStoreContext? storeContext,
+        (Guid StoreId, string? StoreKey, bool IsDefault, bool IsMultiStoreActive)? target)
+    {
+        if (storeContext == null || !target.HasValue)
+        {
+            return null;
+        }
+
+        return storeContext.BeginScope(
+            target.Value.StoreId,
+            target.Value.StoreKey,
+            isDefaultStore: target.Value.IsDefault,
+            isMultiStoreActive: target.Value.IsMultiStoreActive);
+    }
+
+    /// <summary>
     /// Resolves the target entity store scope and executes <paramref name="action"/> synchronously inside
     /// that <see cref="IStoreContext"/> scope so <see cref="AsyncLocal{T}"/> state flows to all nested
     /// DI scopes and services without reverting.

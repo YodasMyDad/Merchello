@@ -5,6 +5,7 @@ using System.Text.Json;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Factories;
 using Merchello.Core.ProductFeeds.Models;
@@ -196,7 +197,7 @@ public class ProductFeedService(
         ProductFeed? created;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            created = await scope.ExecuteWithContextAsync(async db =>
+            created = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var slug = await BuildCreateSlugAsync(db, baseSlug, cancellationToken);
                 if (string.IsNullOrWhiteSpace(slug))
@@ -297,7 +298,7 @@ public class ProductFeedService(
         ProductFeed? updated;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var entity = await db.Set<ProductFeed>()
                     .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -387,7 +388,7 @@ public class ProductFeedService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var entity = await db.Set<ProductFeed>()
                     .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -467,7 +468,7 @@ public class ProductFeedService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
                     if (tracked == null)
@@ -555,7 +556,8 @@ public class ProductFeedService(
 
             using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
             {
-                productResult = await GenerateInMemoryAsync(feed, cancellationToken);
+                // Stream to Stream.Null so PreviewAsync never buffers multi-MB feed strings on the LOH.
+                productResult = await GenerateToStreamAsync(feed, Stream.Null, cancellationToken);
                 promotionResult = supportsPromotions
                     ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
                     : null;
@@ -629,20 +631,35 @@ public class ProductFeedService(
             ProductFeedGenerationResult productResult;
             ProductPromotionFeedGenerationResult? promotionResult;
 
+            Directory.CreateDirectory(FeedArtifactDirectory);
+            var tempValidationPath = Path.Combine(FeedArtifactDirectory, $"validate-{feed.Id:N}-{Guid.NewGuid():N}.tmp");
+            await using var tempValidationStream = new FileStream(
+                tempValidationPath,
+                FileMode.CreateNew,
+                FileAccess.ReadWrite,
+                FileShare.None,
+                bufferSize: 65536,
+                FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+
             using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
             {
-                productResult = await GenerateInMemoryAsync(feed, cancellationToken);
+                productResult = await GenerateToStreamAsync(feed, tempValidationStream, cancellationToken);
                 promotionResult = supportsPromotions
                     ? await promotionFeedGenerator.GenerateAsync(feed, productResult, cancellationToken)
                     : null;
             }
 
-            return ProductFeedValidator.Validate(
+            await tempValidationStream.FlushAsync(cancellationToken);
+            tempValidationStream.Position = 0;
+
+            return await ProductFeedValidator.ValidateStreamAsync(
                 feed,
+                tempValidationStream,
                 productResult,
                 promotionResult,
                 requestedPreviewProductIds,
-                maxIssues);
+                maxIssues,
+                cancellationToken);
         }
         catch (Exception ex)
         {
@@ -852,22 +869,6 @@ public class ProductFeedService(
         return await storeContext.ResolveStoreScopeTargetAsync(targetStoreId, multiStoreService, cancellationToken);
     }
 
-    private async Task<ProductFeedGenerationResult> GenerateInMemoryAsync(ProductFeed feed, CancellationToken cancellationToken)
-    {
-        var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
-        if (channel == Constants.ProductFeedChannels.OpenAi)
-        {
-            if (openAiProductFeedGenerator == null)
-            {
-                throw new InvalidOperationException("OpenAI product feed generator is not registered.");
-            }
-
-            return await openAiProductFeedGenerator.GenerateAsync(feed, cancellationToken);
-        }
-
-        return await productFeedGenerator.GenerateAsync(feed, cancellationToken);
-    }
-
     private async Task<ProductFeedGenerationResult> GenerateToStreamAsync(
         ProductFeed feed,
         Stream outputStream,
@@ -927,7 +928,7 @@ public class ProductFeedService(
 
                 using (var writeScope = efCoreScopeProvider.CreateScope())
                 {
-                    await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                    await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken);
                         if (tracked == null)
@@ -1019,7 +1020,7 @@ public class ProductFeedService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken);
                     if (tracked == null)
@@ -1157,22 +1158,34 @@ public class ProductFeedService(
         try
         {
             var deleteBeforeUtc = DateTime.UtcNow - SupersededArtifactRetention;
-            foreach (var file in Directory.EnumerateFiles(FeedArtifactDirectory, $"{feedId:N}-{kind}-*.{extension}"))
+            var keepGzPath = !string.IsNullOrEmpty(keepFilePath) ? $"{keepFilePath}.gz" : null;
+            var patterns = new[]
             {
-                if (!string.IsNullOrEmpty(keepFilePath))
+                $"{feedId:N}-{kind}-*.{extension}",
+                $"{feedId:N}-{kind}-*.{extension}.gz"
+            };
+
+            foreach (var pattern in patterns)
+            {
+                foreach (var file in Directory.EnumerateFiles(FeedArtifactDirectory, pattern))
                 {
-                    if (string.Equals(file, keepFilePath, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(keepFilePath))
                     {
-                        continue;
+                        if (string.Equals(file, keepFilePath, StringComparison.OrdinalIgnoreCase) ||
+                            (!string.IsNullOrEmpty(keepGzPath) &&
+                             string.Equals(file, keepGzPath, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            continue;
+                        }
+
+                        if (File.GetLastWriteTimeUtc(file) > deleteBeforeUtc)
+                        {
+                            continue;
+                        }
                     }
 
-                    if (File.GetLastWriteTimeUtc(file) > deleteBeforeUtc)
-                    {
-                        continue;
-                    }
+                    TryDeleteFile(file);
                 }
-
-                TryDeleteFile(file);
             }
         }
         catch
@@ -1221,7 +1234,7 @@ public class ProductFeedService(
         try
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, CancellationToken.None);
                 if (tracked == null)

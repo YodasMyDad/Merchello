@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
@@ -19,6 +22,7 @@ using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Routing;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Media;
@@ -50,8 +54,14 @@ public class CheckoutPaymentGuardService(
     IStoreContext? storeContext = null,
     IMediaUrlResolver? mediaUrlResolver = null) : ICheckoutPaymentGuardService
 {
+    private static readonly TimeSpan ReturnProofLifetime = TimeSpan.FromHours(2);
+    private const int MaxReturnProofEntries = 4096;
+    private static readonly ConcurrentDictionary<string, ReturnProofEntry> ReturnProofHashes = new(StringComparer.Ordinal);
+
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
+
+    private readonly record struct ReturnProofEntry(byte[] ClientSecretHash, DateTimeOffset ExpiresAtUtc);
 
     /// <inheritdoc />
     public (PaymentMethodDefinition? Method, string? ErrorMessage) ResolveAuthorizedStorefrontMethod(
@@ -320,6 +330,30 @@ public class CheckoutPaymentGuardService(
     }
 
     /// <inheritdoc />
+    public void RecordPaymentSessionReturnProof(
+        Guid invoiceId,
+        string? transactionOrSessionId,
+        string? clientSecret)
+    {
+        if (invoiceId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(transactionOrSessionId) ||
+            string.IsNullOrWhiteSpace(clientSecret))
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (ReturnProofHashes.Count >= MaxReturnProofEntries)
+        {
+            SweepExpiredReturnProofs(now);
+        }
+
+        var key = BuildReturnProofKey(invoiceId, transactionOrSessionId.Trim());
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(clientSecret.Trim()));
+        ReturnProofHashes[key] = new ReturnProofEntry(hash, now.Add(ReturnProofLifetime));
+    }
+
+    /// <inheritdoc />
     public async Task<bool> ValidateReturnOwnershipAsync(
         Invoice invoice,
         CancellationToken cancellationToken = default)
@@ -352,6 +386,67 @@ public class CheckoutPaymentGuardService(
             }
         }
 
+        var httpContext = httpContextAccessor.HttpContext;
+        var basketCookiePresent = false;
+
+        if (httpContext != null)
+        {
+            // 1. Existing Data-Protection-signed ConfirmationToken cookie (e.g. return page reload/retry)
+            if (dataProtectionProvider != null)
+            {
+                var confirmationCookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.ConfirmationToken, storeContext);
+                var existingToken = httpContext.Request.Cookies[confirmationCookieName];
+                if (ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, existingToken, invoice.Id))
+                {
+                    return true;
+                }
+            }
+
+            // 2. Settled-basket cookie + CheckoutSession fallback:
+            //    When a webhook settles payment and deletes the Basket row before /checkout/return arrives,
+            //    GetBasket() returns null even though the buyer's browser still holds MerchBasketId and/or HttpContext.Session.
+            var hasHttpSession = httpContext.Features.Get<ISessionFeature>()?.Session != null;
+            var basketCookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext);
+            var cookieBasketRaw = httpContext.Request.Cookies[basketCookieName];
+            Guid? parsedCookieBasketId = Guid.TryParse(cookieBasketRaw, out var parsedId) && parsedId != Guid.Empty
+                ? parsedId
+                : null;
+            basketCookiePresent = parsedCookieBasketId.HasValue;
+
+            if (parsedCookieBasketId.HasValue)
+            {
+                var cookieSession = await checkoutSessionService.GetSessionAsync(
+                    parsedCookieBasketId.Value, cancellationToken);
+                if (cookieSession?.InvoiceId == invoice.Id)
+                {
+                    return true;
+                }
+
+                // Match the settled basket cookie to invoice.BasketId unless the checkout session explicitly belongs to a different invoice
+                if (invoice.BasketId.HasValue &&
+                    invoice.BasketId.Value == parsedCookieBasketId.Value &&
+                    (cookieSession?.InvoiceId is null || cookieSession.InvoiceId == invoice.Id))
+                {
+                    return true;
+                }
+            }
+
+            // 3. Server-side HttpContext.Session keyed by invoice.BasketId (ONLY when real HTTP Session middleware is active,
+            //    never via stateless IProtocolSessionStore which is not bound to a browser session cookie).
+            if (hasHttpSession &&
+                invoice.BasketId.HasValue &&
+                invoice.BasketId.Value != Guid.Empty &&
+                invoice.BasketId != parsedCookieBasketId)
+            {
+                var invoiceBasketSession = await checkoutSessionService.GetSessionAsync(
+                    invoice.BasketId.Value, cancellationToken);
+                if (invoiceBasketSession?.InvoiceId == invoice.Id)
+                {
+                    return true;
+                }
+            }
+        }
+
         var member = await memberManager.GetCurrentMemberAsync();
         if (member != null)
         {
@@ -363,14 +458,86 @@ public class CheckoutPaymentGuardService(
             }
         }
 
+        // 4. Cryptographic Stripe redirect return proof fallback (payment_intent + payment_intent_client_secret)
+        //    when cookies/session are absent after a cross-site redirect AND the invoice has a recorded matching Payment.TransactionId.
+        if (httpContext != null && await TryValidateStripeReturnProofAsync(httpContext, invoice, cancellationToken))
+        {
+            return true;
+        }
+
         logger.LogWarning(
             "HandleReturn: ownership validation failed for invoice {InvoiceId}. "
-            + "BasketAvailable={BasketAvailable}, Authenticated={Authenticated}",
+            + "BasketAvailable={BasketAvailable}, BasketCookiePresent={BasketCookiePresent}, Authenticated={Authenticated}",
             invoice.Id,
             currentBasket != null,
+            basketCookiePresent,
             member != null);
 
         return false;
+    }
+
+    private async Task<bool> TryValidateStripeReturnProofAsync(
+        HttpContext httpContext,
+        Invoice invoice,
+        CancellationToken cancellationToken)
+    {
+        var paymentIntentId = httpContext.Request.Query["payment_intent"].FirstOrDefault()?.Trim();
+        var clientSecret = httpContext.Request.Query["payment_intent_client_secret"].FirstOrDefault()?.Trim();
+
+        if (string.IsNullOrWhiteSpace(paymentIntentId) ||
+            string.IsNullOrWhiteSpace(clientSecret) ||
+            !clientSecret.StartsWith($"{paymentIntentId}_secret_", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var key = BuildReturnProofKey(invoice.Id, paymentIntentId);
+        if (!ReturnProofHashes.TryGetValue(key, out var entry))
+        {
+            return false;
+        }
+
+        if (entry.ExpiresAtUtc < DateTimeOffset.UtcNow)
+        {
+            ReturnProofHashes.TryRemove(key, out _);
+            return false;
+        }
+
+        var candidateHash = SHA256.HashData(Encoding.UTF8.GetBytes(clientSecret));
+        if (!CryptographicOperations.FixedTimeEquals(candidateHash, entry.ClientSecretHash))
+        {
+            return false;
+        }
+
+        var payments = await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken);
+        return payments.Any(p =>
+            string.Equals(p.TransactionId, paymentIntentId, StringComparison.Ordinal));
+    }
+
+    private static string BuildReturnProofKey(Guid invoiceId, string transactionOrSessionId)
+        => $"{invoiceId:N}:{transactionOrSessionId}";
+
+    private static void SweepExpiredReturnProofs(DateTimeOffset now)
+    {
+        foreach (var kvp in ReturnProofHashes)
+        {
+            if (kvp.Value.ExpiresAtUtc < now)
+            {
+                ReturnProofHashes.TryRemove(kvp.Key, out _);
+            }
+        }
+
+        if (ReturnProofHashes.Count >= MaxReturnProofEntries)
+        {
+            foreach (var key in ReturnProofHashes
+                         .OrderBy(kvp => kvp.Value.ExpiresAtUtc)
+                         .Take(MaxReturnProofEntries / 4)
+                         .Select(kvp => kvp.Key)
+                         .ToList())
+            {
+                ReturnProofHashes.TryRemove(key, out _);
+            }
+        }
     }
 
     /// <inheritdoc />

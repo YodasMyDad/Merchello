@@ -653,6 +653,8 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var user = new Mock<IUser>();
         user.SetupGet(u => u.Key).Returns(Guid.NewGuid());
         user.SetupGet(u => u.Username).Returns(isAdmin ? "admin" : "staff");
+        user.SetupGet(u => u.IsApproved).Returns(true);
+        user.SetupGet(u => u.IsLockedOut).Returns(false);
         user.SetupGet(u => u.AllowedSections).Returns([Constants.Sections.Merchello]);
         user.SetupGet(u => u.Groups).Returns(groups);
         return user.Object;

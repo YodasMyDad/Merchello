@@ -520,14 +520,17 @@ public class LineItemFactory(ICurrencyService currencyService)
         Dictionary<string, object>? extendedData = null,
         Guid? taxGroupId = null)
     {
+        var clampedParentSku = parentSku.Length <= 200 ? parentSku : parentSku[..200];
+        var clampedSku = sku.Length <= 200 ? sku : sku[..200];
+
         return new LineItem
         {
             Id = GuidExtensions.NewSequentialGuid,
             OrderId = orderId,
             LineItemType = LineItemType.Addon,
-            DependantLineItemSku = parentSku,
+            DependantLineItemSku = clampedParentSku,
             Name = name,
-            Sku = sku,
+            Sku = clampedSku,
             Amount = priceAdjustment,
             Quantity = quantity,
             IsTaxable = isTaxable,

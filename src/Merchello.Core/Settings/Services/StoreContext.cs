@@ -101,6 +101,11 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
             AllowedIncludesDefault = includesDefaultStore
         };
 
+        if (AmbientScope.Value != null)
+        {
+            AmbientScope.Value = nextState;
+        }
+
         _requestState = nextState;
         if (httpContextAccessor?.HttpContext is { } httpContext)
         {

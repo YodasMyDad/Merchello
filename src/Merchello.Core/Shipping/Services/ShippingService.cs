@@ -738,7 +738,7 @@ public class ShippingService(
                     }
 
                     // Enforce WarehouseProviderConfig disable/exclusion/markup on fallback flat-rate evaluation
-                    var serviceCodeForConfig = shippingOption.Id.ToString();
+                    var serviceCodeForConfig = $"flat-{shippingOption.Id}";
                     decimal markupPercent = 0m;
                     if (shippingOption.WarehouseId != Guid.Empty &&
                         flatRateWarehouseConfigs.TryGetValue(shippingOption.WarehouseId, out var whConfig))

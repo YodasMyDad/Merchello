@@ -3,6 +3,7 @@ using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Factories;
 using Merchello.Core.Mcp.Models;
@@ -171,7 +172,7 @@ public class McpProposalService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.McpActionProposals.Add(proposal);
                 await db.SaveChangesAsync(ct);
@@ -457,7 +458,7 @@ public class McpProposalService(
         int updated;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.McpActionProposals
                     .Where(p => p.Id == proposalId && p.Status == McpProposalStatus.Pending)
                     .ExecuteUpdateAsync(s => s
@@ -877,7 +878,7 @@ public class McpProposalService(
     private async Task MarkExpiredIfPendingAsync(Guid proposalId, DateTime now, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
             await db.McpActionProposals
                 .Where(p => p.Id == proposalId && p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc <= now)
                 .ExecuteUpdateAsync(s => s
@@ -894,7 +895,7 @@ public class McpProposalService(
         CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var rows = await scope.ExecuteWithContextAsync(async db =>
+        var rows = await scope.ExecuteWriteWithContextAsync(async db =>
             await db.McpActionProposals
                 .Where(p => p.Id == proposalId && p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc > now)
                 .ExecuteUpdateAsync(s => s
@@ -917,7 +918,7 @@ public class McpProposalService(
         CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
             await db.McpActionProposals
                 .Where(p => p.Id == proposalId)
                 .ExecuteUpdateAsync(s => s

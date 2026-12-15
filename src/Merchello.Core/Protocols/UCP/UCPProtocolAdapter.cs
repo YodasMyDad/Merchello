@@ -3020,17 +3020,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private async Task<IReadOnlySet<Guid>?> GetAllowedProductRootIdsForActiveStoreAsync(CancellationToken ct)
     {
-        if (_storeContext == null || _multiStoreService == null || _storeContext.IsAllStoresScope)
+        if (_storeContext == null || _multiStoreService == null)
         {
             return null;
         }
 
-        if (_storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return null;
-        }
-
-        return await _multiStoreService.GetAllowedProductRootIdsAsync(_storeContext.CurrentStoreId, ct);
+        return await _storeContext.ResolveEffectiveAllowedProductRootIdsAsync(_multiStoreService, ct);
     }
 
     private async Task<Basket> SyncPromotionalDiscountCodesAsync(

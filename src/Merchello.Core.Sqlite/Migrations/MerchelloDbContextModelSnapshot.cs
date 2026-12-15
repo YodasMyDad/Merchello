@@ -7191,7 +7191,7 @@ namespace Merchello.Core.Sqlite.Migrations
                                         .HasColumnName("BillingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
+                                        .HasMaxLength(20)
                                         .HasColumnType("TEXT")
                                         .HasColumnName("BillingCountyStateCode");
 
@@ -7280,7 +7280,7 @@ namespace Merchello.Core.Sqlite.Migrations
                                         .HasColumnName("ShippingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
+                                        .HasMaxLength(20)
                                         .HasColumnType("TEXT")
                                         .HasColumnName("ShippingCountyStateCode");
 

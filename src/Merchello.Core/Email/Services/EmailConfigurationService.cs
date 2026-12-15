@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
@@ -201,6 +202,37 @@ public class EmailConfigurationService(
             }
         }
 
+        Guid? targetStoreId;
+        if (parameters.StoreId.HasValue)
+        {
+            if (parameters.StoreId.Value == Guid.Empty)
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Target StoreId must be a non-empty store identifier." });
+                return result;
+            }
+
+            if (storeContext != null && !parameters.StoreId.MatchesStoreScope(storeContext))
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Target StoreId is outside the active store scope." });
+                return result;
+            }
+
+            targetStoreId = parameters.StoreId.Value;
+        }
+        else if (storeContext?.IsAllStoresScope == true)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Cannot create an email configuration in All Stores scope without selecting a specific target store."
+            });
+            return result;
+        }
+        else
+        {
+            targetStoreId = storeContext?.GetStampStoreId();
+        }
+
         var configuration = new EmailConfiguration
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -218,11 +250,11 @@ public class EmailConfigurationService(
             AttachmentAliases = attachmentAliases,
             DateCreated = DateTime.UtcNow,
             DateModified = DateTime.UtcNow,
-            StoreId = storeContext?.GetStampStoreId()
+            StoreId = targetStoreId
         };
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             db.EmailConfigurations.Add(configuration);
             await db.SaveChangesAsync(ct);
@@ -309,7 +341,7 @@ public class EmailConfigurationService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var configuration = await scope.ExecuteWithContextAsync(async db =>
+        var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -356,7 +388,7 @@ public class EmailConfigurationService(
         List<Guid> abandonedDeliveryIds = [];
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var configuration = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -415,7 +447,7 @@ public class EmailConfigurationService(
         var result = new CrudResult<EmailConfiguration>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var configuration = await scope.ExecuteWithContextAsync(async db =>
+        var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -487,7 +519,7 @@ public class EmailConfigurationService(
     {
         var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             if (isSent)
             {

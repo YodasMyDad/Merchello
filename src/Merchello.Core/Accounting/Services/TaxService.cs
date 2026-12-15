@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.ShippingTaxOverride;
 using Merchello.Core.Notifications.TaxGroup;
@@ -87,7 +88,7 @@ public class TaxService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.TaxGroups.Add(taxGroup);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -146,7 +147,7 @@ public class TaxService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.TaxGroups
                     .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
@@ -213,7 +214,7 @@ public class TaxService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var taxGroup = await db.TaxGroups
                     .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
@@ -405,7 +406,7 @@ public class TaxService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 // Check if tax group exists
                 var taxGroupExists = await db.TaxGroups
@@ -475,7 +476,7 @@ public class TaxService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.TaxGroupRates
                     .FirstOrDefaultAsync(r => r.Id == rateId, cancellationToken);
@@ -516,7 +517,7 @@ public class TaxService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var rate = await db.TaxGroupRates
                     .FirstOrDefaultAsync(r => r.Id == rateId, cancellationToken);
@@ -672,7 +673,7 @@ public class TaxService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 // Check for duplicate within active store scope
                 var duplicateExists = await db.ShippingTaxOverrides
@@ -734,7 +735,7 @@ public class TaxService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.ShippingTaxOverrides
                     .ApplyStoreScope(storeContext, o => o.StoreId)
@@ -817,7 +818,7 @@ public class TaxService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var entity = await db.ShippingTaxOverrides
                     .ApplyStoreScope(storeContext, o => o.StoreId)

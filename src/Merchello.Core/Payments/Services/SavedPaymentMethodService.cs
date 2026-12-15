@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.SavedPaymentMethodNotifications;
 using Merchello.Core.Payments.Factories;
@@ -419,7 +420,7 @@ public class SavedPaymentMethodService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 // If setting as default, clear existing default within the same provider store scope
                 if (setAsDefault)
@@ -471,7 +472,7 @@ public class SavedPaymentMethodService(
         var result = new CrudResult<SavedPaymentMethod>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var savedMethod = await scope.ExecuteWithContextAsync(async db =>
+        var savedMethod = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var method = await db.SavedPaymentMethods
                 .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
@@ -607,7 +608,7 @@ public class SavedPaymentMethodService(
         // Delete from database
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var method = await db.SavedPaymentMethods
                     .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
@@ -1116,7 +1117,7 @@ public class SavedPaymentMethodService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var method = await db.SavedPaymentMethods
                     .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
@@ -1148,7 +1149,7 @@ public class SavedPaymentMethodService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var method = await db.SavedPaymentMethods
                     .FirstOrDefaultAsync(m => m.Id == id, CancellationToken.None);

@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
@@ -49,7 +50,7 @@ public class FulfilmentSyncService(
         // Create initial log entry
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.FulfilmentSyncLogs.Add(syncLog);
                 await db.SaveChangesAsync(cancellationToken);
@@ -171,7 +172,7 @@ public class FulfilmentSyncService(
         // Create initial log entry
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.FulfilmentSyncLogs.Add(syncLog);
                 await db.SaveChangesAsync(cancellationToken);
@@ -541,7 +542,7 @@ public class FulfilmentSyncService(
     private async Task SaveSyncLogAsync(FulfilmentSyncLog syncLog, CancellationToken cancellationToken)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existing = await db.FulfilmentSyncLogs.FirstOrDefaultAsync(x => x.Id == syncLog.Id, cancellationToken);
             if (existing == null)
@@ -811,7 +812,7 @@ public class FulfilmentSyncService(
                     bool handled;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        handled = await scope.ExecuteWithContextAsync(async db =>
+                        handled = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(

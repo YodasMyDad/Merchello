@@ -156,19 +156,35 @@ public class CheckoutPaymentsApiController(
 
     [HttpGet("express-config")]
     [ProducesResponseType<ExpressCheckoutConfigDto>(StatusCodes.Status200OK)]
-    public Task<ExpressCheckoutConfigDto> GetExpressCheckoutConfig(
-        CancellationToken cancellationToken = default) =>
-        checkoutPaymentsOrchestrationService.GetExpressCheckoutConfigAsync(cancellationToken);
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> GetExpressCheckoutConfig(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("express-config"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return Ok(await checkoutPaymentsOrchestrationService.GetExpressCheckoutConfigAsync(cancellationToken));
+    }
 
     [HttpPost("express/quote")]
     [ProducesResponseType<ExpressQuoteResponseDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> QuoteExpressCheckout(
         [FromBody] ExpressQuoteRequestDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.QuoteExpressCheckoutAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("express-quote"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.QuoteExpressCheckoutAsync(
             request,
             cancellationToken));
+    }
 
     [HttpPost("express-payment-intent")]
     [ProducesResponseType<ExpressPaymentIntentResponseDto>(StatusCodes.Status200OK)]
@@ -228,12 +244,20 @@ public class CheckoutPaymentsApiController(
     [HttpPost("worldpay/apple-pay-validate")]
     [ProducesResponseType<object>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ValidateWorldPayApplePayMerchant(
         [FromBody] ApplePayValidationRequestDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.ValidateWorldPayApplePayMerchantAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("apple-pay-validate"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.ValidateWorldPayApplePayMerchantAsync(
             request,
             cancellationToken));
+    }
 
     [HttpPost("paypal/patch-order")]
     [ProducesResponseType<ExpressQuoteResponseDto>(StatusCodes.Status200OK)]
@@ -428,12 +452,20 @@ public class CheckoutPaymentsApiController(
     [HttpPost("payment-method")]
     [ProducesResponseType<CheckoutBasketDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> SelectPaymentMethod(
         [FromBody] SelectPaymentMethodDto request,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await checkoutPaymentsOrchestrationService.SelectPaymentMethodAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("payment-method"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.SelectPaymentMethodAsync(
             request,
             cancellationToken));
+    }
 
     private bool TryAcquirePaymentRateLimit(string bucket)
     {

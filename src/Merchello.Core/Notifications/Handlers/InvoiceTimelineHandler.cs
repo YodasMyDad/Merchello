@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
@@ -292,7 +293,7 @@ public class InvoiceTimelineHandler(
             using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
 
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
                 if (invoice == null)

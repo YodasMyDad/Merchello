@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Factories;
 using Merchello.Core.Mcp.Models;
@@ -162,7 +163,7 @@ public class McpApiKeyService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.McpApiKeys.Add(entity);
                 await db.SaveChangesAsync(ct);
@@ -232,7 +233,7 @@ public class McpApiKeyService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var found = await scope.ExecuteWithContextAsync(async db =>
+            var found = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var key = await db.McpApiKeys
                     .ApplyStoreScope(storeContext, k => k.StoreId)
@@ -291,7 +292,7 @@ public class McpApiKeyService(
         var now = DateTime.UtcNow;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var key = await scope.ExecuteWithContextAsync(async db =>
+        var key = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.McpApiKeys
                 .FirstOrDefaultAsync(k => k.KeyHash == keyHash, ct);

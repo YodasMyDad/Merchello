@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Factories;
 using Merchello.Core.Mcp.Models;
@@ -135,7 +136,7 @@ public class McpOAuthService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.McpOAuthClients.Add(client);
                 await db.SaveChangesAsync(ct);
@@ -308,7 +309,7 @@ public class McpOAuthService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.McpOAuthAuthorizeRequests.Add(entity);
                 await db.SaveChangesAsync(ct);
@@ -585,7 +586,7 @@ public class McpOAuthService(
         McpOAuthAuthorizeRequest? req;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            req = await scope.ExecuteWithContextAsync(async db =>
+            req = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var updated = await db.McpOAuthAuthorizeRequests
                     .Where(r => r.Id == requestId && r.ConsumedAtUtc == null && r.ExpiresAtUtc > now)
@@ -729,7 +730,7 @@ public class McpOAuthService(
         McpOAuthAuthorizeRequest? req;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            req = await scope.ExecuteWithContextAsync(async db =>
+            req = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var updated = await db.McpOAuthAuthorizeRequests
                     .Where(r => r.Id == requestId && r.ConsumedAtUtc == null && r.ExpiresAtUtc > now)
@@ -824,7 +825,7 @@ public class McpOAuthService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var grant = await db.McpOAuthGrants.FirstOrDefaultAsync(
                     g => g.AccessTokenHash == tokenHash ||
@@ -927,7 +928,7 @@ public class McpOAuthService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var found = await scope.ExecuteWithContextAsync(async db =>
+            var found = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var grant = await db.McpOAuthGrants
                     .ApplyStoreScope(storeContext, g => g.StoreId)
@@ -1101,7 +1102,7 @@ public class McpOAuthService(
             // Atomic single-use CAS consumption of authorization code
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var consumed = await scope.ExecuteWithContextAsync(async db =>
+                var consumed = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var updated = await db.McpOAuthAuthorizationCodes
                         .Where(x => x.Id == authCode.Id && x.ConsumedAtUtc == null && x.ExpiresAtUtc > now)
@@ -1170,7 +1171,7 @@ public class McpOAuthService(
         McpOAuthGrant? replayedGrant;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            replayedGrant = await scope.ExecuteWithContextAsync(async db =>
+            replayedGrant = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var reused = await db.McpOAuthGrants
                     .AsNoTracking()
@@ -1299,7 +1300,7 @@ public class McpOAuthService(
         int rotated;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            rotated = await scope.ExecuteWithContextAsync(async db =>
+            rotated = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.McpOAuthGrants
                     .Where(g => g.Id == activeGrant.Id &&
                                 g.RevokedAtUtc == null &&
@@ -1325,7 +1326,7 @@ public class McpOAuthService(
             bool concurrentReuseDetected;
             using (var reuseScope = efCoreScopeProvider.CreateScope())
             {
-                concurrentReuseDetected = await reuseScope.ExecuteWithContextAsync(async db =>
+                concurrentReuseDetected = await reuseScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var justRotated = await db.McpOAuthGrants
                         .AsNoTracking()

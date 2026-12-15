@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Interfaces;
@@ -479,7 +480,7 @@ public class WarehouseService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 // Explicitly add all entities - don't rely on cascade
                 db.Warehouses.Add(warehouse);
@@ -582,7 +583,7 @@ public class WarehouseService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 warehouse = await db.Warehouses
                     .FirstOrDefaultAsync(w => w.Id == parameters.WarehouseId, cancellationToken);
@@ -802,7 +803,7 @@ public class WarehouseService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var warehouse = await db.Warehouses
                     .Include(w => w.ProductRootWarehouses)
@@ -985,7 +986,7 @@ public class WarehouseService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Validate product root exists
             var productRootExists = await db.RootProducts
@@ -1077,7 +1078,7 @@ public class WarehouseService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var productRootWarehouse = await db.ProductRootWarehouses
                 .FirstOrDefaultAsync(
@@ -1182,7 +1183,7 @@ public class WarehouseService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var productRootWarehouse = await db.ProductRootWarehouses
                 .FirstOrDefaultAsync(
@@ -1246,7 +1247,7 @@ public class WarehouseService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+        var saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Validate warehouse exists
             var warehouseExists = await db.Warehouses
@@ -1360,7 +1361,7 @@ public class WarehouseService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Get ProductRootWarehouse records to remove (chunked for SQLite parameter limit safety)
             List<ProductRootWarehouse> toRemove = [];
@@ -1515,7 +1516,7 @@ public class WarehouseService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         // Validate product exists and get default status
                         var product = await db.Products
@@ -1763,7 +1764,7 @@ public class WarehouseService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var productWarehouse = await db.ProductWarehouses
                             .Include(pw => pw.Product)
@@ -1979,7 +1980,7 @@ public class WarehouseService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         // Get source warehouse stock (include Product so we can ensure destination ProductRootWarehouse exists)
                         var fromStock = await db.ProductWarehouses
@@ -2637,7 +2638,7 @@ public class WarehouseService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 // Validate warehouse exists
                 var warehouse = await db.Warehouses
@@ -2732,7 +2733,7 @@ public class WarehouseService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var warehouse = await db.Warehouses
                     .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
@@ -2833,7 +2834,7 @@ public class WarehouseService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var warehouse = await db.Warehouses
                     .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);

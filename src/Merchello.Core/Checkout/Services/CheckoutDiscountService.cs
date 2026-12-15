@@ -196,10 +196,92 @@ public class CheckoutDiscountService(
         result.Messages.AddRange(refreshResult.Messages);
 
         basket.DateUpdated = DateTime.UtcNow;
-        await checkoutService.Value.SaveBasketAsync(new SaveBasketParameters
+        try
         {
-            Basket = basket
-        }, cancellationToken);
+            await checkoutService.Value.SaveBasketAsync(new SaveBasketParameters
+            {
+                Basket = basket
+            }, cancellationToken);
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
+        {
+            // Reload latest basket and re-apply Google auto discount once on concurrent modification
+            var reloadedBasket = await checkoutService.Value.GetBasketByIdAsync(
+                new GetBasketByIdParameters { BasketId = basket.Id },
+                cancellationToken);
+            if (reloadedBasket == null)
+            {
+                throw;
+            }
+
+            var retryTarget = (parameters.ParentLineItemId.HasValue
+                    ? reloadedBasket.LineItems.FirstOrDefault(li => li.Id == parameters.ParentLineItemId.Value)
+                    : null)
+                ?? reloadedBasket.LineItems.FirstOrDefault(li =>
+                    li.LineItemType == LineItemType.Product &&
+                    string.Equals(li.Sku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase));
+            var retryParentId = retryTarget?.Id ?? parameters.ParentLineItemId;
+
+            foreach (var existing in reloadedBasket.LineItems
+                .Where(li => li.LineItemType == LineItemType.Discount
+                             && li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.IsGoogleAutoDiscount)
+                             && (retryParentId.HasValue
+                                 ? (li.GetParentLineItemId() == retryParentId.Value ||
+                                    (!li.GetParentLineItemId().HasValue &&
+                                     !string.IsNullOrEmpty(li.DependantLineItemSku) &&
+                                     string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase)))
+                                 : (!string.IsNullOrEmpty(li.DependantLineItemSku) &&
+                                    string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase))))
+                .ToList())
+            {
+                reloadedBasket.LineItems.Remove(existing);
+            }
+
+            var retryErrors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
+            {
+                LineItems = reloadedBasket.LineItems,
+                Amount = effectivePercentage,
+                DiscountValueType = DiscountValueType.Percentage,
+                CurrencyCode = currencyCode,
+                LinkedSku = parameters.LinkedSku,
+                ParentLineItemId = retryParentId,
+                Name = $"Google Discount ({displayPercent}% off)",
+                Reason = "Google automatic discount",
+                ExtendedData = new Dictionary<string, string>
+                {
+                    [Constants.ExtendedDataKeys.IsGoogleAutoDiscount] = "true",
+                    [Constants.ExtendedDataKeys.GoogleAutoDiscountOfferId] = parameters.OfferId,
+                    [Constants.ExtendedDataKeys.GoogleAutoDiscountCode] = parameters.DiscountCode
+                }
+            });
+
+            if (retryErrors.Count > 0)
+            {
+                result.AddErrorMessage(retryErrors.First());
+                result.ResultObject = reloadedBasket;
+                return result;
+            }
+
+            var retryCountry = parameters.CountryCode ?? reloadedBasket.ShippingAddress?.CountryCode;
+            var (retryShip, retryTaxShip) = await ResolvePreservedShippingOverridesAsync(reloadedBasket, cancellationToken);
+            await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
+            {
+                Basket = reloadedBasket,
+                CountryCode = retryCountry,
+                ShippingAmountOverride = retryShip,
+                TaxableShippingAmountOverride = retryTaxShip
+            }, cancellationToken);
+
+            var retryRefresh = await RefreshPromotionalDiscountsAsync(reloadedBasket, retryCountry, cancellationToken);
+            reloadedBasket = retryRefresh.ResultObject ?? reloadedBasket;
+            reloadedBasket.DateUpdated = DateTime.UtcNow;
+
+            await checkoutService.Value.SaveBasketAsync(new SaveBasketParameters
+            {
+                Basket = reloadedBasket
+            }, cancellationToken);
+            basket = reloadedBasket;
+        }
 
         result.ResultObject = basket;
         return result;

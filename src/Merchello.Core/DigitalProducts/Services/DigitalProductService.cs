@@ -4,6 +4,7 @@ using System.Text;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Factories;
 using Merchello.Core.DigitalProducts.Models;
@@ -177,7 +178,7 @@ public class DigitalProductService(
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 await db.DownloadLinks.AddRangeAsync(newLinks, ct);
                 await db.SaveChangesAsync(ct);
@@ -363,7 +364,7 @@ public class DigitalProductService(
         string? errorMessage;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            errorMessage = await scope.ExecuteWithContextAsync(async db =>
+            errorMessage = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var linkMeta = await db.DownloadLinks
                     .AsNoTracking()
@@ -496,6 +497,22 @@ public class DigitalProductService(
 
         using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
 
+        Guid? invoiceStoreId = null;
+        if (storeContext != null)
+        {
+            using var storeLookupScope = efCoreScopeProvider.CreateScope();
+            invoiceStoreId = await storeLookupScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => i.Id == parameters.InvoiceId)
+                    .Select(i => i.StoreId)
+                    .FirstOrDefaultAsync(ct));
+            storeLookupScope.Complete();
+        }
+
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
         // Validate configuration and build replacement links BEFORE deleting any existing links
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
@@ -515,7 +532,7 @@ public class DigitalProductService(
         var invalidatedCount = 0;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            invalidatedCount = await scope.ExecuteWithContextAsync(async db =>
+            invalidatedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var oldLinks = await db.DownloadLinks
                     .Where(l => l.InvoiceId == parameters.InvoiceId)

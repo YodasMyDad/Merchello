@@ -26,6 +26,7 @@ using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -897,7 +898,7 @@ public class InvoiceService(
                     try
                     {
                         var (createdInvoice, createdOrders, pendingSupersededReleases) =
-                            await scope.ExecuteWithContextAsync<(Invoice? Invoice, List<Order> Orders, List<StockReleaseItem> PendingSupersededReleases)>(async db =>
+                            await scope.ExecuteWriteWithContextAsync<(Invoice? Invoice, List<Order> Orders, List<StockReleaseItem> PendingSupersededReleases)>(async db =>
                             {
                                 // Generate next invoice number using configured generator/template (unique index prevents duplicates)
                                 var invoiceNumber = await GenerateNextInvoiceNumberAsync(
@@ -1755,7 +1756,7 @@ public class InvoiceService(
                         };
                         if (!adj.IsTaxable)
                         {
-                            discountExtData[Constants.ExtendedDataKeys.ApplyAfterTax] = true;
+                            discountExtData[Constants.ExtendedDataKeys.IsNonTaxReducingDiscount] = true;
                         }
 
                         var adjDiscountLine = lineItemFactory.CreateDiscountLineItem(
@@ -1821,6 +1822,8 @@ public class InvoiceService(
                         pricingQuote,
                         presentmentCurrency);
                     newInvoice.Total = Math.Max(0m, currencyService.Round(newInvoice.Total + netAmountDeltaPresentment, presentmentCurrency));
+                    newInvoice.ExtendedData[Constants.ExtendedDataKeys.PostTaxAdjustmentsAmount] =
+                        netAmountDeltaPresentment.ToString(CultureInfo.InvariantCulture);
                 }
             }
 
@@ -2976,7 +2979,7 @@ public class InvoiceService(
             // Phase 2: Short write scope with atomic conditional SQL claim for cancellation transitions.
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var order = await db.Orders
                         .Include(o => o.Invoice)
@@ -3213,7 +3216,7 @@ public class InvoiceService(
             // Phase 2: Short write scope with atomic SQL conditional state claim (cross-node safe).
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var order = await db.Orders
                         .Include(o => o.Invoice)
@@ -3516,7 +3519,7 @@ public class InvoiceService(
             // Phase 2: Short write scope with atomic SQL conditional state claims (cross-node safe).
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var invoice = await db.Invoices
                         .ApplyStoreScope(storeContext, i => i.StoreId)
@@ -4095,7 +4098,7 @@ public class InvoiceService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                deletedCount = await scope.ExecuteWithContextAsync(async db =>
+                deletedCount = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var now = DateTime.UtcNow;
                     var nonCancelledDeletedInvoiceIds = new List<Guid>();
@@ -4192,7 +4195,7 @@ public class InvoiceService(
         var result = new CrudResult<InvoiceNote>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
             if (invoice == null)
@@ -4291,7 +4294,7 @@ public class InvoiceService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices
                 .ApplyStoreScope(storeContext, i => i.StoreId)
@@ -4665,7 +4668,7 @@ public class InvoiceService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            supersededCount = await scope.ExecuteWithContextAsync(async db =>
+            supersededCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var (ids, releases) = await SupersedePreviousUnpaidInvoicesAsync(
                     db,
@@ -4768,7 +4771,7 @@ public class InvoiceService(
         var result = new CrudResult<T>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
             if (invoice == null)
@@ -4817,7 +4820,7 @@ public class InvoiceService(
         var result = new CrudResult<Invoice>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices
                 .Include(i => i.Orders!)
@@ -5214,14 +5217,15 @@ public class InvoiceService(
                 }
             }
 
+            var postTaxDeltaExternal = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
             invoice.SubTotal = baseResult.SubTotal;
             invoice.Discount = baseResult.Discount;
             invoice.AdjustedSubTotal = effectiveAdjustedSubTotal;
             invoice.PaymentFee = baseResult.PaymentFee > 0m ? baseResult.PaymentFee : null;
             invoice.Tax = currencyService.Round(providerTotalTax + paymentFeeTax, currencyCode);
-            invoice.Total = currencyService.Round(
-                invoice.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + effectiveNetShipping + baseResult.PaymentFee,
-                currencyCode);
+            invoice.Total = Math.Max(0m, currencyService.Round(
+                invoice.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + effectiveNetShipping + baseResult.PaymentFee + postTaxDeltaExternal,
+                currencyCode));
 
             var externalShippingDiscount = Math.Max(0m, currencyService.Round(baseResult.Shipping - baseResult.NetShipping, currencyCode));
             var reconciledExternalShipping = !isTaxExempt && stripHomeVatForExternalProvider && shippingPricesIncludeTax
@@ -5306,12 +5310,13 @@ public class InvoiceService(
             HomeTaxRatesByGroup = homeTaxRatesByGroup
         });
 
+        var postTaxDelta = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
         invoice.SubTotal = calcResult.SubTotal;
         invoice.Discount = calcResult.Discount;
         invoice.AdjustedSubTotal = calcResult.AdjustedSubTotal;
         invoice.PaymentFee = calcResult.PaymentFee > 0m ? calcResult.PaymentFee : null;
         invoice.Tax = isTaxExempt ? 0m : calcResult.Tax;
-        invoice.Total = calcResult.Total;
+        invoice.Total = Math.Max(0m, currencyService.Round(calcResult.Total + postTaxDelta, currencyCode));
 
         InvoiceTaxShippingHelper.ReconcileOrderShippingCosts(
             orders,
@@ -6029,7 +6034,7 @@ public class InvoiceService(
                     Invoice? attemptInvoice = null;
                     List<Order> attemptOrders = [];
 
-                    result = await scope.ExecuteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
+                    result = await scope.ExecuteWriteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
                     {
                         // Generate next invoice number using configured generator/template (unique index prevents duplicates)
                         var invoiceNumber = await GenerateNextInvoiceNumberAsync(
@@ -6420,11 +6425,36 @@ public class InvoiceService(
             return result;
         }
 
-        // Get the discount with all rules
+        // Enforce invoice store scope and resolve the invoice's owning store BEFORE loading discount/store settings (S07-01)
+        var (invoiceFound, invoiceStoreId, storeScopeTarget) = await ResolveInvoiceStoreScopeTargetAsync(
+            parameters.InvoiceId,
+            cancellationToken);
+        if (!invoiceFound)
+        {
+            result.AddErrorMessage("Invoice not found");
+            return result;
+        }
+
+        using var invoiceStoreScope = storeScopeTarget.HasValue
+            ? storeContext?.BeginResolvedStoreScope(storeScopeTarget)
+            : null;
+
+        // Get the discount with all rules (evaluated inside the invoice's resolved store scope)
         var discount = await discountService.GetByIdAsync(parameters.DiscountId, cancellationToken);
         if (discount == null)
         {
             result.AddErrorMessage("Discount not found");
+            return result;
+        }
+
+        // Defense-in-depth cross-store discount ownership validation
+        var invoiceBelongsToDefault = !invoiceStoreId.HasValue || (storeScopeTarget is { IsDefault: true });
+        if (discount.StoreId.HasValue &&
+            discount.StoreId.Value != Guid.Empty &&
+            discount.StoreId != invoiceStoreId &&
+            !(invoiceBelongsToDefault && storeScopeTarget is { IsDefault: true } target && discount.StoreId.Value == target.StoreId))
+        {
+            result.AddErrorMessage("Discount does not belong to this invoice's store");
             return result;
         }
 
@@ -6483,6 +6513,7 @@ public class InvoiceService(
                     var invoice = await db.Invoices
                         .AsNoTracking()
                         .AsSplitQuery()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Include(i => i.Orders!)
                             .ThenInclude(o => o.LineItems)
                         .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId && !i.IsDeleted, cancellationToken);
@@ -6792,10 +6823,11 @@ public class InvoiceService(
             // Phase 3: Hold the per-discount lock only across the short write EFCoreScope commit.
             using var discountLock = await DiscountUsageLocks.AcquireLockAsync(discount.Id, cancellationToken);
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var invoice = await db.Invoices
                     .AsSplitQuery()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Include(i => i.Orders!)
                         .ThenInclude(o => o.LineItems)
                     .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId && !i.IsDeleted, cancellationToken);
@@ -6983,7 +7015,87 @@ public class InvoiceService(
             }
         }, cancellationToken);
 
+        // Publish InvoiceAggregateChangedNotification post-commit outside DB scope and lock (S07-02)
+        if (result.Success && result.ResultObject != null)
+        {
+            try
+            {
+                await notificationPublisher.PublishAsync(
+                    new InvoiceAggregateChangedNotification(
+                        result.ResultObject,
+                        AggregateChangeType.Updated,
+                        AggregateChangeSource.Invoice,
+                        result.ResultObject),
+                    CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Error publishing InvoiceAggregateChangedNotification after applying promotional discount {DiscountId} to invoice {InvoiceId}.",
+                    parameters.DiscountId,
+                    parameters.InvoiceId);
+            }
+        }
+
         return result;
+    }
+
+    private async Task<(bool Found, Guid? InvoiceStoreId, (Guid StoreId, string? StoreKey, bool IsDefault)? ScopeTarget)> ResolveInvoiceStoreScopeTargetAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var resolved = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var row = await db.Invoices
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .Where(i => i.Id == invoiceId && !i.IsDeleted)
+                .Select(i => new { i.Id, i.StoreId })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (row == null)
+            {
+                return (false, (Guid?)null, ((Guid StoreId, string? StoreKey, bool IsDefault)?)null);
+            }
+
+            (Guid StoreId, string? StoreKey, bool IsDefault)? target = null;
+            if (storeContext != null)
+            {
+                if (row.StoreId.HasValue && row.StoreId.Value != Guid.Empty)
+                {
+                    if (storeContext.IsAllStoresScope || storeContext.CurrentStoreId != row.StoreId.Value)
+                    {
+                        var st = await db.MerchelloStores
+                            .AsNoTracking()
+                            .Where(s => s.Id == row.StoreId.Value)
+                            .Select(s => new { s.Id, s.StoreKey, s.IsDefault })
+                            .FirstOrDefaultAsync(cancellationToken);
+
+                        target = st != null
+                            ? (st.Id, st.StoreKey, st.IsDefault)
+                            : (row.StoreId.Value, (string?)null, false);
+                    }
+                }
+                else if (storeContext.IsAllStoresScope)
+                {
+                    var defaultSt = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.IsDefault)
+                        .Select(s => new { s.Id, s.StoreKey, s.IsDefault })
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    target = defaultSt != null
+                        ? (defaultSt.Id, defaultSt.StoreKey, defaultSt.IsDefault)
+                        : (Guid.Empty, Constants.MultiStore.DefaultStoreKey, true);
+                }
+            }
+
+            return (true, row.StoreId, target);
+        });
+        scope.Complete();
+        return resolved;
     }
 
     private static string BuildInvoiceLineStateSignature(Invoice invoice, IReadOnlyCollection<Order> orders)
@@ -7387,7 +7499,7 @@ public class InvoiceService(
         var claimed = false;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
-            claimed = await claimScope.ExecuteWithContextAsync(async db =>
+            claimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 for (var attempt = 0; attempt < 3; attempt++)
                 {
@@ -7479,7 +7591,7 @@ public class InvoiceService(
                 try
                 {
                     using var deleteBasketScope = efCoreScopeProvider.CreateScope();
-                    await deleteBasketScope.ExecuteWithContextAsync(async db =>
+                    await deleteBasketScope.ExecuteWriteWithContextAsync(async db =>
                         await db.Baskets
                             .Where(b => b.Id == invoice.BasketId.Value)
                             .ExecuteDeleteAsync(postCommitCt));
@@ -7514,7 +7626,7 @@ public class InvoiceService(
         try
         {
             using var rollbackScope = efCoreScopeProvider.CreateScope();
-            await rollbackScope.ExecuteWithContextAsync<bool>(async db =>
+            await rollbackScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 for (var attempt = 0; attempt < 3; attempt++)
                 {
