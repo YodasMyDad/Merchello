@@ -46,7 +46,8 @@
     "notificationHandlers": "Notification Handlers",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP Flow Tester"
+    "settingsUcpFlowTesterHeadline": "UCP Flow Tester",
+    "reviews": "Reviews"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello permissions"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Manage Providers & Credentials",
     "providersManageDescription": "Configure payment, shipping, tax, fulfilment, exchange rate, and address lookup providers and API credentials.",
     "refundCapLabel": "Refund Cap",
-    "refundCapDescription": "Optionally cap the maximum refund amount (in store currency) that members of this group can process."
+    "refundCapDescription": "Optionally cap the maximum refund amount (in store currency) that members of this group can process.",
+    "reviewsReadLabel": "View Reviews",
+    "reviewsReadDescription": "View product reviews, ratings, moderation queues, and review exports.",
+    "reviewsWriteLabel": "Moderate & Manage Reviews",
+    "reviewsWriteDescription": "Approve, reject, mark spam, reply to, delete, and import product reviews."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello Catalogue (Read)",

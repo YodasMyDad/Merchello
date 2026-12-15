@@ -1,0 +1,276 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Merchello.Core.Reviews.Dtos;
+using Merchello.Core.Reviews.Models;
+using Merchello.Core.Reviews.Services.Interfaces;
+using Merchello.Core.Reviews.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Merchello.Core.Reviews.Services;
+
+public partial class ReviewPhotoService(
+    IHostEnvironment hostEnvironment,
+    ILogger<ReviewPhotoService> logger) : IReviewPhotoService
+{
+    private const int HardMaxSizeMb = 20;
+
+    private static readonly Dictionary<string, string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".png"] = "image/png",
+        [".webp"] = "image/webp"
+    };
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
+    [GeneratedRegex(@"^[a-f0-9]{32}\.(jpg|jpeg|png|webp)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ValidTokenRegex();
+
+    [GeneratedRegex(@"<[^>]+>", RegexOptions.Compiled)]
+    private static partial Regex HtmlTagRegex();
+
+    private string StorageRoot => Path.GetFullPath(Path.Combine(hostEnvironment.ContentRootPath, "App_Data", "Merchello", "ReviewPhotos"));
+
+    public async Task<CrudResult<ReviewPhotoUploadResultDto>> UploadPhotoAsync(
+        UploadReviewPhotoParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<ReviewPhotoUploadResultDto>();
+
+        if (parameters.Content == null)
+        {
+            result.AddErrorMessage("Photo file content is required.");
+            return result;
+        }
+
+        var maxMb = Math.Clamp(parameters.MaxSizeMb, 1, HardMaxSizeMb);
+        var maxBytes = (long)maxMb * 1024 * 1024;
+
+        if (parameters.Length <= 0)
+        {
+            result.AddErrorMessage("Photo file is empty.");
+            return result;
+        }
+
+        if (parameters.Length > maxBytes)
+        {
+            result.AddErrorMessage($"Photo exceeds the maximum allowed size of {maxMb} MB.");
+            return result;
+        }
+
+        var ext = Path.GetExtension(parameters.FileName ?? string.Empty).ToLowerInvariant();
+        if (!AllowedExtensions.TryGetValue(ext, out var expectedContentType))
+        {
+            result.AddErrorMessage("Only JPG, PNG, and WebP images are allowed.");
+            return result;
+        }
+
+        var bytes = await ReadBoundedAsync(parameters.Content, maxBytes, cancellationToken);
+        if (bytes == null)
+        {
+            result.AddErrorMessage($"Photo exceeds the maximum allowed size of {maxMb} MB.");
+            return result;
+        }
+
+        if (bytes.Length == 0)
+        {
+            result.AddErrorMessage("Photo file is empty.");
+            return result;
+        }
+
+        if (!MatchesImageMagicBytes(bytes, ext))
+        {
+            result.AddErrorMessage("Uploaded file content does not match a valid JPG, PNG, or WebP image.");
+            return result;
+        }
+
+        var normalizedExt = ext == ".jpeg" ? ".jpg" : ext;
+        var token = $"{Guid.NewGuid():N}{normalizedExt}";
+        var root = StorageRoot;
+        Directory.CreateDirectory(root);
+
+        var filePath = ResolveSafePath(token);
+        if (filePath == null)
+        {
+            result.AddErrorMessage("Invalid photo storage path.");
+            return result;
+        }
+
+        await File.WriteAllBytesAsync(filePath, bytes, cancellationToken);
+
+        result.ResultObject = new ReviewPhotoUploadResultDto
+        {
+            Token = token,
+            Url = GetPublicUrl(token),
+            FileName = Path.GetFileName(parameters.FileName ?? token),
+            ContentType = expectedContentType,
+            SizeBytes = bytes.LongLength
+        };
+
+        return result;
+    }
+
+    public async Task<(byte[] Content, string ContentType, string FileName)?> ReadPhotoAsync(
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        var filePath = ResolveSafePath(token);
+        if (filePath == null || !File.Exists(filePath))
+        {
+            return null;
+        }
+
+        var ext = Path.GetExtension(token).ToLowerInvariant();
+        if (!AllowedExtensions.TryGetValue(ext, out var contentType))
+        {
+            return null;
+        }
+
+        var content = await File.ReadAllBytesAsync(filePath, cancellationToken);
+        return (content, contentType, token);
+    }
+
+    public bool IsValidToken(string? token) =>
+        !string.IsNullOrWhiteSpace(token) && ValidTokenRegex().IsMatch(token.Trim());
+
+    public bool PhotoExists(string token)
+    {
+        var filePath = ResolveSafePath(token);
+        return filePath != null && File.Exists(filePath);
+    }
+
+    public void DeletePhoto(string token)
+    {
+        try
+        {
+            var filePath = ResolveSafePath(token);
+            if (filePath != null && File.Exists(filePath))
+            {
+                File.Delete(filePath);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to delete review photo '{Token}'.", token);
+        }
+    }
+
+    public string GetPublicUrl(string token) =>
+        $"/api/merchello/storefront/reviews/photos/{Uri.EscapeDataString(token.Trim())}";
+
+    public List<ReviewPhotoDescriptor> ParsePhotosJson(string? photosJson)
+    {
+        if (string.IsNullOrWhiteSpace(photosJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<ReviewPhotoDescriptor>>(photosJson, JsonOptions) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    public string? SerializePhotos(IReadOnlyList<ReviewPhotoDescriptor>? photos)
+    {
+        if (photos == null || photos.Count == 0)
+        {
+            return null;
+        }
+
+        return JsonSerializer.Serialize(photos, JsonOptions);
+    }
+
+    public static string SanitizePlainText(string? input, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return string.Empty;
+        }
+
+        var stripped = HtmlTagRegex().Replace(input, string.Empty);
+        var normalized = stripped.Replace("\r\n", "\n").Replace("\r", "\n").Trim();
+
+        // Remove ASCII control characters except newline and tab
+        var cleanedChars = normalized
+            .Where(c => !char.IsControl(c) || c == '\n' || c == '\t')
+            .ToArray();
+        var cleaned = new string(cleanedChars).Trim();
+
+        return cleaned.Length > maxLength ? cleaned[..maxLength].Trim() : cleaned;
+    }
+
+    private string? ResolveSafePath(string? token)
+    {
+        if (!IsValidToken(token))
+        {
+            return null;
+        }
+
+        var root = StorageRoot;
+        var candidate = Path.GetFullPath(Path.Combine(root, token!.Trim()));
+        var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+
+        return candidate.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase)
+            ? candidate
+            : null;
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(Stream stream, long maxBytes, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        long total = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, ct);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                return null;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return ms.ToArray();
+    }
+
+    private static bool MatchesImageMagicBytes(byte[] bytes, string ext)
+    {
+        if (bytes.Length < 12)
+        {
+            return false;
+        }
+
+        return ext switch
+        {
+            ".jpg" or ".jpeg" => bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF,
+            ".png" => bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+                      && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A,
+            ".webp" => bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F'
+                       && bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P',
+            _ => false
+        };
+    }
+}

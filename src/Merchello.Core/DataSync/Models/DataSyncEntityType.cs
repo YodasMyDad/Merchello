@@ -6,5 +6,6 @@ public enum DataSyncEntityType
     Inventory = 1,
     Customers = 2,
     Orders = 3,
-    Shipping = 4
+    Shipping = 4,
+    Reviews = 5
 }

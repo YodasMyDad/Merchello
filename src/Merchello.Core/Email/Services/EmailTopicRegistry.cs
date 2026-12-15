@@ -10,6 +10,7 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
 
 namespace Merchello.Core.Email.Services;
@@ -322,6 +323,24 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Description = "Triggered when a hosted payment link is generated and sent to a customer for a draft order.",
                 Category = "Orders",
                 NotificationType = typeof(DraftOrderLinkSentNotification)
+            },
+
+            // Reviews
+            [Constants.EmailTopics.ReviewRequest] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReviewRequest,
+                DisplayName = "Product Review Request",
+                Description = "Triggered after an order is fulfilled/delivered to invite the buyer to submit a verified product review.",
+                Category = "Reviews",
+                NotificationType = typeof(ReviewInvitationEmailNotification)
+            },
+            [Constants.EmailTopics.ReviewReminder] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReviewReminder,
+                DisplayName = "Product Review Reminder",
+                Description = "Single follow-up reminder sent if the customer has not yet reviewed their recent order.",
+                Category = "Reviews",
+                NotificationType = typeof(ReviewInvitationEmailNotification)
             }
         };
     }

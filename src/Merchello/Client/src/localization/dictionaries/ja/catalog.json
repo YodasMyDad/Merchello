@@ -1830,6 +1830,17 @@
     "wbStep4": "4. ドライラン差分",
     "wbStep5": "5. 実行と検証",
     "workflowStepsAria": "インポートワークフローのステップ",
-    "workingMessage": "処理中..."
+    "workingMessage": "処理中...",
+    "adapterReviewsCsv": "レビューCSV（Judge.me / REVIEWS.io / Feefo / Trustpilot）",
+    "checklistReviewsBody": "Judge.me、REVIEWS.io、Feefo、TrustpilotからレビューをCSVでエクスポートします。Merchelloは列を自動検出し、ハンドルまたはSKUで商品を紐付け、インポート済み注文と照合して購入確認済みバッジを付与し、顧客写真をローカルに保存します。",
+    "checklistReviewsTitle": "6. 商品レビューCSV：",
+    "countReviewPlural": "%0%件のレビュー",
+    "countReviewSingular": "%0%件のレビュー",
+    "exportReviewsDesc": "商品レビュー、星評価、購入確認済みバッジ、店舗返信、写真URL。",
+    "localizeReviewPhotosAria": "外部レビュー写真URLをローカルメディアストレージにダウンロード",
+    "localizeReviewPhotosLabel": "外部レビュー写真をダウンロードしてローカルにホスト（Judge.me / CDN）",
+    "reviewsUpdateModeHint": "外部レビューID、または商品＋投稿者メール＋レビュー日で重複を除外します。購入確認済みバッジはインポート済み注文と照合されます。",
+    "stepReviewsSubtitle": "Judge.me、REVIEWS.io、Feefo、TrustpilotまたはCSVからレビュー、評価、返信、顧客写真をインポートします。",
+    "stepReviewsTitle": "商品レビュー"
   }
 }

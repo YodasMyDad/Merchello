@@ -15,6 +15,11 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Reviews;
+using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Reviews.Models;
+using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -52,7 +57,8 @@ public class EmailService(
     ICatalogLocalizationService? catalogLocalizationService = null,
     IStoreContext? storeContext = null,
     IMjmlCompiler? mjmlCompiler = null,
-    IDataProtectionProvider? dataProtectionProvider = null) : IEmailService
+    IDataProtectionProvider? dataProtectionProvider = null,
+    IReviewProviderManager? reviewProviderManager = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
@@ -131,6 +137,13 @@ public class EmailService(
             }
         }
 
+        // Enrich order/shipment emails with Automatic Feedback Service (e.g., Trustpilot AFS BCC + JSON-LD) when active
+        var effectiveBcc = resolved.Bcc;
+        if (failureError == null && reviewProviderManager != null)
+        {
+            (effectiveBcc, body) = await TryApplyReviewProviderAfsAsync(notification, effectiveBcc, body, ct);
+        }
+
         // Generate delivery ID upfront so we can use it for attachment storage
         var deliveryId = GuidExtensions.NewSequentialGuid;
 
@@ -162,7 +175,7 @@ public class EmailService(
         var extendedData = new Dictionary<string, object>
         {
             ["cc"] = resolved.Cc ?? string.Empty,
-            ["bcc"] = resolved.Bcc ?? string.Empty
+            ["bcc"] = effectiveBcc ?? string.Empty
         };
 
         if (!string.IsNullOrWhiteSpace(resolved.ReplyTo))
@@ -170,8 +183,8 @@ public class EmailService(
             extendedData["replyTo"] = resolved.ReplyTo;
         }
 
-        if (notification is CheckoutAbandonedNotificationBase abandonedNotification &&
-            TryGetSafeUnsubscribeUrl(abandonedNotification.UnsubscribeLink) is { } safeUnsubscribeUrl)
+        if (GetNotificationUnsubscribeLink(notification) is { } rawUnsubscribe &&
+            TryGetSafeUnsubscribeUrl(rawUnsubscribe) is { } safeUnsubscribeUrl)
         {
             extendedData[ListUnsubscribeUrlExtendedDataKey] = safeUnsubscribeUrl;
         }
@@ -357,8 +370,8 @@ public class EmailService(
                 true,
                 emailAttachments);
 
-            var unsubscribeUrl = notification is CheckoutAbandonedNotificationBase abandoned
-                ? TryGetSafeUnsubscribeUrl(abandoned.UnsubscribeLink)
+            var unsubscribeUrl = GetNotificationUnsubscribeLink(notification) is { } immediateUnsubscribe
+                ? TryGetSafeUnsubscribeUrl(immediateUnsubscribe)
                 : null;
             using (MerchelloEmailHeadersContext.BeginScope(BuildUnsubscribeHeaders(unsubscribeUrl)))
             {
@@ -2018,6 +2031,109 @@ public class EmailService(
             logger.LogWarning(ex,
                 "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
             return merchelloSettings.Value;
+        }
+    }
+
+    private static string? GetNotificationUnsubscribeLink(MerchelloNotification notification) => notification switch
+    {
+        CheckoutAbandonedNotificationBase abandoned => abandoned.UnsubscribeLink,
+        ReviewInvitationEmailNotification reviewInvitation => reviewInvitation.UnsubscribeUrl,
+        _ => null
+    };
+
+    private async Task<(string? Bcc, string? Body)> TryApplyReviewProviderAfsAsync(
+        MerchelloNotification notification,
+        string? existingBcc,
+        string? body,
+        CancellationToken ct)
+    {
+        if (reviewProviderManager == null)
+        {
+            return (existingBcc, body);
+        }
+
+        string? referenceId = null;
+        string? recipientName = null;
+        string? recipientEmail = null;
+        List<ReviewInvitationProductItem> items = [];
+
+        if (notification is InvoiceSavedNotification invoiceSaved)
+        {
+            var inv = invoiceSaved.Invoice;
+            if (inv.IsCancelled || inv.IsDeleted ||
+                string.Equals(inv.Source?.Type, Constants.InvoiceSources.Import, StringComparison.OrdinalIgnoreCase))
+            {
+                return (existingBcc, body);
+            }
+
+            referenceId = string.IsNullOrWhiteSpace(inv.InvoiceNumber) ? inv.Id.ToString("N") : inv.InvoiceNumber;
+            recipientName = inv.BillingAddress?.Name ?? "Customer";
+            recipientEmail = inv.BillingAddress?.Email;
+            foreach (var li in (inv.Orders ?? []).SelectMany(o => o.LineItems ?? []))
+            {
+                if (li.LineItemType == Accounting.Models.LineItemType.Product)
+                {
+                    items.Add(new ReviewInvitationProductItem
+                    {
+                        ProductRootId = li.ProductId ?? Guid.Empty,
+                        ProductId = li.ProductId,
+                        ProductName = li.Name ?? "Product",
+                        Sku = li.Sku
+                    });
+                }
+            }
+        }
+        else if (notification is ShipmentStatusChangedNotification shipmentChanged &&
+                 shipmentChanged.NewStatus == Shipping.Models.ShipmentStatus.Shipped)
+        {
+            referenceId = shipmentChanged.Shipment.TrackingNumber ?? shipmentChanged.Shipment.Id.ToString("N");
+            recipientName = shipmentChanged.Shipment.Address?.Name ?? "Customer";
+            recipientEmail = shipmentChanged.Shipment.Address?.Email;
+        }
+        else
+        {
+            return (existingBcc, body);
+        }
+
+        if (string.IsNullOrWhiteSpace(recipientEmail))
+        {
+            return (existingBcc, body);
+        }
+
+        try
+        {
+            var activeProvider = await reviewProviderManager.GetActiveProviderAsync(ct);
+            var afsBcc = activeProvider?.Provider.GetAfsBccAddress();
+            if (string.IsNullOrWhiteSpace(afsBcc) || ValidateOptionalAddresses(afsBcc, "BCC") != null)
+            {
+                return (existingBcc, body);
+            }
+
+            var mergedBcc = string.IsNullOrWhiteSpace(existingBcc)
+                ? afsBcc
+                : $"{existingBcc},{afsBcc}";
+
+            var effectiveBody = body;
+            var snippet = activeProvider!.Provider.BuildAfsEmailSnippet(
+                referenceId ?? string.Empty,
+                recipientName ?? "Customer",
+                recipientEmail,
+                items);
+
+            if (!string.IsNullOrWhiteSpace(snippet) && !string.IsNullOrWhiteSpace(effectiveBody))
+            {
+                var bodyCloseIdx = effectiveBody.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+                effectiveBody = bodyCloseIdx >= 0
+                    ? effectiveBody.Insert(bodyCloseIdx, snippet)
+                    : effectiveBody + snippet;
+            }
+
+            return (mergedBcc, effectiveBody);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed applying review provider AFS enrichment to email.");
+            return (existingBcc, body);
         }
     }
 }

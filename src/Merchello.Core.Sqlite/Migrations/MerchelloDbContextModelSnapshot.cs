@@ -5088,6 +5088,276 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.ToTable("merchelloReturnReasons", (string)null);
                 });
 
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ProductReview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AuthorEmail")
+                        .HasMaxLength(320)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AuthorName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(5000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateReviewedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExtendedData")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalReviewId")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("HelpfulNoCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("HelpfulYesCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("InvoiceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsAnonymized")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsVerifiedBuyer")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("MerchantReply")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MerchantReplyAuthorName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("MerchantReplyDateUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PhotosJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ProductId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProductRootId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Rating")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ReviewerLocation")
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceProvider")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("merchello");
+
+                    b.Property<int>("Status")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("VariantSummary")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("DateReviewedUtc");
+
+                    b.HasIndex("InvoiceId");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("SourceProvider", "ExternalReviewId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProductReviews_SourceProvider_ExternalReviewId_Global")
+                        .HasFilter("[StoreId] IS NULL AND [ExternalReviewId] IS NOT NULL");
+
+                    b.HasIndex("ProductRootId", "Status", "DateReviewedUtc");
+
+                    b.HasIndex("StoreId", "SourceProvider", "ExternalReviewId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProductReviews_StoreId_SourceProvider_ExternalReviewId")
+                        .HasFilter("[StoreId] IS NOT NULL AND [ExternalReviewId] IS NOT NULL");
+
+                    b.ToTable("merchelloProductReviews", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ReviewInvitation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CustomerEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalReferenceId")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("InvoiceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProductItemsJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProviderAlias")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("merchello");
+
+                    b.Property<DateTime?>("ReminderSentAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ScheduledForUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SentAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("TokenExpiresUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReviewInvitations_TokenHash");
+
+                    b.HasIndex("InvoiceId", "ProviderAlias")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReviewInvitations_InvoiceId_ProviderAlias");
+
+                    b.HasIndex("Status", "ScheduledForUtc");
+
+                    b.ToTable("merchelloReviewInvitations", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ReviewVote", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsHelpful")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("VoterHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewId", "VoterHash")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReviewVotes_ReviewId_VoterHash");
+
+                    b.ToTable("merchelloReviewVotes", (string)null);
+                });
+
             modelBuilder.Entity("Merchello.Core.Search.Models.SearchProviderSetting", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5261,6 +5531,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("Reviews")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("ReviewsJson");
 
                     b.Property<bool>("SetupCompleted")
                         .ValueGeneratedOnAdd()
@@ -6458,6 +6733,13 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasDiscriminator().HasValue("payment");
                 });
 
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ReviewProviderSetting", b =>
+                {
+                    b.HasBaseType("Merchello.Core.Shared.Providers.ProviderConfiguration");
+
+                    b.HasDiscriminator().HasValue("review");
+                });
+
             modelBuilder.Entity("Merchello.Core.Shipping.Models.ShippingProviderConfiguration", b =>
                 {
                     b.HasBaseType("Merchello.Core.Shared.Providers.ProviderConfiguration");
@@ -7377,6 +7659,53 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Navigation("ReturnReason");
                 });
 
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ProductReview", b =>
+                {
+                    b.HasOne("Merchello.Core.Customers.Models.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Merchello.Core.Accounting.Models.Invoice", "Invoice")
+                        .WithMany()
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany()
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Invoice");
+
+                    b.Navigation("ProductRoot");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ReviewInvitation", b =>
+                {
+                    b.HasOne("Merchello.Core.Accounting.Models.Invoice", "Invoice")
+                        .WithMany()
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Invoice");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ReviewVote", b =>
+                {
+                    b.HasOne("Merchello.Core.Reviews.Models.ProductReview", "Review")
+                        .WithMany("Votes")
+                        .HasForeignKey("ReviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Review");
+                });
+
             modelBuilder.Entity("Merchello.Core.Settings.Models.MerchelloStoreDomain", b =>
                 {
                     b.HasOne("Merchello.Core.Settings.Models.MerchelloStore", "Store")
@@ -7706,6 +8035,11 @@ namespace Merchello.Core.Sqlite.Migrations
             modelBuilder.Entity("Merchello.Core.Returns.Models.Return", b =>
                 {
                     b.Navigation("LineItems");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Reviews.Models.ProductReview", b =>
+                {
+                    b.Navigation("Votes");
                 });
 
             modelBuilder.Entity("Merchello.Core.Settings.Models.MerchelloStore", b =>

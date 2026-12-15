@@ -46,7 +46,8 @@
     "notificationHandlers": "Обработчики уведомлений",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Тестирование потоков UCP"
+    "settingsUcpFlowTesterHeadline": "Тестирование потоков UCP",
+    "reviews": "Отзывы"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Права доступа Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Управление провайдерами и учётными данными",
     "providersManageDescription": "Настройка провайдеров оплаты, доставки, налогов, фулфилмента, курсов валют, поиска адресов и учётных данных API.",
     "refundCapLabel": "Лимит возврата",
-    "refundCapDescription": "Необязательное ограничение максимальной суммы возврата (в валюте магазина), которую могут проводить участники этой группы."
+    "refundCapDescription": "Необязательное ограничение максимальной суммы возврата (в валюте магазина), которую могут проводить участники этой группы.",
+    "reviewsReadLabel": "Просмотр отзывов",
+    "reviewsReadDescription": "Просмотр отзывов о товарах, рейтингов, очередей модерации и экспортов отзывов.",
+    "reviewsWriteLabel": "Модерация и управление отзывами",
+    "reviewsWriteDescription": "Одобрение, отклонение, пометка как спам, ответы, удаление и импорт отзывов о товарах."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Каталог Merchello (чтение)",

@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Zkušební náhled",
     "wbStep5": "5. Spuštění a ověření",
     "workflowStepsAria": "Kroky pracovního postupu importu",
-    "workingMessage": "Zpracovávání..."
+    "workingMessage": "Zpracovávání...",
+    "adapterReviewsCsv": "CSV recenzí (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Exportujte recenze z Judge.me, REVIEWS.io, Feefo nebo Trustpilot jako CSV. Merchello automaticky rozpozná sloupce, propojí produkty podle handle nebo SKU, ověří kupující podle importovaných objednávek a lokálně stáhne fotografie zákazníků.",
+    "checklistReviewsTitle": "6. CSV recenzí produktů:",
+    "countReviewPlural": "%0% recenzí",
+    "countReviewSingular": "%0% recenze",
+    "exportReviewsDesc": "Recenze produktů, hvězdičková hodnocení, odznaky ověřených kupujících, odpovědi obchodníka a adresy URL fotografií.",
+    "localizeReviewPhotosAria": "Stáhnout externí adresy URL fotografií recenzí do místního úložiště médií",
+    "localizeReviewPhotosLabel": "Stáhnout a lokálně hostovat externí fotografie recenzí (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Odstraňuje duplicity podle externího ID recenze nebo produktu + e-mailu autora + data recenze. Odznaky ověřeného kupujícího se ověřují vůči importovaným objednávkám.",
+    "stepReviewsSubtitle": "Importujte recenze, hodnocení, odpovědi a fotografie zákazníků z Judge.me, REVIEWS.io, Feefo, Trustpilot nebo CSV.",
+    "stepReviewsTitle": "Recenze produktů"
   }
 }

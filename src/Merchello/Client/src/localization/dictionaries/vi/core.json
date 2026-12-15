@@ -46,7 +46,8 @@
     "notificationHandlers": "Trình xử lý thông báo",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Trình kiểm tra luồng UCP"
+    "settingsUcpFlowTesterHeadline": "Trình kiểm tra luồng UCP",
+    "reviews": "Đánh giá"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Quyền Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Quản lý nhà cung cấp & thông tin xác thực",
     "providersManageDescription": "Cấu hình nhà cung cấp dịch vụ thanh toán, vận chuyển, thuế, hoàn tất đơn hàng, tỷ giá hối đoái, tra cứu địa chỉ và thông tin xác thực API.",
     "refundCapLabel": "Hạn mức hoàn tiền",
-    "refundCapDescription": "Tùy chọn giới hạn số tiền hoàn lại tối đa (theo đơn vị tiền tệ của cửa hàng) mà thành viên của nhóm này có thể xử lý."
+    "refundCapDescription": "Tùy chọn giới hạn số tiền hoàn lại tối đa (theo đơn vị tiền tệ của cửa hàng) mà thành viên của nhóm này có thể xử lý.",
+    "reviewsReadLabel": "Xem đánh giá",
+    "reviewsReadDescription": "Xem đánh giá sản phẩm, xếp hạng, hàng đợi kiểm duyệt và xuất đánh giá.",
+    "reviewsWriteLabel": "Kiểm duyệt & Quản lý đánh giá",
+    "reviewsWriteDescription": "Phê duyệt, từ chối, đánh dấu spam, phản hồi, xóa và nhập đánh giá sản phẩm."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Danh mục Merchello (Đọc)",

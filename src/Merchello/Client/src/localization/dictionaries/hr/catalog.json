@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Probni pregled razlika",
     "wbStep5": "5. Pokretanje i provjera",
     "workflowStepsAria": "Koraci tijeka uvoza",
-    "workingMessage": "Obrada..."
+    "workingMessage": "Obrada...",
+    "adapterReviewsCsv": "CSV recenzija (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Izvezite recenzije iz Judge.me, REVIEWS.io, Feefo ili Trustpilota kao CSV. Merchello automatski prepoznaje stupce, povezuje proizvode putem handlea ili SKU-a, provjerava provjerene kupce s uvezenim narudžbama i lokalno preuzima fotografije kupaca.",
+    "checklistReviewsTitle": "6. CSV recenzija proizvoda:",
+    "countReviewPlural": "%0% recenzija",
+    "countReviewSingular": "%0% recenzija",
+    "exportReviewsDesc": "Recenzije proizvoda, ocjene zvjezdicama, oznake provjerenih kupaca, odgovori trgovca i URL-ovi fotografija.",
+    "localizeReviewPhotosAria": "Preuzmi vanjske URL-ove fotografija recenzija u lokalnu pohranu medija",
+    "localizeReviewPhotosLabel": "Preuzmi i lokalno pohrani vanjske fotografije recenzija (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Uklanja duplikate po vanjskom ID-u recenzije ili proizvodu + e-pošti autora + datumu recenzije. Oznake provjerenog kupca provjeravaju se s uvezenim narudžbama.",
+    "stepReviewsSubtitle": "Uvezite recenzije, ocjene, odgovore i fotografije kupaca iz Judge.me, REVIEWS.io, Feefo, Trustpilota ili CSV-a.",
+    "stepReviewsTitle": "Recenzije proizvoda"
   }
 }

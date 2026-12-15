@@ -132,19 +132,20 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
         var configService = _fixture.GetService<IEmailConfigurationService>();
 
         var firstRun = await presetsService.CreateStarterConfigurationsAsync();
-        firstRun.CreatedCount.ShouldBe(20);
+        firstRun.CreatedCount.ShouldBe(22);
         firstRun.SkippedExistingCount.ShouldBe(0);
 
         var allConfigs = (await configService.QueryAsync(new EmailConfigurationQueryParameters { Page = 1, PageSize = 100 })).Items.ToList();
-        allConfigs.Count.ShouldBe(20);
+        allConfigs.Count.ShouldBe(22);
         allConfigs.All(c => !c.Enabled).ShouldBeTrue();
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.PaymentFailed && c.TemplatePath == "PaymentFailed.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CheckoutAbandonedFirst && c.TemplatePath == "AbandonedCartFirst.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReviewRequest && c.TemplatePath == "ReviewRequest.cshtml");
 
-        // Second run must skip all 20 existing topics cleanly
+        // Second run must skip all 22 existing topics cleanly
         var secondRun = await presetsService.CreateStarterConfigurationsAsync();
         secondRun.CreatedCount.ShouldBe(0);
-        secondRun.SkippedExistingCount.ShouldBe(20);
+        secondRun.SkippedExistingCount.ShouldBe(22);
     }
 
     [Fact]

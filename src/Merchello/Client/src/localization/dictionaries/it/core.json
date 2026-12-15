@@ -46,7 +46,8 @@
     "notificationHandlers": "Gestori di notifiche",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Tester flusso UCP"
+    "settingsUcpFlowTesterHeadline": "Tester flusso UCP",
+    "reviews": "Recensioni"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Permessi di Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Gestisci provider e credenziali",
     "providersManageDescription": "Configura provider di pagamento, spedizione, imposte, evasione ordini, tassi di cambio e ricerca indirizzi e le relative credenziali API.",
     "refundCapLabel": "Limite di rimborso",
-    "refundCapDescription": "Imposta facoltativamente un limite massimo di rimborso (nella valuta del negozio) che i membri di questo gruppo possono elaborare."
+    "refundCapDescription": "Imposta facoltativamente un limite massimo di rimborso (nella valuta del negozio) che i membri di questo gruppo possono elaborare.",
+    "reviewsReadLabel": "Visualizza recensioni",
+    "reviewsReadDescription": "Visualizza recensioni prodotto, valutazioni, code di moderazione ed esportazioni di recensioni.",
+    "reviewsWriteLabel": "Modera e gestisci recensioni",
+    "reviewsWriteDescription": "Approva, rifiuta, segnala come spam, rispondi, elimina e importa recensioni prodotto."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Catalogo Merchello (Lettura)",

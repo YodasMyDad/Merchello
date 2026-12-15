@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Simulare diferențe",
     "wbStep5": "5. Rulare și verificare",
     "workflowStepsAria": "Pașii fluxului de import",
-    "workingMessage": "Se procesează..."
+    "workingMessage": "Se procesează...",
+    "adapterReviewsCsv": "CSV recenzii (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Exportați recenziile din Judge.me, REVIEWS.io, Feefo sau Trustpilot în format CSV. Merchello detectează automat coloanele, leagă produsele după handle sau SKU, verifică cumpărătorii confirmați cu comenzile importate și descarcă local fotografiile clienților.",
+    "checklistReviewsTitle": "6. CSV recenzii produse:",
+    "countReviewPlural": "%0% recenzii",
+    "countReviewSingular": "%0% recenzie",
+    "exportReviewsDesc": "Recenzii de produse, evaluări cu stele, insigne de cumpărător verificat, răspunsuri ale comerciantului și URL-uri foto.",
+    "localizeReviewPhotosAria": "Descărcați URL-urile externe ale fotografiilor din recenzii în stocarea media locală",
+    "localizeReviewPhotosLabel": "Descărcați și găzduiți local fotografiile externe ale recenziilor (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Elimină duplicatele după ID extern al recenziei sau produs + email autor + data recenziei. Insignele de cumpărător verificat sunt verificate cu comenzile importate.",
+    "stepReviewsSubtitle": "Importați recenzii, evaluări, răspunsuri și fotografii ale clienților din Judge.me, REVIEWS.io, Feefo, Trustpilot sau CSV.",
+    "stepReviewsTitle": "Recenzii produse"
   }
 }

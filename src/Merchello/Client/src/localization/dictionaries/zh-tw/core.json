@@ -46,7 +46,8 @@
     "notificationHandlers": "通知處理常式",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "通用商務協定 (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP 流程測試工具"
+    "settingsUcpFlowTesterHeadline": "UCP 流程測試工具",
+    "reviews": "評論"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 權限"
@@ -98,7 +99,11 @@
     "providersManageLabel": "管理服務提供者與憑證",
     "providersManageDescription": "設定付款、運送、稅務、出貨履約、匯率與地址查詢服務提供者及 API 憑證。",
     "refundCapLabel": "退款上限",
-    "refundCapDescription": "選擇性限制此群組成員可處理的最大退款金額（以商店幣別計算）。"
+    "refundCapDescription": "選擇性限制此群組成員可處理的最大退款金額（以商店幣別計算）。",
+    "reviewsReadLabel": "檢視評論",
+    "reviewsReadDescription": "檢視商品評論、評分、審核佇列與評論匯出。",
+    "reviewsWriteLabel": "審核與管理評論",
+    "reviewsWriteDescription": "核准、拒絕、標記垃圾訊息、回覆、刪除與匯入商品評論。"
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello 目錄（讀取）",

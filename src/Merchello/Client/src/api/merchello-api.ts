@@ -1,3 +1,15 @@
+import type {
+  ReviewAdminDto,
+  ReviewAdminPageDto,
+  ReviewProviderDto,
+  ReviewProviderFieldDto,
+  ReviewQueryParams,
+  ReviewStatusValue,
+  StoreConfigurationReviewsDto,
+  StoreReviewSummaryDto,
+  TestReviewProviderResultDto,
+} from "@reviews/types/review.types.js";
+
 // Simple API service - no code generation needed
 
 const API_BASE = '/umbraco/api/v1';
@@ -1176,7 +1188,10 @@ export interface StoreConfigurationDto {
   email: StoreConfigurationEmailDto;
   ucp: StoreConfigurationUcpDto;
   mcp?: StoreConfigurationMcpDto;
+  reviews?: StoreConfigurationReviewsDto;
 }
+
+export type { StoreConfigurationReviewsDto };
 
 export interface UcpFlowDiagnosticsDto {
   protocolVersion: string;
@@ -1532,6 +1547,74 @@ export const MerchelloApi = {
   /** Test/validate a tax provider's configuration */
   testTaxProvider: (alias: string) =>
     apiPost<TestTaxProviderResultDto>(`tax-providers/${alias}/test`),
+
+  // ============================================
+  // Reviews & Review Providers API
+  // ============================================
+
+  /** Query reviews for backoffice moderation */
+  getReviews: (params?: ReviewQueryParams) => {
+    const query = new URLSearchParams();
+    if (params?.status !== undefined) query.set("status", String(params.status));
+    if (params?.productRootId) query.set("productRootId", params.productRootId);
+    if (params?.rating !== undefined) query.set("rating", String(params.rating));
+    if (params?.verifiedOnly) query.set("verifiedOnly", "true");
+    if (params?.withPhotosOnly) query.set("withPhotosOnly", "true");
+    if (params?.search) query.set("search", params.search);
+    if (params?.sortBy) query.set("sortBy", params.sortBy);
+    if (params?.page !== undefined) query.set("page", String(params.page));
+    if (params?.pageSize !== undefined) query.set("pageSize", String(params.pageSize));
+    const qs = query.toString();
+    return apiGet<ReviewAdminPageDto>(qs ? `reviews?${qs}` : "reviews");
+  },
+
+  /** Get store-wide review moderation KPI summary */
+  getReviewsSummary: () =>
+    apiGet<StoreReviewSummaryDto>("reviews/summary"),
+
+  /** Get a single review by ID */
+  getReview: (id: string) =>
+    apiGet<ReviewAdminDto>(`reviews/${id}`),
+
+  /** Update a single review's moderation status */
+  moderateReview: (id: string, status: ReviewStatusValue) =>
+    apiPut<ReviewAdminDto>(`reviews/${id}/status`, { status }),
+
+  /** Bulk update moderation status */
+  bulkModerateReviews: (reviewIds: string[], status: ReviewStatusValue) =>
+    apiPost<{ updatedCount: number }>("reviews/bulk-status", { reviewIds, status }),
+
+  /** Save or clear a public merchant reply on a review */
+  saveReviewReply: (id: string, request: { reply?: string | null; authorName?: string | null }) =>
+    apiPut<ReviewAdminDto>(`reviews/${id}/reply`, request),
+
+  /** Delete a single review */
+  deleteReview: (id: string) =>
+    apiDelete<void>(`reviews/${id}`),
+
+  /** Bulk delete reviews */
+  bulkDeleteReviews: (reviewIds: string[]) =>
+    apiPost<{ deletedCount: number }>("reviews/bulk-delete", { reviewIds }),
+
+  /** Get all discovered review providers */
+  getReviewProviders: () =>
+    apiGet<ReviewProviderDto[]>("review-providers"),
+
+  /** Get configuration fields for a review provider */
+  getReviewProviderFields: (alias: string) =>
+    apiGet<ReviewProviderFieldDto[]>(`review-providers/${alias}/fields`),
+
+  /** Activate a review provider */
+  activateReviewProvider: (alias: string) =>
+    apiPut<{ message: string }>(`review-providers/${alias}/activate`),
+
+  /** Save encrypted settings for a review provider */
+  saveReviewProviderSettings: (alias: string, settings: { configuration: Record<string, string> }) =>
+    apiPut<{ message: string }>(`review-providers/${alias}/settings`, settings),
+
+  /** Test review provider connectivity */
+  testReviewProvider: (alias: string) =>
+    apiPost<TestReviewProviderResultDto>(`review-providers/${alias}/test`),
 
   // ============================================
   // Shipping Tax Overrides API

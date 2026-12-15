@@ -163,6 +163,10 @@ public class DataSyncService(
                 .Distinct()
                 .CountAsync(cancellationToken);
 
+            var reviewCount = await db.ProductReviews.AsNoTracking()
+                .ApplyStoreScope(storeContext, r => r.StoreId)
+                .CountAsync(cancellationToken);
+
             var activeRunEntity = recentRuns.FirstOrDefault(r => r.Status is DataSyncRunStatus.Running or DataSyncRunStatus.Queued);
 
             return new DataSyncMigrationOverviewDto
@@ -175,6 +179,7 @@ public class DataSyncService(
                 CustomerAddressCount = addressCount,
                 TotalInvoiceCount = totalInvoiceCount,
                 ImportedInvoiceCount = importedInvoiceCount,
+                ReviewCount = reviewCount,
                 StoreCurrencyCode = storeSettings.Merchello.StoreCurrencyCode,
                 InvoiceNumberPrefix = storeSettings.Merchello.InvoiceNumberPrefix,
                 IsSimpleMode = warehouses.Count <= 1,
@@ -592,6 +597,7 @@ public class DataSyncService(
             DataSyncEntityType.Customers => "Email",
             DataSyncEntityType.Orders => "OrderNumber",
             DataSyncEntityType.Shipping => "OptionName",
+            DataSyncEntityType.Reviews => "ProductHandle",
             _ => "Handle"
         };
 
@@ -1117,7 +1123,7 @@ public class DataSyncService(
             tally.Skip(
                 "created record(s) of a kind that cannot be reverted",
                 records.Count(r => r.Action == DataSyncRecordAction.Created &&
-                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot" or "ShippingOption" or "Warehouse")));
+                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot" or "ShippingOption" or "Warehouse" or "ProductReview")));
 
             // 1. Revert created Invoices first (cascades Orders, LineItems, Shipments and the payments the import created).
             //    An invoice that gained payments, shipments, returns or subscription links after the import is kept:
@@ -1681,6 +1687,48 @@ public class DataSyncService(
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, cancellationToken);
             }
 
+            // 7. Revert created ProductReviews
+            var createdReviewIds = records
+                .Where(r => r.EntityKind == "ProductReview" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            if (createdReviewIds.Count > 0)
+            {
+                int removedReviews;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    removedReviews = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        foreach (var chunk in createdReviewIds.Chunk(100))
+                        {
+                            var reviewsToRemove = await db.ProductReviews
+                                .Where(r => chunk.Contains(r.Id))
+                                .ToListAsync(cancellationToken);
+                            if (reviewsToRemove.Count > 0)
+                            {
+                                db.ProductReviews.RemoveRange(reviewsToRemove);
+                                removed += reviewsToRemove.Count;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return removed;
+                    });
+                    scope.Complete();
+                }
+
+                tally.Reverted += removedReviews;
+                if (removedReviews > 0 && cacheService != null)
+                {
+                    await cacheService.RemoveByTagAsync(Constants.CacheTags.Reviews, cancellationToken);
+                }
+
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
             // Update run status to Reverted. There is no "partially reverted" status, so the stage message and the
             // summary carry the truth: how many records were rolled back and how many could not be, and why.
             var stageMessage = tally.BuildStageMessage();
@@ -2091,6 +2139,34 @@ public class DataSyncService(
                     ["Description"] = "2-4 business days"
                 },
                 "merchello-shipping-template.csv"),
+
+            DataSyncEntityType.Reviews => (
+                new[]
+                {
+                    "title", "body", "rating", "review_date", "source", "curated",
+                    "reviewer_name", "reviewer_email", "product_id", "product_handle",
+                    "reply", "reply_date", "picture_urls", "location", "metaobject_handle", "status"
+                },
+                new Dictionary<string, string?>
+                {
+                    ["title"] = "Outstanding quality and fast delivery",
+                    ["body"] = "Fits perfectly and arrived the very next day. Highly recommended!",
+                    ["rating"] = "5",
+                    ["review_date"] = "2025-02-10 14:30:00 UTC",
+                    ["source"] = "email",
+                    ["curated"] = "ok",
+                    ["reviewer_name"] = "Alex Morgan",
+                    ["reviewer_email"] = "alex.morgan@example.com",
+                    ["product_id"] = "",
+                    ["product_handle"] = "sample-product",
+                    ["reply"] = "Thank you for the wonderful feedback, Alex!",
+                    ["reply_date"] = "2025-02-11 09:00:00 UTC",
+                    ["picture_urls"] = "",
+                    ["location"] = "London, UK",
+                    ["metaobject_handle"] = "review-sample-001",
+                    ["status"] = "Published"
+                },
+                "merchello-reviews-template.csv"),
 
             _ => (
                 new[]
@@ -3078,6 +3154,7 @@ public class DataSyncService(
         "Invoice" => "invoice",
         "ShippingOption" => "shipping option",
         "Warehouse" => "warehouse",
+        "ProductReview" => "product review",
         _ => entityKind
     };
 

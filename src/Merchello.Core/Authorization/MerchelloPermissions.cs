@@ -68,8 +68,14 @@ public static class MerchelloPermissions
         public const string Manage = "Merchello.Providers.Manage";
     }
 
+    public static class Reviews
+    {
+        public const string Read = "Merchello.Reviews.Read";
+        public const string Write = "Merchello.Reviews.Write";
+    }
+
     /// <summary>
-    /// Complete ordered set of all 18 Merchello capability permission verbs.
+    /// Complete ordered set of all 20 Merchello capability permission verbs.
     /// </summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -90,7 +96,9 @@ public static class MerchelloPermissions
         Reports.Read,
         Settings.Read,
         Settings.Write,
-        Providers.Manage
+        Providers.Manage,
+        Reviews.Read,
+        Reviews.Write
     ];
 
     /// <summary>

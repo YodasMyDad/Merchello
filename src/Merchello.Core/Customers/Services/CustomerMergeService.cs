@@ -630,6 +630,25 @@ public class CustomerMergeService(
                 draft.DateUpdated = mergedAtUtc;
             }
 
+            var productReviews = await db.ProductReviews
+                .Where(r => r.CustomerId == source.Id ||
+                            (r.CustomerId == null && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedSourceEmail))
+                .ToListAsync(ct);
+            foreach (var review in productReviews)
+            {
+                review.CustomerId = target.Id;
+                review.DateUpdatedUtc = mergedAtUtc;
+            }
+
+            var reviewInvitations = await db.ReviewInvitations
+                .Where(i => i.CustomerId == source.Id ||
+                            (i.CustomerId == null && i.CustomerEmail.ToLower() == normalizedSourceEmail))
+                .ToListAsync(ct);
+            foreach (var invitation in reviewInvitations)
+            {
+                invitation.CustomerId = target.Id;
+            }
+
             var sourceAuditEntries = await db.AuditTrailEntries
                 .Where(e => (e.EntityType == "Customer" && e.EntityId == source.Id) ||
                             (e.ParentEntityType == "Customer" && e.ParentEntityId == source.Id))

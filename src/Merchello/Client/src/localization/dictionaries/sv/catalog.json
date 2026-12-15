@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Testkörningsdiff",
     "wbStep5": "5. Kör och verifiera",
     "workflowStepsAria": "Steg i importarbetsflödet",
-    "workingMessage": "Arbetar..."
+    "workingMessage": "Arbetar...",
+    "adapterReviewsCsv": "Recensioner CSV (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Exportera recensioner från Judge.me, REVIEWS.io, Feefo eller Trustpilot som CSV. Merchello identifierar kolumner automatiskt, kopplar produkter via handle eller SKU, matchar verifierade köpare mot importerade ordrar och hämtar kundbilder lokalt.",
+    "checklistReviewsTitle": "6. Produktrecensioner CSV:",
+    "countReviewPlural": "%0% recensioner",
+    "countReviewSingular": "%0% recension",
+    "exportReviewsDesc": "Produktrecensioner, stjärnbetyg, märken för verifierade köpare, butikssvar och foto-URL:er.",
+    "localizeReviewPhotosAria": "Hämta externa URL:er till recensionsbilder till lokal medialagring",
+    "localizeReviewPhotosLabel": "Hämta och lagra externa recensionsbilder lokalt (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Deduplicerar via externt recensions-ID eller produkt + författarens e-post + recensionsdatum. Märken för verifierade köpare korskontrolleras mot importerade ordrar.",
+    "stepReviewsSubtitle": "Importera recensioner, betyg, svar och kundbilder från Judge.me, REVIEWS.io, Feefo, Trustpilot eller CSV.",
+    "stepReviewsTitle": "Produktrecensioner"
   }
 }

@@ -72,6 +72,7 @@ public class MerchelloStoreFactory
             store.Email = DeepCloneJson(cloneSource.Email);
             store.InvoiceReminders = DeepCloneJson(cloneSource.InvoiceReminders);
             store.AbandonedCheckout = DeepCloneJson(cloneSource.AbandonedCheckout);
+            store.Reviews = DeepCloneJson(cloneSource.Reviews);
         }
 
         return store;

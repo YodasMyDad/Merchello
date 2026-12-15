@@ -846,6 +846,22 @@ public class CustomerService(
                     db.DownloadLinks.RemoveRange(downloadLinks);
                 }
 
+                var productReviews = await db.ProductReviews
+                    .Where(r => r.CustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var review in productReviews)
+                {
+                    review.CustomerId = null;
+                }
+
+                var reviewInvitations = await db.ReviewInvitations
+                    .Where(i => i.CustomerId == customerId)
+                    .ToListAsync(ct);
+                foreach (var invitation in reviewInvitations)
+                {
+                    invitation.CustomerId = null;
+                }
+
                 var discountUsages = await db.DiscountUsages
                     .Where(du => du.CustomerId == customerId)
                     .ToListAsync(ct);

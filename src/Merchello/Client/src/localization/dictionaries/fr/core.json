@@ -46,7 +46,8 @@
     "notificationHandlers": "Gestionnaires de notifications",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Testeur de flux UCP"
+    "settingsUcpFlowTesterHeadline": "Testeur de flux UCP",
+    "reviews": "Avis"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Autorisations Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Gérer les prestataires et identifiants",
     "providersManageDescription": "Configurer les prestataires de paiement, d'expédition, de taxes, d'exécution, de taux de change et de recherche d'adresse ainsi que les identifiants API.",
     "refundCapLabel": "Plafond de remboursement",
-    "refundCapDescription": "Plafonner éventuellement le montant maximal de remboursement (dans la devise de la boutique) que les membres de ce groupe peuvent traiter."
+    "refundCapDescription": "Plafonner éventuellement le montant maximal de remboursement (dans la devise de la boutique) que les membres de ce groupe peuvent traiter.",
+    "reviewsReadLabel": "Consulter les avis",
+    "reviewsReadDescription": "Consulter les avis produits, les notes, les files de modération et les exports d'avis.",
+    "reviewsWriteLabel": "Modérer et gérer les avis",
+    "reviewsWriteDescription": "Approuver, rejeter, marquer comme spam, répondre, supprimer et importer des avis produits."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Catalogue Merchello (Lecture)",

@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Gwahaniaeth Prawf Sych",
     "wbStep5": "5. Rhedeg a Gwirio",
     "workflowStepsAria": "Camau llif gwaith mewnforio",
-    "workingMessage": "Yn gweithio..."
+    "workingMessage": "Yn gweithio...",
+    "adapterReviewsCsv": "CSV Adolygiadau (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Allforiwch adolygiadau o Judge.me, REVIEWS.io, Feefo neu Trustpilot fel CSV. Mae Merchello yn adnabod colofnau'n awtomatig, yn cysylltu cynhyrchion drwy handle neu SKU, yn croeswirio prynwyr dilys yn erbyn archebion wedi'u mewnforio, ac yn lawrlwytho lluniau cwsmeriaid yn lleol.",
+    "checklistReviewsTitle": "6. CSV Adolygiadau Cynnyrch:",
+    "countReviewPlural": "%0% adolygiad",
+    "countReviewSingular": "%0% adolygiad",
+    "exportReviewsDesc": "Adolygiadau cynnyrch, sgoriau seren, bathodynnau prynwyr dilys, ymatebion masnachwr ac URLau lluniau.",
+    "localizeReviewPhotosAria": "Lawrlwytho URLau lluniau adolygiadau allanol i storfa gyfryngau leol",
+    "localizeReviewPhotosLabel": "Lawrlwytho a chynnal lluniau adolygiadau allanol yn lleol (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Yn tynnu dyblygiadau drwy ID adolygiad allanol neu gynnyrch + e-bost awdur + dyddiad adolygiad. Croeswirir bathodynnau prynwr dilys yn erbyn archebion wedi'u mewnforio.",
+    "stepReviewsSubtitle": "Mewnforiwch adolygiadau, sgoriau, ymatebion a lluniau cwsmeriaid o Judge.me, REVIEWS.io, Feefo, Trustpilot neu CSV.",
+    "stepReviewsTitle": "Adolygiadau Cynnyrch"
   }
 }

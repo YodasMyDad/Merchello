@@ -1830,6 +1830,17 @@
     "wbStep4": "4. 사전 실행 비교",
     "wbStep5": "5. 실행 및 검증",
     "workflowStepsAria": "가져오기 워크플로 단계",
-    "workingMessage": "작업 중..."
+    "workingMessage": "작업 중...",
+    "adapterReviewsCsv": "리뷰 CSV (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Judge.me, REVIEWS.io, Feefo 또는 Trustpilot에서 리뷰를 CSV로 내보내세요. Merchello가 열을 자동 감지하고 핸들 또는 SKU로 상품을 연결하며 가져온 주문과 대조해 구매 인증 배지를 확인하고 고객 사진을 로컬에 저장합니다.",
+    "checklistReviewsTitle": "6. 상품 리뷰 CSV:",
+    "countReviewPlural": "리뷰 %0%개",
+    "countReviewSingular": "리뷰 %0%개",
+    "exportReviewsDesc": "상품 리뷰, 별점, 구매 인증 배지, 판매자 답변 및 사진 URL.",
+    "localizeReviewPhotosAria": "외부 리뷰 사진 URL을 로컬 미디어 저장소로 다운로드",
+    "localizeReviewPhotosLabel": "외부 리뷰 사진 다운로드 및 로컬 호스팅 (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "외부 리뷰 ID 또는 상품 + 작성자 이메일 + 작성일로 중복을 제거합니다. 구매 인증 배지는 가져온 주문과 대조합니다.",
+    "stepReviewsSubtitle": "Judge.me, REVIEWS.io, Feefo, Trustpilot 또는 CSV에서 리뷰, 평점, 답변 및 고객 사진을 가져옵니다.",
+    "stepReviewsTitle": "상품 리뷰"
   }
 }
