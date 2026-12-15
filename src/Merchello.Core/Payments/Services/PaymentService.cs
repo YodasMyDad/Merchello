@@ -975,13 +975,18 @@ public class PaymentService(
                 });
         }
 
-        // Publish notification AFTER scope completion using CancellationToken.None and fault isolation
-        // so a committed payment is never reported as failed due to hydration/notification errors or disconnect.
+        // Publish notification AFTER scope completion using CancellationToken.None, resolved invoice store scope,
+        // and fault isolation so committed payments are never reported as failed or mis-scoped (S07-03, XB-04).
         if (createdPayment != null)
         {
             try
             {
                 await HydratePaymentInvoiceAsync(createdPayment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    createdPayment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(createdPayment), CancellationToken.None);
             }
             catch (Exception ex)
@@ -997,6 +1002,11 @@ public class PaymentService(
             try
             {
                 await HydratePaymentInvoiceAsync(capturedTransitionPayment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    capturedTransitionPayment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(
                     new PaymentCapturedNotification(capturedTransitionPayment, capturedTransitionAmount),
                     CancellationToken.None);
@@ -1993,12 +2003,18 @@ public class PaymentService(
             }
         }, cancellationToken);
 
-        // Publish notification AFTER scope completion using CancellationToken.None and fault isolation
+        // Publish notification AFTER scope completion using CancellationToken.None, resolved invoice store scope,
+        // and fault isolation (S07-03, XB-04).
         if (createdPayment != null)
         {
             try
             {
                 await HydratePaymentInvoiceAsync(createdPayment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    createdPayment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(createdPayment), CancellationToken.None);
             }
             catch (Exception ex)
@@ -2607,12 +2623,18 @@ public class PaymentService(
             }
         }, cancellationToken);
 
-        // Publish notifications AFTER scope completion with CancellationToken.None and fault isolation
+        // Publish notifications AFTER scope completion with CancellationToken.None, resolved invoice store scope,
+        // and fault isolation (S07-03, XB-04).
         foreach (var payment in createdPayments)
         {
             try
             {
                 await HydratePaymentInvoiceAsync(payment, CancellationToken.None);
+                var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    payment.Invoice?.StoreId,
+                    multiStoreService,
+                    CancellationToken.None);
+                using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(payment), CancellationToken.None);
             }
             catch (Exception ex)

@@ -151,10 +151,18 @@ public static class DisplayCurrencyExtensions
             var maxAllowedDrift = 5m * minorUnitStep * totalQuantity;
             if (subTotalDelta != 0m && Math.Abs(subTotalDelta) <= maxAllowedDrift)
             {
+                var isZeroTotalBasket = basket.Total <= 0m || baseResult.Total <= 0m;
+                var adjustedTotal = isZeroTotalBasket
+                    ? 0m
+                    : Math.Max(0m, currencyService.Round(baseResult.Total + subTotalDelta, effectiveContext.CurrencyCode));
+                var adjustedDiscount = isZeroTotalBasket && baseResult.Discount == baseResult.SubTotal
+                    ? exactDisplaySubTotal
+                    : baseResult.Discount;
                 baseResult = baseResult with
                 {
                     SubTotal = exactDisplaySubTotal,
-                    Total = Math.Max(0m, currencyService.Round(baseResult.Total + subTotalDelta, effectiveContext.CurrencyCode))
+                    Discount = adjustedDiscount,
+                    Total = adjustedTotal
                 };
             }
         }

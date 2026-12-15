@@ -329,8 +329,8 @@ public class FulfilmentProviderManager(
                             DisplayName = config.DisplayName,
                             IsEnabled = enabled,
                             InventorySyncMode = config.InventorySyncMode,
-                            // Never clone global credentials into a disabled store shadow row.
-                            SettingsJson = enabled ? config.SettingsJson : null,
+                            // Never clone global credentials into a store shadow or override row.
+                            SettingsJson = null,
                             SortOrder = config.SortOrder,
                             CreateDate = DateTime.UtcNow,
                             UpdateDate = DateTime.UtcNow
@@ -408,7 +408,8 @@ public class FulfilmentProviderManager(
                                 DisplayName = config.DisplayName,
                                 IsEnabled = config.IsEnabled,
                                 InventorySyncMode = config.InventorySyncMode,
-                                SettingsJson = config.SettingsJson,
+                                // Never clone global credentials into a store shadow or override row.
+                                SettingsJson = null,
                                 SortOrder = i,
                                 CreateDate = now,
                                 UpdateDate = now

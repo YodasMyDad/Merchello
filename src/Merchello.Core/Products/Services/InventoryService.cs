@@ -77,40 +77,13 @@ public class InventoryService(
             return [];
         }
 
-        var leafTotals = new Dictionary<Guid, int>();
-        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
-        queue.Enqueue((productId, 1, [productId]));
-
-        const int maxNodes = 256;
-        var visitedCount = 0;
-
-        while (queue.Count > 0 && visitedCount < maxNodes)
-        {
-            var (currId, mult, path) = queue.Dequeue();
-            visitedCount++;
-
-            var children = await db.ProductBundleComponents
-                .AsNoTracking()
-                .Include(c => c.ComponentProduct)
-                .Where(c => c.BundleProductId == currId && !c.IsOptional && c.Quantity > 0)
-                .OrderBy(c => c.SortOrder)
-                .ToListAsync(ct);
-
-            foreach (var child in children)
-            {
-                var nextQty = Math.Max(1, child.Quantity) * mult;
-                if (child.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
-                    !path.Contains(child.ComponentProductId))
-                {
-                    var nextPath = new HashSet<Guid>(path) { child.ComponentProductId };
-                    queue.Enqueue((child.ComponentProductId, nextQty, nextPath));
-                }
-                else
-                {
-                    leafTotals[child.ComponentProductId] = leafTotals.GetValueOrDefault(child.ComponentProductId) + nextQty;
-                }
-            }
-        }
+        // Delegate to ProductBundleService's memoized cycle-safe DAG resolution (checked math, explicit cycle rejection,
+        // and zero silent 256-node truncation on diamond sub-bundle DAGs).
+        var leafTotals = await ProductBundleService.ResolveLeafComponentQuantitiesAsync(
+            db,
+            productId,
+            multiplier: 1,
+            ct);
 
         return leafTotals
             .OrderBy(kvp => kvp.Key)

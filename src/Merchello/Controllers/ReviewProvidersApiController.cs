@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Reviews.Dtos;
 using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Reviews.Providers.Models;
@@ -9,6 +10,8 @@ using Merchello.Core.Shared.Providers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -19,8 +22,47 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class ReviewProvidersApiController(
     IReviewProviderManager providerManager,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private async Task<IActionResult?> EnsureGlobalMutationAllowedAsync(CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalMutationAuthorization(storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
+
+    private async Task<IActionResult?> EnsureProviderScopeAllowedAsync(
+        Guid? existingProviderStoreId,
+        CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(existingProviderStoreId, storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
     [HttpGet("review-providers")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
     [ProducesResponseType<List<ReviewProviderDto>>(StatusCodes.Status200OK)]
@@ -77,10 +119,16 @@ public class ReviewProvidersApiController(
     [HttpPut("review-providers/{alias}/activate")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ActivateProvider(string alias, CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));
@@ -102,6 +150,7 @@ public class ReviewProvidersApiController(
     [HttpPut("review-providers/{alias}/settings")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SaveProviderSettings(
@@ -109,6 +158,11 @@ public class ReviewProvidersApiController(
         [FromBody] SaveReviewProviderSettingsDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));
@@ -160,6 +214,7 @@ public class ReviewProvidersApiController(
     [HttpPost("review-providers/{alias}/test")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestReviewProviderResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(string alias, CancellationToken cancellationToken = default)
     {
@@ -170,6 +225,11 @@ public class ReviewProvidersApiController(
         if (provider == null)
         {
             return NotFound($"Provider '{alias}' not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var response = new TestReviewProviderResultDto();

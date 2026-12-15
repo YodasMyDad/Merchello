@@ -403,12 +403,11 @@ public class EmailService(
     public async Task<bool> DeliverAsync(Guid deliveryId, CancellationToken ct = default)
     {
         // Step 1: Atomically claim eligible delivery (Pending or due Retrying -> Sending) in a short DB scope
-        OutboundDelivery? delivery;
         var claimTime = DateTime.UtcNow;
-
-        using (var claimScope = efCoreScopeProvider.CreateScope())
+        var delivery = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            delivery = await claimScope.ExecuteWithContextAsync(async db =>
+            using var claimScope = efCoreScopeProvider.CreateScope();
+            var claimed = await claimScope.ExecuteWithContextAsync(async db =>
             {
                 var claimedRows = await db.OutboundDeliveries
                     .Where(x => x.Id == deliveryId &&
@@ -432,7 +431,8 @@ public class EmailService(
             });
 
             claimScope.Complete();
-        }
+            return claimed;
+        }, logger, $"claim email delivery {deliveryId}", ct);
 
         if (delivery == null)
         {
@@ -578,8 +578,9 @@ public class EmailService(
         if (succeeded)
         {
             var completedAt = DateTime.UtcNow;
-            using (var updateScope = efCoreScopeProvider.CreateScope())
+            await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
+                using var updateScope = efCoreScopeProvider.CreateScope();
                 await updateScope.ExecuteWithContextAsync(async db =>
                 {
                     if (shouldRedactBody)
@@ -607,10 +608,21 @@ public class EmailService(
                             .SetProperty(x => x.NextRetryUtc, (DateTime?)null), writeCt);
                 });
                 updateScope.Complete();
-            }
+            }, logger, $"persist succeeded email delivery {deliveryId}", writeCt);
 
             attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-            await configurationService.IncrementSentCountAsync(delivery.ConfigurationId, writeCt);
+            try
+            {
+                await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => configurationService.IncrementSentCountAsync(delivery.ConfigurationId, writeCt),
+                    logger,
+                    $"increment sent count for email config {delivery.ConfigurationId}",
+                    writeCt);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to increment sent count for email configuration {ConfigurationId} after delivering {DeliveryId}", delivery.ConfigurationId, deliveryId);
+            }
 
             logger.LogInformation(
                 "Delivered email {DeliveryId} to {Recipients}",
@@ -631,8 +643,9 @@ public class EmailService(
                 : 60;
             var nextRetryUtc = DateTime.UtcNow.AddSeconds(Math.Max(1, delaySeconds));
 
-            using (var updateScope = efCoreScopeProvider.CreateScope())
+            await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
+                using var updateScope = efCoreScopeProvider.CreateScope();
                 await updateScope.ExecuteWithContextAsync(async db =>
                     await db.OutboundDeliveries
                         .Where(x => x.Id == deliveryId)
@@ -641,7 +654,7 @@ public class EmailService(
                             .SetProperty(x => x.NextRetryUtc, nextRetryUtc)
                             .SetProperty(x => x.ErrorMessage, errorMessage), writeCt));
                 updateScope.Complete();
-            }
+            }, logger, $"persist retrying email delivery {deliveryId}", writeCt);
 
             logger.LogWarning(
                 "Email delivery {DeliveryId} failed (attempt {Attempt}/{MaxAttempts}), will retry at {NextRetry}",
@@ -650,8 +663,9 @@ public class EmailService(
         else
         {
             var completedAt = DateTime.UtcNow;
-            using (var updateScope = efCoreScopeProvider.CreateScope())
+            await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
+                using var updateScope = efCoreScopeProvider.CreateScope();
                 await updateScope.ExecuteWithContextAsync(async db =>
                 {
                     if (shouldRedactBody)
@@ -675,10 +689,21 @@ public class EmailService(
                             .SetProperty(x => x.ErrorMessage, errorMessage), writeCt);
                 });
                 updateScope.Complete();
-            }
+            }, logger, $"persist failed email delivery {deliveryId}", writeCt);
 
             attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-            await configurationService.IncrementFailedCountAsync(delivery.ConfigurationId, writeCt);
+            try
+            {
+                await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => configurationService.IncrementFailedCountAsync(delivery.ConfigurationId, writeCt),
+                    logger,
+                    $"increment failed count for email config {delivery.ConfigurationId}",
+                    writeCt);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to increment failed count for email configuration {ConfigurationId} after failing {DeliveryId}", delivery.ConfigurationId, deliveryId);
+            }
 
             logger.LogError(
                 "Email delivery {DeliveryId} failed permanently after {Attempts} attempts: {Error}",
@@ -981,12 +1006,13 @@ public class EmailService(
         var staleSendingCutoff = now.AddSeconds(-SendingRecoveryGraceSeconds);
         var effectiveSettings = await GetEffectiveEmailSettingsAsync(ct);
         var maxRetries = Math.Max(1, effectiveSettings.MaxRetries);
-        List<Guid> pendingDeliveryIds;
         List<(Guid Id, Guid ConfigurationId)> permanentlyFailedStaleDeliveries = [];
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var pendingDeliveryIds = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            pendingDeliveryIds = await scope.ExecuteWithContextAsync(async db =>
+            List<(Guid Id, Guid ConfigurationId)> attemptFailedStale = [];
+            using var scope = efCoreScopeProvider.CreateScope();
+            var ids = await scope.ExecuteWithContextAsync(async db =>
             {
                 // Recover stale Sending deliveries abandoned after a process crash/restart only if retries remain
                 var recoveredCount = await db.OutboundDeliveries
@@ -1031,7 +1057,7 @@ public class EmailService(
                             stale.EmailBody = RedactedBodyPlaceholder;
                         }
 
-                        permanentlyFailedStaleDeliveries.Add((stale.Id, stale.ConfigurationId));
+                        attemptFailedStale.Add((stale.Id, stale.ConfigurationId));
                     }
 
                     await db.SaveChangesAsync(ct);
@@ -1052,17 +1078,41 @@ public class EmailService(
                     .ToListAsync(ct);
             });
             scope.Complete();
-        }
+            permanentlyFailedStaleDeliveries = attemptFailedStale;
+            return ids;
+        }, logger, "email pending retry discovery", ct);
 
         foreach (var (failedDeliveryId, configurationId) in permanentlyFailedStaleDeliveries)
         {
             attachmentStorageService.DeleteDeliveryAttachments(failedDeliveryId);
-            await configurationService.IncrementFailedCountAsync(configurationId, ct);
+            try
+            {
+                await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => configurationService.IncrementFailedCountAsync(configurationId, ct),
+                    logger,
+                    $"increment stale failed count for email config {configurationId}",
+                    ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to increment failed count for stale email delivery {DeliveryId}", failedDeliveryId);
+            }
         }
 
         foreach (var deliveryId in pendingDeliveryIds)
         {
-            await DeliverAsync(deliveryId, ct);
+            try
+            {
+                await DeliverAsync(deliveryId, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error retrying email delivery {DeliveryId}", deliveryId);
+            }
         }
 
         if (pendingDeliveryIds.Count > 0)

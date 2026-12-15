@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Services.Interfaces;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +21,8 @@ namespace Merchello.Core.Products.Services;
 
 /// <summary>
 /// Cluster-safe background job that automatically transitions scheduled products:
-/// Draft -> Active when <see cref="ProductRoot.PublishAtUtc"/> arrives, and Active -> Archived when <see cref="ProductRoot.UnpublishAtUtc"/> passes (P5.3).
+/// Draft -> Active when <see cref="ProductRoot.PublishAtUtc"/> arrives, Active -> Archived when <see cref="ProductRoot.UnpublishAtUtc"/> passes,
+/// and indexes future-scheduled Active products when their <see cref="ProductRoot.PublishAtUtc"/> passes (P5.3).
 /// </summary>
 public class ProductPublishingScheduleJob(
     IServiceScopeFactory serviceScopeFactory,
@@ -29,6 +33,7 @@ public class ProductPublishingScheduleJob(
 {
     private static readonly TimeSpan InitialDelay = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
+    private readonly ConcurrentDictionary<Guid, DateTime> _indexedScheduledActiveRoots = new();
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -69,6 +74,10 @@ public class ProductPublishingScheduleJob(
             {
                 break;
             }
+            catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+            {
+                logger.LogDebug(ex, "Database not ready yet, skipping scheduled product publishing check.");
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Error while running ProductPublishingScheduleJob.");
@@ -88,8 +97,15 @@ public class ProductPublishingScheduleJob(
         }
     }
 
+    internal static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        var msg = ex.ToString();
+        return msg.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
-    /// Executes one pass of scheduled product publish/unpublish transitions. Exposed internally for direct deterministic testing.
+    /// Executes one pass of scheduled product publish/unpublish transitions. Exposed for direct deterministic testing.
     /// </summary>
     public async Task<int> ProcessScheduledTransitionsAsync(CancellationToken ct = default)
     {
@@ -97,83 +113,174 @@ public class ProductPublishingScheduleJob(
         var efCoreScopeProvider = scope.ServiceProvider.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>();
         var cacheService = scope.ServiceProvider.GetService<ICacheService>();
         var notificationPublisher = scope.ServiceProvider.GetService<IMerchelloNotificationPublisher>();
+        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
 
         var nowUtc = DateTime.UtcNow;
 
-        var (publishedRoots, archivedRoots) = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
-        {
-            List<ProductRoot> published = [];
-            List<ProductRoot> archived = [];
-
-            using (var efScope = efCoreScopeProvider.CreateScope())
+        var (publishedRoots, archivedRoots, newlyDueActiveRoots, activeStores, assignmentsByProduct) =
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
-                await efScope.ExecuteWithContextAsync(async db =>
+                List<ProductRoot> published = [];
+                List<ProductRoot> archived = [];
+                List<(Guid Id, DateTime PublishAtUtc)> dueActive = [];
+                List<MerchelloStore> stores = [];
+                Dictionary<Guid, HashSet<Guid>> storeIdsByProduct = [];
+
+                using (var efScope = efCoreScopeProvider.CreateScope())
                 {
-                    var toPublish = await db.RootProducts
-                        .Where(p => p.Status == ProductStatus.Draft &&
-                                    p.PublishAtUtc.HasValue &&
-                                    p.PublishAtUtc.Value <= nowUtc &&
-                                    (!p.UnpublishAtUtc.HasValue || p.UnpublishAtUtc.Value > nowUtc))
-                        .ToListAsync(ct);
-
-                    foreach (var p in toPublish)
+                    await efScope.ExecuteWithContextAsync(async db =>
                     {
-                        p.Status = ProductStatus.Active;
-                        published.Add(p);
-                    }
+                        var toPublish = await db.RootProducts
+                            .Where(p => p.Status == ProductStatus.Draft &&
+                                        p.PublishAtUtc.HasValue &&
+                                        p.PublishAtUtc.Value <= nowUtc &&
+                                        (!p.UnpublishAtUtc.HasValue || p.UnpublishAtUtc.Value > nowUtc))
+                            .ToListAsync(ct);
 
-                    var toArchive = await db.RootProducts
-                        .Where(p => p.Status == ProductStatus.Active &&
-                                    p.UnpublishAtUtc.HasValue &&
-                                    p.UnpublishAtUtc.Value <= nowUtc)
-                        .ToListAsync(ct);
+                        foreach (var p in toPublish)
+                        {
+                            p.Status = ProductStatus.Active;
+                            published.Add(p);
+                        }
 
-                    foreach (var p in toArchive)
-                    {
-                        p.Status = ProductStatus.Archived;
-                        archived.Add(p);
-                    }
+                        var toArchive = await db.RootProducts
+                            .Where(p => p.Status == ProductStatus.Active &&
+                                        p.UnpublishAtUtc.HasValue &&
+                                        p.UnpublishAtUtc.Value <= nowUtc)
+                            .ToListAsync(ct);
 
-                    if (published.Count + archived.Count > 0)
-                    {
-                        await db.SaveChangesAsync(ct);
-                    }
+                        foreach (var p in toArchive)
+                        {
+                            p.Status = ProductStatus.Archived;
+                            archived.Add(p);
+                        }
 
-                    return true;
-                });
-                efScope.Complete();
-            }
+                        if (published.Count + archived.Count > 0)
+                        {
+                            await db.SaveChangesAsync(ct);
+                        }
 
-            return (published, archived);
-        }, logger, "product publishing schedule check", ct);
+                        // Detect Active products whose future PublishAtUtc has now arrived so incremental search indexes pick them up (S09-07)
+                        var publishedIds = published.Select(p => p.Id).ToHashSet();
+                        var activeScheduledCandidates = await db.RootProducts
+                            .AsNoTracking()
+                            .Where(p => !p.NoIndex &&
+                                        p.Status == ProductStatus.Active &&
+                                        p.PublishAtUtc.HasValue &&
+                                        p.PublishAtUtc.Value <= nowUtc &&
+                                        (!p.UnpublishAtUtc.HasValue || p.UnpublishAtUtc.Value > nowUtc))
+                            .Select(p => new { p.Id, PublishAtUtc = p.PublishAtUtc!.Value })
+                            .ToListAsync(ct);
+
+                        foreach (var candidate in activeScheduledCandidates)
+                        {
+                            if (publishedIds.Contains(candidate.Id))
+                            {
+                                continue;
+                            }
+
+                            if (!_indexedScheduledActiveRoots.TryGetValue(candidate.Id, out var indexedAt) ||
+                                indexedAt != candidate.PublishAtUtc)
+                            {
+                                dueActive.Add((candidate.Id, candidate.PublishAtUtc));
+                            }
+                        }
+
+                        var transitionedIds = published.Concat(archived).Select(p => p.Id).Distinct().ToList();
+                        if (transitionedIds.Count > 0)
+                        {
+                            stores = await db.MerchelloStores
+                                .AsNoTracking()
+                                .Where(s => s.IsActive)
+                                .OrderByDescending(s => s.IsDefault)
+                                .ThenBy(s => s.SortOrder)
+                                .ToListAsync(ct);
+
+                            if (stores.Any(s => s.RestrictCatalogToAssignedProducts))
+                            {
+                                var assignments = await db.MerchelloStoreProducts
+                                    .AsNoTracking()
+                                    .Where(sp => transitionedIds.Contains(sp.ProductRootId))
+                                    .Select(sp => new { sp.ProductRootId, sp.StoreId })
+                                    .ToListAsync(ct);
+
+                                foreach (var a in assignments)
+                                {
+                                    if (!storeIdsByProduct.TryGetValue(a.ProductRootId, out var set))
+                                    {
+                                        set = [];
+                                        storeIdsByProduct[a.ProductRootId] = set;
+                                    }
+
+                                    set.Add(a.StoreId);
+                                }
+                            }
+                        }
+
+                        return true;
+                    });
+                    efScope.Complete();
+                }
+
+                return (published, archived, dueActive, stores, storeIdsByProduct);
+            }, logger, "product publishing schedule check", ct);
 
         var changedCount = publishedRoots.Count + archivedRoots.Count;
+        var isMultiStoreActive = activeStores.Count > 1;
+        var searchService = scope.ServiceProvider.GetService<IProductSearchService>();
+
         if (changedCount > 0)
         {
-            // Publish ProductSavedNotification outside DB transaction / retry loop so webhooks, Automate triggers,
-            // and custom integrators react to scheduled launches and sunsets without duplicate delivery.
+            // Publish ProductSavedNotification per owning store outside DB transaction / retry loop so webhooks,
+            // Automate triggers, and SearchIndexNotificationHandler react accurately across all stores.
             if (notificationPublisher != null)
             {
                 foreach (var productRoot in publishedRoots.Concat(archivedRoots))
                 {
-                    try
+                    var owningStores = ResolveOwningStores(productRoot.Id, activeStores, assignmentsByProduct);
+                    if (owningStores.Count > 0 && storeContext != null)
                     {
-                        await notificationPublisher.PublishAsync(
-                            new ProductSavedNotification(productRoot),
-                            CancellationToken.None);
+                        foreach (var store in owningStores)
+                        {
+                            try
+                            {
+                                using var storeScope = storeContext.BeginScope(
+                                    store.Id,
+                                    store.StoreKey,
+                                    store.IsDefault,
+                                    isMultiStoreActive);
+                                await notificationPublisher.PublishAsync(
+                                    new ProductSavedNotification(productRoot),
+                                    CancellationToken.None);
+                            }
+                            catch (Exception ex)
+                            {
+                                logger.LogWarning(
+                                    ex,
+                                    "Failed to publish ProductSavedNotification for scheduled product {ProductRootId} in store {StoreKey}",
+                                    productRoot.Id,
+                                    store.StoreKey);
+                            }
+                        }
                     }
-                    catch (Exception ex)
+                    else
                     {
-                        logger.LogWarning(
-                            ex,
-                            "Failed to publish ProductSavedNotification for scheduled product {ProductRootId}",
-                            productRoot.Id);
+                        try
+                        {
+                            await notificationPublisher.PublishAsync(
+                                new ProductSavedNotification(productRoot),
+                                CancellationToken.None);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(
+                                ex,
+                                "Failed to publish ProductSavedNotification for scheduled product {ProductRootId}",
+                                productRoot.Id);
+                        }
                     }
                 }
             }
-
-            // Keep incremental search indexes (e.g. Lucene) in sync when products publish or expire
-            var searchService = scope.ServiceProvider.GetService<IProductSearchService>();
             if (searchService != null)
             {
                 foreach (var productRoot in publishedRoots)
@@ -200,16 +307,78 @@ public class ProductPublishingScheduleJob(
                     }
                 }
             }
+            foreach (var productRoot in publishedRoots)
+            {
+                if (productRoot.PublishAtUtc.HasValue)
+                {
+                    _indexedScheduledActiveRoots[productRoot.Id] = productRoot.PublishAtUtc.Value;
+                }
+            }
 
+            foreach (var productRoot in archivedRoots)
+            {
+                _indexedScheduledActiveRoots.TryRemove(productRoot.Id, out _);
+            }
+        }
+
+        // Index already-Active products whose future PublishAtUtc has now passed (S09-07)
+        if (newlyDueActiveRoots.Count > 0)
+        {
+            if (searchService != null)
+            {
+                foreach (var (productRootId, publishAtUtc) in newlyDueActiveRoots)
+                {
+                    try
+                    {
+                        await searchService.IndexProductAsync(productRootId, ct);
+                        _indexedScheduledActiveRoots[productRootId] = publishAtUtc;
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to index scheduled active product {ProductRootId}", productRootId);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var (productRootId, publishAtUtc) in newlyDueActiveRoots)
+                {
+                    _indexedScheduledActiveRoots[productRootId] = publishAtUtc;
+                }
+            }
+        }
+
+        if (changedCount > 0 || newlyDueActiveRoots.Count > 0)
+        {
             if (cacheService != null)
             {
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
             }
 
-            logger.LogInformation("ProductPublishingScheduleJob transitioned {Count} scheduled product(s).", changedCount);
+            if (changedCount > 0)
+            {
+                logger.LogInformation("ProductPublishingScheduleJob transitioned {Count} scheduled product(s).", changedCount);
+            }
         }
 
         return changedCount;
+    }
+
+    private static List<MerchelloStore> ResolveOwningStores(
+        Guid productRootId,
+        List<MerchelloStore> activeStores,
+        Dictionary<Guid, HashSet<Guid>> assignmentsByProduct)
+    {
+        if (activeStores.Count == 0)
+        {
+            return [];
+        }
+
+        assignmentsByProduct.TryGetValue(productRootId, out var assignedStoreIds);
+        return activeStores
+            .Where(s => !s.RestrictCatalogToAssignedProducts ||
+                        (assignedStoreIds != null && assignedStoreIds.Contains(s.Id)))
+            .ToList();
     }
 }

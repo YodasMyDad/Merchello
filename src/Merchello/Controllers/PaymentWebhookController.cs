@@ -245,11 +245,11 @@ public class PaymentWebhookController(
             return Ok(new { message = "Already processing" });
         }
 
-        string? handlingError;
+        (string? Error, bool CrossStoreRejected) handlingOutcome;
         try
         {
             // Handle the event based on type
-            handlingError = await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
+            handlingOutcome = await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
         }
         catch
         {
@@ -258,15 +258,23 @@ public class PaymentWebhookController(
             throw;
         }
 
-        if (handlingError != null)
+        if (handlingOutcome.CrossStoreRejected)
+        {
+            // Do NOT call MarkAsProcessed on cross-store rejection so the owning store's endpoint
+            // can still process this event cleanly when webhooks fan out across stores (S05-01).
+            webhookSecurityService.ClearProcessingMarker(providerAlias, webhookEventId);
+            return Ok(new { message = "Webhook ignored (different store)", eventType = result.EventType?.ToString() });
+        }
+
+        if (handlingOutcome.Error != null)
         {
             webhookSecurityService.ClearProcessingMarker(providerAlias, webhookEventId);
             webhookSecurityService.LogSecurityEvent(
                 WebhookSecurityEventType.ProcessingFailed,
                 providerAlias,
-                handlingError,
+                handlingOutcome.Error,
                 remoteIp);
-            return StatusCode(StatusCodes.Status500InternalServerError, new { error = handlingError });
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = handlingOutcome.Error });
         }
 
         // Mark as permanently processed
@@ -281,7 +289,7 @@ public class PaymentWebhookController(
         return Ok(new { message = "Webhook processed", eventType = result.EventType?.ToString() });
     }
 
-    private async Task<string?> HandleWebhookEventAsync(
+    private async Task<(string? Error, bool CrossStoreRejected)> HandleWebhookEventAsync(
         string providerAlias,
         WebhookProcessingResult result,
         string webhookEventId,
@@ -348,7 +356,7 @@ public class PaymentWebhookController(
 
                     if (!await IsInvoiceInActiveStoreAsync(targetInvoiceId.Value, cancellationToken))
                     {
-                        return null;
+                        return (null, true);
                     }
 
                     var hasSettlementData = !string.IsNullOrWhiteSpace(result.SettlementCurrency) ||
@@ -410,7 +418,7 @@ public class PaymentWebhookController(
                                 targetInvoiceId.Value,
                                 result.TransactionId,
                                 errorMessage);
-                            return errorMessage;
+                            return (errorMessage, false);
                         }
                     }
                     else if ((existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized && !result.IsAuthorizedOnly) ||
@@ -454,7 +462,7 @@ public class PaymentWebhookController(
                                     result.TransactionId,
                                     existingPayment.InvoiceId,
                                     backfillError);
-                                return backfillError;
+                                return (backfillError, false);
                             }
 
                             logger.LogWarning(
@@ -495,7 +503,7 @@ public class PaymentWebhookController(
 
                     if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, targetTransactionId, cancellationToken))
                     {
-                        return null;
+                        return (null, true);
                     }
 
                     var failureResult = await paymentService.RecordPaymentFailureAsync(
@@ -520,7 +528,7 @@ public class PaymentWebhookController(
                             providerAlias,
                             targetTransactionId,
                             errorMessage);
-                        return errorMessage;
+                        return (errorMessage, false);
                     }
 
                     logger.LogInformation(
@@ -536,7 +544,7 @@ public class PaymentWebhookController(
                 {
                     if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.OriginalTransactionId ?? result.TransactionId, cancellationToken))
                     {
-                        return null;
+                        return (null, true);
                     }
 
                     var refundResult = await paymentService.RecordWebhookRefundAsync(
@@ -562,7 +570,7 @@ public class PaymentWebhookController(
                             providerAlias,
                             result.TransactionId,
                             errorMessage);
-                        return errorMessage;
+                        return (errorMessage, false);
                     }
 
                     logger.LogInformation(
@@ -579,7 +587,7 @@ public class PaymentWebhookController(
                 {
                     if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.OriginalTransactionId ?? result.TransactionId, cancellationToken))
                     {
-                        return null;
+                        return (null, true);
                     }
 
                     var isResolved = result.EventType == WebhookEventType.DisputeResolved;
@@ -607,7 +615,7 @@ public class PaymentWebhookController(
                             providerAlias,
                             result.TransactionId,
                             errorMessage);
-                        return errorMessage;
+                        return (errorMessage, false);
                     }
 
                     logger.LogWarning(
@@ -622,6 +630,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionRenewed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var renewal = await subscriptionService.ProcessRenewalWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -629,7 +642,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!renewal.Success)
                     {
-                        return renewal.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription renewal webhook.";
+                        return (renewal.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription renewal webhook.", false);
                     }
                 }
                 break;
@@ -637,6 +650,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionPaymentFailed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var failedResult = await subscriptionService.ProcessPaymentFailedWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -644,7 +662,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!failedResult.Success)
                     {
-                        return failedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription payment failure webhook.";
+                        return (failedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription payment failure webhook.", false);
                     }
                 }
                 break;
@@ -652,6 +670,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionCancelled:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var cancelResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -659,7 +682,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!cancelResult.Success)
                     {
-                        return cancelResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription cancellation webhook.";
+                        return (cancelResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription cancellation webhook.", false);
                     }
                 }
                 break;
@@ -667,6 +690,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionPaused:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var pauseResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -674,7 +702,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!pauseResult.Success)
                     {
-                        return pauseResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription pause webhook.";
+                        return (pauseResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription pause webhook.", false);
                     }
                 }
                 break;
@@ -682,6 +710,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionResumed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var resumeResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -689,7 +722,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!resumeResult.Success)
                     {
-                        return resumeResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription resume webhook.";
+                        return (resumeResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription resume webhook.", false);
                     }
                 }
                 break;
@@ -697,6 +730,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionEnded:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var endedResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -704,7 +742,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!endedResult.Success)
                     {
-                        return endedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription ended webhook.";
+                        return (endedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription ended webhook.", false);
                     }
                 }
                 break;
@@ -717,7 +755,38 @@ public class PaymentWebhookController(
                 break;
         }
 
-        return null;
+        return (null, false);
+    }
+
+    private async Task<bool> IsSubscriptionWebhookInActiveStoreAsync(
+        string providerAlias,
+        WebhookProcessingResult result,
+        CancellationToken cancellationToken)
+    {
+        if (!await IsWebhookTargetInActiveStoreAsync(
+                result.InvoiceId,
+                result.OriginalTransactionId ?? result.TransactionId,
+                cancellationToken))
+        {
+            return false;
+        }
+
+        if (subscriptionService != null &&
+            !string.IsNullOrWhiteSpace(result.SubscriptionData?.ProviderSubscriptionId) &&
+            !await subscriptionService.IsSubscriptionInActiveStoreAsync(
+                providerAlias,
+                result.SubscriptionData.ProviderSubscriptionId,
+                cancellationToken))
+        {
+            logger.LogWarning(
+                "Rejected cross-store subscription webhook for Provider={Provider}, ProviderSubscriptionId={SubId} under active store {ActiveStoreId}",
+                providerAlias,
+                result.SubscriptionData.ProviderSubscriptionId,
+                storeContext?.CurrentStoreId);
+            return false;
+        }
+
+        return true;
     }
 
     private async Task<bool> IsWebhookTargetInActiveStoreAsync(

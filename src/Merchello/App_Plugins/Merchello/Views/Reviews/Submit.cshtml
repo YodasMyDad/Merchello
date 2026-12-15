@@ -232,6 +232,7 @@
                     if (photoTokens.length >= maxPhotos) break;
                     const fd = new FormData();
                     fd.append("file", file);
+                    fd.append("invitationToken", token);
                     try {
                         const res = await fetch(`${apiBase}/photos`, {
                             method: "POST",

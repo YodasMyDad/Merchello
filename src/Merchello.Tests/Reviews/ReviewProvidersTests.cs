@@ -382,6 +382,59 @@ public class ReviewProvidersTests : IClassFixture<ServiceTestFixture>
         rioFields["enableInvitations"].IsRequired.ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task S13_02_ReviewsIoReviewProvider_FiltersUnsafeImageUrlSchemesAndPreservesSafeUrls()
+    {
+        var handler = new StubHttpHandler(_ => JsonResponse("""
+        {
+          "stats": { "average": 5.0, "count": 1 },
+          "reviews": {
+            "total": 1,
+            "data": [
+              {
+                "rating": 5,
+                "title": "Nice",
+                "review": "Great item",
+                "reviewer": { "first_name": "Sam", "last_name": "K" },
+                "images": [
+                  "javascript:alert(1)",
+                  { "image": "data:text/html,<script>alert(1)</script>" },
+                  { "url": "//evil.test/p.jpg" },
+                  { "url": "/\\evil.test/p.jpg" },
+                  "https://cdn.reviews.io/safe-1.jpg",
+                  { "image": "/api/merchello/storefront/reviews/photos/tok123" }
+                ]
+              }
+            ]
+          }
+        }
+        """));
+
+        var factory = CreateHttpClientFactory(handler);
+        var provider = new ReviewsIoReviewProvider(factory, NullLogger<ReviewsIoReviewProvider>.Instance);
+        await provider.ConfigureAsync(new ReviewProviderConfiguration(new Dictionary<string, string>
+        {
+            ["storeId"] = "demo-uk",
+            ["apiKey"] = "rio-secret",
+            ["region"] = "uk"
+        }));
+
+        var page = await provider.GetProductReviewsAsync(new StorefrontReviewQueryParameters
+        {
+            ProductRootId = Guid.NewGuid(),
+            ProductSku = "SKU-1",
+            ProductSlug = "sku-1",
+            Page = 1,
+            PageSize = 10
+        });
+        var items = page.Items.ToList();
+        items.Count.ShouldBe(1);
+        items[0].Photos.Select(p => p.Url).ShouldBe([
+            "https://cdn.reviews.io/safe-1.jpg",
+            "/api/merchello/storefront/reviews/photos/tok123"
+        ]);
+    }
+
     private static IHttpClientFactory CreateHttpClientFactory(HttpMessageHandler handler)
     {
         var mock = new Mock<IHttpClientFactory>();

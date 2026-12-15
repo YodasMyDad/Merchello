@@ -491,8 +491,8 @@ public class PaymentProviderManager(
                             IsEnabled = enabled,
                             IsTestMode = setting.IsTestMode,
                             IsVaultingEnabled = setting.IsVaultingEnabled,
-                            // Never clone global credentials into a disabled store shadow row.
-                            Configuration = enabled ? setting.Configuration : null,
+                            // Never clone global credentials into a store shadow or override row.
+                            Configuration = null,
                             MethodSettingsJson = setting.MethodSettingsJson,
                             SortOrder = setting.SortOrder,
                             DateCreated = DateTime.UtcNow,
@@ -1748,7 +1748,8 @@ public class PaymentProviderManager(
                 IsEnabled = setting.IsEnabled,
                 IsTestMode = setting.IsTestMode,
                 IsVaultingEnabled = setting.IsVaultingEnabled,
-                SettingsJson = setting.SettingsJson,
+                // Never clone global credentials into a store shadow or override row.
+                SettingsJson = null,
                 MethodSettingsJson = setting.MethodSettingsJson,
                 SortOrder = setting.SortOrder,
                 CreateDate = now,

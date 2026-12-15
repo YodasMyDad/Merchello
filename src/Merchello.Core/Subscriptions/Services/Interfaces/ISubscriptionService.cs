@@ -49,4 +49,16 @@ public interface ISubscriptionService
         SubscriptionWebhookData data,
         SubscriptionStatus targetStatus,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Returns <see langword="false"/> when a persisted subscription matching
+    /// (<paramref name="paymentProviderAlias"/>, <paramref name="providerSubscriptionId"/>)
+    /// exists in a different store than the active <see cref="Settings.Services.Interfaces.IStoreContext"/>.
+    /// Returns <see langword="true"/> when the subscription belongs to the active store, when operating in All-Stores scope,
+    /// or when no matching subscription exists yet.
+    /// </summary>
+    Task<bool> IsSubscriptionInActiveStoreAsync(
+        string paymentProviderAlias,
+        string providerSubscriptionId,
+        CancellationToken ct = default) => Task.FromResult(true);
 }

@@ -356,6 +356,27 @@ export class MerchelloAccountPortalElement extends LitElement {
     return `${this.apiBase.replace(/\/+$/, "")}${path}`;
   }
 
+  private _handleUnauthorized(res: Response): boolean {
+    if (res.status !== 401) {
+      return false;
+    }
+    this._unauthenticated = true;
+    this._profile = null;
+    this._orders = [];
+    this._selectedOrder = null;
+    this._addresses = [];
+    this._giftCards = [];
+    this._downloads = [];
+    this._paymentMethods = [];
+    this._subscriptions = [];
+    this._confirmCancelSubscriptionId = null;
+    this._showAddAddress = false;
+    this._resetAddressForm();
+    this._errorMessage = "";
+    this._statusMessage = "";
+    return true;
+  }
+
   public async refresh(): Promise<void> {
     const requestId = ++this._refreshRequestId;
     this._refreshAbortController?.abort();
@@ -372,8 +393,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (requestId !== this._refreshRequestId || controller.signal.aborted) {
         return;
       }
-      if (profileRes.status === 401) {
-        this._unauthenticated = true;
+      if (this._handleUnauthorized(profileRes)) {
         return;
       }
       if (!profileRes.ok) {
@@ -419,6 +439,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._buildRequestInit(signal ? { signal } : {}),
     );
     if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+    if (this._handleUnauthorized(res)) return;
     if (res.ok) {
       const data = (await res.json()) as { orders?: PortalOrderItem[]; items?: PortalOrderItem[] };
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
@@ -439,6 +460,9 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._buildRequestInit({ signal: controller.signal }),
       );
       if (requestId !== this._orderDetailRequestId || controller.signal.aborted) {
+        return;
+      }
+      if (this._handleUnauthorized(res)) {
         return;
       }
       if (!res.ok) {
@@ -470,6 +494,9 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._url(`/orders/${encodeURIComponent(invoiceId)}/reorder`),
         this._buildRequestInit({ method: "POST" }),
       );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         addedItemCount?: number;
@@ -500,6 +527,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._buildRequestInit(signal ? { signal } : {}),
     );
     if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+    if (this._handleUnauthorized(res)) return;
     if (res.ok) {
       const data = (await res.json()) as PortalAddress[];
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
@@ -513,6 +541,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._buildRequestInit(signal ? { signal } : {}),
     );
     if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+    if (this._handleUnauthorized(res)) return;
     if (res.ok) {
       const data = (await res.json()) as PortalGiftCard[];
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
@@ -526,6 +555,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._buildRequestInit(signal ? { signal } : {}),
     );
     if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+    if (this._handleUnauthorized(res)) return;
     if (res.ok) {
       const data = (await res.json()) as PortalDownload[];
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
@@ -539,6 +569,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._buildRequestInit(signal ? { signal } : {}),
     );
     if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+    if (this._handleUnauthorized(res)) return;
     if (res.ok) {
       const data = (await res.json()) as PortalSavedMethod[];
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
@@ -552,6 +583,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._buildRequestInit(signal ? { signal } : {}),
     );
     if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+    if (this._handleUnauthorized(res)) return;
     if (res.ok) {
       const data = (await res.json()) as PortalSubscription[];
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
@@ -576,6 +608,9 @@ export class MerchelloAccountPortalElement extends LitElement {
           body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
         }),
       );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
         this._errorMessage =
@@ -614,6 +649,9 @@ export class MerchelloAccountPortalElement extends LitElement {
           body: JSON.stringify({ returnUrl: window.location.href }),
         }),
       );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
       if (!res.ok) {
         this._errorMessage = this._t(
           "account.billingPortalUnavailable",
@@ -654,6 +692,9 @@ export class MerchelloAccountPortalElement extends LitElement {
           }),
         }),
       );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
         this._errorMessage = errData.error ?? errData.message ?? this._t("account.profileUpdateError", "Unable to update profile.");
@@ -723,6 +764,9 @@ export class MerchelloAccountPortalElement extends LitElement {
           body: JSON.stringify(payload),
         }),
       );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
         this._errorMessage =
@@ -759,6 +803,9 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._url(`/addresses/${encodeURIComponent(id)}`),
         this._buildRequestInit({ method: "DELETE" }),
       );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
       if (!res.ok) {
         this._errorMessage = this._t("account.addressDeleteError", "Unable to delete address.");
         return;
@@ -783,6 +830,9 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._url(`/addresses/${encodeURIComponent(id)}/set-default`),
         this._buildRequestInit({ method: "POST" }),
       );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
       if (!res.ok) {
         this._errorMessage = this._t("account.defaultAddressError", "Unable to set default address.");
         return;

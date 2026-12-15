@@ -179,6 +179,8 @@ public class MerchelloAutomatePhase2Tests
     {
         var user = new Mock<IUser>();
         user.SetupGet(u => u.Username).Returns("automate-admin");
+        user.SetupGet(u => u.IsApproved).Returns(true);
+        user.SetupGet(u => u.IsLockedOut).Returns(false);
 
         var evaluator = new Mock<IMerchelloPermissionEvaluator>();
         evaluator.Setup(e => e.HasSectionAccess(user.Object)).Returns(true);

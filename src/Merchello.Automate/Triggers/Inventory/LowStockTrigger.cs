@@ -40,7 +40,8 @@ public sealed class LowStockTrigger(TriggerInfrastructure infrastructure)
             output,
             notification.ProductId,
             notification.WarehouseId,
-            notification.CurrentStock);
+            notification.CurrentStock,
+            notification.StoreId);
     }
 
     protected override bool CanHandle(LowStockTriggerOutput output, LowStockTriggerSettings? settings)

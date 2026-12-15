@@ -349,16 +349,20 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 {
                     var allItemsForShipping = input.TaxableItems;
                     var totalWeight = allItemsForShipping.Sum(i =>
-                        input.PricesIncludeTax && i.IsTaxable && i.TaxRate > 0m
-                            ? Math.Max(0m, i.ItemTotal) / (1m + (i.TaxRate / 100m))
-                            : Math.Max(0m, i.ItemTotal));
+                    {
+                        var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
+                        return input.PricesIncludeTax && netDivisorRate > 0m
+                            ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
+                            : Math.Max(0m, i.ItemTotal);
+                    });
                     if (totalWeight > 0m)
                     {
                         destShippingRate = allItemsForShipping.Sum(i =>
                         {
                             var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
-                            var weight = input.PricesIncludeTax && rate > 0m
-                                ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
+                            var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
+                            var weight = input.PricesIncludeTax && netDivisorRate > 0m
+                                ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                                 : Math.Max(0m, i.ItemTotal);
                             return weight * rate;
                         }) / totalWeight;
@@ -397,16 +401,20 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 // (weighting non-taxable items at 0% per EU/UK VAT mixed-goods apportionment).
                 var allItemsForShipping = input.TaxableItems;
                 var totalWeight = allItemsForShipping.Sum(i =>
-                    input.PricesIncludeTax && i.IsTaxable && i.TaxRate > 0m
-                        ? Math.Max(0m, i.ItemTotal) / (1m + (i.TaxRate / 100m))
-                        : Math.Max(0m, i.ItemTotal));
+                {
+                    var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
+                    return input.PricesIncludeTax && netDivisorRate > 0m
+                        ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
+                        : Math.Max(0m, i.ItemTotal);
+                });
                 if (totalWeight > 0m)
                 {
                     effectiveShippingRate = allItemsForShipping.Sum(i =>
                     {
                         var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
-                        var weight = input.PricesIncludeTax && rate > 0m
-                            ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
+                        var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
+                        var weight = input.PricesIncludeTax && netDivisorRate > 0m
+                            ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                             : Math.Max(0m, i.ItemTotal);
                         return weight * rate;
                     }) / totalWeight;

@@ -1551,71 +1551,74 @@ public class DraftOrderService(
 
         using var document = pdfService.CreateDocument($"Quote {draft.DraftNumber}");
         var (page, gfx) = pdfService.AddPage(document);
-        var y = pdfService.DrawHeader(gfx, page, $"QUOTE / PROFORMA — {draft.DraftNumber}", string.IsNullOrWhiteSpace(storeName) ? "Merchello Store" : storeName, storeAddress);
-
-        y += 10;
-        pdfService.DrawText(gfx, $"Quote Number: {draft.DraftNumber}", pdfService.Margins.Left, y, pdfService.Fonts.BodyBold);
-        pdfService.DrawText(gfx, $"Date: {draft.DateCreated:yyyy-MM-dd}", 340, y, pdfService.Fonts.Body);
-        y += 16;
-
-        if (!string.IsNullOrWhiteSpace(draft.BillingAddress.Name) || !string.IsNullOrWhiteSpace(draft.CustomerEmail))
+        using (gfx)
         {
-            pdfService.DrawText(gfx, $"Customer: {draft.BillingAddress.Name ?? draft.CustomerEmail}", pdfService.Margins.Left, y, pdfService.Fonts.Body);
-            if (draft.PaymentLinkExpiresAtUtc.HasValue)
+            var y = pdfService.DrawHeader(gfx, page, $"QUOTE / PROFORMA — {draft.DraftNumber}", string.IsNullOrWhiteSpace(storeName) ? "Merchello Store" : storeName, storeAddress);
+
+            y += 10;
+            pdfService.DrawText(gfx, $"Quote Number: {draft.DraftNumber}", pdfService.Margins.Left, y, pdfService.Fonts.BodyBold);
+            pdfService.DrawText(gfx, $"Date: {draft.DateCreated:yyyy-MM-dd}", 340, y, pdfService.Fonts.Body);
+            y += 16;
+
+            if (!string.IsNullOrWhiteSpace(draft.BillingAddress.Name) || !string.IsNullOrWhiteSpace(draft.CustomerEmail))
             {
-                pdfService.DrawText(gfx, $"Valid Until: {draft.PaymentLinkExpiresAtUtc.Value:yyyy-MM-dd HH:mm} UTC", 340, y, pdfService.Fonts.Body);
+                pdfService.DrawText(gfx, $"Customer: {draft.BillingAddress.Name ?? draft.CustomerEmail}", pdfService.Margins.Left, y, pdfService.Fonts.Body);
+                if (draft.PaymentLinkExpiresAtUtc.HasValue)
+                {
+                    pdfService.DrawText(gfx, $"Valid Until: {draft.PaymentLinkExpiresAtUtc.Value:yyyy-MM-dd HH:mm} UTC", 340, y, pdfService.Fonts.Body);
+                }
+
+                y += 16;
             }
 
-            y += 16;
-        }
-
-        y += 10;
-        var columns = new List<PdfTableColumn>
-        {
-            new("Item", 220, PdfTextAlignment.Left),
-            new("SKU", 90, PdfTextAlignment.Left),
-            new("Qty", 50, PdfTextAlignment.Right),
-            new("Unit Price", 75, PdfTextAlignment.Right),
-            new("Total", 80, PdfTextAlignment.Right)
-        };
-
-        var rows = draft.LineItems.Select(li =>
-        {
-            var lineTotal = currencyService.Round(li.UnitPrice * li.Quantity, draft.CurrencyCode);
-            return new[]
+            y += 10;
+            var columns = new List<PdfTableColumn>
             {
-                li.Name,
-                li.Sku ?? "-",
-                li.Quantity.ToString(),
-                currencyService.FormatWithSymbol(li.UnitPrice, draft.CurrencySymbol),
-                currencyService.FormatWithSymbol(lineTotal, draft.CurrencySymbol)
+                new("Item", 220, PdfTextAlignment.Left),
+                new("SKU", 90, PdfTextAlignment.Left),
+                new("Qty", 50, PdfTextAlignment.Right),
+                new("Unit Price", 75, PdfTextAlignment.Right),
+                new("Total", 80, PdfTextAlignment.Right)
             };
-        }).ToList();
 
-        y = pdfService.DrawTable(gfx, y, columns, rows, pdfService.Margins.Left);
-        y += 16;
+            var rows = draft.LineItems.Select(li =>
+            {
+                var lineTotal = currencyService.Round(li.UnitPrice * li.Quantity, draft.CurrencyCode);
+                return new[]
+                {
+                    li.Name,
+                    li.Sku ?? "-",
+                    li.Quantity.ToString(),
+                    currencyService.FormatWithSymbol(li.UnitPrice, draft.CurrencySymbol),
+                    currencyService.FormatWithSymbol(lineTotal, draft.CurrencySymbol)
+                };
+            }).ToList();
 
-        void DrawSummaryRow(string label, decimal amount, bool bold = false)
-        {
-            var font = bold ? pdfService.Fonts.BodyBold : pdfService.Fonts.Body;
-            pdfService.DrawText(gfx, label, 360, y, font);
-            pdfService.DrawText(gfx, currencyService.FormatWithSymbol(amount, draft.CurrencySymbol), 460, y, font);
+            y = pdfService.DrawTable(gfx, y, columns, rows, pdfService.Margins.Left);
             y += 16;
+
+            void DrawSummaryRow(string label, decimal amount, bool bold = false)
+            {
+                var font = bold ? pdfService.Fonts.BodyBold : pdfService.Fonts.Body;
+                pdfService.DrawText(gfx, label, 360, y, font);
+                pdfService.DrawText(gfx, currencyService.FormatWithSymbol(amount, draft.CurrencySymbol), 460, y, font);
+                y += 16;
+            }
+
+            DrawSummaryRow("Subtotal:", draft.SubTotal);
+            if (draft.DiscountAmount > 0m) DrawSummaryRow("Discount:", -draft.DiscountAmount);
+            if (draft.ShippingAmount > 0m) DrawSummaryRow("Shipping:", draft.ShippingAmount);
+            DrawSummaryRow("Tax:", draft.Tax);
+            DrawSummaryRow("Total:", draft.Total, bold: true);
+
+            if (!string.IsNullOrWhiteSpace(draft.PaymentLinkUrl))
+            {
+                y += 12;
+                pdfService.DrawText(gfx, $"Pay online: {draft.PaymentLinkUrl}", pdfService.Margins.Left, y, pdfService.Fonts.Small);
+            }
+
+            pdfService.DrawFooter(gfx, page, 1, 1, DateTime.UtcNow);
         }
-
-        DrawSummaryRow("Subtotal:", draft.SubTotal);
-        if (draft.DiscountAmount > 0m) DrawSummaryRow("Discount:", -draft.DiscountAmount);
-        if (draft.ShippingAmount > 0m) DrawSummaryRow("Shipping:", draft.ShippingAmount);
-        DrawSummaryRow("Tax:", draft.Tax);
-        DrawSummaryRow("Total:", draft.Total, bold: true);
-
-        if (!string.IsNullOrWhiteSpace(draft.PaymentLinkUrl))
-        {
-            y += 12;
-            pdfService.DrawText(gfx, $"Pay online: {draft.PaymentLinkUrl}", pdfService.Margins.Left, y, pdfService.Fonts.Small);
-        }
-
-        pdfService.DrawFooter(gfx, page, 1, 1, DateTime.UtcNow);
 
         return new RenderedDocumentResult
         {

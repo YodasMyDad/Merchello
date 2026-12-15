@@ -4,6 +4,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Reviews;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Reviews.Dtos;
 using Merchello.Core.Reviews.Factories;
 using Merchello.Core.Reviews.Models;
@@ -35,6 +36,8 @@ public class ReviewService(
     IStoreContext? storeContext = null) : IReviewService
 {
     private static readonly TimeSpan NativeReadCacheTtl = TimeSpan.FromMinutes(5);
+    private static readonly SemaphoreSlim[] InvitationSubmitLocks =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -349,17 +352,57 @@ public class ReviewService(
 
         ProductReview? createdReview = null;
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var invitationTokenHash = hasInvitationToken
+            ? ReviewFactory.ComputeTokenHash(parameters.InvitationToken!)
+            : null;
+        SemaphoreSlim? invitationLock = null;
+        if (invitationTokenHash != null)
+        {
+            var lockIndex = (int)((uint)StringComparer.Ordinal.GetHashCode(invitationTokenHash) % (uint)InvitationSubmitLocks.Length);
+            invitationLock = InvitationSubmitLocks[lockIndex];
+            await invitationLock.WaitAsync(cancellationToken);
+        }
 
+        try
+        {
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var errorMessage = await scope.ExecuteWithContextAsync(async db =>
             {
-                var productExists = await db.RootProducts
+                var nowUtc = DateTime.UtcNow;
+                var productRoot = await db.RootProducts
                     .AsNoTracking()
-                    .AnyAsync(p => p.Id == parameters.ProductRootId, cancellationToken);
-                if (!productExists)
+                    .Where(p => p.Id == parameters.ProductRootId)
+                    .Select(p => new { p.Id, p.Status, p.PublishAtUtc, p.UnpublishAtUtc })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (productRoot == null ||
+                    productRoot.Status != ProductStatus.Active ||
+                    (productRoot.PublishAtUtc.HasValue && productRoot.PublishAtUtc.Value > nowUtc) ||
+                    (productRoot.UnpublishAtUtc.HasValue && productRoot.UnpublishAtUtc.Value <= nowUtc))
                 {
                     return "Product not found.";
+                }
+
+                if (storeContext is { IsAllStoresScope: false } && storeContext.CurrentStoreId != Guid.Empty)
+                {
+                    var activeStoreId = storeContext.CurrentStoreId;
+                    var restrictCatalog = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.Id == activeStoreId)
+                        .Select(s => s.RestrictCatalogToAssignedProducts)
+                        .FirstOrDefaultAsync(cancellationToken);
+                    if (restrictCatalog)
+                    {
+                        var isAssignedToStore = await db.MerchelloStoreProducts
+                            .AsNoTracking()
+                            .AnyAsync(
+                                sp => sp.StoreId == activeStoreId && sp.ProductRootId == parameters.ProductRootId,
+                                cancellationToken);
+                        if (!isAssignedToStore)
+                        {
+                            return "Product not found.";
+                        }
+                    }
                 }
 
                 var isVerifiedBuyer = false;
@@ -370,20 +413,24 @@ public class ReviewService(
                 var effectiveEmail = rawEmail;
 
                 // 1. Check signed invitation token
-                if (hasInvitationToken)
+                if (hasInvitationToken && invitationTokenHash != null)
                 {
-                    var tokenHash = ReviewFactory.ComputeTokenHash(parameters.InvitationToken!);
                     var invitation = await db.ReviewInvitations
-                        .FirstOrDefaultAsync(i => i.TokenHash == tokenHash, cancellationToken);
+                        .FirstOrDefaultAsync(i => i.TokenHash == invitationTokenHash, cancellationToken);
 
                     if (invitation == null)
                     {
                         return "Invalid review invitation link.";
                     }
 
-                    if (invitation.TokenExpiresUtc <= DateTime.UtcNow)
+                    if (invitation.TokenExpiresUtc <= nowUtc)
                     {
                         return "This review invitation link has expired.";
+                    }
+
+                    if (invitation.Status == ReviewInvitationStatus.Completed)
+                    {
+                        return "This review invitation has already been completed.";
                     }
 
                     if (invitation.Status is ReviewInvitationStatus.OptedOut or ReviewInvitationStatus.Cancelled)
@@ -396,6 +443,21 @@ public class ReviewService(
                     if (items.Count > 0 && matchingItem == null)
                     {
                         return "This product was not part of the invited order.";
+                    }
+
+                    if (matchingItem?.IsReviewed == true)
+                    {
+                        return "You have already submitted a review for this item.";
+                    }
+
+                    var alreadyReviewedForInvoice = await db.ProductReviews
+                        .AsNoTracking()
+                        .AnyAsync(
+                            r => r.InvoiceId == invitation.InvoiceId && r.ProductRootId == parameters.ProductRootId,
+                            cancellationToken);
+                    if (alreadyReviewedForInvoice)
+                    {
+                        return "You have already submitted a review for this item.";
                     }
 
                     isVerifiedBuyer = true;
@@ -417,8 +479,14 @@ public class ReviewService(
                         if (items.All(i => i.IsReviewed))
                         {
                             invitation.Status = ReviewInvitationStatus.Completed;
-                            invitation.CompletedAtUtc = DateTime.UtcNow;
+                            invitation.CompletedAtUtc = nowUtc;
                         }
+                    }
+                    else
+                    {
+                        // Legacy/empty-items invitation: complete on first use to prevent token replay
+                        invitation.Status = ReviewInvitationStatus.Completed;
+                        invitation.CompletedAtUtc = nowUtc;
                     }
 
                     if (!targetStoreId.HasValue && invitation.StoreId.HasValue)
@@ -426,36 +494,33 @@ public class ReviewService(
                         targetStoreId = invitation.StoreId;
                     }
                 }
-                else
+                else if (matchedCustomerId.HasValue)
                 {
-                    // 2. Match verified purchase against Invoices -> Orders -> LineItems
+                    // 2. Match verified purchase strictly against the authenticated member's CustomerId
+                    // (never trust an unauthenticated AuthorEmail for verified-buyer status or customer attribution).
                     var variantIds = await db.Products
                         .AsNoTracking()
                         .Where(p => p.ProductRootId == parameters.ProductRootId)
                         .Select(p => p.Id)
                         .ToListAsync(cancellationToken);
 
-                    if (variantIds.Count > 0 && (matchedCustomerId.HasValue || !string.IsNullOrWhiteSpace(effectiveEmail)))
+                    if (variantIds.Count > 0)
                     {
-                        var normalizedEmail = effectiveEmail?.Trim().ToLowerInvariant();
-                        var candidateInvoices = await db.Invoices
+                        var authenticatedCustomerId = matchedCustomerId.Value;
+                        var candidateInvoiceIds = await db.Invoices
                             .AsNoTracking()
                             .ApplyStoreScope(storeContext, i => i.StoreId)
-                            .Where(i => !i.IsDeleted && !i.IsCancelled)
-                            .Where(i =>
-                                (matchedCustomerId.HasValue && i.CustomerId == matchedCustomerId.Value) ||
-                                (normalizedEmail != null && i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == normalizedEmail))
+                            .Where(i => !i.IsDeleted && !i.IsCancelled && i.CustomerId == authenticatedCustomerId)
                             .OrderByDescending(i => i.DateCreated)
-                            .Select(i => new { i.Id, i.CustomerId })
+                            .Select(i => i.Id)
                             .Take(25)
                             .ToListAsync(cancellationToken);
 
-                        if (candidateInvoices.Count > 0)
+                        if (candidateInvoiceIds.Count > 0)
                         {
-                            var invoiceIds = candidateInvoices.Select(x => x.Id).ToList();
                             var matchedLine = await db.Orders
                                 .AsNoTracking()
-                                .Where(o => invoiceIds.Contains(o.InvoiceId))
+                                .Where(o => candidateInvoiceIds.Contains(o.InvoiceId))
                                 .SelectMany(o => o.LineItems!, (o, li) => new
                                 {
                                     o.InvoiceId,
@@ -472,11 +537,6 @@ public class ReviewService(
                                 matchedInvoiceId = matchedLine.InvoiceId;
                                 matchedOrderId = matchedLine.OrderId;
                                 matchedProductId ??= matchedLine.ProductId;
-                                var inv = candidateInvoices.FirstOrDefault(x => x.Id == matchedLine.InvoiceId);
-                                if (!matchedCustomerId.HasValue && inv != null && inv.CustomerId != Guid.Empty)
-                                {
-                                    matchedCustomerId = inv.CustomerId;
-                                }
                             }
                         }
                     }
@@ -522,6 +582,11 @@ public class ReviewService(
             }
 
             scope.Complete();
+        }
+        }
+        finally
+        {
+            invitationLock?.Release();
         }
 
         if (createdReview == null)
@@ -1242,7 +1307,7 @@ public class ReviewService(
                 url = photoService.GetPublicUrl(d.StorageToken);
             }
 
-            if (string.IsNullOrWhiteSpace(url))
+            if (string.IsNullOrWhiteSpace(url) || !IsSafePhotoUrl(url))
             {
                 continue;
             }
@@ -1250,12 +1315,30 @@ public class ReviewService(
             result.Add(new ReviewPhotoDto
             {
                 Id = string.IsNullOrWhiteSpace(d.Id) ? (d.StorageToken ?? d.MediaKey?.ToString("N") ?? Guid.NewGuid().ToString("N")) : d.Id,
-                Url = url,
+                Url = url.Trim(),
                 AltText = d.AltText
             });
         }
 
         return result;
+    }
+
+    internal static bool IsSafePhotoUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        var trimmed = url.Trim();
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+               (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
     }
 
     private ProductReviewDto MapToPublicDto(ProductReview review) =>

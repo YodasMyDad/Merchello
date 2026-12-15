@@ -340,7 +340,7 @@ public class PaymentLinkService(
         });
 
         var isPaid = paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m;
-        var isRefunded = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.PartiallyRefunded;
+        var isRefunded = paymentDetails.Status == InvoicePaymentStatus.Refunded;
 
         // Check if there's a payment link stored
         var paymentUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);

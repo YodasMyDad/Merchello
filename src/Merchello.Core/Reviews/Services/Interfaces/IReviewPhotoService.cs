@@ -29,4 +29,19 @@ public interface IReviewPhotoService
     List<ReviewPhotoDescriptor> ParsePhotosJson(string? photosJson);
 
     string? SerializePhotos(IReadOnlyList<ReviewPhotoDescriptor>? photos);
+
+    /// <summary>
+    /// Fast-path check for whether any uploaded review photo files on disk exceed <paramref name="minAge"/>.
+    /// </summary>
+    Task<bool> HasCandidateOrphanPhotosAsync(TimeSpan minAge, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
+    /// Deletes uploaded review photo files older than <paramref name="minAge"/> that are not present in <paramref name="referencedTokens"/>.
+    /// </summary>
+    Task<int> CleanupOrphanedPhotosAsync(
+        TimeSpan minAge,
+        IReadOnlySet<string> referencedTokens,
+        CancellationToken ct = default) =>
+        Task.FromResult(0);
 }

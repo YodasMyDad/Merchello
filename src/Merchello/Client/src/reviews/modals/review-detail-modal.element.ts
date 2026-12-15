@@ -4,6 +4,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { getSafeHttpOrRelativeUrl } from "@shared/utils/formatting.js";
 import { REVIEW_STATUS, type ReviewAdminDto, type ReviewStatusValue } from "@reviews/types/review.types.js";
 import type { ReviewDetailModalData, ReviewDetailModalValue } from "@reviews/modals/review-detail-modal.token.js";
 import { localizeTerm, getActiveBackofficeLocale } from "@localization/utils/localize.js";
@@ -39,6 +40,7 @@ export class MerchelloReviewDetailModalElement extends UmbModalBaseElement<
     if (!this._review || this._isSaving) return;
     this._isSaving = true;
     const { data, error } = await MerchelloApi.moderateReview(this._review.id, status);
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error || !data) {
@@ -61,6 +63,7 @@ export class MerchelloReviewDetailModalElement extends UmbModalBaseElement<
     const { data, error } = await MerchelloApi.saveReviewReply(this._review.id, {
       reply: this._replyText.trim() || null,
     });
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error || !data) {
@@ -82,6 +85,7 @@ export class MerchelloReviewDetailModalElement extends UmbModalBaseElement<
     if (!this._review || this._isSaving) return;
     this._isSaving = true;
     const { error } = await MerchelloApi.deleteReview(this._review.id);
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error) {
@@ -123,6 +127,10 @@ export class MerchelloReviewDetailModalElement extends UmbModalBaseElement<
       return nothing;
     }
 
+    const safePhotos = review.photos
+      .map((photo) => ({ photo, safeUrl: getSafeHttpOrRelativeUrl(photo.url) }))
+      .filter((entry): entry is { photo: ReviewAdminDto["photos"][number]; safeUrl: string } => entry.safeUrl !== null);
+
     return html`
       <umb-body-layout headline=${localizeTerm(this, "merchelloReviews_detailHeadline", "Review Details")}>
         <div id="main">
@@ -151,13 +159,13 @@ export class MerchelloReviewDetailModalElement extends UmbModalBaseElement<
             ${review.title ? html`<h4 class="review-title">${review.title}</h4>` : nothing}
             <p class="review-body">${review.body}</p>
 
-            ${review.photos.length > 0
+            ${safePhotos.length > 0
               ? html`
                   <div class="photo-grid">
-                    ${review.photos.map(
-                      (photo) => html`
-                        <a href=${photo.url} target="_blank" rel="noopener noreferrer" class="photo-link">
-                          <img src=${photo.url} alt=${photo.altText || ""} />
+                    ${safePhotos.map(
+                      ({ photo, safeUrl }) => html`
+                        <a href=${safeUrl} target="_blank" rel="noopener noreferrer" class="photo-link">
+                          <img src=${safeUrl} alt=${photo.altText || ""} />
                         </a>
                       `,
                     )}

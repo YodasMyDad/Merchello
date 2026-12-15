@@ -160,6 +160,30 @@ public class WebhookService(
             return AddError(result, "Custom headers exceed the maximum supported size.");
         }
 
+        Guid? targetStoreId;
+        if (parameters.StoreId.HasValue)
+        {
+            if (parameters.StoreId.Value == Guid.Empty)
+            {
+                return AddError(result, "Target StoreId must be a non-empty store identifier.");
+            }
+
+            if (storeContext != null && !parameters.StoreId.MatchesStoreScope(storeContext))
+            {
+                return AddError(result, "Target StoreId is outside the active store scope.");
+            }
+
+            targetStoreId = parameters.StoreId.Value;
+        }
+        else if (storeContext?.IsAllStoresScope == true)
+        {
+            return AddError(result, "Cannot create a webhook subscription in All Stores scope without selecting a specific target store.");
+        }
+        else
+        {
+            targetStoreId = storeContext?.GetStampStoreId();
+        }
+
         var plaintextSecret = GenerateSecret();
 
         var subscription = new WebhookSubscription
@@ -181,7 +205,7 @@ public class WebhookService(
             IsActive = true,
             DateCreated = DateTime.UtcNow,
             DateUpdated = DateTime.UtcNow,
-            StoreId = storeContext?.GetStampStoreId()
+            StoreId = targetStoreId
         };
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -1066,57 +1090,56 @@ public class WebhookService(
         var staleSendingCutoff = utcNow.AddSeconds(-(MaxTimeoutSeconds + SendingRecoveryGraceSeconds));
         var maxAttempts = Math.Max(1, _settings.MaxRetries);
 
-        int abandonedStaleSendingRows;
-        int recoveredStaleSendingRows;
-        List<Guid> pendingDeliveries;
-
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            (abandonedStaleSendingRows, recoveredStaleSendingRows, pendingDeliveries) = await scope.ExecuteWithContextAsync(async db =>
+        var (abandonedStaleSendingRows, recoveredStaleSendingRows, pendingDeliveries) =
+            await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
-                // Abandon stale Sending deliveries that have already reached/exceeded MaxRetries
-                var abandoned = await db.OutboundDeliveries
-                    .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
-                                d.Status == OutboundDeliveryStatus.Sending &&
-                                d.AttemptNumber >= maxAttempts &&
-                                (d.DateSent == null || d.DateSent <= staleSendingCutoff))
-                    .ExecuteUpdateAsync(setters => setters
-                            .SetProperty(d => d.Status, OutboundDeliveryStatus.Abandoned)
-                            .SetProperty(d => d.DateCompleted, _ => (DateTime?)utcNow)
-                            .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
-                            .SetProperty(d => d.ErrorMessage, _ => "Delivery abandoned after timing out in Sending state at max retry limit."),
-                        ct);
+                using var scope = efCoreScopeProvider.CreateScope();
+                var res = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    // Abandon stale Sending deliveries that have already reached/exceeded MaxRetries
+                    var abandoned = await db.OutboundDeliveries
+                        .ApplyStoreScope(storeContext, d => d.StoreId)
+                        .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                    d.Status == OutboundDeliveryStatus.Sending &&
+                                    d.AttemptNumber >= maxAttempts &&
+                                    (d.DateSent == null || d.DateSent <= staleSendingCutoff))
+                        .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(d => d.Status, OutboundDeliveryStatus.Abandoned)
+                                .SetProperty(d => d.DateCompleted, _ => (DateTime?)utcNow)
+                                .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
+                                .SetProperty(d => d.ErrorMessage, _ => "Delivery abandoned after timing out in Sending state at max retry limit."),
+                            ct);
 
-                // Only requeue stale Sending deliveries that still have retry attempts remaining
-                var recovered = await db.OutboundDeliveries
-                    .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
-                                d.Status == OutboundDeliveryStatus.Sending &&
-                                d.AttemptNumber < maxAttempts &&
-                                (d.DateSent == null || d.DateSent <= staleSendingCutoff))
-                    .ExecuteUpdateAsync(setters => setters
-                            .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
-                            .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null),
-                        ct);
+                    // Only requeue stale Sending deliveries that still have retry attempts remaining
+                    var recovered = await db.OutboundDeliveries
+                        .ApplyStoreScope(storeContext, d => d.StoreId)
+                        .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                    d.Status == OutboundDeliveryStatus.Sending &&
+                                    d.AttemptNumber < maxAttempts &&
+                                    (d.DateSent == null || d.DateSent <= staleSendingCutoff))
+                        .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
+                                .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null),
+                            ct);
 
-                var pending = await db.OutboundDeliveries
-                    .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
-                                d.AttemptNumber < maxAttempts &&
-                                (d.Status == OutboundDeliveryStatus.Pending ||
-                                 (d.Status == OutboundDeliveryStatus.Retrying &&
-                                  d.NextRetryUtc != null &&
-                                  d.NextRetryUtc <= utcNow)))
-                    .OrderBy(d => d.NextRetryUtc ?? d.DateCreated)
-                    .Take(100)
-                    .Select(d => d.Id)
-                    .ToListAsync(ct);
+                    var pending = await db.OutboundDeliveries
+                        .ApplyStoreScope(storeContext, d => d.StoreId)
+                        .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                    d.AttemptNumber < maxAttempts &&
+                                    (d.Status == OutboundDeliveryStatus.Pending ||
+                                     (d.Status == OutboundDeliveryStatus.Retrying &&
+                                      d.NextRetryUtc != null &&
+                                      d.NextRetryUtc <= utcNow)))
+                        .OrderBy(d => d.NextRetryUtc ?? d.DateCreated)
+                        .Take(100)
+                        .Select(d => d.Id)
+                        .ToListAsync(ct);
 
-                return (abandoned, recovered, pending);
-            });
-            scope.Complete();
-        }
+                    return (abandoned, recovered, pending);
+                });
+                scope.Complete();
+                return res;
+            }, logger, "webhook pending retry discovery", ct);
 
         if (abandonedStaleSendingRows > 0)
         {
@@ -1496,67 +1519,73 @@ public class WebhookService(
         bool allowExceedMaxRetries,
         CancellationToken ct)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
         var utcNow = DateTime.UtcNow;
         var maxAttempts = Math.Max(1, _settings.MaxRetries);
 
-        var delivery = await scope.ExecuteWithContextAsync(async db =>
+        return await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            var query = db.OutboundDeliveries
-                .Where(d => d.Id == deliveryId &&
-                            d.DeliveryType == OutboundDeliveryType.Webhook &&
-                            (d.Status == OutboundDeliveryStatus.Pending ||
-                             (d.Status == OutboundDeliveryStatus.Retrying &&
-                              (d.NextRetryUtc == null || d.NextRetryUtc <= utcNow))));
-
-            if (!allowExceedMaxRetries)
+            using var scope = efCoreScopeProvider.CreateScope();
+            var delivery = await scope.ExecuteWithContextAsync(async db =>
             {
-                query = query.Where(d => d.AttemptNumber < maxAttempts);
-            }
+                var query = db.OutboundDeliveries
+                    .Where(d => d.Id == deliveryId &&
+                                d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                (d.Status == OutboundDeliveryStatus.Pending ||
+                                 (d.Status == OutboundDeliveryStatus.Retrying &&
+                                  (d.NextRetryUtc == null || d.NextRetryUtc <= utcNow))));
 
-            var transitioned = await query
-                .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(d => d.Status, OutboundDeliveryStatus.Sending)
-                        .SetProperty(
-                            d => d.AttemptNumber,
-                            d => d.DateSent == null && d.AttemptNumber == 1
-                                ? 1
-                                : d.AttemptNumber > 0
-                                    ? d.AttemptNumber + 1
-                                    : 1)
-                        .SetProperty(d => d.DateSent, utcNow)
-                        .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
-                        .SetProperty(d => d.ErrorMessage, _ => (string?)null),
-                    ct);
+                if (!allowExceedMaxRetries)
+                {
+                    query = query.Where(d => d.AttemptNumber < maxAttempts);
+                }
 
-            if (transitioned == 0)
-            {
-                return null;
-            }
+                var transitioned = await query
+                    .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(d => d.Status, OutboundDeliveryStatus.Sending)
+                            .SetProperty(
+                                d => d.AttemptNumber,
+                                d => d.DateSent == null && d.AttemptNumber == 1
+                                    ? 1
+                                    : d.AttemptNumber > 0
+                                        ? d.AttemptNumber + 1
+                                        : 1)
+                            .SetProperty(d => d.DateSent, utcNow)
+                            .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
+                            .SetProperty(d => d.ErrorMessage, _ => (string?)null),
+                        ct);
 
-            return await db.OutboundDeliveries
-                .AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == deliveryId, ct);
-        });
-        scope.Complete();
+                if (transitioned == 0)
+                {
+                    return null;
+                }
 
-        return delivery;
+                return await db.OutboundDeliveries
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(d => d.Id == deliveryId, ct);
+            });
+            scope.Complete();
+
+            return delivery;
+        }, logger, $"claim webhook delivery {deliveryId}", ct);
     }
 
     private async Task RequeueAfterInlineTimeoutAsync(Guid deliveryId, CancellationToken ct)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
-            await db.OutboundDeliveries
-                .Where(d => d.Id == deliveryId && d.Status == OutboundDeliveryStatus.Sending)
-                .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
-                        .SetProperty(d => d.AttemptNumber, 0)
-                        .SetProperty(d => d.DateSent, _ => (DateTime?)null)
-                        .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
-                        .SetProperty(d => d.ErrorMessage, _ => (string?)null),
-                    ct));
-        scope.Complete();
+        await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWithContextAsync(async db =>
+                await db.OutboundDeliveries
+                    .Where(d => d.Id == deliveryId && d.Status == OutboundDeliveryStatus.Sending)
+                    .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
+                            .SetProperty(d => d.AttemptNumber, 0)
+                            .SetProperty(d => d.DateSent, _ => (DateTime?)null)
+                            .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
+                            .SetProperty(d => d.ErrorMessage, _ => (string?)null),
+                        ct));
+            scope.Complete();
+        }, logger, $"requeue inline-timed-out webhook delivery {deliveryId}", ct);
     }
 
     private async Task<OutboundDeliveryResult> MarkDeliveryAbandonedAsync(
@@ -1565,26 +1594,29 @@ public class WebhookService(
         CancellationToken ct)
     {
         var truncatedError = Truncate(errorMessage, MaxErrorMessageLength);
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            var delivery = await db.OutboundDeliveries
-                .FirstOrDefaultAsync(d => d.Id == deliveryId, ct);
-
-            if (delivery == null)
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                return false;
-            }
+                var delivery = await db.OutboundDeliveries
+                    .FirstOrDefaultAsync(d => d.Id == deliveryId, ct);
 
-            var now = DateTime.UtcNow;
-            delivery.Status = OutboundDeliveryStatus.Abandoned;
-            delivery.ErrorMessage = truncatedError;
-            delivery.DateCompleted = now;
-            delivery.DateSent ??= now;
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+                if (delivery == null)
+                {
+                    return false;
+                }
+
+                var now = DateTime.UtcNow;
+                delivery.Status = OutboundDeliveryStatus.Abandoned;
+                delivery.ErrorMessage = truncatedError;
+                delivery.DateCompleted = now;
+                delivery.DateSent ??= now;
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }, logger, $"mark webhook delivery {deliveryId} abandoned", ct);
 
         return new OutboundDeliveryResult
         {
@@ -1605,95 +1637,98 @@ public class WebhookService(
         var truncatedError = Truncate(result.ErrorMessage, MaxErrorMessageLength);
         var maxAttempts = Math.Max(1, _settings.MaxRetries);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            var persistedDelivery = await db.OutboundDeliveries
-                .FirstOrDefaultAsync(d => d.Id == delivery.Id, ct);
-
-            if (persistedDelivery == null)
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWithContextAsync<bool>(async db =>
             {
-                return false;
-            }
+                var persistedDelivery = await db.OutboundDeliveries
+                    .FirstOrDefaultAsync(d => d.Id == delivery.Id, ct);
 
-            var subscription = await db.WebhookSubscriptions
-                .FirstOrDefaultAsync(s => s.Id == delivery.ConfigurationId, ct);
-
-            persistedDelivery.TargetUrl = runtimeSubscription.TargetUrl;
-            if (!string.IsNullOrEmpty(truncatedRequestHeaders))
-            {
-                persistedDelivery.RequestHeaders = truncatedRequestHeaders;
-            }
-
-            persistedDelivery.DurationMs = result.DurationMs;
-            persistedDelivery.ResponseStatusCode = result.StatusCode;
-            persistedDelivery.ResponseBody = truncatedBody;
-            persistedDelivery.ResponseHeaders = truncatedResponseHeaders;
-            persistedDelivery.ErrorMessage = truncatedError;
-
-            var now = DateTime.UtcNow;
-            if (result.Success)
-            {
-                persistedDelivery.Status = OutboundDeliveryStatus.Succeeded;
-                persistedDelivery.DateCompleted = now;
-                persistedDelivery.NextRetryUtc = null;
-
-                if (subscription != null)
+                if (persistedDelivery == null)
                 {
-                    subscription.SuccessCount++;
-                    subscription.LastSuccessUtc = now;
-                    subscription.LastErrorMessage = null;
-                    subscription.DateUpdated = now;
+                    return false;
                 }
-            }
-            else
-            {
-                var isTestPing = string.Equals(
-                    persistedDelivery.Topic,
-                    Constants.WebhookTopics.TestPing,
-                    StringComparison.Ordinal);
 
-                if (isTestPing)
+                var subscription = await db.WebhookSubscriptions
+                    .FirstOrDefaultAsync(s => s.Id == delivery.ConfigurationId, ct);
+
+                persistedDelivery.TargetUrl = runtimeSubscription.TargetUrl;
+                if (!string.IsNullOrEmpty(truncatedRequestHeaders))
                 {
-                    // Never automatically retry manual test pings in the background
-                    persistedDelivery.Status = OutboundDeliveryStatus.Failed;
+                    persistedDelivery.RequestHeaders = truncatedRequestHeaders;
+                }
+
+                persistedDelivery.DurationMs = result.DurationMs;
+                persistedDelivery.ResponseStatusCode = result.StatusCode;
+                persistedDelivery.ResponseBody = truncatedBody;
+                persistedDelivery.ResponseHeaders = truncatedResponseHeaders;
+                persistedDelivery.ErrorMessage = truncatedError;
+
+                var now = DateTime.UtcNow;
+                if (result.Success)
+                {
+                    persistedDelivery.Status = OutboundDeliveryStatus.Succeeded;
                     persistedDelivery.DateCompleted = now;
                     persistedDelivery.NextRetryUtc = null;
-                }
-                else if (persistedDelivery.AttemptNumber < maxAttempts)
-                {
-                    var retryDelaySeconds = GetRetryDelaySeconds(persistedDelivery.AttemptNumber);
-                    if (result.RetryAfterSeconds.HasValue)
-                    {
-                        retryDelaySeconds = Math.Clamp(
-                            Math.Max(retryDelaySeconds, result.RetryAfterSeconds.Value),
-                            1,
-                            MaxRetryAfterSeconds);
-                    }
 
-                    persistedDelivery.Status = OutboundDeliveryStatus.Retrying;
-                    persistedDelivery.NextRetryUtc = now.AddSeconds(retryDelaySeconds);
+                    if (subscription != null)
+                    {
+                        subscription.SuccessCount++;
+                        subscription.LastSuccessUtc = now;
+                        subscription.LastErrorMessage = null;
+                        subscription.DateUpdated = now;
+                    }
                 }
                 else
                 {
-                    persistedDelivery.Status = OutboundDeliveryStatus.Abandoned;
-                    persistedDelivery.DateCompleted = now;
-                    persistedDelivery.NextRetryUtc = null;
+                    var isTestPing = string.Equals(
+                        persistedDelivery.Topic,
+                        Constants.WebhookTopics.TestPing,
+                        StringComparison.Ordinal);
+
+                    if (isTestPing)
+                    {
+                        // Never automatically retry manual test pings in the background
+                        persistedDelivery.Status = OutboundDeliveryStatus.Failed;
+                        persistedDelivery.DateCompleted = now;
+                        persistedDelivery.NextRetryUtc = null;
+                    }
+                    else if (persistedDelivery.AttemptNumber < maxAttempts)
+                    {
+                        var retryDelaySeconds = GetRetryDelaySeconds(persistedDelivery.AttemptNumber);
+                        if (result.RetryAfterSeconds.HasValue)
+                        {
+                            retryDelaySeconds = Math.Clamp(
+                                Math.Max(retryDelaySeconds, result.RetryAfterSeconds.Value),
+                                1,
+                                MaxRetryAfterSeconds);
+                        }
+
+                        persistedDelivery.Status = OutboundDeliveryStatus.Retrying;
+                        persistedDelivery.NextRetryUtc = now.AddSeconds(retryDelaySeconds);
+                    }
+                    else
+                    {
+                        persistedDelivery.Status = OutboundDeliveryStatus.Abandoned;
+                        persistedDelivery.DateCompleted = now;
+                        persistedDelivery.NextRetryUtc = null;
+                    }
+
+                    if (subscription != null)
+                    {
+                        subscription.FailureCount++;
+                        subscription.LastFailureUtc = now;
+                        subscription.LastErrorMessage = truncatedError;
+                        subscription.DateUpdated = now;
+                    }
                 }
 
-                if (subscription != null)
-                {
-                    subscription.FailureCount++;
-                    subscription.LastFailureUtc = now;
-                    subscription.LastErrorMessage = truncatedError;
-                    subscription.DateUpdated = now;
-                }
-            }
-
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }, logger, $"persist webhook delivery result {delivery.Id}", ct);
     }
 
     private int ClampTimeoutSeconds(int timeoutSeconds)

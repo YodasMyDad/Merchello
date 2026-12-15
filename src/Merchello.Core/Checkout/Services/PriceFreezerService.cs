@@ -122,6 +122,9 @@ public class PriceFreezerService(
             if (names is { Count: > 0 }) memberGroupNames = names;
         }
 
+        var storePricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? parameters.Basket.PricesIncludeTax;
+        var resolvedResults = new List<ResolvedProductPrice>();
+
         foreach (var item in itemsToThaw)
         {
             if (item.ProductId.HasValue && livePrices.TryGetValue(item.ProductId.Value, out var live))
@@ -143,17 +146,10 @@ public class PriceFreezerService(
                         CustomerSegmentIds = segmentIds,
                         MemberGroupKeys = memberGroupKeys,
                         MemberGroupNames = memberGroupNames,
-                        StorePricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? parameters.Basket.PricesIncludeTax
+                        StorePricesIncludeTax = storePricesIncludeTax
                     }, cancellationToken);
 
-                    if (resolved.MarketId.HasValue || resolved.PriceListId.HasValue)
-                    {
-                        parameters.Basket.MarketId = resolved.MarketId;
-                        parameters.Basket.PricesIncludeTax = resolved.PricesIncludeTax;
-                        var protectedData = parameters.Basket.GetProtectedExtendedData();
-                        protectedData[Constants.ExtendedDataKeys.PricesIncludeTaxOverride] = resolved.PricesIncludeTax ? "true" : "false";
-                        parameters.Basket.SetProtectedExtendedData(protectedData);
-                    }
+                    resolvedResults.Add(resolved);
 
                     if (resolved.IsFixedPresentmentOverride &&
                         string.Equals(resolved.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase))
@@ -205,6 +201,15 @@ public class PriceFreezerService(
             item.FrozenUnitPrice = null;
             item.PriceFrozenAtUtc = null;
             item.DateUpdated = now;
+        }
+
+        if (resolvedResults.Count > 0)
+        {
+            BasketPricingContextHelper.ApplyDeterministicBasketContext(
+                parameters.Basket,
+                resolvedResults,
+                storePricesIncludeTax,
+                allowExplicitCountryReset: false);
         }
 
         return itemsToThaw.Count;

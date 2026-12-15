@@ -615,7 +615,15 @@ public class CheckoutService(
             }
 
             basket.DateUpdated = DateTime.UtcNow;
-            await SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+            try
+            {
+                await SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                logger.LogWarning(ex, "Basket {BasketId} was modified concurrently during GetBasket refresh; reloading latest state.", basket.Id);
+                basket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basket.Id }, cancellationToken) ?? basket;
+            }
         }
 
         // Cache for subsequent calls within this request
@@ -3215,64 +3223,57 @@ public class CheckoutService(
     {
         var basket = parameters.Basket;
         basket.StoreId ??= storeContext?.GetStampStoreId();
-        const int maxRetries = 3;
+        var basketCreated = false;
 
-        for (var attempt = 0; attempt < maxRetries; attempt++)
+        try
         {
-            var basketCreated = false;
-            try
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                using (var scope = efCoreScopeProvider.CreateScope())
+                await scope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    var freshBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basket.Id, cancellationToken);
+                    if (freshBasket != null)
                     {
-                        var freshBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basket.Id, cancellationToken);
-                        if (freshBasket != null)
+                        if (!string.IsNullOrEmpty(freshBasket.ConcurrencyStamp) &&
+                            !string.Equals(freshBasket.ConcurrencyStamp, basket.ConcurrencyStamp, StringComparison.Ordinal))
                         {
-                            db.Entry(freshBasket).CurrentValues.SetValues(basket);
-                            freshBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                            await db.SaveChangesAsync(cancellationToken);
-                            basket.ConcurrencyStamp = freshBasket.ConcurrencyStamp;
+                            throw new DbUpdateConcurrencyException(
+                                $"Basket {basket.Id} was modified concurrently. Expected concurrency stamp '{basket.ConcurrencyStamp}', found '{freshBasket.ConcurrencyStamp}'.");
                         }
-                        else
-                        {
-                            basket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                            db.Baskets.Add(basket);
-                            await db.SaveChangesAsync(cancellationToken);
-                            basketCreated = true;
-                        }
-                        return true;
-                    });
-                    scope.Complete();
-                }
 
-                if (basketCreated)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new BasketCreatedNotification(basket),
-                        cancellationToken);
-                }
-
-                // Update per-request cache
-                if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
-                return;
+                        db.Entry(freshBasket).CurrentValues.SetValues(basket);
+                        freshBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                        await db.SaveChangesAsync(cancellationToken);
+                        basket.ConcurrencyStamp = freshBasket.ConcurrencyStamp;
+                    }
+                    else
+                    {
+                        basket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                        db.Baskets.Add(basket);
+                        await db.SaveChangesAsync(cancellationToken);
+                        basketCreated = true;
+                    }
+                    return true;
+                });
+                scope.Complete();
             }
-            catch (DbUpdateConcurrencyException ex)
+
+            if (basketCreated)
             {
-                if (attempt < maxRetries - 1)
-                {
-                    logger.LogWarning(ex, "Basket {BasketId} was modified concurrently (attempt {Attempt}). Retrying.", basket.Id, attempt + 1);
-                    continue;
-                }
+                await notificationPublisher.PublishAsync(
+                    new BasketCreatedNotification(basket),
+                    cancellationToken);
+            }
 
-                logger.LogError(ex, "Basket {BasketId} concurrency conflict persisted after {MaxRetries} attempts.", basket.Id, maxRetries);
-                throw;
-            }
-            catch (DbUpdateException ex) when (attempt < maxRetries - 1 && !IsTransientSqliteLockException(ex))
-            {
-                logger.LogWarning(ex, "Basket {BasketId} concurrent insert race in SaveBasketAsync (attempt {Attempt}). Retrying.", basket.Id, attempt + 1);
-                continue;
-            }
+            // Update per-request cache
+            if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            // Evict stale per-request cached basket so callers that catch and reload read fresh DB state
+            httpContextAccessor.HttpContext?.Items.Remove(BasketCacheKey);
+            logger.LogWarning(ex, "Basket {BasketId} was modified concurrently in SaveBasketAsync.", basket.Id);
+            throw;
         }
     }
 
@@ -4496,23 +4497,24 @@ public class CheckoutService(
         return (segmentIds, memberGroupKeys, memberGroupNames);
     }
 
-    private async Task ApplyResolvedUnitPriceAsync(
+    private async Task<ResolvedProductPrice?> ApplyResolvedUnitPriceAsync(
         Basket basket,
         LineItem lineItem,
         Products.Models.Product? product,
         string? countryCode,
         CancellationToken ct,
         bool isRefresh = false,
-        bool forceCountryResolution = false)
+        bool forceCountryResolution = false,
+        bool deferBasketContextUpdate = false)
     {
         if (priceResolutionService == null && productPricingResolver == null)
         {
-            return;
+            return null;
         }
 
         if (!lineItem.ProductId.HasValue || lineItem.ProductId.Value == Guid.Empty)
         {
-            return;
+            return null;
         }
 
         var effectiveSettings = await GetEffectiveSettingsAsync(ct);
@@ -4530,74 +4532,89 @@ public class CheckoutService(
             ? null
             : basket.MarketId;
 
-        ResolvedProductPrice resolved;
-        if (productPricingResolver != null)
-        {
-            resolved = await productPricingResolver.ResolveUnitPriceAsync(new ProductPricingResolutionContext
-            {
-                ProductId = lineItem.ProductId.Value,
-                Sku = lineItem.Sku ?? product?.Sku,
-                BasePriceInStoreCurrency = baseStorePrice,
-                CompareAtPriceInStoreCurrency = product?.PreviousPrice,
-                StoreCurrencyCode = storeCurrency,
-                TargetCurrencyCode = targetCurrency,
-                Quantity = Math.Max(1, lineItem.Quantity),
-                CountryCode = resolvedCountry,
-                MarketId = effectiveMarketId,
-                CustomerSegmentIds = segmentIds,
-                MemberGroupKeys = memberGroupKeys,
-                MemberGroupNames = memberGroupNames,
-                StorePricesIncludeTax = effectiveSettings.PricesIncludeTax,
-                CustomProperties = customProps.Count > 0 ? customProps : null
-            }, ct);
-        }
-        else
-        {
-            resolved = await priceResolutionService!.ResolveProductPriceAsync(new PriceResolutionRequest
-            {
-                ProductId = lineItem.ProductId.Value,
-                BasePriceInStoreCurrency = baseStorePrice,
-                CompareAtPriceInStoreCurrency = product?.PreviousPrice,
-                StoreCurrencyCode = storeCurrency,
-                TargetCurrencyCode = targetCurrency,
-                Quantity = Math.Max(1, lineItem.Quantity),
-                CountryCode = resolvedCountry,
-                MarketId = effectiveMarketId,
-                CustomerSegmentIds = segmentIds,
-                MemberGroupKeys = memberGroupKeys,
-                MemberGroupNames = memberGroupNames,
-                StorePricesIncludeTax = effectiveSettings.PricesIncludeTax
-            }, ct);
-        }
+        var resolved = await ResolveUnitPriceCoreAsync(
+            lineItem.ProductId.Value,
+            lineItem.Sku ?? product?.Sku,
+            baseStorePrice,
+            product?.PreviousPrice,
+            storeCurrency,
+            targetCurrency,
+            Math.Max(1, lineItem.Quantity),
+            resolvedCountry,
+            effectiveMarketId,
+            segmentIds,
+            memberGroupKeys,
+            memberGroupNames,
+            effectiveSettings.PricesIncludeTax,
+            customProps,
+            ct);
 
-        if (resolved.MarketId.HasValue || resolved.PriceListId.HasValue)
+        if (!deferBasketContextUpdate)
         {
-            basket.MarketId = resolved.MarketId;
-            basket.PricesIncludeTax = resolved.PricesIncludeTax;
-            var protectedData = basket.GetProtectedExtendedData();
-            protectedData[Constants.ExtendedDataKeys.PricesIncludeTaxOverride] = resolved.PricesIncludeTax ? "true" : "false";
-            basket.SetProtectedExtendedData(protectedData);
-        }
-        else if (!string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh))
-        {
-            basket.MarketId = null;
-            basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
-            var protectedData = basket.GetProtectedExtendedData();
-            if (protectedData.Remove(Constants.ExtendedDataKeys.PricesIncludeTaxOverride))
+            var otherProductItems = basket.LineItems
+                .Where(li => li.Id != lineItem.Id &&
+                             li.LineItemType == LineItemType.Product &&
+                             li.ProductId.HasValue &&
+                             li.ProductId.Value != Guid.Empty)
+                .ToList();
+
+            var hasMixedContextConflict = otherProductItems.Count > 0 &&
+                (resolved.MarketId.HasValue || resolved.PriceListId.HasValue) &&
+                basket.GetProtectedExtendedData().ContainsKey(Constants.ExtendedDataKeys.PricesIncludeTaxOverride) &&
+                basket.PricesIncludeTax != resolved.PricesIncludeTax;
+
+            if (hasMixedContextConflict)
             {
-                basket.SetProtectedExtendedData(protectedData);
+                var allResolved = new List<ResolvedProductPrice> { resolved };
+                var otherIds = otherProductItems.Select(li => li.ProductId!.Value).Distinct().ToList();
+                var otherProducts = (await productService.GetVariantsByIds(otherIds, ct)).ToDictionary(p => p.Id);
+                foreach (var other in otherProductItems)
+                {
+                    otherProducts.TryGetValue(other.ProductId!.Value, out var otherProduct);
+                    var otherProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(other.CustomPropertiesJson);
+                    var otherResolved = await ResolveUnitPriceCoreAsync(
+                        other.ProductId.Value,
+                        other.Sku ?? otherProduct?.Sku,
+                        otherProduct?.Price ?? other.Amount,
+                        otherProduct?.PreviousPrice,
+                        storeCurrency,
+                        targetCurrency,
+                        Math.Max(1, other.Quantity),
+                        resolvedCountry,
+                        effectiveMarketId,
+                        segmentIds,
+                        memberGroupKeys,
+                        memberGroupNames,
+                        effectiveSettings.PricesIncludeTax,
+                        otherProps,
+                        ct);
+                    allResolved.Add(otherResolved);
+                }
+
+                BasketPricingContextHelper.ApplyDeterministicBasketContext(
+                    basket,
+                    allResolved,
+                    effectiveSettings.PricesIncludeTax,
+                    allowExplicitCountryReset: !string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh));
+            }
+            else
+            {
+                BasketPricingContextHelper.ApplyDeterministicBasketContext(
+                    basket,
+                    [resolved],
+                    effectiveSettings.PricesIncludeTax,
+                    allowExplicitCountryReset: !string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh));
             }
         }
 
         if (resolved.IsFixedPresentmentOverride &&
             string.Equals(resolved.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase))
         {
-            lineItem.PresentmentUnitPriceOverride = resolved.UnitPrice;
-            lineItem.PriceListId = resolved.PriceListId;
-            lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
-
             if (string.Equals(storeCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
             {
+                lineItem.PresentmentUnitPriceOverride = resolved.UnitPrice;
+                lineItem.PriceListId = resolved.PriceListId;
+                lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                 lineItem.Amount = resolved.UnitPrice;
             }
             else
@@ -4605,7 +4622,17 @@ public class CheckoutService(
                 var presentmentToStore = await exchangeRateCache.GetRateAsync(targetCurrency, storeCurrency, ct);
                 if (presentmentToStore is > 0m)
                 {
+                    lineItem.PresentmentUnitPriceOverride = resolved.UnitPrice;
+                    lineItem.PriceListId = resolved.PriceListId;
+                    lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                     lineItem.Amount = currencyService.Round(resolved.UnitPrice * presentmentToStore.Value, storeCurrency);
+                }
+                else
+                {
+                    // FX unavailable: clear foreign override fields rather than pairing with unconverted store-currency Amount (S03-03).
+                    lineItem.PresentmentUnitPriceOverride = null;
+                    lineItem.PriceListId = null;
+                    lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
                 }
             }
         }
@@ -4628,6 +4655,63 @@ public class CheckoutService(
                 lineItem.Amount = resolved.UnitPrice;
             }
         }
+
+        return resolved;
+    }
+
+    private Task<ResolvedProductPrice> ResolveUnitPriceCoreAsync(
+        Guid productId,
+        string? sku,
+        decimal baseStorePrice,
+        decimal? compareAtStorePrice,
+        string storeCurrency,
+        string targetCurrency,
+        int quantity,
+        string? resolvedCountry,
+        Guid? effectiveMarketId,
+        IReadOnlyList<Guid>? segmentIds,
+        IReadOnlyList<Guid>? memberGroupKeys,
+        IReadOnlyList<string>? memberGroupNames,
+        bool storePricesIncludeTax,
+        Dictionary<string, string> customProps,
+        CancellationToken ct)
+    {
+        if (productPricingResolver != null)
+        {
+            return productPricingResolver.ResolveUnitPriceAsync(new ProductPricingResolutionContext
+            {
+                ProductId = productId,
+                Sku = sku,
+                BasePriceInStoreCurrency = baseStorePrice,
+                CompareAtPriceInStoreCurrency = compareAtStorePrice,
+                StoreCurrencyCode = storeCurrency,
+                TargetCurrencyCode = targetCurrency,
+                Quantity = quantity,
+                CountryCode = resolvedCountry,
+                MarketId = effectiveMarketId,
+                CustomerSegmentIds = segmentIds,
+                MemberGroupKeys = memberGroupKeys,
+                MemberGroupNames = memberGroupNames,
+                StorePricesIncludeTax = storePricesIncludeTax,
+                CustomProperties = customProps.Count > 0 ? customProps : null
+            }, ct);
+        }
+
+        return priceResolutionService!.ResolveProductPriceAsync(new PriceResolutionRequest
+        {
+            ProductId = productId,
+            BasePriceInStoreCurrency = baseStorePrice,
+            CompareAtPriceInStoreCurrency = compareAtStorePrice,
+            StoreCurrencyCode = storeCurrency,
+            TargetCurrencyCode = targetCurrency,
+            Quantity = quantity,
+            CountryCode = resolvedCountry,
+            MarketId = effectiveMarketId,
+            CustomerSegmentIds = segmentIds,
+            MemberGroupKeys = memberGroupKeys,
+            MemberGroupNames = memberGroupNames,
+            StorePricesIncludeTax = storePricesIncludeTax
+        }, ct);
     }
 
     private static bool IsDraftLockedBasket(Basket? basket) =>
@@ -4852,6 +4936,7 @@ public class CheckoutService(
         }
 
         var products = (await productService.GetVariantsByIds(productIds, ct)).ToDictionary(p => p.Id);
+        var resolvedResults = new List<ResolvedProductPrice>();
         foreach (var li in basket.LineItems.Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue && !li.FrozenUnitPrice.HasValue))
         {
             if (!products.TryGetValue(li.ProductId!.Value, out var product))
@@ -4863,18 +4948,37 @@ public class CheckoutService(
             var prevOverride = li.PresentmentUnitPriceOverride;
             var prevPriceListId = li.PriceListId;
             li.Amount = product.Price;
-            await ApplyResolvedUnitPriceAsync(
+            var resolved = await ApplyResolvedUnitPriceAsync(
                 basket,
                 li,
                 product,
                 basket.ShippingAddress?.CountryCode,
                 ct,
                 isRefresh: true,
-                forceCountryResolution: forceCountryResolution);
+                forceCountryResolution: forceCountryResolution,
+                deferBasketContextUpdate: true);
+            if (resolved != null)
+            {
+                resolvedResults.Add(resolved);
+            }
+
             if (li.Amount != prevAmount || li.PresentmentUnitPriceOverride != prevOverride || li.PriceListId != prevPriceListId)
             {
                 changed = true;
             }
+        }
+
+        if (resolvedResults.Count > 0)
+        {
+            var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+            var resolvedCountry = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+                ? basket.ShippingAddress.CountryCode
+                : effectiveSettings.DefaultShippingCountry;
+            BasketPricingContextHelper.ApplyDeterministicBasketContext(
+                basket,
+                resolvedResults,
+                effectiveSettings.PricesIncludeTax,
+                allowExplicitCountryReset: !string.IsNullOrWhiteSpace(resolvedCountry));
         }
 
         if (basket.MarketId != prevMarketId || basket.PricesIncludeTax != prevPricesIncludeTax)

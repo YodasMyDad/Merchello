@@ -29,10 +29,11 @@ public class FulfilmentCancellationHandler(
 
         var order = notification.Order;
 
-        // Only cancel at 3PL if the order was previously being processed
-        // (i.e., it was submitted to the provider)
-        if (notification.OldStatus != OrderStatus.Processing &&
-            notification.OldStatus != OrderStatus.PartiallyShipped)
+        // Only cancel at 3PL if the order was previously submitted to the provider
+        // (Processing, PartiallyShipped, or OnHold e.g. from a 3PL exception/hold webhook).
+        // Unsubmitted OnHold orders (such as post-purchase upsell holds) have no FulfilmentProviderReference
+        // and are skipped immediately below.
+        if (notification.OldStatus is not (OrderStatus.Processing or OrderStatus.PartiallyShipped or OrderStatus.OnHold))
         {
             return;
         }

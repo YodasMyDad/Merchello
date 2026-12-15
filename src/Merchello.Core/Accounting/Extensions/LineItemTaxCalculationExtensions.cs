@@ -81,6 +81,28 @@ public static class LineItemTaxCalculationExtensions
     }
 
     /// <summary>
+    /// Returns true when a discount line item represents a non-tax-reducing credit
+    /// (e.g., an <c>IPriceAdjuster</c> with <c>Amount &lt; 0 &amp;&amp; !IsTaxable</c>)
+    /// that reduces Discount/AdjustedSubTotal/Total without altering tax calculation (S03-04).
+    /// </summary>
+    public static bool IsNonTaxReducingDiscount(this LineItem discount)
+    {
+        if (discount.LineItemType != LineItemType.Discount ||
+            !discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsNonTaxReducingDiscount, out var raw))
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => false
+        };
+    }
+
+    /// <summary>
     /// Returns true when a discount line item needs after-tax reverse calculation during line-item calculation.
     /// </summary>
     public static bool NeedsAfterTaxReverseCalculation(this LineItem discount)
@@ -88,6 +110,7 @@ public static class LineItemTaxCalculationExtensions
         if (discount.LineItemType != LineItemType.Discount ||
             discount.IsShippingDiscount() ||
             discount.IsPaymentFeeDiscount() ||
+            discount.IsNonTaxReducingDiscount() ||
             discount.IsPreConvertedPromotionalAfterTaxDiscount())
         {
             return false;
@@ -191,7 +214,8 @@ public static class LineItemTaxCalculationExtensions
         var discountItems = allItems
             .Where(li => li.LineItemType == LineItemType.Discount &&
                          !li.IsShippingDiscount() &&
-                         !li.IsPaymentFeeDiscount())
+                         !li.IsPaymentFeeDiscount() &&
+                         !li.IsNonTaxReducingDiscount())
             .ToList();
 
         if (discountItems.Count == 0)

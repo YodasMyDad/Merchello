@@ -800,7 +800,10 @@ public class CustomerPrivacyService(
                 {
                     var dsarDraftOrderIds = await db.DraftOrders.AsNoTracking()
                         .Where(d => d.CustomerId == customer.Id ||
-                                    (d.CustomerId == null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail))
+                                    (d.CustomerId == null && !string.IsNullOrEmpty(normalizedEmail) &&
+                                     ((d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail) ||
+                                      (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedEmail) ||
+                                      (d.ShippingAddress.Email != null && d.ShippingAddress.Email.ToLower() == normalizedEmail))))
                         .Select(d => d.Id)
                         .ToListAsync(ct);
                     var dsarGiftCardIds = giftCards.Select(gc => gc.Id).ToList();
@@ -2901,7 +2904,7 @@ public class CustomerPrivacyService(
         }
     }
 
-    private static List<ReviewPhotoDescriptor> ParseReviewPhotosFallback(string photosJson)
+    internal static List<ReviewPhotoDescriptor> ParseReviewPhotosFallback(string photosJson)
     {
         try
         {
@@ -3178,10 +3181,10 @@ public class CustomerPrivacyService(
         return scrubbed;
     }
 
-    private static string? RedactCustomerTokens(string? input, string originalEmail, string originalFullName) =>
+    internal static string? RedactCustomerTokens(string? input, string originalEmail, string originalFullName) =>
         RedactCustomerTokens(input, string.IsNullOrWhiteSpace(originalEmail) ? [] : [originalEmail], originalFullName);
 
-    private static string? RedactCustomerTokens(string? input, IEnumerable<string> emails, string originalFullName)
+    internal static string? RedactCustomerTokens(string? input, IEnumerable<string> emails, string originalFullName)
     {
         if (string.IsNullOrEmpty(input))
         {
@@ -3219,7 +3222,7 @@ public class CustomerPrivacyService(
         return output;
     }
 
-    private static Dictionary<string, object> ScrubPiiExtendedData(
+    internal static Dictionary<string, object> ScrubPiiExtendedData(
         Dictionary<string, object> extendedData,
         IEnumerable<string> emails,
         string originalFullName)

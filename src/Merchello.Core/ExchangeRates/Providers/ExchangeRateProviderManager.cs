@@ -277,7 +277,8 @@ public class ExchangeRateProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                SettingsJson = globalSetting.SettingsJson,
+                                // Never clone global credentials into a store shadow or override row.
+                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
@@ -298,17 +299,12 @@ public class ExchangeRateProviderManager(
 
                 if (target == null)
                 {
-                    var inheritedGlobal = targetStoreId.HasValue
-                        ? await db.ProviderConfigurations
-                            .OfType<ExchangeRateProviderSetting>()
-                            .AsNoTracking()
-                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
-                        : null;
                     target = new ExchangeRateProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        SettingsJson = inheritedGlobal?.SettingsJson,
+                        // Never clone global credentials into a store shadow or override row.
+                        SettingsJson = null,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow

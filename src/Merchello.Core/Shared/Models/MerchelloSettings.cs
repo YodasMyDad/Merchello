@@ -76,6 +76,12 @@ public class MerchelloSettings
     public StorefrontCookieSettings Cookies { get; set; } = new();
 
     /// <summary>
+    /// Opt-in reverse-proxy forwarded-header settings (<c>Merchello:ReverseProxy</c>)
+    /// so rate limiting and store resolution observe real client IPs behind trusted proxies.
+    /// </summary>
+    public ReverseProxySettings ReverseProxy { get; set; } = new();
+
+    /// <summary>
     /// Default store currency code (ISO 4217), e.g., "GBP", "USD", "EUR".
     /// Used for displaying prices in the admin UI and as the default for transactions.
     /// </summary>

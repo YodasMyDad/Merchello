@@ -201,6 +201,37 @@ public class EmailConfigurationService(
             }
         }
 
+        Guid? targetStoreId;
+        if (parameters.StoreId.HasValue)
+        {
+            if (parameters.StoreId.Value == Guid.Empty)
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Target StoreId must be a non-empty store identifier." });
+                return result;
+            }
+
+            if (storeContext != null && !parameters.StoreId.MatchesStoreScope(storeContext))
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Target StoreId is outside the active store scope." });
+                return result;
+            }
+
+            targetStoreId = parameters.StoreId.Value;
+        }
+        else if (storeContext?.IsAllStoresScope == true)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Cannot create an email configuration in All Stores scope without selecting a specific target store."
+            });
+            return result;
+        }
+        else
+        {
+            targetStoreId = storeContext?.GetStampStoreId();
+        }
+
         var configuration = new EmailConfiguration
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -218,7 +249,7 @@ public class EmailConfigurationService(
             AttachmentAliases = attachmentAliases,
             DateCreated = DateTime.UtcNow,
             DateModified = DateTime.UtcNow,
-            StoreId = storeContext?.GetStampStoreId()
+            StoreId = targetStoreId
         };
 
         using var scope = efCoreScopeProvider.CreateScope();

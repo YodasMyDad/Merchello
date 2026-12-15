@@ -78,6 +78,8 @@ public sealed class SearchSubscriptionsTool(
 
         var metrics = await subscriptionService.GetMetricsAsync(cancellationToken);
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+
         return new
         {
             totalCount = page.TotalItems,
@@ -95,7 +97,7 @@ public sealed class SearchSubscriptionsTool(
             {
                 s.Id,
                 PlanName = MerchelloAIOutputSanitizer.WrapText(s.PlanName),
-                CustomerEmail = MerchelloAIOutputSanitizer.RedactText(s.CustomerEmail),
+                CustomerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(s.CustomerEmail, canReadCustomerPii),
                 status = s.StatusLabel,
                 s.PaymentProviderAlias,
                 interval = $"{s.BillingIntervalCount} {s.BillingInterval}",

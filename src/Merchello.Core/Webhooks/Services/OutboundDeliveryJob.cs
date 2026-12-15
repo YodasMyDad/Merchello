@@ -77,11 +77,9 @@ public class OutboundDeliveryJob(
                 }
                 else if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(OutboundDeliveryJob)))
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => ProcessPendingRetriesAsync(stoppingToken),
-                        logger,
-                        "outbound delivery retry processing",
-                        stoppingToken);
+                    // Never wrap external email/webhook network delivery batches in a whole-job SQLite retry;
+                    // individual DB claim and persistence steps inside EmailService/WebhookService handle SQLite retries locally.
+                    await ProcessPendingRetriesAsync(stoppingToken);
 
                     if (DateTime.UtcNow - _lastCleanupUtc >= CleanupInterval)
                     {
@@ -150,10 +148,6 @@ public class OutboundDeliveryJob(
                 {
                     throw;
                 }
-                catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-                {
-                    throw;
-                }
                 catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
                 {
                     logger.LogError(ex, "Error processing pending webhook delivery retries");
@@ -168,10 +162,6 @@ public class OutboundDeliveryJob(
                         await emailService.ProcessPendingRetriesAsync(ct);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
                     {
                         throw;
                     }

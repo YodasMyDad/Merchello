@@ -1804,4 +1804,36 @@ public class SubscriptionService(
         };
         return dto;
     }
+
+    public async Task<bool> IsSubscriptionInActiveStoreAsync(
+        string paymentProviderAlias,
+        string providerSubscriptionId,
+        CancellationToken ct = default)
+    {
+        if (storeContext == null || storeContext.IsAllStoresScope ||
+            string.IsNullOrWhiteSpace(paymentProviderAlias) ||
+            string.IsNullOrWhiteSpace(providerSubscriptionId))
+        {
+            return true;
+        }
+
+        var alias = paymentProviderAlias.Trim().ToLowerInvariant();
+        var subId = providerSubscriptionId.Trim();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var subStoreRow = await scope.ExecuteWithContextAsync(async db =>
+            await db.Subscriptions
+                .AsNoTracking()
+                .Where(s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == subId)
+                .Select(s => new { s.Id, s.StoreId })
+                .FirstOrDefaultAsync(ct));
+        scope.Complete();
+
+        if (subStoreRow == null)
+        {
+            return true;
+        }
+
+        return subStoreRow.StoreId.MatchesStoreScope(storeContext);
+    }
 }
