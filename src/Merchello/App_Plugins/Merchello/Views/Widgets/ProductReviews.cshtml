@@ -1,0 +1,12 @@
+@model MerchelloProductReviewsViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/product-reviews.js"></script>
+}
+<merchello-product-reviews class="@Model.CssClass"
+                           product-root-id="@Model.ProductRootId"
+                           product-id="@Model.ProductId"
+                           api-base="@Model.ApiBase"
+                           page-size="@Model.PageSize"
+                           store-key="@Model.StoreKey"
+                           culture="@Model.Culture"></merchello-product-reviews>

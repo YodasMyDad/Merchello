@@ -23,6 +23,8 @@ export const MERCHELLO_PERMISSIONS = {
   settingsRead: "Merchello.Settings.Read",
   settingsWrite: "Merchello.Settings.Write",
   providersManage: "Merchello.Providers.Manage",
+  reviewsRead: "Merchello.Reviews.Read",
+  reviewsWrite: "Merchello.Reviews.Write",
 } as const;
 
 export type MerchelloPermissionVerb = (typeof MERCHELLO_PERMISSIONS)[keyof typeof MERCHELLO_PERMISSIONS];

@@ -155,6 +155,9 @@ export function resolveStorefrontLocalizationBase(apiBase: string): string {
   if (/\/storefront\/catalog$/i.test(base)) {
     return base.replace(/\/catalog$/i, "");
   }
+  if (/\/storefront\/reviews$/i.test(base)) {
+    return base.replace(/\/reviews$/i, "");
+  }
   if (/\/account$/i.test(base)) {
     return base.replace(/\/account$/i, "/storefront");
   }

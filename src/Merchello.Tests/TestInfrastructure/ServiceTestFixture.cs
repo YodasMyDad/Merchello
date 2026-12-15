@@ -110,6 +110,12 @@ using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Reporting.Services;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Reviews.Dtos;
+using Merchello.Core.Reviews.Factories;
+using Merchello.Core.Reviews.Providers;
+using Merchello.Core.Reviews.Providers.Interfaces;
+using Merchello.Core.Reviews.Services;
+using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -587,12 +593,30 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IImportSourceAdapter, MerchelloExtendedCsvSourceAdapter>();
         services.AddScoped<IImportSourceAdapter, GenericCsvSourceAdapter>();
         services.AddScoped<IImportSourceAdapter, ShopifyAdminApiSourceAdapter>();
+        services.AddScoped<IImportSourceAdapter, ReviewsCsvSourceAdapter>();
         services.AddScoped<IDataSyncEntityProcessor, ProductDataSyncProcessor>();
         services.AddScoped<IDataSyncEntityProcessor, InventoryDataSyncProcessor>();
         services.AddScoped<IDataSyncEntityProcessor, CustomerDataSyncProcessor>();
         services.AddScoped<IDataSyncEntityProcessor, OrderDataSyncProcessor>();
         services.AddScoped<IDataSyncEntityProcessor, ShippingDataSyncProcessor>();
+        services.AddScoped<IDataSyncEntityProcessor, ReviewDataSyncProcessor>();
         services.AddScoped<IDataSyncService, DataSyncService>();
+
+        // Reviews subsystem
+        services.AddSingleton<IProviderSettingsProtector, PassthroughProviderSettingsProtector>();
+        var mediaUrlResolverMock = new Mock<IMediaUrlResolver>();
+        mediaUrlResolverMock
+            .Setup(x => x.ResolveMediaUrl(It.IsAny<Guid?>()))
+            .Returns((Guid? key) => key.HasValue ? $"/media/{key.Value:N}.jpg" : null);
+        mediaUrlResolverMock
+            .Setup(x => x.ResolveMediaUrl(It.IsAny<string?>()))
+            .Returns((string? key) => string.IsNullOrWhiteSpace(key) ? null : key.StartsWith('/') ? key : $"/media/{key}.jpg");
+        services.AddSingleton(mediaUrlResolverMock.Object);
+        services.AddSingleton<ReviewFactory>();
+        services.AddScoped<IReviewPhotoService, ReviewPhotoService>();
+        services.AddScoped<IReviewProviderManager, ReviewProviderManager>();
+        services.AddScoped<IReviewService, ReviewService>();
+        services.AddScoped<IDsarExportContributor, ReviewsDsarExportContributor>();
 
         // Additional services
         services.AddScoped<ILineItemService, LineItemService>();
@@ -1114,6 +1138,10 @@ public class ServiceTestFixture : IDisposable
         // Clear session state
         _mockHttpContextAccessor.ClearSession();
         ResetStoreContext();
+
+        // Refresh review provider manager cache so provider configurations never leak between tests
+        var reviewProviderManager = _rootTestScope?.ServiceProvider.GetService<IReviewProviderManager>();
+        reviewProviderManager?.RefreshCache();
     }
 
     private void ResetStoreContext()
@@ -1183,6 +1211,30 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<IEnumerable<string>?>(),
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<List<Guid>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<ReviewSummaryDto>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<ReviewSummaryDto>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<ProductReviewPageDto>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<ProductReviewPageDto>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<StoreReviewCarouselDto>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<StoreReviewCarouselDto>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
             .Setup(x => x.GetOrCreateAsync(
                 It.IsAny<string>(),

@@ -3,6 +3,7 @@ using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Services;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ProductSync.Services;
+using Merchello.Core.Reviews.Providers.BuiltIn;
 using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.DependencyInjection;
@@ -254,6 +255,27 @@ internal static partial class MerchelloBuilderExtensions
         {
             client.Timeout = TimeSpan.FromSeconds(30);
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateMetadataSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient(ReviewsIoReviewProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-Reviews/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient(TrustpilotReviewProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-Reviews/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient(FeefoReviewProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-Reviews/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
             DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
 
         return builder;

@@ -46,7 +46,8 @@
     "notificationHandlers": "Obsluha oznámení",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Tester toku UCP"
+    "settingsUcpFlowTesterHeadline": "Tester toku UCP",
+    "reviews": "Recenze"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Oprávnění Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Spravovat poskytovatele a přihlašovací údaje",
     "providersManageDescription": "Konfigurace poskytovatelů plateb, dopravy, daní, expedice, směnných kurzů a vyhledávání adres a API přístupových údajů.",
     "refundCapLabel": "Limit vrácení platby",
-    "refundCapDescription": "Volitelné omezení maximální částky vrácení platby (v měně obchodu), kterou mohou členové této skupiny zpracovat."
+    "refundCapDescription": "Volitelné omezení maximální částky vrácení platby (v měně obchodu), kterou mohou členové této skupiny zpracovat.",
+    "reviewsReadLabel": "Zobrazit recenze",
+    "reviewsReadDescription": "Zobrazit recenze produktů, hodnocení, fronty moderování a exporty recenzí.",
+    "reviewsWriteLabel": "Moderovat a spravovat recenze",
+    "reviewsWriteDescription": "Schvalovat, zamítat, označovat jako spam, odpovídat, mazat a importovat recenze produktů."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Katalog Merchello (čtení)",

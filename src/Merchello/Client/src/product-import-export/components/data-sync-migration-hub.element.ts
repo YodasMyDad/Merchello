@@ -59,6 +59,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
       MERCHELLO_PERMISSIONS.customersWrite,
       MERCHELLO_PERMISSIONS.ordersWrite,
       MERCHELLO_PERMISSIONS.settingsWrite,
+      MERCHELLO_PERMISSIONS.reviewsWrite,
     ]);
   }
 
@@ -468,6 +469,14 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
                   this,
                   "merchelloImportExport_checklistShippingBody",
                   "Shopify does not export shipping to CSV — use Direct Shopify Admin API Pull (read_shipping scope) to pull zones & rates automatically, or download and edit the Shipping CSV template.",
+                )}
+              </li>
+              <li>
+                <strong>${localizeTerm(this, "merchelloImportExport_checklistReviewsTitle", "6. Product Reviews CSV:")}</strong>
+                ${localizeTerm(
+                  this,
+                  "merchelloImportExport_checklistReviewsBody",
+                  "Export reviews from Judge.me, REVIEWS.io, Feefo, or Trustpilot as CSV. Merchello auto-detects columns, links products by handle or SKU, cross-matches verified buyers against imported orders, and downloads customer review photos locally.",
                 )}
               </li>
             </ul>

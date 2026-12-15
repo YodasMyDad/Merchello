@@ -76,7 +76,9 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.DataSyncRuns),
         nameof(MerchelloDbContext.DataSyncIssues),
         nameof(MerchelloDbContext.DataSyncRunRecords),
-        nameof(MerchelloDbContext.McpActionProposals)
+        nameof(MerchelloDbContext.McpActionProposals),
+        nameof(MerchelloDbContext.ProductReviews),
+        nameof(MerchelloDbContext.ReviewInvitations)
     };
 
     /// <summary>
@@ -137,12 +139,14 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.McpOAuthAuthorizationCodes),
         nameof(MerchelloDbContext.McpOAuthGrants),
         nameof(MerchelloDbContext.McpApiKeys),
+        nameof(MerchelloDbContext.ReviewVotes),
 
         // Mapped without a DbSet: provider settings and many-to-many join entities (catalog/configuration only)
         "AddressLookupProviderSetting",
         "ExchangeRateProviderSetting",
         "FulfilmentProviderConfiguration",
         "PaymentProviderSetting",
+        "ReviewProviderSetting",
         "ShippingProviderConfiguration",
         "TaxProviderSetting",
         "ProductShippingOption",
@@ -289,10 +293,12 @@ public class GdprTableClassificationCompletenessTests
         ["Orders"] = "CancellationReason CustomPropertiesJson ExtendedData FulfilmentErrorMessage FulfilmentProviderReference InternalNotes ProtectedExtendedDataJson ShippingProviderKey ShippingServiceCode ShippingServiceName",
         ["OutboundDeliveries"] = "EmailBody EmailFrom EmailRecipients EmailSubject EntityType ErrorMessage ExtendedData RequestBody RequestHeaders ResponseBody ResponseHeaders TargetUrl Topic",
         ["Payments"] = "CurrencyCode Description DisputeReason DisputeStatus FraudResponse IdempotencyKey PaymentMethod PaymentProviderAlias RefundReason RiskScoreSource SettlementCurrencyCode SettlementExchangeRateSource TransactionId WebhookEventId",
+        ["ProductReviews"] = "AuthorEmail AuthorName Body ExtendedData ExternalReviewId MerchantReply MerchantReplyAuthorName PhotosJson ReviewerLocation SourceProvider Title VariantSummary",
         ["ProtocolIdempotencyRecords"] = "AgentId CompositeKeyHash HttpMethod IdempotencyKey Protocol RequestBodyHash RequestPath ResponseBody ResponseContentType State",
         ["ProtocolSessions"] = "AgentId ConcurrencyStamp ProfileUri Protocol SessionType StateJson Status",
         ["ReturnLineItems"] = "CustomerComments Name Sku",
         ["Returns"] = "ApprovedBy Carrier CurrencyCode CustomerNotes ExtendedData RejectionReason RmaNumber StaffNotes TrackingNumber",
+        ["ReviewInvitations"] = "CustomerEmail CustomerName ExternalReferenceId LastError ProductItemsJson ProviderAlias TokenHash",
         ["SavedPaymentMethods"] = "BillingEmail BillingName CardBrand ConsentIpAddress DisplayLabel ExtendedData Last4 MethodType ProviderAlias ProviderCustomerId ProviderMethodId",
         ["Shipments"] = "Address Carrier ExtendedData LineItems ProviderShipmentId TrackingNumber TrackingUrl",
         ["Subscriptions"] = "CancellationReason CurrencyCode ExtendedData PaymentProviderAlias PlanName ProviderCustomerId ProviderPlanId ProviderSubscriptionId",

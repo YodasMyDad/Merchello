@@ -79,6 +79,9 @@ public class DataSyncValidator(
             case DataSyncEntityType.Shipping:
                 distinctEntities = await ValidateShippingAsync(mappedRows, importOptions, issues, cancellationToken);
                 break;
+            case DataSyncEntityType.Reviews:
+                distinctEntities = ValidateReviews(mappedRows, issues);
+                break;
         }
 
         var errorRows = issues
@@ -146,6 +149,7 @@ public class DataSyncValidator(
             DataSyncEntityType.Customers => await BuildCustomersPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Orders => await BuildOrdersPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Shipping => await BuildShippingPreviewAsync(mappedRows, importOptions, cancellationToken),
+            DataSyncEntityType.Reviews => await BuildReviewsPreviewAsync(mappedRows, importOptions, cancellationToken),
             _ => new DataSyncDryRunPreviewDto { EntityType = entityType }
         };
     }
@@ -1373,6 +1377,218 @@ public class DataSyncValidator(
         preview.HistoricalSafetyGuarantees.Add("Existing postcode rules and delivery-date schedules on updated shipping options are preserved.");
         preview.HistoricalSafetyGuarantees.Add("Shipping quote cache is invalidated automatically after import so checkout rates update immediately.");
         preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') removes newly created shipping options (skipping any already used by orders).");
+
+        return preview;
+    }
+
+    private static int ValidateReviews(
+        List<DataSyncMappedRow> rows,
+        List<DataSyncIssueDto> issues)
+    {
+        var validCount = 0;
+        var missingProductRefCount = 0;
+        var spamOrHiddenCount = 0;
+
+        foreach (var row in rows)
+        {
+            var rating = row.GetInt("Rating");
+            if (!rating.HasValue || rating.Value is < 1 or > 5)
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_review_rating",
+                    "Rating must be an integer between 1 and 5.",
+                    rowNumber: row.RowNumber, field: "Rating", rawValue: row.Get("Rating"));
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(row.Get("Body")) && string.IsNullOrWhiteSpace(row.Get("Title")))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "empty_review_body",
+                    "Review row has no body or title and will be skipped.",
+                    rowNumber: row.RowNumber, field: "Body");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(row.Get("ProductHandle")) &&
+                string.IsNullOrWhiteSpace(row.Get("ProductSku")) &&
+                string.IsNullOrWhiteSpace(row.Get("ExternalProductId")))
+            {
+                missingProductRefCount++;
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "missing_review_product_identifier",
+                    "Row has no ProductHandle, ProductSku, or ExternalProductId and cannot be linked to a product.",
+                    rowNumber: row.RowNumber, field: "ProductHandle");
+                continue;
+            }
+
+            var status = Processors.ReviewDataSyncProcessor.ResolveReviewStatus(row.Get("Curated"), row.Get("Status"));
+            if (status is Reviews.Models.ReviewStatus.Spam or Reviews.Models.ReviewStatus.Rejected)
+            {
+                spamOrHiddenCount++;
+            }
+
+            validCount++;
+        }
+
+        if (spamOrHiddenCount > 0)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Info, DataSyncStage.Validation, "quarantined_reviews_detected",
+                $"{spamOrHiddenCount} spam, hidden, or archived review(s) will be imported as quarantined (never auto-published).");
+        }
+
+        return validCount;
+    }
+
+    private async Task<DataSyncDryRunPreviewDto> BuildReviewsPreviewAsync(
+        List<DataSyncMappedRow> rows,
+        DataSyncImportOptionsDto importOptions,
+        CancellationToken cancellationToken)
+    {
+        var preview = new DataSyncDryRunPreviewDto
+        {
+            EntityType = DataSyncEntityType.Reviews
+        };
+
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+
+        HashSet<string> knownHandles = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> knownSkus = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> existingExternalIds = new(StringComparer.OrdinalIgnoreCase);
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var rootQuery = db.RootProducts.AsNoTracking();
+                if (allowedProductRootIds != null)
+                {
+                    rootQuery = allowedProductRootIds.Count == 0
+                        ? rootQuery.Where(_ => false)
+                        : rootQuery.Where(r => allowedProductRootIds.Contains(r.Id));
+                }
+
+                var roots = await rootQuery
+                    .Select(r => new
+                    {
+                        r.RootUrl,
+                        r.ExtendedData,
+                        Skus = r.Products.Select(p => p.Sku).ToList()
+                    })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var root in roots)
+                {
+                    if (!string.IsNullOrWhiteSpace(root.RootUrl))
+                    {
+                        knownHandles.Add(Processors.ReviewDataSyncProcessor.NormalizeHandle(root.RootUrl));
+                    }
+
+                    if (root.ExtendedData != null &&
+                        root.ExtendedData.TryGetValue("Shopify:Handle", out var sh))
+                    {
+                        var val = sh?.UnwrapJsonElement()?.ToString();
+                        if (!string.IsNullOrWhiteSpace(val))
+                        {
+                            knownHandles.Add(Processors.ReviewDataSyncProcessor.NormalizeHandle(val));
+                        }
+                    }
+
+                    foreach (var sku in root.Skus)
+                    {
+                        if (!string.IsNullOrWhiteSpace(sku))
+                        {
+                            knownSkus.Add(sku.Trim());
+                        }
+                    }
+                }
+
+                var extIds = await db.ProductReviews
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .Where(r => r.ExternalReviewId != null)
+                    .Select(r => r.ExternalReviewId!)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var id in extIds)
+                {
+                    existingExternalIds.Add(id);
+                }
+
+                return true;
+            });
+            scope.Complete();
+        }
+
+        var unmatchedProducts = 0;
+        var photoUrlCount = 0;
+        var spamCount = 0;
+
+        foreach (var row in rows)
+        {
+            var rating = row.GetInt("Rating");
+            if (!rating.HasValue || rating.Value is < 1 or > 5)
+            {
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            var handle = Processors.ReviewDataSyncProcessor.NormalizeHandle(row.Get("ProductHandle"));
+            var sku = row.Get("ProductSku")?.Trim();
+            var matched = (!string.IsNullOrEmpty(handle) && knownHandles.Contains(handle)) ||
+                          (!string.IsNullOrEmpty(sku) && knownSkus.Contains(sku));
+
+            if (!matched)
+            {
+                unmatchedProducts++;
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            photoUrlCount += Processors.ReviewDataSyncProcessor.SplitPictureUrls(row.Get("PictureUrls")).Count;
+
+            var status = Processors.ReviewDataSyncProcessor.ResolveReviewStatus(row.Get("Curated"), row.Get("Status"));
+            if (status is Reviews.Models.ReviewStatus.Spam or Reviews.Models.ReviewStatus.Rejected)
+            {
+                spamCount++;
+            }
+
+            var extId = row.Get("ExternalReviewId")?.Trim();
+            if (!string.IsNullOrWhiteSpace(extId) && existingExternalIds.Contains(extId))
+            {
+                if (importOptions.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                {
+                    preview.WillSkipCount++;
+                }
+                else
+                {
+                    preview.WillUpdateCount++;
+                }
+            }
+            else
+            {
+                preview.WillCreateCount++;
+            }
+        }
+
+        if (unmatchedProducts > 0)
+        {
+            preview.Warnings.Add($"{unmatchedProducts} review(s) did not match any existing product handle or SKU and will be skipped.");
+        }
+
+        if (spamCount > 0)
+        {
+            preview.Warnings.Add($"{spamCount} spam/hidden/archived review(s) will be quarantined and never published on the storefront.");
+        }
+
+        if (photoUrlCount > 0)
+        {
+            preview.HistoricalSafetyGuarantees.Add(
+                importOptions.LocalizeReviewPhotos
+                    ? $"{photoUrlCount} customer review photo(s) will be downloaded & localized into Umbraco Media (SSRF-validated)."
+                    : $"{photoUrlCount} customer review photo URL(s) will be referenced externally (enable photo localization to copy off third-party CDNs).");
+        }
+
+        preview.HistoricalSafetyGuarantees.Add("IP address columns (such as Judge.me ip_address) are explicitly ignored and never stored.");
+        preview.HistoricalSafetyGuarantees.Add("Reviewer emails are cross-matched against imported Merchello orders to preserve Verified Buyer badges.");
+        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') cleanly removes newly imported reviews and refreshes storefront rating caches.");
 
         return preview;
     }

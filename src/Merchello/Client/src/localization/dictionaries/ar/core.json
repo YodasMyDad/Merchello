@@ -46,7 +46,8 @@
     "notificationHandlers": "معالجات الإشعارات",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "بروتوكول التجارة الشامل (UCP)",
-    "settingsUcpFlowTesterHeadline": "أداة اختبار تدفق UCP"
+    "settingsUcpFlowTesterHeadline": "أداة اختبار تدفق UCP",
+    "reviews": "المراجعات"
   },
   "user": {
     "permissionsEntityGroup_merchello": "أذونات Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "إدارة المزودين وبيانات الاعتماد",
     "providersManageDescription": "تهيئة مزودي الدفع والشحن والضريبة وتنفيذ الطلبات وأسعار الصرف والبحث عن العناوين وبيانات اعتماد API.",
     "refundCapLabel": "الحد الأقصى للاسترداد",
-    "refundCapDescription": "تحديد الحد الأقصى اختيارياً لمبلغ الاسترداد (بعملة المتجر) الذي يمكن لأعضاء هذه المجموعة معالجته."
+    "refundCapDescription": "تحديد الحد الأقصى اختيارياً لمبلغ الاسترداد (بعملة المتجر) الذي يمكن لأعضاء هذه المجموعة معالجته.",
+    "reviewsReadLabel": "عرض المراجعات",
+    "reviewsReadDescription": "عرض مراجعات المنتجات والتقييمات وقوائم الإشراف وتصديرات المراجعات.",
+    "reviewsWriteLabel": "الإشراف على المراجعات وإدارتها",
+    "reviewsWriteDescription": "الموافقة على مراجعات المنتجات أو رفضها أو تمييزها كرسائل غير مرغوب فيها أو الرد عليها أو حذفها أو استيرادها."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "كتالوج Merchello (قراءة)",

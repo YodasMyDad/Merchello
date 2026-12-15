@@ -46,7 +46,8 @@
     "notificationHandlers": "Procesatoare de notificări",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Instrument de testare a fluxului UCP"
+    "settingsUcpFlowTesterHeadline": "Instrument de testare a fluxului UCP",
+    "reviews": "Recenzii"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Permisiuni Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Gestionare furnizori de servicii și acreditări",
     "providersManageDescription": "Configurează furnizorii de plăți, livrare, taxe, onorare comenzi, cursuri de schimb și căutare adrese, precum și acreditările API.",
     "refundCapLabel": "Plafon de rambursare",
-    "refundCapDescription": "Limitează opțional suma maximă de rambursare (în moneda magazinului) pe care o pot procesa membrii acestui grup."
+    "refundCapDescription": "Limitează opțional suma maximă de rambursare (în moneda magazinului) pe care o pot procesa membrii acestui grup.",
+    "reviewsReadLabel": "Vizualizare recenzii",
+    "reviewsReadDescription": "Vizualizați recenziile produselor, evaluările, cozile de moderare și exporturile de recenzii.",
+    "reviewsWriteLabel": "Moderare și gestionare recenzii",
+    "reviewsWriteDescription": "Aprobați, respingeți, marcați ca spam, răspundeți, ștergeți și importați recenzii de produse."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Catalog Merchello (Citire)",

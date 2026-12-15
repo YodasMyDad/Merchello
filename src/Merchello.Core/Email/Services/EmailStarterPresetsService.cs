@@ -155,7 +155,21 @@ public class EmailStarterPresetsService(
             TemplatePath: "AbandonedCartFinal.cshtml",
             ToExpression: "{{customerEmail}}",
             SubjectExpression: "Final reminder: Your saved cart expires soon",
-            Description: "Final recovery email sent before the recovery link expires.")
+            Description: "Final recovery email sent before the recovery link expires."),
+        new(
+            Name: "Product Review Request",
+            Topic: Constants.EmailTopics.ReviewRequest,
+            TemplatePath: "ReviewRequest.cshtml",
+            ToExpression: "{{customerEmail}}",
+            SubjectExpression: "How are you enjoying your order from {{store.name}}?",
+            Description: "Invites verified buyers to rate and review items from their recent order."),
+        new(
+            Name: "Product Review Reminder",
+            Topic: Constants.EmailTopics.ReviewReminder,
+            TemplatePath: "ReviewRequest.cshtml",
+            ToExpression: "{{customerEmail}}",
+            SubjectExpression: "Quick reminder: share a review of your {{store.name}} order",
+            Description: "Follow-up reminder email sent once if the buyer has not yet reviewed their order.")
     ];
 
     public IReadOnlyList<EmailStarterPresetDefinition> GetStarterPresets() => Presets;

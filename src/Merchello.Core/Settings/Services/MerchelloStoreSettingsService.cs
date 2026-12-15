@@ -116,6 +116,7 @@ public class MerchelloStoreSettingsService(
         var policiesSection = store.Policies ?? new MerchelloStorePoliciesSettings();
         var ucpSection = store.Ucp ?? new MerchelloStoreUcpSettings();
         var mcpSection = store.Mcp ?? new MerchelloStoreMcpSettings();
+        var reviewsSection = store.Reviews ?? new MerchelloStoreReviewsSettings();
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
             policiesSection.TermsUrl,
@@ -228,7 +229,8 @@ public class MerchelloStoreSettingsService(
             Protocols = effectiveProtocols,
             Policies = runtimePolicies,
             Ucp = runtimeUcp,
-            Mcp = CloneMcpSettings(mcpSection)
+            Mcp = CloneMcpSettings(mcpSection),
+            Reviews = CloneReviewsSettings(reviewsSection)
         };
 
         RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
@@ -1027,6 +1029,7 @@ public class MerchelloStoreSettingsService(
         var theme = email.Theme ?? new MerchelloStoreEmailThemeSettings();
         var ucp = store.Ucp;
         var mcp = store.Mcp ?? new MerchelloStoreMcpSettings();
+        var reviews = store.Reviews ?? new MerchelloStoreReviewsSettings();
         var effectiveProtocols = BuildEffectiveProtocolSettings(protocolOptions?.CurrentValue, ucp);
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
@@ -1172,6 +1175,24 @@ public class MerchelloStoreSettingsService(
                 DailyToolCallQuota = mcp.DailyToolCallQuota > 0 ? mcp.DailyToolCallQuota : 2000,
                 DefaultRateLimitPerMinute = mcp.DefaultRateLimitPerMinute > 0 ? mcp.DefaultRateLimitPerMinute : 60,
                 AllowedScopes = mcp.AllowedScopes is { Count: > 0 } ? [.. mcp.AllowedScopes] : []
+            },
+            Reviews = new StoreConfigurationReviewsDto
+            {
+                Enabled = reviews.Enabled,
+                AutoApproveVerified = reviews.AutoApproveVerified,
+                AutoApproveUnverified = reviews.AutoApproveUnverified,
+                AllowGuestReviews = reviews.AllowGuestReviews,
+                RequireVerifiedToReview = reviews.RequireVerifiedToReview,
+                AllowPhotoUploads = reviews.AllowPhotoUploads,
+                MaxPhotosPerReview = Math.Clamp(reviews.MaxPhotosPerReview, 0, 10),
+                MaxPhotoSizeMb = Math.Clamp(reviews.MaxPhotoSizeMb, 1, 20),
+                EnableReviewInvitations = reviews.EnableReviewInvitations,
+                InvitationTrigger = reviews.InvitationTrigger,
+                InvitationDelayDays = Math.Clamp(reviews.InvitationDelayDays, 0, 90),
+                SendReminderEmail = reviews.SendReminderEmail,
+                ReminderDelayDays = Math.Clamp(reviews.ReminderDelayDays, 1, 90),
+                RequireMarketingConsent = reviews.RequireMarketingConsent,
+                DefaultSort = reviews.DefaultSort
             }
         };
     }
@@ -1489,6 +1510,30 @@ public class MerchelloStoreSettingsService(
                 {
                     result.AddErrorMessage($"Unknown MCP scope(s): {string.Join(", ", invalidScopes)}.");
                 }
+            }
+        }
+
+        var reviews = configuration.Reviews;
+        if (reviews != null)
+        {
+            if (reviews.MaxPhotosPerReview is < 0 or > 10)
+            {
+                result.AddErrorMessage("Maximum photos per review must be between 0 and 10.");
+            }
+
+            if (reviews.MaxPhotoSizeMb is < 1 or > 20)
+            {
+                result.AddErrorMessage("Maximum review photo size must be between 1 and 20 MB.");
+            }
+
+            if (reviews.InvitationDelayDays is < 0 or > 90)
+            {
+                result.AddErrorMessage("Review invitation delay must be between 0 and 90 days.");
+            }
+
+            if (reviews.ReminderDelayDays is < 1 or > 90)
+            {
+                result.AddErrorMessage("Review reminder delay must be between 1 and 90 days.");
             }
         }
     }
@@ -1846,6 +1891,28 @@ public class MerchelloStoreSettingsService(
                 AllowedScopes = [.. validScopes]
             };
         }
+
+        if (configuration.Reviews != null)
+        {
+            store.Reviews = new MerchelloStoreReviewsSettings
+            {
+                Enabled = configuration.Reviews.Enabled,
+                AutoApproveVerified = configuration.Reviews.AutoApproveVerified,
+                AutoApproveUnverified = configuration.Reviews.AutoApproveUnverified,
+                AllowGuestReviews = configuration.Reviews.AllowGuestReviews,
+                RequireVerifiedToReview = configuration.Reviews.RequireVerifiedToReview,
+                AllowPhotoUploads = configuration.Reviews.AllowPhotoUploads,
+                MaxPhotosPerReview = Math.Clamp(configuration.Reviews.MaxPhotosPerReview, 0, 10),
+                MaxPhotoSizeMb = Math.Clamp(configuration.Reviews.MaxPhotoSizeMb, 1, 20),
+                EnableReviewInvitations = configuration.Reviews.EnableReviewInvitations,
+                InvitationTrigger = configuration.Reviews.InvitationTrigger,
+                InvitationDelayDays = Math.Clamp(configuration.Reviews.InvitationDelayDays, 0, 90),
+                SendReminderEmail = configuration.Reviews.SendReminderEmail,
+                ReminderDelayDays = Math.Clamp(configuration.Reviews.ReminderDelayDays, 1, 90),
+                RequireMarketingConsent = configuration.Reviews.RequireMarketingConsent,
+                DefaultSort = configuration.Reviews.DefaultSort
+            };
+        }
     }
 
     private static LogoPosition ParseLogoPosition(string? value)
@@ -2140,6 +2207,33 @@ public class MerchelloStoreSettingsService(
         };
     }
 
+    private static MerchelloStoreReviewsSettings CloneReviewsSettings(MerchelloStoreReviewsSettings? source)
+    {
+        if (source == null)
+        {
+            return new MerchelloStoreReviewsSettings();
+        }
+
+        return new MerchelloStoreReviewsSettings
+        {
+            Enabled = source.Enabled,
+            AutoApproveVerified = source.AutoApproveVerified,
+            AutoApproveUnverified = source.AutoApproveUnverified,
+            AllowGuestReviews = source.AllowGuestReviews,
+            RequireVerifiedToReview = source.RequireVerifiedToReview,
+            AllowPhotoUploads = source.AllowPhotoUploads,
+            MaxPhotosPerReview = Math.Clamp(source.MaxPhotosPerReview, 0, 10),
+            MaxPhotoSizeMb = Math.Clamp(source.MaxPhotoSizeMb, 1, 20),
+            EnableReviewInvitations = source.EnableReviewInvitations,
+            InvitationTrigger = source.InvitationTrigger,
+            InvitationDelayDays = Math.Clamp(source.InvitationDelayDays, 0, 90),
+            SendReminderEmail = source.SendReminderEmail,
+            ReminderDelayDays = Math.Clamp(source.ReminderDelayDays, 1, 90),
+            RequireMarketingConsent = source.RequireMarketingConsent,
+            DefaultSort = source.DefaultSort
+        };
+    }
+
     private static void EnsureStoreSections(MerchelloStore store)
     {
         store.Ucp ??= new MerchelloStoreUcpSettings();
@@ -2152,6 +2246,7 @@ public class MerchelloStoreSettingsService(
         store.Email.Theme ??= new MerchelloStoreEmailThemeSettings();
         store.Mcp ??= new MerchelloStoreMcpSettings();
         store.Mcp.AllowedScopes ??= [];
+        store.Reviews ??= new MerchelloStoreReviewsSettings();
     }
 
     private string? ResolveRuntimeWebsiteUrl(string? configuredWebsiteUrl, string? fallbackWebsiteUrl)

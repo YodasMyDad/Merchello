@@ -1,0 +1,12 @@
+@model MerchelloReviewsCarouselViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/reviews-carousel.js"></script>
+}
+<merchello-reviews-carousel class="@Model.CssClass"
+                            api-base="@Model.ApiBase"
+                            count="@Model.Count"
+                            min-rating="@Model.MinRating"
+                            heading="@Model.Heading"
+                            store-key="@Model.StoreKey"
+                            culture="@Model.Culture"></merchello-reviews-carousel>

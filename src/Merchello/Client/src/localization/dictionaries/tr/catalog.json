@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Deneme Farkı",
     "wbStep5": "5. Çalıştır ve Doğrula",
     "workflowStepsAria": "İçe aktarma iş akışı adımları",
-    "workingMessage": "İşleniyor..."
+    "workingMessage": "İşleniyor...",
+    "adapterReviewsCsv": "Yorumlar CSV (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Yorumları Judge.me, REVIEWS.io, Feefo veya Trustpilot'tan CSV olarak dışa aktarın. Merchello sütunları otomatik algılar, ürünleri handle veya SKU ile eşleştirir, doğrulanmış alıcıları içe aktarılan siparişlerle kontrol eder ve müşteri fotoğraflarını yerel olarak indirir.",
+    "checklistReviewsTitle": "6. Ürün Yorumları CSV:",
+    "countReviewPlural": "%0% yorum",
+    "countReviewSingular": "%0% yorum",
+    "exportReviewsDesc": "Ürün yorumları, yıldız puanları, doğrulanmış alıcı rozetleri, satıcı yanıtları ve fotoğraf URL'leri.",
+    "localizeReviewPhotosAria": "Harici yorum fotoğrafı URL'lerini yerel medya depolamasına indir",
+    "localizeReviewPhotosLabel": "Harici yorum fotoğraflarını indir ve yerel olarak barındır (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Harici yorum kimliği veya ürün + yazar e-postası + yorum tarihi ile yinelenenleri önler. Doğrulanmış alıcı rozetleri içe aktarılan siparişlerle karşılaştırılır.",
+    "stepReviewsSubtitle": "Judge.me, REVIEWS.io, Feefo, Trustpilot veya CSV'den yorumları, puanları, yanıtları ve müşteri fotoğraflarını içe aktarın.",
+    "stepReviewsTitle": "Ürün Yorumları"
   }
 }

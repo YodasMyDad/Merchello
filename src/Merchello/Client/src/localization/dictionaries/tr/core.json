@@ -46,7 +46,8 @@
     "notificationHandlers": "Bildirim İşleyicileri",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Evrensel Ticaret Protokolü (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP Akış Test Aracı"
+    "settingsUcpFlowTesterHeadline": "UCP Akış Test Aracı",
+    "reviews": "Yorumlar"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello izinleri"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Sağlayıcıları ve Kimlik Bilgilerini Yönet",
     "providersManageDescription": "Ödeme, kargo, vergi, sipariş karşılama, döviz kuru ve adres arama sağlayıcıları ile API kimlik bilgilerini yapılandırın.",
     "refundCapLabel": "İade Üst Sınırı",
-    "refundCapDescription": "İsteğe bağlı olarak bu gruptaki üyelerin işleyebileceği maksimum iade tutarını (mağaza para birimi cinsinden) sınırlandırın."
+    "refundCapDescription": "İsteğe bağlı olarak bu gruptaki üyelerin işleyebileceği maksimum iade tutarını (mağaza para birimi cinsinden) sınırlandırın.",
+    "reviewsReadLabel": "Yorumları Görüntüle",
+    "reviewsReadDescription": "Ürün yorumlarını, puanları, moderasyon kuyruklarını ve yorum dışa aktarımlarını görüntüleyin.",
+    "reviewsWriteLabel": "Yorumları Modere Et ve Yönet",
+    "reviewsWriteDescription": "Ürün yorumlarını onaylayın, reddedin, spam olarak işaretleyin, yanıtlayın, silin ve içe aktarın."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello Katalog (Okuma)",

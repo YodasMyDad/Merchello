@@ -19,7 +19,9 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Core.Email.Services;
@@ -209,7 +211,32 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 ShippingAmount = 10.00m,
                 Total = 142.00m,
                 CustomerEmail = "customer@example.com"
-            }, "https://example.com/checkout/draft/sample-token", DateTime.UtcNow.AddDays(7))
+            }, "https://example.com/checkout/draft/sample-token", DateTime.UtcNow.AddDays(7)),
+
+            // Review invitation notification
+            [typeof(ReviewInvitationEmailNotification)] = () => new ReviewInvitationEmailNotification(
+                new ReviewInvitation
+                {
+                    Id = Guid.NewGuid(),
+                    InvoiceId = Guid.NewGuid(),
+                    CustomerEmail = "customer@example.com",
+                    CustomerName = "Jane Doe",
+                    ScheduledForUtc = DateTime.UtcNow,
+                    TokenExpiresUtc = DateTime.UtcNow.AddDays(60)
+                },
+                "https://example.com/reviews/submit/sample-token",
+                "https://example.com/reviews/unsubscribe?token=sample-token",
+                "INV-10001",
+                [
+                    new ReviewInvitationProductItem
+                    {
+                        ProductRootId = Guid.NewGuid(),
+                        ProductName = "Sample Product",
+                        VariantSummary = "Large / Black",
+                        Sku = "SKU-001",
+                        ProductUrl = "https://example.com/products/sample-product"
+                    }
+                ])
         };
     }
 

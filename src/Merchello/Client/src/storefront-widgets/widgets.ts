@@ -7,6 +7,9 @@ import "./product-availability.element.js";
 import "./product-grid.element.js";
 import "./product-search.element.js";
 import "./upsells.element.js";
+import "./star-rating.element.js";
+import "./product-reviews.element.js";
+import "./reviews-carousel.element.js";
 
 export { MERCHELLO_EVENTS, dispatchMerchelloEvent } from "./widget-utils.js";
 export { MerchelloAccountPortalElement } from "./account-portal.element.js";
@@ -18,3 +21,6 @@ export { MerchelloProductAvailabilityElement } from "./product-availability.elem
 export { MerchelloProductGridElement } from "./product-grid.element.js";
 export { MerchelloProductSearchElement } from "./product-search.element.js";
 export { MerchelloUpsellsElement } from "./upsells.element.js";
+export { MerchelloStarRatingElement } from "./star-rating.element.js";
+export { MerchelloProductReviewsElement } from "./product-reviews.element.js";
+export { MerchelloReviewsCarouselElement } from "./reviews-carousel.element.js";

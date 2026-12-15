@@ -57,6 +57,7 @@
       "@product-types/*": [ "src/product-types/*" ],
       "@products/*": [ "src/products/*" ],
       "@providers/*": [ "src/providers/*" ],
+      "@reviews/*": [ "src/reviews/*" ],
       "@seed-data/*": [ "src/seed-data/*" ],
       "@section/*": [ "src/section/*" ],
       "@settings/*": [ "src/settings/*" ],

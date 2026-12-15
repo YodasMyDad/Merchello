@@ -1940,7 +1940,9 @@ public class CustomerPrivacyService(
             {
                 var remainingSessions = await db.DataSyncSessions.AsNoTracking()
                     .Where(s => s.ArtifactFilePath != null &&
-                                (s.EntityType == DataSyncEntityType.Customers || s.EntityType == DataSyncEntityType.Orders))
+                                (s.EntityType == DataSyncEntityType.Customers ||
+                                 s.EntityType == DataSyncEntityType.Orders ||
+                                 s.EntityType == DataSyncEntityType.Reviews))
                     .Select(s => new { s.Id, s.ArtifactFilePath })
                     .ToListAsync(ct);
                 foreach (var s in remainingSessions)
@@ -1952,7 +1954,9 @@ public class CustomerPrivacyService(
                 }
 
                 var remainingRuns = await db.DataSyncRuns.AsNoTracking()
-                    .Where(r => (r.EntityType == DataSyncEntityType.Customers || r.EntityType == DataSyncEntityType.Orders) &&
+                    .Where(r => (r.EntityType == DataSyncEntityType.Customers ||
+                                 r.EntityType == DataSyncEntityType.Orders ||
+                                 r.EntityType == DataSyncEntityType.Reviews) &&
                                 (r.InputFilePath != null || r.OutputFilePath != null || r.ErrorReportFilePath != null))
                     .Select(r => new { r.Id, r.InputFilePath, r.OutputFilePath, r.ErrorReportFilePath })
                     .ToListAsync(ct);
@@ -2325,6 +2329,46 @@ public class CustomerPrivacyService(
                     }
 
                     proposal.ConfirmationPhrase = RedactCustomerTokens(proposal.ConfirmationPhrase, historicalEmails, originalFullName);
+                }
+            }
+
+            // (24) Anonymize ProductReviews and cancel/anonymize ReviewInvitations
+            var reviewsToAnonymize = await db.ProductReviews
+                .Where(r => r.CustomerId == trackedCustomer.Id ||
+                            (r.InvoiceId.HasValue && invoiceIds.Contains(r.InvoiceId.Value)) ||
+                            (r.AuthorEmail != null && normalizedHistoricalEmails.Contains(r.AuthorEmail.ToLower())))
+                .ToListAsync(ct);
+            foreach (var review in reviewsToAnonymize)
+            {
+                review.CustomerId = null;
+                review.AuthorEmail = null;
+                review.AuthorName = "Anonymous";
+                review.ReviewerLocation = null;
+                if (!string.IsNullOrWhiteSpace(review.MerchantReply))
+                {
+                    review.MerchantReply = RedactCustomerTokens(review.MerchantReply, historicalEmails, originalFullName);
+                }
+
+                review.ExtendedData = [];
+                review.IsAnonymized = true;
+                review.DateUpdatedUtc = anonymizedAtUtc;
+            }
+
+            var reviewInvitationsToAnonymize = await db.ReviewInvitations
+                .Where(i => i.CustomerId == trackedCustomer.Id ||
+                            invoiceIds.Contains(i.InvoiceId) ||
+                            normalizedHistoricalEmails.Contains(i.CustomerEmail.ToLower()))
+                .ToListAsync(ct);
+            foreach (var invitation in reviewInvitationsToAnonymize)
+            {
+                invitation.CustomerId = null;
+                invitation.CustomerEmail = anonEmail;
+                invitation.CustomerName = "Anonymous";
+                invitation.LastError = null;
+                if (invitation.Status is Merchello.Core.Reviews.Models.ReviewInvitationStatus.Scheduled
+                    or Merchello.Core.Reviews.Models.ReviewInvitationStatus.Sent)
+                {
+                    invitation.Status = Merchello.Core.Reviews.Models.ReviewInvitationStatus.Cancelled;
                 }
             }
 

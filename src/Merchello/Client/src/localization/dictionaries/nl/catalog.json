@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Proefrun-voorbeeld",
     "wbStep5": "5. Uitvoeren & controleren",
     "workflowStepsAria": "Stappen van importworkflow",
-    "workingMessage": "Bezig..."
+    "workingMessage": "Bezig...",
+    "adapterReviewsCsv": "Beoordelingen CSV (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Exporteer beoordelingen uit Judge.me, REVIEWS.io, Feefo of Trustpilot als CSV. Merchello detecteert kolommen automatisch, koppelt producten via handle of SKU, controleert geverifieerde kopers tegen geïmporteerde bestellingen en downloadt klantfoto's lokaal.",
+    "checklistReviewsTitle": "6. Productbeoordelingen CSV:",
+    "countReviewPlural": "%0% beoordelingen",
+    "countReviewSingular": "%0% beoordeling",
+    "exportReviewsDesc": "Productbeoordelingen, sterrenscores, badges voor geverifieerde kopers, winkelreacties en foto-URL's.",
+    "localizeReviewPhotosAria": "Download externe URL's van beoordelingsfoto's naar lokale mediaopslag",
+    "localizeReviewPhotosLabel": "Download en host externe beoordelingsfoto's lokaal (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Ontdubbelt op externe beoordelings-ID of product + e-mailadres auteur + beoordelingsdatum. Badges voor geverifieerde kopers worden gecontroleerd met geïmporteerde bestellingen.",
+    "stepReviewsSubtitle": "Importeer beoordelingen, scores, reacties en klantfoto's uit Judge.me, REVIEWS.io, Feefo, Trustpilot of CSV.",
+    "stepReviewsTitle": "Productbeoordelingen"
   }
 }

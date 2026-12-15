@@ -46,7 +46,8 @@
     "notificationHandlers": "알림 핸들러",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "범용 커머스 프로토콜 (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP 흐름 테스터"
+    "settingsUcpFlowTesterHeadline": "UCP 흐름 테스터",
+    "reviews": "리뷰"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 권한"
@@ -98,7 +99,11 @@
     "providersManageLabel": "공급자 및 자격 증명 관리",
     "providersManageDescription": "결제, 배송, 세금, 풀필먼트, 환율 및 주소 검색 공급자와 API 자격 증명을 구성합니다.",
     "refundCapLabel": "환불 한도",
-    "refundCapDescription": "이 그룹의 구성원이 처리할 수 있는 최대 환불 금액(스토어 통화 기준)을 선택적으로 제한합니다."
+    "refundCapDescription": "이 그룹의 구성원이 처리할 수 있는 최대 환불 금액(스토어 통화 기준)을 선택적으로 제한합니다.",
+    "reviewsReadLabel": "리뷰 보기",
+    "reviewsReadDescription": "상품 리뷰, 평점, 검토 대기열 및 리뷰 내보내기를 조회합니다.",
+    "reviewsWriteLabel": "리뷰 검토 및 관리",
+    "reviewsWriteDescription": "상품 리뷰 승인, 거부, 스팸 표시, 답변, 삭제 및 가져오기를 수행합니다."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello 카탈로그 (읽기)",

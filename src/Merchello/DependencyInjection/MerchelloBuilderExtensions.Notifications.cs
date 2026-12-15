@@ -247,6 +247,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<GiftCardActivatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<GiftCardExpiringNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<DraftOrderLinkSentNotification, EmailNotificationHandler>();
+        // Reviews
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewInvitationEmailNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
 
         // =====================================================
         // Upsell Handlers

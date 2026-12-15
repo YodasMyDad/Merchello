@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Тестовый прогон",
     "wbStep5": "5. Запуск и проверка",
     "workflowStepsAria": "Шаги процесса импорта",
-    "workingMessage": "Обработка..."
+    "workingMessage": "Обработка...",
+    "adapterReviewsCsv": "CSV отзывов (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Экспортируйте отзывы из Judge.me, REVIEWS.io, Feefo или Trustpilot в формате CSV. Merchello автоматически определяет столбцы, привязывает товары по handle или SKU, проверяет подтверждённых покупателей по импортированным заказам и сохраняет фото клиентов локально.",
+    "checklistReviewsTitle": "6. CSV отзывов о товарах:",
+    "countReviewPlural": "%0% отзывов",
+    "countReviewSingular": "%0% отзыв",
+    "exportReviewsDesc": "Отзывы о товарах, звёздные рейтинги, значки подтверждённого покупателя, ответы продавца и URL фотографий.",
+    "localizeReviewPhotosAria": "Загрузить внешние URL фотографий отзывов в локальное медиахранилище",
+    "localizeReviewPhotosLabel": "Загружать и хранить внешние фотографии отзывов локально (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Устраняет дубликаты по внешнему ID отзыва или товару + email автора + дате отзыва. Значки подтверждённого покупателя сверяются с импортированными заказами.",
+    "stepReviewsSubtitle": "Импортируйте отзывы, рейтинги, ответы и фото клиентов из Judge.me, REVIEWS.io, Feefo, Trustpilot или CSV.",
+    "stepReviewsTitle": "Отзывы о товарах"
   }
 }

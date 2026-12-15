@@ -7,6 +7,7 @@ using Merchello.Core.Email.Models;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
@@ -900,6 +901,9 @@ public class MerchelloMultiStoreService(
                     break;
                 case ProviderConfigurationTypes.AddressLookup:
                     serviceProvider.GetService<IAddressLookupProviderManager>()?.RefreshCache();
+                    break;
+                case ProviderConfigurationTypes.Review:
+                    serviceProvider.GetService<IReviewProviderManager>()?.RefreshCache();
                     break;
             }
         }

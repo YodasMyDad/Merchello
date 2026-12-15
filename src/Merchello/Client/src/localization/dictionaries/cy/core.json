@@ -46,7 +46,8 @@
     "notificationHandlers": "Trinwyr Hysbysiadau",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Protocol Masnach Cyffredinol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Profwr Llif UCP"
+    "settingsUcpFlowTesterHeadline": "Profwr Llif UCP",
+    "reviews": "Adolygiadau"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Caniatadau Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Rheoli Darparwyr a Chymwysterau",
     "providersManageDescription": "Ffurfweddu darparwyr talu, cludo, treth, cyflawni, cyfradd cyfnewid a chwilio cyfeiriadau a chymwysterau API.",
     "refundCapLabel": "Terfyn Ad-dalu",
-    "refundCapDescription": "Gosod terfyn dewisol ar y swm ad-dalu uchaf (yn arian y siop) y gall aelodau'r grŵp hwn ei brosesu."
+    "refundCapDescription": "Gosod terfyn dewisol ar y swm ad-dalu uchaf (yn arian y siop) y gall aelodau'r grŵp hwn ei brosesu.",
+    "reviewsReadLabel": "Gweld Adolygiadau",
+    "reviewsReadDescription": "Gweld adolygiadau cynnyrch, sgoriau, ciwiau cymedroli ac allforion adolygiadau.",
+    "reviewsWriteLabel": "Cymedroli a Rheoli Adolygiadau",
+    "reviewsWriteDescription": "Cymeradwyo, gwrthod, nodi fel sbam, ymateb i, dileu a mewnforio adolygiadau cynnyrch."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Catalog Merchello (Darllen)",

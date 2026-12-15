@@ -46,7 +46,8 @@
     "notificationHandlers": "通知ハンドラー",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP フローテスター"
+    "settingsUcpFlowTesterHeadline": "UCP フローテスター",
+    "reviews": "レビュー"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello の権限"
@@ -98,7 +99,11 @@
     "providersManageLabel": "プロバイダーと認証情報を管理",
     "providersManageDescription": "決済、配送、税、フルフィルメント、為替レート、住所検索のプロバイダーと API 認証情報を構成します。",
     "refundCapLabel": "返金上限",
-    "refundCapDescription": "このグループのメンバーが処理できる最大返金額（ストア通貨単位）を任意で制限します。"
+    "refundCapDescription": "このグループのメンバーが処理できる最大返金額（ストア通貨単位）を任意で制限します。",
+    "reviewsReadLabel": "レビューを表示",
+    "reviewsReadDescription": "商品レビュー、評価、モデレーションキュー、レビューエクスポートを表示します。",
+    "reviewsWriteLabel": "レビューのモデレーションと管理",
+    "reviewsWriteDescription": "商品レビューの承認、却下、スパム指定、返信、削除、インポートを行います。"
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello カタログ（読み取り）",

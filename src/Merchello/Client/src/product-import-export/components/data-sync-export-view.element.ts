@@ -109,7 +109,10 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
 
     const { data, error } = await MerchelloApi.startDataSyncExport({
       entityType: this._selectedEntity,
-      sourceAdapterAlias: this._formatAlias,
+      sourceAdapterAlias:
+        this._selectedEntity === DataSyncEntityType.Reviews
+          ? "reviews-csv"
+          : this._formatAlias,
     });
 
     if (!this.#isConnected || generation !== this.#loadGeneration) return;
@@ -237,6 +240,16 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
           "Shipping options, country/state rates, price/weight/quantity tiers, and exclusions.",
         ),
         icon: "icon-truck",
+      },
+      {
+        value: DataSyncEntityType.Reviews,
+        label: localizeTerm(this, "merchello_reviews", "Reviews"),
+        desc: localizeTerm(
+          this,
+          "merchelloImportExport_exportReviewsDesc",
+          "Product reviews, star ratings, verified-buyer badges, merchant replies, and photo URLs.",
+        ),
+        icon: "icon-rate",
       },
     ];
 

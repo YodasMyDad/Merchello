@@ -28,6 +28,7 @@ using Merchello.Core.Localization.Models;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Returns.Models;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Subscriptions.Models;
@@ -193,6 +194,11 @@ public class MerchelloDbContext : DbContext
     public DbSet<McpOAuthGrant> McpOAuthGrants => Set<McpOAuthGrant>();
     public DbSet<McpApiKey> McpApiKeys => Set<McpApiKey>();
     public DbSet<McpActionProposal> McpActionProposals => Set<McpActionProposal>();
+
+    // Reviews DbSets
+    public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
+    public DbSet<ReviewInvitation> ReviewInvitations => Set<ReviewInvitation>();
+    public DbSet<ReviewVote> ReviewVotes => Set<ReviewVote>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -46,7 +46,8 @@
     "notificationHandlers": "Aviseringshanterare",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Testverktyg för UCP-flöden"
+    "settingsUcpFlowTesterHeadline": "Testverktyg för UCP-flöden",
+    "reviews": "Recensioner"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Behörigheter för Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Hantera leverantörer & autentiseringsuppgifter",
     "providersManageDescription": "Konfigurera leverantörer för betalning, frakt, moms, leveranshantering, växelkurser och adressuppslag samt API-uppgifter.",
     "refundCapLabel": "Återbetalningstak",
-    "refundCapDescription": "Ange valfritt maxbelopp för återbetalning (i butikens valuta) som medlemmar i den här gruppen får hantera."
+    "refundCapDescription": "Ange valfritt maxbelopp för återbetalning (i butikens valuta) som medlemmar i den här gruppen får hantera.",
+    "reviewsReadLabel": "Visa recensioner",
+    "reviewsReadDescription": "Visa produktrecensioner, betyg, modereringsköer och recensionsexporter.",
+    "reviewsWriteLabel": "Moderera och hantera recensioner",
+    "reviewsWriteDescription": "Godkänn, avvisa, markera som skräppost, svara på, ta bort och importera produktrecensioner."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello katalog (läsning)",

@@ -1830,6 +1830,17 @@
     "wbStep4": "4. Simulacro de cambios",
     "wbStep5": "5. Ejecutar y verificar",
     "workflowStepsAria": "Pasos del flujo de importación",
-    "workingMessage": "Procesando..."
+    "workingMessage": "Procesando...",
+    "adapterReviewsCsv": "CSV de reseñas (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "Exporte reseñas desde Judge.me, REVIEWS.io, Feefo o Trustpilot como CSV. Merchello detecta las columnas automáticamente, vincula productos por handle o SKU, comprueba compradores verificados con pedidos importados y descarga localmente las fotos de clientes.",
+    "checklistReviewsTitle": "6. CSV de reseñas de productos:",
+    "countReviewPlural": "%0% reseñas",
+    "countReviewSingular": "%0% reseña",
+    "exportReviewsDesc": "Reseñas de productos, valoraciones con estrellas, insignias de comprador verificado, respuestas del comercio y URL de fotos.",
+    "localizeReviewPhotosAria": "Descargar URL de fotos externas de reseñas en el almacenamiento multimedia local",
+    "localizeReviewPhotosLabel": "Descargar y alojar localmente las fotos externas de reseñas (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "Elimina duplicados por ID externo de reseña o producto + correo del autor + fecha de reseña. Las insignias de comprador verificado se cotejan con los pedidos importados.",
+    "stepReviewsSubtitle": "Importe reseñas, valoraciones, respuestas y fotos de clientes desde Judge.me, REVIEWS.io, Feefo, Trustpilot o CSV.",
+    "stepReviewsTitle": "Reseñas de productos"
   }
 }

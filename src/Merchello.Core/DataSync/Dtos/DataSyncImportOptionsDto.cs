@@ -30,6 +30,9 @@ public class DataSyncImportOptionsDto
     public bool SyncWarehouseServiceRegions { get; set; } = true;
     public bool CreateMissingWarehouses { get; set; }
 
+    // Reviews options
+    public bool LocalizeReviewPhotos { get; set; } = true;
+
     // Customer & Order options
     public DataSyncMissingEmailPolicy MissingEmailPolicy { get; set; } = DataSyncMissingEmailPolicy.SynthesizePlaceholder;
     public DataSyncPaymentReconciliationMode PaymentReconciliationMode { get; set; } = DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus;

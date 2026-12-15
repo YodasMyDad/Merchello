@@ -52,6 +52,7 @@ public sealed class MerchelloDataSyncHub(
             DataSyncEntityType.Customers => MerchelloPermissions.Customers.Read,
             DataSyncEntityType.Orders => MerchelloPermissions.Orders.Read,
             DataSyncEntityType.Shipping => MerchelloPermissions.Settings.Read,
+            DataSyncEntityType.Reviews => MerchelloPermissions.Reviews.Read,
             _ => null
         };
 
