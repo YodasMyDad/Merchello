@@ -5,6 +5,7 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -392,16 +393,13 @@ public class UpdateProductProposalHandler(
     private async Task<(IReadOnlySet<Guid>? AllowedProductRootIds, IReadOnlySet<Guid>? AllowedWarehouseIds)> ResolveStoreRestrictionsAsync(
         CancellationToken ct)
     {
-        if (storeContext == null ||
-            multiStoreService == null ||
-            storeContext.IsAllStoresScope ||
-            storeContext.CurrentStoreId == Guid.Empty)
+        if (storeContext == null || multiStoreService == null)
         {
             return (null, null);
         }
 
-        var allowedRoots = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
-        var allowedWarehouses = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
+        var allowedRoots = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        var allowedWarehouses = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
         return (allowedRoots, allowedWarehouses);
     }
 

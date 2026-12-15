@@ -133,9 +133,14 @@ public sealed class NoMultipleExecuteWithContextOnSameScopeAnalyzer : Diagnostic
     private static bool IsExecuteWithContextInvocation(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-        if (method.Name is not ("ExecuteWithContextAsync" or "ExecuteWithContext"))
+        if (method.Name is not ("ExecuteWithContextAsync" or "ExecuteWithContext" or "ExecuteWriteWithContextAsync"))
         {
             return false;
+        }
+
+        if (method.IsExtensionMethod && method.Parameters.Length > 0)
+        {
+            return IsEfCoreScopeType(method.Parameters[0].Type);
         }
 
         var instanceType = invocation.Instance?.Type ?? method.ContainingType;
@@ -144,12 +149,22 @@ public sealed class NoMultipleExecuteWithContextOnSameScopeAnalyzer : Diagnostic
 
     private static ISymbol? GetReceiverLocalOrParameter(IInvocationOperation invocation)
     {
-        if (invocation.Instance is null)
+        IOperation? rawReceiver = invocation.Instance;
+        if (rawReceiver is null)
+        {
+            var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+            if (method.IsExtensionMethod && invocation.Arguments.Length > 0)
+            {
+                rawReceiver = invocation.Arguments[0].Value;
+            }
+        }
+
+        if (rawReceiver is null)
         {
             return null;
         }
 
-        var receiver = AnalyzerUtilities.UnwrapConversions(invocation.Instance);
+        var receiver = AnalyzerUtilities.UnwrapConversions(rawReceiver);
         return receiver switch
         {
             ILocalReferenceOperation localRef => localRef.Local,
@@ -187,7 +202,7 @@ public sealed class NoMultipleExecuteWithContextOnSameScopeAnalyzer : Diagnostic
         return false;
     }
 
-    private static bool AreMutuallyExclusive(IOperation first, IOperation second)
+    internal static bool AreMutuallyExclusive(IOperation first, IOperation second)
     {
         var firstAncestors = new HashSet<IOperation>();
         for (var current = first; current is not null; current = current.Parent)

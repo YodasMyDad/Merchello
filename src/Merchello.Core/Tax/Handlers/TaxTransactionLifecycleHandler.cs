@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Invoice;
@@ -587,21 +588,19 @@ public class TaxTransactionLifecycleHandler(
 
     private async Task<bool> ResolveShippingPricesIncludeTaxAsync(Invoice invoice, CancellationToken cancellationToken)
     {
-        if (TryGetExtendedDataBool(invoice, TaxLifecycleExtendedDataKeys.ShippingPricesIncludeTax, out var snapshotted))
-        {
-            return snapshotted;
-        }
-
+        var storeShippingPricesIncludeTax = false;
         if (storeSettingsService != null)
         {
             var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
             if (runtime != null)
             {
-                return runtime.Merchello.ShippingPricesIncludeTax;
+                storeShippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
             }
         }
 
-        return false;
+        return InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(
+            invoice.ExtendedData,
+            storeShippingPricesIncludeTax);
     }
 
     private async Task<Address?> ResolveOriginAddressAsync(Invoice invoice, CancellationToken cancellationToken)
@@ -1296,7 +1295,7 @@ public class TaxTransactionLifecycleHandler(
         CancellationToken cancellationToken)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var persisted = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
             if (persisted == null)

@@ -11,6 +11,7 @@ using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Tests.TestInfrastructure;
@@ -421,6 +422,43 @@ public class GdprTableClassificationCompletenessTests
             Status = AbandonedCheckoutStatus.Abandoned
         });
 
+        var productRoot = builder.CreateProductRoot("GDPR Reviewed Product");
+        var reviewInvitation = new ReviewInvitation
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            OrderId = order.Id,
+            CustomerId = customer.Id,
+            CustomerEmail = email,
+            CustomerName = $"Mark {marker}",
+            TokenHash = $"hash-{marker}",
+            TokenExpiresUtc = DateTime.UtcNow.AddDays(14),
+            Status = ReviewInvitationStatus.Sent,
+            ScheduledForUtc = DateTime.UtcNow,
+            LastError = $"Temp error for {email}"
+        };
+        _fixture.DbContext.ReviewInvitations.Add(reviewInvitation);
+
+        _fixture.DbContext.ProductReviews.Add(new ProductReview
+        {
+            Id = Guid.NewGuid(),
+            ProductRootId = productRoot.Id,
+            CustomerId = customer.Id,
+            InvoiceId = invoice.Id,
+            AuthorName = $"Mark {marker}",
+            AuthorEmail = email,
+            ReviewerLocation = $"{marker} City",
+            Rating = 5,
+            Title = $"Review by Mark {marker}",
+            Body = $"Contact me at {email} - Mark {marker}",
+            MerchantReply = $"Thanks Mark {marker}!",
+            PhotosJson = $"[{{\"Id\":\"p1\",\"Url\":\"/api/merchello/reviews/photos/tok1\",\"StorageToken\":\"tok1\",\"AltText\":\"Mark {marker} review photo\"}}]",
+            Status = ReviewStatus.Approved,
+            DateReviewedUtc = DateTime.UtcNow,
+            DateCreatedUtc = DateTime.UtcNow,
+            DateUpdatedUtc = DateTime.UtcNow
+        });
+
         _fixture.DbContext.OutboundDeliveries.Add(new OutboundDelivery
         {
             Id = Guid.NewGuid(),
@@ -432,6 +470,25 @@ public class GdprTableClassificationCompletenessTests
             EmailRecipients = email,
             EmailSubject = $"Welcome {marker}",
             EmailBody = $"Hello Mark {marker}",
+            ExtendedData = new Dictionary<string, object>
+            {
+                ["listUnsubscribeUrl"] = $"https://shop.example/checkout/recovery/unsubscribe?token={marker}"
+            },
+            Status = OutboundDeliveryStatus.Succeeded,
+            DateCreated = DateTime.UtcNow
+        });
+
+        _fixture.DbContext.OutboundDeliveries.Add(new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            ConfigurationId = Guid.NewGuid(),
+            Topic = "review.request",
+            EntityType = "ReviewInvitation",
+            EntityId = reviewInvitation.Id,
+            EmailRecipients = "staff-bcc@example.test",
+            EmailSubject = $"Review request for {marker}",
+            EmailBody = $"Review link for Mark {marker}",
             Status = OutboundDeliveryStatus.Succeeded,
             DateCreated = DateTime.UtcNow
         });

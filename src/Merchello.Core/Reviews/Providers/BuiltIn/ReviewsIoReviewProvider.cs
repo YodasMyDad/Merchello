@@ -386,6 +386,45 @@ public class ReviewsIoReviewProvider(
         }
     }
 
+    private static string? TryNormalizeSafePhotoUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var trimmed = url.Trim();
+        if (trimmed.StartsWith('/'))
+        {
+            if (trimmed.StartsWith("//", StringComparison.Ordinal) ||
+                trimmed.StartsWith("/\\", StringComparison.Ordinal) ||
+                trimmed.Contains('\\'))
+            {
+                return null;
+            }
+
+            foreach (var ch in trimmed)
+            {
+                if (char.IsControl(ch) || char.IsWhiteSpace(ch))
+                {
+                    return null;
+                }
+            }
+
+            return trimmed;
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
+            !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return uri.AbsoluteUri;
+        }
+
+        return null;
+    }
+
     private string GetBaseUrl()
     {
         var region = GetConfigValue("region")?.Trim().ToLowerInvariant();
@@ -411,9 +450,10 @@ public class ReviewsIoReviewProvider(
                 var url = img.ValueKind == JsonValueKind.String
                     ? img.GetString()
                     : TryReadString(img, "image") ?? TryReadString(img, "url");
-                if (!string.IsNullOrWhiteSpace(url))
+                var safeUrl = TryNormalizeSafePhotoUrl(url);
+                if (safeUrl != null)
                 {
-                    photos.Add(new ReviewPhotoDto { Id = Guid.NewGuid().ToString("N"), Url = url });
+                    photos.Add(new ReviewPhotoDto { Id = Guid.NewGuid().ToString("N"), Url = safeUrl });
                 }
             }
         }

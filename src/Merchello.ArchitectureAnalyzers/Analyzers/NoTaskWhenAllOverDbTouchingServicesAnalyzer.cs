@@ -489,14 +489,15 @@ public sealed class NoTaskWhenAllOverDbTouchingServicesAnalyzer : DiagnosticAnal
             return true;
         }
 
-        if (invocation.TargetMethod.Name == "ExecuteWithContextAsync")
+        if (invocation.TargetMethod.Name is "ExecuteWithContextAsync" or "ExecuteWriteWithContextAsync")
         {
             return true;
         }
 
-        // Merchello Core data-access services (excluding known non-DB helpers/caches/HTTP dispatchers)
+        // Merchello Core data-access services and provider managers (excluding known non-DB helpers/caches/HTTP dispatchers)
         if (ns.StartsWith("Merchello.Core.", StringComparison.Ordinal) &&
-            typeName.EndsWith("Service", StringComparison.Ordinal) &&
+            (typeName.EndsWith("Service", StringComparison.Ordinal) ||
+             typeName.EndsWith("ProviderManager", StringComparison.Ordinal)) &&
             !NonDbMerchelloServiceNames.Contains(typeName))
         {
             return true;

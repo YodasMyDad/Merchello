@@ -1558,7 +1558,7 @@ public class ReportingService(
                         null))
                     .ToListAsync(cancellationToken);
 
-                // Product count (scoped to assigned store catalog allow-list when active store restricts catalog)
+                // Product count (scoped to assigned store catalog allow-list for both single-store and restricted All-Stores scope)
                 int prodCount;
                 if (storeContext != null &&
                     !storeContext.IsAllStoresScope &&
@@ -1577,6 +1577,41 @@ public class ReportingService(
                             .Where(sp => sp.StoreId == activeStoreId && db.RootProducts.Any(rp => rp.Id == sp.ProductRootId))
                             .CountAsync(cancellationToken)
                         : await db.RootProducts.AsNoTracking().CountAsync(cancellationToken);
+                }
+                else if (storeContext?.GetScopeFilter() is { IsAllStores: true, AllowedStoreIds: { } allowedStoreIds })
+                {
+                    if (allowedStoreIds.Count == 0)
+                    {
+                        prodCount = 0;
+                    }
+                    else
+                    {
+                        var allowedIdList = allowedStoreIds.ToList();
+                        var allowedStores = await db.MerchelloStores
+                            .AsNoTracking()
+                            .Where(s => allowedIdList.Contains(s.Id))
+                            .Select(s => new { s.Id, s.RestrictCatalogToAssignedProducts })
+                            .ToListAsync(cancellationToken);
+
+                        if (allowedStores.Count == 0)
+                        {
+                            prodCount = 0;
+                        }
+                        else if (allowedStores.Any(s => !s.RestrictCatalogToAssignedProducts))
+                        {
+                            prodCount = await db.RootProducts.AsNoTracking().CountAsync(cancellationToken);
+                        }
+                        else
+                        {
+                            var restrictedStoreIds = allowedStores.Select(s => s.Id).ToList();
+                            prodCount = await db.MerchelloStoreProducts
+                                .AsNoTracking()
+                                .Where(sp => restrictedStoreIds.Contains(sp.StoreId) && db.RootProducts.Any(rp => rp.Id == sp.ProductRootId))
+                                .Select(sp => sp.ProductRootId)
+                                .Distinct()
+                                .CountAsync(cancellationToken);
+                        }
+                    }
                 }
                 else
                 {

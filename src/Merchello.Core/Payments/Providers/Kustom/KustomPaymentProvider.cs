@@ -770,8 +770,23 @@ public class KustomPaymentProvider(
             long? authoritativeOrderMinor = null;
             long? authoritativeCapturedMinor = null;
 
+            var isSimulatedTestWebhook = IsTestMode &&
+                headers.TryGetValue("X-Merchello-Skip-Validation", out var skipVal) &&
+                string.Equals(skipVal, "true", StringComparison.OrdinalIgnoreCase);
+
+            if (eventType == WebhookEventType.PaymentCompleted &&
+                _config != null &&
+                !isSimulatedTestWebhook &&
+                string.IsNullOrWhiteSpace(orderId))
+            {
+                logger.LogWarning("Failing closed on Kustom {Event} webhook: missing order_id for authoritative verification.", effectiveEvent);
+                return WebhookProcessingResult.Failure("Kustom webhook missing order_id for authoritative payment verification.");
+            }
+
+            var fetchedOrder = false;
             if (_config is { } config && !string.IsNullOrWhiteSpace(orderId))
             {
+                fetchedOrder = true;
                 var order = await FetchOrderManagementDetailsAsync(config, orderId, cancellationToken);
                 if (order.Success)
                 {
@@ -812,9 +827,18 @@ public class KustomPaymentProvider(
             var resolvedCurrency = currency ?? "SEK";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
 
-            // Fail closed when authoritative order status contradicts a PaymentCompleted event
-            if (eventType == WebhookEventType.PaymentCompleted && !string.IsNullOrEmpty(upperOrderStatus))
+            // Fail closed when authoritative order status is blank or contradicts a PaymentCompleted event
+            if (eventType == WebhookEventType.PaymentCompleted &&
+                (fetchedOrder || !string.IsNullOrEmpty(upperOrderStatus)))
             {
+                if (string.IsNullOrEmpty(upperOrderStatus))
+                {
+                    logger.LogWarning(
+                        "Failing closed on Kustom {Event} webhook for order {OrderId}: authoritative order status was empty.",
+                        effectiveEvent,
+                        orderId);
+                    return WebhookProcessingResult.Failure("Kustom authoritative order response did not include a payment status.");
+                }
                 if (upperOrderStatus is "CANCELLED" or "EXPIRED")
                 {
                     logger.LogWarning(

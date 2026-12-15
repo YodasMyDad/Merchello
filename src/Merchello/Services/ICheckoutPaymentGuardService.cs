@@ -178,6 +178,18 @@ public interface ICheckoutPaymentGuardService
     void SetConfirmationToken(Guid invoiceId);
 
     /// <summary>
+    /// Records a one-way cryptographic hash of a gateway client secret (such as a Stripe PaymentIntent client secret)
+    /// bound to <paramref name="invoiceId"/> and <paramref name="transactionOrSessionId"/> so gateway redirects
+    /// returning both parameters can safely verify ownership even if cookies/basket rows were cleared by an earlier webhook.
+    /// </summary>
+    void RecordPaymentSessionReturnProof(
+        Guid invoiceId,
+        string? transactionOrSessionId,
+        string? clientSecret)
+    {
+    }
+
+    /// <summary>
     /// Clears the basket cookie and per-request basket cache after successful payment.
     /// </summary>
     void ClearBasketCookieAndSession();

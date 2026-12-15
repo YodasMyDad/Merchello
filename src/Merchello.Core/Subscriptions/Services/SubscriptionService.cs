@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
@@ -275,7 +276,7 @@ public class SubscriptionService(
         }
 
         var initialStoreScopeTarget = await ResolveStoreScopeMetadataAsync(parameters.StoreId, ct);
-        using var initialStoreScope = BeginSubscriptionStoreScope(initialStoreScopeTarget);
+        using var initialStoreScope = storeContext.BeginResolvedStoreScope(initialStoreScopeTarget);
 
         var runtime = storeSettingsService != null
             ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
@@ -462,7 +463,7 @@ public class SubscriptionService(
         var effectiveStoreScopeTarget = effectiveStoreId.HasValue && effectiveStoreId != parameters.StoreId
             ? await ResolveStoreScopeMetadataAsync(effectiveStoreId, ct)
             : null;
-        using var effectiveStoreScope = BeginSubscriptionStoreScope(effectiveStoreScopeTarget);
+        using var effectiveStoreScope = storeContext.BeginResolvedStoreScope(effectiveStoreScopeTarget);
 
         var registered = await paymentProviderManager.GetProviderAsync(providerAlias, requireEnabled: false, ct);
         ProviderSubscriptionResult? providerResult = null;
@@ -558,7 +559,7 @@ public class SubscriptionService(
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.Subscriptions.Add(subscription);
                 if (parameters.InitialInvoiceId.HasValue && parameters.InitialInvoiceId.Value != Guid.Empty)
@@ -611,7 +612,7 @@ public class SubscriptionService(
         // Notify provider outside DB scope inside the subscription's owning store scope;
         // if provider only supports immediate cancel, reflect that locally.
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var effectiveCancelAtPeriodEnd = cancelAtPeriodEnd;
         var gatewayMutated = false;
@@ -639,7 +640,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -691,7 +692,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var gatewayMutated = false;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
@@ -718,7 +719,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -767,7 +768,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var gatewayMutated = false;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
@@ -794,7 +795,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -848,7 +849,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var gatewayMutated = false;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
@@ -879,7 +880,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -921,7 +922,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
         if (registered?.Provider is not ISubscriptionPaymentProvider subProvider || !subProvider.SubscriptionCapabilities.SupportsCustomerPortal)
@@ -1140,7 +1141,7 @@ public class SubscriptionService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var outcome = await scope.ExecuteWithContextAsync(async db =>
+                        var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var sub = await db.Subscriptions
                                 .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -1421,7 +1422,7 @@ public class SubscriptionService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -1485,7 +1486,7 @@ public class SubscriptionService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -1597,21 +1598,6 @@ public class SubscriptionService(
         scope.Complete();
 
         return (storeId.Value, meta.StoreKey, meta.Item2, meta.isMultiStoreActive || !meta.Item2);
-    }
-
-    private IDisposable? BeginSubscriptionStoreScope(
-        (Guid StoreId, string? StoreKey, bool IsDefault, bool IsMultiStoreActive)? target)
-    {
-        if (storeContext == null || target == null)
-        {
-            return null;
-        }
-
-        return storeContext.BeginScope(
-            target.Value.StoreId,
-            target.Value.StoreKey,
-            isDefaultStore: target.Value.IsDefault,
-            isMultiStoreActive: target.Value.IsMultiStoreActive);
     }
 
     private async Task<Subscription?> TryLoadDuplicateRenewalSubscriptionAsync(
@@ -1818,5 +1804,37 @@ public class SubscriptionService(
                 .ToList()
         };
         return dto;
+    }
+
+    public async Task<bool> IsSubscriptionInActiveStoreAsync(
+        string paymentProviderAlias,
+        string providerSubscriptionId,
+        CancellationToken ct = default)
+    {
+        if (storeContext == null || storeContext.IsAllStoresScope ||
+            string.IsNullOrWhiteSpace(paymentProviderAlias) ||
+            string.IsNullOrWhiteSpace(providerSubscriptionId))
+        {
+            return true;
+        }
+
+        var alias = paymentProviderAlias.Trim().ToLowerInvariant();
+        var subId = providerSubscriptionId.Trim();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var subStoreRow = await scope.ExecuteWithContextAsync(async db =>
+            await db.Subscriptions
+                .AsNoTracking()
+                .Where(s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == subId)
+                .Select(s => new { s.Id, s.StoreId })
+                .FirstOrDefaultAsync(ct));
+        scope.Complete();
+
+        if (subStoreRow == null)
+        {
+            return true;
+        }
+
+        return subStoreRow.StoreId.MatchesStoreScope(storeContext);
     }
 }

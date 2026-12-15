@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Tax.Models;
@@ -243,7 +244,7 @@ public class TaxProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<TaxProviderSetting>()
@@ -276,7 +277,8 @@ public class TaxProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                SettingsJson = globalSetting.SettingsJson,
+                                // Never clone global credentials into a store shadow or override row.
+                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
@@ -297,17 +299,12 @@ public class TaxProviderManager(
 
                 if (target == null)
                 {
-                    var inheritedGlobal = targetStoreId.HasValue
-                        ? await db.ProviderConfigurations
-                            .OfType<TaxProviderSetting>()
-                            .AsNoTracking()
-                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
-                        : null;
                     target = new TaxProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        SettingsJson = inheritedGlobal?.SettingsJson,
+                        // Never clone global credentials into a store shadow or override row.
+                        SettingsJson = null,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -365,7 +362,7 @@ public class TaxProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<TaxProviderSetting>()

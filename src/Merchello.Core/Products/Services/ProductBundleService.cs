@@ -1,6 +1,7 @@
 using Merchello.Core;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Dtos;
@@ -170,7 +171,7 @@ public class ProductBundleService(
         ProductRoot? savedProductRoot = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var product = await db.Products
                     .Include(p => p.ProductRoot)

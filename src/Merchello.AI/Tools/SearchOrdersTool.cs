@@ -122,6 +122,8 @@ public sealed class SearchOrdersTool(
             },
             cancellationToken);
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+
         var items = results.Items.Select(invoice =>
         {
             var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
@@ -144,7 +146,9 @@ public sealed class SearchOrdersTool(
                 invoiceNumber = invoice.InvoiceNumber,
                 customerId = invoice.CustomerId,
                 customerName = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name ?? invoice.ShippingAddress.Name),
-                customerEmail = MerchelloAIOutputSanitizer.RedactText(invoice.BillingAddress.Email ?? invoice.ShippingAddress.Email),
+                customerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(
+                    invoice.BillingAddress.Email ?? invoice.ShippingAddress.Email,
+                    canReadCustomerPii),
                 channel = invoice.Channel,
                 sourceType = invoice.Source?.Type,
                 dateCreatedUtc = invoice.DateCreated,

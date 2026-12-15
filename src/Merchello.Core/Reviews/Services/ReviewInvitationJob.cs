@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Data.Interfaces;
 using Merchello.Core.Reviews.Factories;
 using Merchello.Core.Reviews.Models;
@@ -138,10 +139,10 @@ public class ReviewInvitationJob(
         var websiteUrl = runtimeSettings.Merchello.Store?.WebsiteUrl?.TrimEnd('/');
 
         // 1. Read due invitations + due reminders in a short read scope (no HTTP/SMTP I/O inside scope)
-        List<(ReviewInvitation Invitation, string InvoiceNumber, DateTime OrderDateUtc, bool IsReminder)> dueWork;
-        using (var readScope = efCoreScopeProvider.CreateScope())
+        var dueWork = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            dueWork = await readScope.ExecuteWithContextAsync(async db =>
+            using var readScope = efCoreScopeProvider.CreateScope();
+            var itemsDue = await readScope.ExecuteWithContextAsync(async db =>
             {
                 var dueInitial = await db.ReviewInvitations
                     .AsNoTracking()
@@ -189,7 +190,8 @@ public class ReviewInvitationJob(
                 return results;
             });
             readScope.Complete();
-        }
+            return itemsDue;
+        }, logger, "review invitation discovery", ct);
 
         foreach (var (invitation, invoiceNumber, orderDateUtc, isReminder) in dueWork)
         {
@@ -203,38 +205,54 @@ public class ReviewInvitationJob(
             var tokenHash = ReviewFactory.ComputeTokenHash(rawToken);
             var expiresUtc = DateTime.UtcNow.AddDays(60);
 
-            using (var prepScope = efCoreScopeProvider.CreateScope())
+            bool updated;
+            try
             {
-                var updated = await prepScope.ExecuteWithContextAsync(async db =>
+                updated = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
                 {
-                    var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, ct);
-                    if (tracked == null)
+                    using var prepScope = efCoreScopeProvider.CreateScope();
+                    var didUpdate = await prepScope.ExecuteWriteWithContextAsync(async db =>
                     {
-                        return false;
-                    }
+                        var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, ct);
+                        if (tracked == null)
+                        {
+                            return false;
+                        }
 
-                    if (!isReminder && tracked.Status != ReviewInvitationStatus.Scheduled)
-                    {
-                        return false;
-                    }
+                        if (!isReminder && tracked.Status != ReviewInvitationStatus.Scheduled)
+                        {
+                            return false;
+                        }
 
-                    if (isReminder && (tracked.Status != ReviewInvitationStatus.Sent || tracked.ReminderSentAtUtc.HasValue))
-                    {
-                        return false;
-                    }
+                        if (isReminder && (tracked.Status != ReviewInvitationStatus.Sent || tracked.ReminderSentAtUtc.HasValue))
+                        {
+                            return false;
+                        }
 
-                    tracked.TokenHash = tokenHash;
-                    tracked.TokenExpiresUtc = expiresUtc;
-                    tracked.AttemptCount++;
-                    await db.SaveChangesAsync(ct);
-                    return true;
-                });
-                prepScope.Complete();
+                        tracked.TokenHash = tokenHash;
+                        tracked.TokenExpiresUtc = expiresUtc;
+                        tracked.AttemptCount++;
+                        await db.SaveChangesAsync(ct);
+                        return true;
+                    });
+                    prepScope.Complete();
+                    return didUpdate;
+                }, logger, $"review invitation prep {invitation.Id}", ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                // Isolate per-item prep failures so earlier sent invitations are never replayed by whole-store retry
+                logger.LogWarning(ex, "Failed to prepare review invitation {InvitationId} for dispatch; will retry on next cycle.", invitation.Id);
+                continue;
+            }
 
-                if (!updated)
-                {
-                    continue;
-                }
+            if (!updated)
+            {
+                continue;
             }
 
             var items = ParseItems(invitation.ProductItemsJson);
@@ -266,45 +284,60 @@ public class ReviewInvitationJob(
                 dispatchResult = ReviewInvitationDispatchResult.Failed(ex.Message);
             }
 
-            // Persist dispatch outcome in a fresh short scope
-            using (var writeScope = efCoreScopeProvider.CreateScope())
+            // Persist dispatch outcome in a locally SQLite-retried scope; never throw back to MultiStoreBackgroundJobHelper
+            // after external SendInvitationAsync has already executed, or the whole batch would replay and overwrite TokenHash.
+            var writeCt = ct.IsCancellationRequested ? CancellationToken.None : ct;
+            try
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
                 {
-                    var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, ct);
-                    if (tracked == null)
+                    using var writeScope = efCoreScopeProvider.CreateScope();
+                    await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
-                        return false;
-                    }
-
-                    if (dispatchResult.Success)
-                    {
-                        if (isReminder)
+                        var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, writeCt);
+                        if (tracked == null)
                         {
-                            tracked.ReminderSentAtUtc = DateTime.UtcNow;
+                            return false;
+                        }
+
+                        if (dispatchResult.Success)
+                        {
+                            if (isReminder)
+                            {
+                                tracked.ReminderSentAtUtc = DateTime.UtcNow;
+                            }
+                            else
+                            {
+                                tracked.Status = ReviewInvitationStatus.Sent;
+                                tracked.SentAtUtc = DateTime.UtcNow;
+                                tracked.ExternalReferenceId = dispatchResult.ExternalReferenceId;
+                            }
+
+                            tracked.LastError = null;
                         }
                         else
                         {
-                            tracked.Status = ReviewInvitationStatus.Sent;
-                            tracked.SentAtUtc = DateTime.UtcNow;
-                            tracked.ExternalReferenceId = dispatchResult.ExternalReferenceId;
+                            tracked.LastError = Truncate(dispatchResult.ErrorMessage, 1000);
+                            if (!isReminder && tracked.AttemptCount >= MaxAttempts)
+                            {
+                                tracked.Status = ReviewInvitationStatus.Failed;
+                            }
                         }
 
-                        tracked.LastError = null;
-                    }
-                    else
-                    {
-                        tracked.LastError = Truncate(dispatchResult.ErrorMessage, 1000);
-                        if (!isReminder && tracked.AttemptCount >= MaxAttempts)
-                        {
-                            tracked.Status = ReviewInvitationStatus.Failed;
-                        }
-                    }
-
-                    await db.SaveChangesAsync(ct);
-                    return true;
-                });
-                writeScope.Complete();
+                        await db.SaveChangesAsync(writeCt);
+                        return true;
+                    });
+                    writeScope.Complete();
+                }, logger, $"review invitation status update {invitation.Id}", writeCt);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Failed to persist dispatch outcome for review invitation {InvitationId} (Success={Success}, IsReminder={IsReminder}) after retries.",
+                    invitation.Id,
+                    dispatchResult.Success,
+                    isReminder);
             }
         }
     }

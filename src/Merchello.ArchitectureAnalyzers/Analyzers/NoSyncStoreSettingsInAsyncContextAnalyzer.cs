@@ -72,7 +72,7 @@ public sealed class NoSyncStoreSettingsInAsyncContextAnalyzer : DiagnosticAnalyz
                 if (argument?.Parent is IInvocationOperation enclosingInvocation)
                 {
                     var enclosingMethod = enclosingInvocation.TargetMethod.ReducedFrom ?? enclosingInvocation.TargetMethod;
-                    if (enclosingMethod.Name is "ExecuteWithContextAsync" or "ExecuteWithContext")
+                    if (enclosingMethod.Name is "ExecuteWithContextAsync" or "ExecuteWithContext" or "ExecuteWriteWithContextAsync")
                     {
                         return true;
                     }

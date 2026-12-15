@@ -3,6 +3,7 @@ using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -67,7 +68,7 @@ public class CustomerAddressService(
         CustomerAddress? created = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var customerExists = await db.Customers.AnyAsync(c => c.Id == customerId && !c.IsAnonymized, cancellationToken);
                 if (!customerExists)
@@ -128,7 +129,7 @@ public class CustomerAddressService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existing = await db.CustomerAddresses
                     .FirstOrDefaultAsync(a => a.Id == addressId && a.CustomerId == customerId, cancellationToken);
@@ -187,7 +188,7 @@ public class CustomerAddressService(
         CancellationToken cancellationToken = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.CustomerAddresses
                 .FirstOrDefaultAsync(a => a.Id == addressId && a.CustomerId == customerId, cancellationToken);

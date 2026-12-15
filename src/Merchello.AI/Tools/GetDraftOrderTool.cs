@@ -67,13 +67,15 @@ public sealed class GetDraftOrderTool(
             return MerchelloAIToolResults.NotFound($"Draft order '{args.DraftOrderId}' was not found.");
         }
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+
         return new
         {
             draftOrderId = draft.Id,
             draftNumber = draft.DraftNumber,
             status = draft.Status.ToString(),
             customerId = draft.CustomerId,
-            customerEmail = MerchelloAIOutputSanitizer.RedactText(draft.CustomerEmail),
+            customerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(draft.CustomerEmail, canReadCustomerPii),
             currencyCode = draft.CurrencyCode,
             taxExempt = draft.TaxExempt,
             subTotal = draft.SubTotal,

@@ -19,6 +19,7 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
 > {
   @state() private _fields: ReviewProviderFieldDto[] = [];
   @state() private _values: Record<string, string> = {};
+  @state() private _savedSecretKeys = new Set<string>();
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
@@ -43,6 +44,7 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
 
     this._isLoading = true;
     const { data, error } = await MerchelloApi.getReviewProviderFields(provider.alias);
+    if (!this.isConnected) return;
     this._isLoading = false;
 
     if (error) {
@@ -52,10 +54,18 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
 
     this._fields = data ?? [];
     const initial: Record<string, string> = {};
+    const savedSecrets = new Set<string>();
     for (const field of this._fields) {
       const existing = provider.configuration?.[field.key];
-      initial[field.key] = existing ?? field.defaultValue ?? "";
+      const isPasswordField = field.isSensitive || field.fieldType.toLowerCase() === "password";
+      if (isPasswordField && isMaskedProviderSecret(existing)) {
+        savedSecrets.add(field.key);
+        initial[field.key] = "";
+      } else {
+        initial[field.key] = existing ?? field.defaultValue ?? "";
+      }
     }
+    this._savedSecretKeys = savedSecrets;
     this._values = initial;
   }
 
@@ -73,6 +83,7 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
     const { error } = await MerchelloApi.saveReviewProviderSettings(provider.alias, {
       configuration: this._values,
     });
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error) {
@@ -170,6 +181,8 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
       `;
     }
 
+    const isSavedSecret = this._savedSecretKeys.has(field.key);
+
     return html`
       <uui-form-layout-item>
         <uui-label slot="label" for="field-${field.key}" ?required=${field.isRequired}>${field.label}</uui-label>
@@ -178,8 +191,8 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
           id="field-${field.key}"
           type=${field.isSensitive || typeLower === "password" ? "password" : "text"}
           label=${field.label}
-          placeholder=${field.placeholder ?? (isMaskedProviderSecret(val) ? "••••••••" : "")}
-          ?required=${field.isRequired && !isMaskedProviderSecret(val)}
+          placeholder=${field.placeholder ?? (isSavedSecret ? "••••••••" : "")}
+          ?required=${field.isRequired && !isSavedSecret}
           .value=${val}
           @input=${(e: Event) => this._updateField(field.key, (e.target as HTMLInputElement).value)}>
         </uui-input>

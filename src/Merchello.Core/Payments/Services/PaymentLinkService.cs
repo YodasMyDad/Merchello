@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -186,7 +187,7 @@ public class PaymentLinkService(
             string? saveBlockedError = null;
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                saveBlockedError = await writeScope.ExecuteWithContextAsync(async db =>
+                saveBlockedError = await writeScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var trackedInvoice = await db.Invoices
                         .Include(x => x.Payments)
@@ -340,7 +341,7 @@ public class PaymentLinkService(
         });
 
         var isPaid = paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m;
-        var isRefunded = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.PartiallyRefunded;
+        var isRefunded = paymentDetails.Status == InvoicePaymentStatus.Refunded;
 
         // Check if there's a payment link stored
         var paymentUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);
@@ -463,7 +464,7 @@ public class PaymentLinkService(
             // Clear the payment link data in a short write scope
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var trackedInvoice = await db.Invoices
                         .ApplyStoreScope(storeContext, x => x.StoreId)

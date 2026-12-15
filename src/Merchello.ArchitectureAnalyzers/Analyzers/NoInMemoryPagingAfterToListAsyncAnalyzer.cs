@@ -142,9 +142,9 @@ public sealed class NoInMemoryPagingAfterToListAsyncAnalyzer : DiagnosticAnalyze
                 return;
             }
 
-            // Also propagate across scope.ExecuteWithContextAsync(async db => ... return await db.Invoices.ToListAsync())
+            // Also propagate across scope.ExecuteWithContextAsync / ExecuteWriteWithContextAsync(async db => ... return await db.Invoices.ToListAsync())
             var targetMethod = inv.TargetMethod.ReducedFrom ?? inv.TargetMethod;
-            if (targetMethod.Name == "ExecuteWithContextAsync" &&
+            if (targetMethod.Name is ("ExecuteWithContextAsync" or "ExecuteWriteWithContextAsync") &&
                 TryResolveEntitySetReturnedFromScopeLambda(inv, queryableLocals, materializedLocals, out var scopeEntitySet))
             {
                 materializedLocals[targetLocal] = scopeEntitySet;

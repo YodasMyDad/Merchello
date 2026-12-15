@@ -3,6 +3,8 @@ using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -28,7 +30,8 @@ public class DownloadsController(
     ICustomerService customerService,
     IInvoiceService invoiceService,
     IMemberManager memberManager,
-    IWebHostEnvironment? webHostEnvironment = null) : ControllerBase
+    IWebHostEnvironment? webHostEnvironment = null,
+    IStoreContext? storeContext = null) : ControllerBase
 {
     /// <summary>
     /// Downloads a file using a secure token.
@@ -45,7 +48,7 @@ public class DownloadsController(
         }
 
         var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
-        if (customer == null)
+        if (customer == null || customer.IsAnonymized)
         {
             return Unauthorized(new { error = "Please sign in to access your downloads." });
         }
@@ -198,7 +201,7 @@ public class DownloadsController(
         }
 
         var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
-        if (customer == null)
+        if (customer == null || customer.IsAnonymized)
         {
             return NotFound(new { error = "Customer not found" });
         }
@@ -229,14 +232,14 @@ public class DownloadsController(
         }
 
         var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
-        if (customer == null)
+        if (customer == null || customer.IsAnonymized)
         {
             return NotFound(new { error = "Customer not found" });
         }
 
-        // Enforce ownership even when no download links exist for the invoice.
+        // Enforce store scope before ownership to prevent cross-store invoice existence oracles.
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
-        if (invoice == null)
+        if (invoice == null || (storeContext != null && !invoice.StoreId.MatchesStoreScope(storeContext)))
         {
             return NotFound(new { error = "Invoice not found" });
         }

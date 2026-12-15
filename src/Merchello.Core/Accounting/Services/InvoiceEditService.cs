@@ -12,6 +12,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -341,7 +342,8 @@ public class InvoiceEditService(
         var adjustedSubTotal = calcResult.AdjustedSubTotal;
         var effectiveShippingTotal = calcResult.Shipping;
         var tax = isTaxExempt ? 0m : calcResult.Tax;
-        var total = calcResult.Total;
+        var editPostTaxDelta = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
+        var total = Math.Max(0m, currencyService.Round(calcResult.Total + editPostTaxDelta, currencyCode));
 
         var paymentDetails = CalculateInvoicePaymentStatus(invoice, total, currencyCode, storeCurrencyCode);
 
@@ -770,9 +772,10 @@ public class InvoiceEditService(
                 {
                     var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode, effectiveStoreCurrency);
                     var parentSku = product.Sku ?? $"PROD-{product.Id:N}"[..20];
-                    var addonSku = !string.IsNullOrWhiteSpace(addon.SkuSuffix)
+                    var rawAddonSku = !string.IsNullOrWhiteSpace(addon.SkuSuffix)
                         ? $"{parentSku}-{addon.SkuSuffix}"
                         : $"{parentSku}-ADDON";
+                    var addonSku = rawAddonSku.Length <= 200 ? rawAddonSku : rawAddonSku[..200];
                     virtualLineItems.Add(new VirtualLineItem
                     {
                         Id = Guid.NewGuid(),
@@ -1380,8 +1383,9 @@ public class InvoiceEditService(
                         : (previewShippingPricesIncludeTax ? providerLineTax : providerBaseTax);
                 }
 
+                var previewPostTaxDeltaExternal = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
                 tax = currencyService.Round(providerBaseTax + previewFeeTax, currencyCode);
-                total = currencyService.Round(adjustedSubTotal + exclusiveTaxToAdd + previewFeeTax + netShippingTotal + baseResult.PaymentFee, currencyCode);
+                total = Math.Max(0m, currencyService.Round(adjustedSubTotal + exclusiveTaxToAdd + previewFeeTax + netShippingTotal + baseResult.PaymentFee + previewPostTaxDeltaExternal, currencyCode));
             }
             else
             {
@@ -1437,13 +1441,14 @@ public class InvoiceEditService(
                     HomeTaxRatesByGroup = previewHomeRates
                 });
 
+                var previewPostTaxDelta = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
                 subTotal = calcResult.SubTotal;
                 discountTotal = calcResult.Discount;
                 adjustedSubTotal = calcResult.AdjustedSubTotal;
                 effectiveShippingTotal = calcResult.Shipping;
                 netShippingTotal = calcResult.NetShipping;
                 tax = effectiveIsTaxExempt ? 0m : calcResult.Tax;
-                total = calcResult.Total;
+                total = Math.Max(0m, currencyService.Round(calcResult.Total + previewPostTaxDelta, currencyCode));
             }
 
             // Build per-line-item preview DTOs using updated tax rates (including any external provider line rates)
@@ -2687,7 +2692,7 @@ public class InvoiceEditService(
 
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    result = await scope.ExecuteWithContextAsync(async db =>
+                    result = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var invoice = await db.Invoices
                             .Include(i => i.Orders)!
@@ -4762,14 +4767,15 @@ public class InvoiceEditService(
                 ? currencyService.Round(baseResult.PaymentFee * (feeTaxRate / 100m), currencyCode)
                 : 0m;
 
+            var recalcPostTaxDeltaExternal = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
             invoice.SubTotal = baseResult.SubTotal;
             invoice.Discount = baseResult.Discount;
             invoice.AdjustedSubTotal = effectiveAdjustedSubTotal;
             invoice.PaymentFee = baseResult.PaymentFee > 0m ? baseResult.PaymentFee : null;
             invoice.Tax = currencyService.Round(providerTotalTax + paymentFeeTax, currencyCode);
-            invoice.Total = currencyService.Round(
-                invoice.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + effectiveNetShipping + baseResult.PaymentFee,
-                currencyCode);
+            invoice.Total = Math.Max(0m, currencyService.Round(
+                invoice.AdjustedSubTotal + providerExclusiveTaxToAdd + paymentFeeTax + effectiveNetShipping + baseResult.PaymentFee + recalcPostTaxDeltaExternal,
+                currencyCode));
 
             var externalShippingDiscount = Math.Max(0m, currencyService.Round(baseResult.Shipping - baseResult.NetShipping, currencyCode));
             var reconciledExternalShipping = !isTaxExempt && stripHomeVatForExternalProvider && shippingPricesIncludeTax
@@ -4855,12 +4861,13 @@ public class InvoiceEditService(
             HomeTaxRatesByGroup = homeTaxRatesByGroup
         });
 
+        var recalcPostTaxDelta = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
         invoice.SubTotal = calcResult.SubTotal;
         invoice.Discount = calcResult.Discount;
         invoice.AdjustedSubTotal = calcResult.AdjustedSubTotal;
         invoice.PaymentFee = calcResult.PaymentFee > 0m ? calcResult.PaymentFee : null;
         invoice.Tax = isTaxExempt ? 0m : calcResult.Tax;
-        invoice.Total = calcResult.Total;
+        invoice.Total = Math.Max(0m, currencyService.Round(calcResult.Total + recalcPostTaxDelta, currencyCode));
 
         InvoiceTaxShippingHelper.ReconcileOrderShippingCosts(
             orders,
@@ -5675,12 +5682,10 @@ public class InvoiceEditService(
     private static string BuildCustomAddonSku(string parentSku, CustomItemAddonDto addon, int index)
     {
         var suffix = addon.SkuSuffix?.Trim();
-        if (!string.IsNullOrWhiteSpace(suffix))
-        {
-            return $"{parentSku}-{suffix}";
-        }
-
-        return $"{parentSku}-ADDON-{index + 1}";
+        var raw = !string.IsNullOrWhiteSpace(suffix)
+            ? $"{parentSku}-{suffix}"
+            : $"{parentSku}-ADDON-{index + 1}";
+        return raw.Length <= 200 ? raw : raw[..200];
     }
 
     /// <summary>
@@ -5940,7 +5945,8 @@ public class InvoiceEditService(
         var addonTaxGroupId = isTaxable ? taxGroupId : null;
         foreach (var addon in normalizedAddons)
         {
-            var addonSku = $"{parentSku}{addon.SkuSuffix ?? $"-ADDON-{addon.OptionValueId:N}"[..15]}";
+            var rawAddonSku = $"{parentSku}{addon.SkuSuffix ?? $"-ADDON-{addon.OptionValueId:N}"[..15]}";
+            var addonSku = rawAddonSku.Length <= 200 ? rawAddonSku : rawAddonSku[..200];
             var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode, effectiveStoreCurrency);
             var addonLineItem = LineItemFactory.CreateAddonForOrderEdit(
                 orderId: targetOrder.Id,

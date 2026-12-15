@@ -4,6 +4,7 @@ using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
@@ -169,7 +170,7 @@ public class CustomerDataSyncProcessor(
             int batchAddresses;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                batchAddresses = await scope.ExecuteWithContextAsync(async db =>
+                batchAddresses = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var localAddressesCreated = 0;
                     // Track entities created/loaded within this scope so duplicate rows in the same batch update cleanly

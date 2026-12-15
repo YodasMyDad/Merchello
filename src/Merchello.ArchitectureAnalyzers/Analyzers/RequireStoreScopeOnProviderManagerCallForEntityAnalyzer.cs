@@ -44,7 +44,6 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         StringComparer.Ordinal,
         "BeginScope",
         "BeginResolvedStoreScope",
-        "ResolveStoreScopeTargetAsync",
         "ExecuteInStoreScopeAsync",
         "RunInEntityStoreScopeAsync",
         "ForEachStoreAsync");
@@ -55,6 +54,9 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         StringComparer.Ordinal,
         "PaymentService",
         "PaymentLinkService",
+        "SavedPaymentMethodService",
+        "SubscriptionService",
+        "PostPurchaseUpsellService",
         "FulfilmentService",
         "FulfilmentSubmissionService",
         "FulfilmentSyncService",

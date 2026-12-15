@@ -1,8 +1,11 @@
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
 
@@ -16,7 +19,10 @@ namespace Merchello.Core.Payments.Handlers;
 public class PaymentLinkLifecycleHandler(
     IPaymentLinkService paymentLinkService,
     IPaymentService paymentService,
-    ILogger<PaymentLinkLifecycleHandler> logger)
+    ILogger<PaymentLinkLifecycleHandler> logger,
+    IInvoiceService? invoiceService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<InvoiceCancelledNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>
@@ -26,6 +32,12 @@ public class PaymentLinkLifecycleHandler(
         try
         {
             var invoiceId = notification.Invoice.Id;
+            var scopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                notification.Invoice.StoreId,
+                multiStoreService,
+                cancellationToken);
+            using var resolvedStoreScope = storeContext.BeginResolvedStoreScope(scopeTarget);
+
             var linkInfo = await paymentLinkService.GetPaymentLinkForInvoiceAsync(invoiceId, cancellationToken);
             if (!string.IsNullOrEmpty(linkInfo?.ProviderLinkId))
             {
@@ -57,6 +69,19 @@ public class PaymentLinkLifecycleHandler(
             }
 
             var invoiceId = payment.InvoiceId;
+            var invoiceStoreId = payment.Invoice?.StoreId;
+            if (!invoiceStoreId.HasValue && invoiceService != null)
+            {
+                var loadedInvoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+                invoiceStoreId = loadedInvoice?.StoreId;
+            }
+
+            var scopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                invoiceStoreId,
+                multiStoreService,
+                cancellationToken);
+            using var resolvedStoreScope = storeContext.BeginResolvedStoreScope(scopeTarget);
+
             var detailsTask = paymentService.GetInvoicePaymentStatusDetailsAsync(invoiceId, cancellationToken);
             var details = detailsTask != null ? await detailsTask : null;
 

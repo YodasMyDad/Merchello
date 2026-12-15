@@ -155,9 +155,14 @@ public class LineItemService(
         // Get taxable items (needed for after-tax discount calculations); purchased gift cards are non-taxable at purchase
         var taxableItems = productItems.Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable).ToList();
 
+        // Separate non-tax-reducing price-adjuster credits (Amount < 0 && !IsTaxable) so they reduce
+        // Discount/AdjustedSubTotal/Total without reducing tax or triggering after-tax reverse calculation (S03-04).
+        var nonTaxReducingDiscounts = itemAndOrderDiscounts.Where(d => d.IsNonTaxReducingDiscount()).ToList();
+        var taxReducingDiscounts = itemAndOrderDiscounts.Where(d => !d.IsNonTaxReducingDiscount()).ToList();
+
         // Separate before-tax and after-tax product/order discounts
-        var beforeTaxDiscounts = itemAndOrderDiscounts.Where(d => !IsAfterTaxDiscount(d)).ToList();
-        var afterTaxDiscounts = itemAndOrderDiscounts.Where(d => IsAfterTaxDiscount(d)).ToList();
+        var beforeTaxDiscounts = taxReducingDiscounts.Where(d => !IsAfterTaxDiscount(d)).ToList();
+        var afterTaxDiscounts = taxReducingDiscounts.Where(d => IsAfterTaxDiscount(d)).ToList();
 
         // Process before-tax discount items first, capping cumulative linked discounts per line item
         // so stacked discounts on one item can never exceed its line total and spill onto other items.
@@ -246,6 +251,16 @@ public class LineItemService(
             preTaxDiscount = Math.Min(preTaxDiscount, subTotal + totalDiscountAmount);
 
             totalDiscountAmount -= preTaxDiscount; // Subtract (makes it more negative)
+        }
+
+        // Apply non-tax-reducing credits (IPriceAdjuster Amount < 0 && !IsTaxable) after taxable discounts
+        foreach (var discount in nonTaxReducingDiscounts)
+        {
+            var credit = Math.Min(Math.Abs(discount.Amount), Math.Max(0m, subTotal + totalDiscountAmount));
+            if (credit > 0m)
+            {
+                totalDiscountAmount -= credit;
+            }
         }
 
         // Adjusted subtotal (discount is negative so we add it)
@@ -427,16 +442,20 @@ public class LineItemService(
         if (!isTaxExempt && isShippingTaxable && !shippingTaxRate.HasValue && totalTaxableAmount > 0)
         {
             var totalWeight = taxableItemsInput.Sum(i =>
-                parameters.PricesIncludeTax && i.IsTaxable && i.TaxRate > 0m
-                    ? Math.Max(0m, i.ItemTotal) / (1m + (i.TaxRate / 100m))
-                    : Math.Max(0m, i.ItemTotal));
+            {
+                var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
+                return parameters.PricesIncludeTax && netDivisorRate > 0m
+                    ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
+                    : Math.Max(0m, i.ItemTotal);
+            });
             if (totalWeight > 0m)
             {
                 var weightedSum = taxableItemsInput.Aggregate(0m, (sum, i) =>
                 {
                     var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
-                    var weight = parameters.PricesIncludeTax && rate > 0m
-                        ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
+                    var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
+                    var weight = parameters.PricesIncludeTax && netDivisorRate > 0m
+                        ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                         : Math.Max(0m, i.ItemTotal);
                     return sum + (weight * rate);
                 });

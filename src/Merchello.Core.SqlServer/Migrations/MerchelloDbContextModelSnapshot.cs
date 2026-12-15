@@ -7197,8 +7197,8 @@ namespace Merchello.Core.SqlServer.Migrations
                                         .HasColumnName("BillingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
-                                        .HasColumnType("nvarchar(10)")
+                                        .HasMaxLength(20)
+                                        .HasColumnType("nvarchar(20)")
                                         .HasColumnName("BillingCountyStateCode");
 
                                     b2.HasKey("AddressDraftOrderId");
@@ -7286,8 +7286,8 @@ namespace Merchello.Core.SqlServer.Migrations
                                         .HasColumnName("ShippingCountyStateName");
 
                                     b2.Property<string>("RegionCode")
-                                        .HasMaxLength(10)
-                                        .HasColumnType("nvarchar(10)")
+                                        .HasMaxLength(20)
+                                        .HasColumnType("nvarchar(20)")
                                         .HasColumnName("ShippingCountyStateCode");
 
                                     b2.HasKey("AddressDraftOrderId");

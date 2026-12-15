@@ -5,6 +5,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CustomerSegmentNotifications;
@@ -150,7 +151,7 @@ public class CustomerSegmentService(
         var duplicateDetected = false;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            duplicateDetected = await writeScope.ExecuteWithContextAsync(async db =>
+            duplicateDetected = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == segment.Name, ct))
                 {
@@ -250,7 +251,7 @@ public class CustomerSegmentService(
         string? writeError;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            writeError = await writeScope.ExecuteWithContextAsync(async db =>
+            writeError = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (trimmedName != null &&
                     await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == trimmedName && s.Id != segmentId, ct))
@@ -317,7 +318,7 @@ public class CustomerSegmentService(
         bool deleted;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            deleted = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == segmentId, ct);
                 if (tracked == null)
@@ -411,7 +412,7 @@ public class CustomerSegmentService(
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync(async db =>
+                await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     // Verify segment exists and is manual
                     var segment = await db.CustomerSegments.AsNoTracking()
@@ -519,7 +520,7 @@ public class CustomerSegmentService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            removedCount = await scope.ExecuteWithContextAsync(async db =>
+            removedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Verify segment exists and is manual
                 var segment = await db.CustomerSegments.AsNoTracking()
@@ -711,29 +712,144 @@ public class CustomerSegmentService(
             return [];
 
         var distinctIds = customerIds.Distinct().ToList();
-        using var scope = efCoreScopeProvider.CreateScope();
-        // Fetch data in chunks and aggregate client-side to avoid SQLite ef_sum and SQL Server 2100-param limits
-        var totals = await scope.ExecuteWithContextAsync(async db =>
-        {
-            Dictionary<Guid, decimal> spends = [];
-            foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
-            {
-                var chunkIds = chunk.ToList();
-                var invoiceData = await db.Invoices
-                    .AsNoTracking()
-                    .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
-                    .Select(i => new { i.CustomerId, Total = i.TotalInStoreCurrency ?? i.Total })
-                    .ToListAsync(ct);
+        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
 
-                foreach (var group in invoiceData.GroupBy(i => i.CustomerId))
+        Dictionary<Guid, Dictionary<string, decimal>> spendByCustomerAndCurrency;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            // Fetch data in chunks and aggregate client-side to avoid SQLite ef_sum and SQL Server 2100-param limits
+            spendByCustomerAndCurrency = await scope.ExecuteWithContextAsync(async db =>
+            {
+                Dictionary<Guid, Dictionary<string, decimal>> perCustomer = [];
+                foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
                 {
-                    spends[group.Key] = spends.GetValueOrDefault(group.Key, 0m) + group.Sum(i => i.Total);
+                    var chunkIds = chunk.ToList();
+                    var invoiceData = await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                        .Select(i => new
+                        {
+                            i.CustomerId,
+                            Total = i.TotalInStoreCurrency ?? i.Total,
+                            i.StoreCurrencyCode,
+                            i.CurrencyCode
+                        })
+                        .ToListAsync(ct);
+
+                    foreach (var item in invoiceData)
+                    {
+                        var currency = !string.IsNullOrWhiteSpace(item.StoreCurrencyCode)
+                            ? item.StoreCurrencyCode.Trim().ToUpperInvariant()
+                            : (!string.IsNullOrWhiteSpace(item.CurrencyCode)
+                                ? item.CurrencyCode.Trim().ToUpperInvariant()
+                                : string.Empty);
+
+                        if (!perCustomer.TryGetValue(item.CustomerId, out var byCurrency))
+                        {
+                            byCurrency = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                            perCustomer[item.CustomerId] = byCurrency;
+                        }
+
+                        byCurrency[currency] = byCurrency.TryGetValue(currency, out var current)
+                            ? current + item.Total
+                            : item.Total;
+                    }
+                }
+
+                return perCustomer;
+            });
+            scope.Complete();
+        }
+
+        if (spendByCustomerAndCurrency.Count == 0)
+        {
+            return [];
+        }
+
+        Dictionary<Guid, decimal> totals = new(spendByCustomerAndCurrency.Count);
+        if (isConcreteStoreScope)
+        {
+            foreach (var (customerId, byCurrency) in spendByCustomerAndCurrency)
+            {
+                totals[customerId] = byCurrency.Values.Sum();
+            }
+
+            return totals;
+        }
+
+        string? targetCurrency = null;
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                targetCurrency = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        var distinctCurrencies = spendByCustomerAndCurrency.Values
+            .SelectMany(d => d.Keys)
+            .Where(k => !string.IsNullOrEmpty(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        targetCurrency ??= distinctCurrencies.FirstOrDefault();
+
+        var needsConversion = !string.IsNullOrEmpty(targetCurrency) &&
+            distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase));
+
+        Dictionary<string, decimal?> conversionRates = new(StringComparer.OrdinalIgnoreCase);
+        if (needsConversion && exchangeRateCache != null)
+        {
+            foreach (var currency in distinctCurrencies)
+            {
+                if (string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    conversionRates[currency] = 1m;
+                    continue;
+                }
+
+                var rate = await exchangeRateCache.GetRateAsync(currency, targetCurrency!, ct);
+                if (rate is > 0m)
+                {
+                    conversionRates[currency] = rate.Value;
+                }
+                else
+                {
+                    conversionRates[currency] = null;
+                    logger.LogWarning(
+                        "Unable to convert customer spend from {FromCurrency} to {ToCurrency}: exchange rate unavailable; excluding unconvertible foreign spend.",
+                        currency,
+                        targetCurrency);
+                }
+            }
+        }
+
+        foreach (var (customerId, byCurrency) in spendByCustomerAndCurrency)
+        {
+            if (!needsConversion || exchangeRateCache == null)
+            {
+                totals[customerId] = byCurrency.Values.Sum();
+                continue;
+            }
+
+            decimal sum = 0m;
+            foreach (var (currency, amount) in byCurrency)
+            {
+                if (string.IsNullOrEmpty(currency) ||
+                    string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    sum += amount;
+                }
+                else if (conversionRates.TryGetValue(currency, out var rate) && rate.HasValue)
+                {
+                    sum += amount * rate.Value;
                 }
             }
 
-            return spends;
-        });
-        scope.Complete();
+            totals[customerId] = sum;
+        }
 
         return totals;
     }
@@ -981,12 +1097,8 @@ public class CustomerSegmentService(
                     var chunkIds = chunk.ToList();
                     var invoiceQuery = db.Invoices
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled);
-
-                    if (isConcreteStoreScope)
-                    {
-                        invoiceQuery = invoiceQuery.ApplyStoreScope(storeContext, i => i.StoreId);
-                    }
 
                     var invoiceData = await invoiceQuery
                         .Select(i => new

@@ -11,6 +11,7 @@ import {
   getCurrencyDecimalPlaces,
   getCurrencyStep,
   getSafeHttpUrl,
+  getSafeHttpOrRelativeUrl,
   formatLocalDateInput,
 } from "@shared/utils/formatting.js";
 
@@ -259,6 +260,29 @@ describe("formatting utilities", () => {
       expect(getSafeHttpUrl("not a url")).toBeNull();
       expect(getSafeHttpUrl("")).toBeNull();
       expect(getSafeHttpUrl(null)).toBeNull();
+    });
+  });
+
+  describe("getSafeHttpOrRelativeUrl", () => {
+    it("allows http(s) URLs and strict single-leading-slash relative paths", () => {
+      expect(getSafeHttpOrRelativeUrl("https://cdn.example.com/a.jpg")).toBe("https://cdn.example.com/a.jpg");
+      expect(getSafeHttpOrRelativeUrl("http://example.com/a.jpg")).toBe("http://example.com/a.jpg");
+      expect(getSafeHttpOrRelativeUrl("/api/merchello/storefront/reviews/photos/tok123")).toBe(
+        "/api/merchello/storefront/reviews/photos/tok123",
+      );
+      expect(getSafeHttpOrRelativeUrl("/media/abc/img.jpg")).toBe("/media/abc/img.jpg");
+    });
+
+    it("rejects javascript:, data:, vbscript:, protocol-relative //, backslashes, and whitespace", () => {
+      expect(getSafeHttpOrRelativeUrl("javascript:alert(1)")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl("vbscript:msgbox(1)")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl("//evil.test/x.jpg")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl("/\\evil.test/x.jpg")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl("/media/foo\\bar.jpg")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl("/media/has space.jpg")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl("")).toBeNull();
+      expect(getSafeHttpOrRelativeUrl(null)).toBeNull();
     });
   });
 

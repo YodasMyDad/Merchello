@@ -878,6 +878,133 @@ public class AuditBatchB39bAnalyzerHardeningTests
         ]);
     }
 
+    [Fact]
+    public async Task PostAudit_Merch031_ResolveStoreScopeTargetWithoutBeginDoesNotSuppressDiagnostic()
+    {
+        const string code = """
+            using System;
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.Settings.Services.Interfaces
+            {
+                public interface IStoreContext
+                {
+                    IDisposable BeginScope(Guid storeId);
+                }
+            }
+
+            namespace Merchello.Core.Settings.Extensions
+            {
+                using Merchello.Core.Settings.Services.Interfaces;
+                public static class StoreScopeFilterExtensions
+                {
+                    public static Task<(Guid, string?, bool)?> ResolveStoreScopeTargetAsync(this IStoreContext? ctx, Guid? id)
+                        => Task.FromResult<(Guid, string?, bool)?>(null);
+                    public static IDisposable? BeginResolvedStoreScope(this IStoreContext? ctx, (Guid, string?, bool)? target)
+                        => null;
+                }
+            }
+
+            namespace Merchello.Core.Accounting.Models { public class Invoice { public Guid? StoreId { get; set; } } }
+            namespace Merchello.Core.Tax.Providers.Interfaces { public interface ITaxProviderManager { Task<object?> GetShippingTaxConfigurationAsync(); } }
+
+            namespace Merchello.Core.Upsells.Services
+            {
+                using Merchello.Core.Accounting.Models;
+                using Merchello.Core.Settings.Extensions;
+                using Merchello.Core.Settings.Services.Interfaces;
+                using Merchello.Core.Tax.Providers.Interfaces;
+
+                public class PostPurchaseUpsellService(IStoreContext storeContext, ITaxProviderManager taxProviderManager)
+                {
+                    public async Task BadResolveOnlyAsync(Invoice invoice)
+                    {
+                        var target = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId);
+                        _ = await taxProviderManager.GetShippingTaxConfigurationAsync();
+                    }
+
+                    public async Task GoodResolveAndBeginAsync(Invoice invoice)
+                    {
+                        var target = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId);
+                        using var scope = storeContext.BeginResolvedStoreScope(target);
+                        _ = await taxProviderManager.GetShippingTaxConfigurationAsync();
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new RequireStoreScopeOnProviderManagerCallForEntityAnalyzer(), code);
+        var merch031 = diags.Where(d => d.Id == "MERCH031").ToList();
+        merch031.Count.ShouldBe(1);
+        merch031[0].GetMessage().ShouldContain("BadResolveOnlyAsync");
+    }
+
+    [Fact]
+    public async Task PostAudit_Merch036_FlagsLocalVariableIndirectionForUnboundedIdempotencyKey()
+    {
+        const string code = """
+            using System;
+
+            namespace Merchello.Core.Sample.Services
+            {
+                public class PaymentReq { public string? IdempotencyKey { get; set; } }
+                public static class KeyHelper { public static string Normalize(string k) => k; }
+
+                public class SamplePaymentCaller
+                {
+                    public void BadLocalComposite(Guid a, Guid b, string attempt)
+                    {
+                        var txRef = $"gc-chk-{a:N}-{b:N}-{attempt}";
+                        var req = new PaymentReq { IdempotencyKey = txRef };
+                    }
+
+                    public void GoodNormalized(Guid a, Guid b, string attempt)
+                    {
+                        var txRef = $"gc-chk-{a:N}-{b:N}-{attempt}";
+                        var req = new PaymentReq { IdempotencyKey = KeyHelper.Normalize(txRef) };
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new NoUnboundedCompositeKeyAssignmentAnalyzer(), code);
+        var merch036 = diags.Where(d => d.Id == "MERCH036").ToList();
+        merch036.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task PostAudit_Merch038_FlagsTaskWhenAllOverProviderManagerCalls()
+    {
+        const string code = """
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.ExchangeRates.Providers.Interfaces
+            {
+                public interface IExchangeRateProviderManager
+                {
+                    Task<string> GetActiveProviderAsync();
+                }
+            }
+
+            namespace Merchello.Core.Sample.Controllers
+            {
+                using Merchello.Core.ExchangeRates.Providers.Interfaces;
+
+                public class SampleController(IExchangeRateProviderManager manager)
+                {
+                    public Task<string[]> BadParallelManagerAsync()
+                    {
+                        return Task.WhenAll(manager.GetActiveProviderAsync(), manager.GetActiveProviderAsync());
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new NoTaskWhenAllOverDbTouchingServicesAnalyzer(), code);
+        var merch038 = diags.Where(d => d.Id == "MERCH038").ToList();
+        merch038.Count.ShouldBe(1);
+    }
+
     private static int LineOf(string code, string marker)
         => PostAuditAnalyzerHardeningTests.LineOf(code, marker);
 

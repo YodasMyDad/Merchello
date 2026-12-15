@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
@@ -219,7 +220,7 @@ public class ReviewInvitationTriggerHandler(
                 var delayDays = Math.Clamp(reviewSettings.InvitationDelayDays, 0, 90);
 
                 using var scope = efCoreScopeProvider.CreateScope();
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var invoice = await db.Invoices
                         .AsNoTracking()

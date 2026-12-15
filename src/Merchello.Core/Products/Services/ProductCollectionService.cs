@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
@@ -40,7 +41,7 @@ public class ProductCollectionService(
         ProductCollection? collection = null;
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             if (id.HasValue && id.Value != Guid.Empty)
             {
@@ -75,7 +76,7 @@ public class ProductCollectionService(
         var result = new CrudResult<ProductCollection>();
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var collection = await db.ProductCollections.FindAsync([id], cancellationToken);
             if (collection == null)
@@ -108,7 +109,7 @@ public class ProductCollectionService(
         var result = new CrudResult<bool>();
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var collection = await db.ProductCollections
                 .Include(c => c.Products)

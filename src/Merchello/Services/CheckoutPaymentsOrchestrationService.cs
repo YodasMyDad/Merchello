@@ -291,6 +291,7 @@ public class CheckoutPaymentsOrchestrationService(
         }
         else
         {
+            guardService.RecordPaymentSessionReturnProof(invoiceId, result.SessionId, result.ClientSecret);
             logger.LogInformation(
                 "Payment session created for invoice {InvoiceId} with provider {Provider}, SessionId: {SessionId}",
                 invoiceId,
@@ -308,17 +309,21 @@ public class CheckoutPaymentsOrchestrationService(
         PaymentReturnQueryDto query,
         CancellationToken cancellationToken = default)
     {
+        var transactionId = !string.IsNullOrWhiteSpace(query.TransactionId)
+            ? query.TransactionId
+            : CurrentHttpContext.Request.Query["payment_intent"].FirstOrDefault();
+
         logger.LogInformation(
             "Payment return received: InvoiceId={InvoiceId}, TransactionId={TransactionId}, Provider={Provider}",
             query.InvoiceId,
-            query.TransactionId,
+            transactionId,
             query.Provider);
 
-        // If we have a transaction ID, check if payment was already recorded (via webhook)
-        if (!string.IsNullOrEmpty(query.TransactionId))
+        // If we have a transaction ID (including Stripe payment_intent return query param), check if payment was already recorded (via webhook)
+        if (!string.IsNullOrEmpty(transactionId))
         {
             var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
-                query.TransactionId,
+                transactionId,
                 cancellationToken);
 
             if (existingPayment != null)
@@ -327,7 +332,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     logger.LogWarning(
                         "HandleReturn: transaction {TransactionId} belongs to invoice {ActualInvoiceId}, not requested invoice {RequestedInvoiceId}.",
-                        query.TransactionId,
+                        transactionId,
                         existingPayment.InvoiceId,
                         query.InvoiceId.Value);
 
@@ -343,7 +348,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     logger.LogWarning(
                         "HandleReturn: ownership check failed for transaction {TransactionId} / invoice {InvoiceId}",
-                        query.TransactionId,
+                        transactionId,
                         existingPayment.InvoiceId);
 
                     return new PaymentReturnResultDto
@@ -1296,6 +1301,11 @@ public class CheckoutPaymentsOrchestrationService(
         }
         else
         {
+            if (invoice != null)
+            {
+                guardService.RecordPaymentSessionReturnProof(invoice.Id, result.SessionId, result.ClientSecret);
+            }
+
             logger.LogInformation(
                 "Payment session created for {PaymentType} with provider {Provider}, SessionId: {SessionId}",
                 invoice != null ? $"invoice {invoice.Id}" : "DirectForm (invoice deferred)",
@@ -3132,48 +3142,33 @@ public class CheckoutPaymentsOrchestrationService(
             cancellationToken);
 
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
-        var shippingOverride = basket.Shipping > 0m || !guardService.BasketRequiresShipping(basket)
-            ? basket.Shipping
-            : (decimal?)null;
-
-        var calcCountry = session.ShippingAddress.CountryCode ?? basket.ShippingAddress.CountryCode;
-        var calcRegion = session.ShippingAddress.CountyState?.RegionCode ?? basket.ShippingAddress.CountyState?.RegionCode;
         var clearPaymentSelection = providerAlias == null && methodAlias == null;
 
-        await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
-        {
-            Basket = basket,
-            CountryCode = calcCountry,
-            RegionCode = calcRegion,
-            ShippingAmountOverride = shippingOverride,
-            SelectedPaymentProviderAlias = providerAlias,
-            SelectedPaymentMethodAlias = methodAlias,
-            ClearPaymentMethodSelection = clearPaymentSelection
-        }, cancellationToken);
-
-        // Refresh promotional discounts so PaymentMethodDiscountRule and PaymentFeeReward discounts
-        // activate or clear immediately when the customer switches payment methods.
+        const int maxConcurrencyRetries = 3;
         List<string> discountWarnings = [];
-        if (checkoutDiscountService != null)
+        var currentBasket = basket;
+        for (var attempt = 0; attempt < maxConcurrencyRetries; attempt++)
         {
-            var refreshResult = await checkoutDiscountService.RefreshPromotionalDiscountsAsync(
-                basket,
-                calcCountry,
-                cancellationToken);
-            if (refreshResult?.Messages != null)
+            if (attempt > 0)
             {
-                discountWarnings = refreshResult.Messages
-                    .Where(m => m.ResultMessageType is ResultMessageType.Warning or ResultMessageType.Error)
-                    .Select(m => m.Message)
-                    .Where(m => !string.IsNullOrWhiteSpace(m))
-                    .Select(m => m!)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+                currentBasket = await checkoutService.GetBasketByIdAsync(
+                    new GetBasketByIdParameters { BasketId = basket.Id }, cancellationToken);
+                if (currentBasket == null || currentBasket.LineItems.Count == 0)
+                {
+                    return CheckoutApiResult.BadRequest("No items in basket.");
+                }
             }
+
+            var shippingOverride = currentBasket.Shipping > 0m || !guardService.BasketRequiresShipping(currentBasket)
+                ? currentBasket.Shipping
+                : (decimal?)null;
+
+            var calcCountry = session.ShippingAddress.CountryCode ?? currentBasket.ShippingAddress.CountryCode;
+            var calcRegion = session.ShippingAddress.CountyState?.RegionCode ?? currentBasket.ShippingAddress.CountyState?.RegionCode;
 
             await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
             {
-                Basket = basket,
+                Basket = currentBasket,
                 CountryCode = calcCountry,
                 RegionCode = calcRegion,
                 ShippingAmountOverride = shippingOverride,
@@ -3181,10 +3176,53 @@ public class CheckoutPaymentsOrchestrationService(
                 SelectedPaymentMethodAlias = methodAlias,
                 ClearPaymentMethodSelection = clearPaymentSelection
             }, cancellationToken);
-        }
 
-        basket.DateUpdated = DateTime.UtcNow;
-        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+            // Refresh promotional discounts so PaymentMethodDiscountRule and PaymentFeeReward discounts
+            // activate or clear immediately when the customer switches payment methods.
+            discountWarnings = [];
+            if (checkoutDiscountService != null)
+            {
+                var refreshResult = await checkoutDiscountService.RefreshPromotionalDiscountsAsync(
+                    currentBasket,
+                    calcCountry,
+                    cancellationToken);
+                if (refreshResult?.Messages != null)
+                {
+                    discountWarnings = refreshResult.Messages
+                        .Where(m => m.ResultMessageType is ResultMessageType.Warning or ResultMessageType.Error)
+                        .Select(m => m.Message)
+                        .Where(m => !string.IsNullOrWhiteSpace(m))
+                        .Select(m => m!)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+
+                await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = currentBasket,
+                    CountryCode = calcCountry,
+                    RegionCode = calcRegion,
+                    ShippingAmountOverride = shippingOverride,
+                    SelectedPaymentProviderAlias = providerAlias,
+                    SelectedPaymentMethodAlias = methodAlias,
+                    ClearPaymentMethodSelection = clearPaymentSelection
+                }, cancellationToken);
+            }
+
+            currentBasket.DateUpdated = DateTime.UtcNow;
+            try
+            {
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = currentBasket }, cancellationToken);
+                basket = currentBasket;
+                break;
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException) when (attempt < maxConcurrencyRetries - 1)
+            {
+                logger.LogWarning(
+                    "Basket {BasketId} was modified concurrently during SelectPaymentMethodAsync (attempt {Attempt}). Reloading.",
+                    basket.Id, attempt + 1);
+            }
+        }
 
         if (checkoutDtoMapper != null)
         {
@@ -3488,34 +3526,31 @@ public class CheckoutPaymentsOrchestrationService(
             normalizedMethod,
             cancellationToken);
 
-        var shippingOverride = basket.Shipping > 0m || !guardService.BasketRequiresShipping(basket)
-            ? basket.Shipping
-            : (decimal?)null;
-        var calcCountry = session.ShippingAddress.CountryCode ?? basket.ShippingAddress.CountryCode;
-        var calcRegion = session.ShippingAddress.CountyState?.RegionCode ?? basket.ShippingAddress.CountyState?.RegionCode;
-
         var clearSelection = normalizedProvider == null && normalizedMethod == null;
-        await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+        const int maxConcurrencyRetries = 3;
+        var currentBasket = basket;
+        for (var attempt = 0; attempt < maxConcurrencyRetries; attempt++)
         {
-            Basket = basket,
-            CountryCode = calcCountry,
-            RegionCode = calcRegion,
-            ShippingAmountOverride = shippingOverride,
-            SelectedPaymentProviderAlias = normalizedProvider,
-            SelectedPaymentMethodAlias = normalizedMethod,
-            ClearPaymentMethodSelection = clearSelection
-        }, cancellationToken);
+            if (attempt > 0)
+            {
+                var reloaded = await checkoutService.GetBasketByIdAsync(
+                    new GetBasketByIdParameters { BasketId = basket.Id }, cancellationToken);
+                if (reloaded == null)
+                {
+                    return;
+                }
+                currentBasket = reloaded;
+            }
 
-        if (checkoutDiscountService != null)
-        {
-            await checkoutDiscountService.RefreshPromotionalDiscountsAsync(
-                basket,
-                calcCountry,
-                cancellationToken);
+            var shippingOverride = currentBasket.Shipping > 0m || !guardService.BasketRequiresShipping(currentBasket)
+                ? currentBasket.Shipping
+                : (decimal?)null;
+            var calcCountry = session.ShippingAddress.CountryCode ?? currentBasket.ShippingAddress.CountryCode;
+            var calcRegion = session.ShippingAddress.CountyState?.RegionCode ?? currentBasket.ShippingAddress.CountyState?.RegionCode;
 
             await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
             {
-                Basket = basket,
+                Basket = currentBasket,
                 CountryCode = calcCountry,
                 RegionCode = calcRegion,
                 ShippingAmountOverride = shippingOverride,
@@ -3523,10 +3558,53 @@ public class CheckoutPaymentsOrchestrationService(
                 SelectedPaymentMethodAlias = normalizedMethod,
                 ClearPaymentMethodSelection = clearSelection
             }, cancellationToken);
-        }
 
-        basket.DateUpdated = DateTime.UtcNow;
-        await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+            if (checkoutDiscountService != null)
+            {
+                await checkoutDiscountService.RefreshPromotionalDiscountsAsync(
+                    currentBasket,
+                    calcCountry,
+                    cancellationToken);
+
+                await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = currentBasket,
+                    CountryCode = calcCountry,
+                    RegionCode = calcRegion,
+                    ShippingAmountOverride = shippingOverride,
+                    SelectedPaymentProviderAlias = normalizedProvider,
+                    SelectedPaymentMethodAlias = normalizedMethod,
+                    ClearPaymentMethodSelection = clearSelection
+                }, cancellationToken);
+            }
+
+            currentBasket.DateUpdated = DateTime.UtcNow;
+            try
+            {
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = currentBasket }, cancellationToken);
+                if (!ReferenceEquals(currentBasket, basket))
+                {
+                    basket.LineItems = currentBasket.LineItems;
+                    basket.SubTotal = currentBasket.SubTotal;
+                    basket.Discount = currentBasket.Discount;
+                    basket.AdjustedSubTotal = currentBasket.AdjustedSubTotal;
+                    basket.Tax = currentBasket.Tax;
+                    basket.Shipping = currentBasket.Shipping;
+                    basket.PaymentFee = currentBasket.PaymentFee;
+                    basket.PaymentFeeTax = currentBasket.PaymentFeeTax;
+                    basket.Total = currentBasket.Total;
+                    basket.ConcurrencyStamp = currentBasket.ConcurrencyStamp;
+                    basket.DateUpdated = currentBasket.DateUpdated;
+                }
+                break;
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException) when (attempt < maxConcurrencyRetries - 1)
+            {
+                logger.LogWarning(
+                    "Basket {BasketId} was modified concurrently during SyncSubmittedPaymentMethodAsync (attempt {Attempt}). Reloading.",
+                    basket.Id, attempt + 1);
+            }
+        }
     }
 
     /// <summary>

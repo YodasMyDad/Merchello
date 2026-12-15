@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Notifications;
@@ -202,7 +203,7 @@ public class GiftCardRefundClawbackHandler(
                 if (reviewNotes.Count > 0)
                 {
                     using var noteScope = efCoreScopeProvider.CreateScope();
-                    await noteScope.ExecuteWithContextAsync<bool>(async db =>
+                    await noteScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
                         if (trackedInvoice == null)

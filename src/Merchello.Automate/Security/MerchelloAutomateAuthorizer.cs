@@ -41,17 +41,21 @@ public sealed class MerchelloAutomateAuthorizer(
                 cancellationToken);
             if (resolved is not null)
             {
-                return resolved;
+                return IsActiveServiceAccount(resolved) ? resolved : null;
             }
         }
 
         if (userService is not null && executionContext.ServiceAccountKey != Guid.Empty)
         {
-            return await userService.GetAsync(executionContext.ServiceAccountKey);
+            var fallback = await userService.GetAsync(executionContext.ServiceAccountKey);
+            return fallback is not null && IsActiveServiceAccount(fallback) ? fallback : null;
         }
 
         return null;
     }
+
+    private static bool IsActiveServiceAccount(IUser serviceAccount) =>
+        serviceAccount.IsApproved && !serviceAccount.IsLockedOut;
 
     public async Task<AutomationAuthorizationResult> AuthorizeActionAsync(
         ActionContext context,
@@ -80,6 +84,12 @@ public sealed class MerchelloAutomateAuthorizer(
         {
             return AutomationAuthorizationResult.Fail(
                 "No Umbraco Automate Workspace Service Account could be resolved for this run.");
+        }
+
+        if (!IsActiveServiceAccount(serviceAccount))
+        {
+            return AutomationAuthorizationResult.Fail(
+                $"Workspace Service Account '{serviceAccount.Username}' is disabled or locked out.");
         }
 
         using var scope = serviceScopeFactory.CreateScope();
@@ -183,6 +193,12 @@ public sealed class MerchelloAutomateAuthorizer(
         {
             return AutomationAuthorizationResult.Fail(
                 "No Umbraco Automate Workspace Service Account could be resolved for store authorization.");
+        }
+
+        if (!IsActiveServiceAccount(serviceAccount))
+        {
+            return AutomationAuthorizationResult.Fail(
+                $"Workspace Service Account '{serviceAccount.Username}' is disabled or locked out.");
         }
 
         using var scope = serviceScopeFactory.CreateScope();

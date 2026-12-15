@@ -75,6 +75,8 @@ public sealed class SearchDraftOrdersTool(
             PageSize = Math.Clamp(args.PageSize, 1, 50)
         }, cancellationToken);
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+
         return new
         {
             page = result.PageIndex,
@@ -86,7 +88,7 @@ public sealed class SearchDraftOrdersTool(
                 draftNumber = d.DraftNumber,
                 status = d.Status.ToString(),
                 customerId = d.CustomerId,
-                customerEmail = MerchelloAIOutputSanitizer.RedactText(d.CustomerEmail),
+                customerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(d.CustomerEmail, canReadCustomerPii),
                 currencyCode = d.CurrencyCode,
                 total = d.Total,
                 itemCount = d.TotalItemCount,

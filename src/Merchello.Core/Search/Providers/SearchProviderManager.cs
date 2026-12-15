@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Search.Dtos;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
@@ -164,7 +165,7 @@ public class SearchProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var all = await db.SearchProviderSettings.ToListAsync(ct);
                 foreach (var s in all)
@@ -296,7 +297,7 @@ public class SearchProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.SearchProviderSettings
                     .FirstOrDefaultAsync(s => s.ProviderKey == match.Metadata.Key, ct);

@@ -1,16 +1,22 @@
 using System.Text.Json;
 using Merchello.Core.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Core.Mcp.Tools.Read;
 
 public class TestPaymentProviderMcpTool(
     IPaymentProviderManager paymentProviderManager,
-    IMerchelloStoreSettingsService storeSettingsService) : IMcpTool
+    IMerchelloStoreSettingsService storeSettingsService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IUserService? userService = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null) : IMcpTool
 {
     public string Name => "test_payment_provider";
     public string Description => "Runs a safe test-mode payment session check against a configured payment provider without charging real funds or exposing client secrets.";
@@ -43,6 +49,18 @@ public class TestPaymentProviderMcpTool(
         if (provider.Setting == null)
         {
             return McpToolResult.Error("not_configured", $"Payment provider '{alias}' is not yet configured. Use stage_provider_handoff first.");
+        }
+
+        if (await McpGlobalProviderScopeGuard.EnsureAllowedAsync(
+                provider.Setting.StoreId,
+                context,
+                storeContext,
+                multiStoreService,
+                userService,
+                permissionEvaluator,
+                ct) is { } forbidden)
+        {
+            return forbidden;
         }
 
         if (!provider.Setting.IsTestMode)

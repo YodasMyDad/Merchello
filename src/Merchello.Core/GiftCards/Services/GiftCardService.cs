@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.GiftCards.Factories;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
@@ -101,7 +102,7 @@ public class GiftCardService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (card.SourceInvoiceId.HasValue &&
                     card.SourceLineItemId.HasValue &&
@@ -267,7 +268,7 @@ public class GiftCardService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 foreach (var card in cards)
                 {
@@ -347,7 +348,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        updated = await scope.ExecuteWithContextAsync(async db =>
+                        updated = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                             if (tracked == null)
@@ -428,7 +429,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        updated = await scope.ExecuteWithContextAsync(async db =>
+                        updated = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                             if (tracked == null)
@@ -504,7 +505,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        updated = await scope.ExecuteWithContextAsync(async db =>
+                        updated = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                             if (tracked == null)
@@ -600,7 +601,7 @@ public class GiftCardService(
                     wasIdempotentReplay = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        outcome = await scope.ExecuteWithContextAsync(async db =>
+                        outcome = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == cardSnapshot.Id, cancellationToken);
                             if (tracked == null)
@@ -770,7 +771,7 @@ public class GiftCardService(
                     wasIdempotentReplay = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                             if (tracked == null)
@@ -898,7 +899,7 @@ public class GiftCardService(
                     wasIdempotentReplay = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                             if (tracked == null)
@@ -1021,7 +1022,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                             if (tracked == null)
@@ -1352,16 +1353,39 @@ public class GiftCardService(
                 if (expiringWarningDays > 0)
                 {
                     var warnCutoff = now.AddDays(expiringWarningDays);
-                    warnList = await ApplyStoreFilter(db.GiftCards)
-                        .AsNoTracking()
-                        .Where(g =>
-                            g.Status == GiftCardStatus.Active &&
-                            g.CurrentBalance > 0m &&
-                            g.ExpirationDate.HasValue &&
-                            g.ExpirationDate.Value > now &&
-                            g.ExpirationDate.Value <= warnCutoff)
-                        .Select(g => g.Id)
-                        .ToListAsync(cancellationToken);
+                    if (db.Database.IsSqlite())
+                    {
+                        // On SQLite (especially under Umbraco's ProfiledDbConnection wrapper), EF Core's decimal
+                        // ef_compare SQL function is unavailable. Filter status + date window in SQL and evaluate
+                        // the decimal balance predicate in memory.
+                        var candidates = await ApplyStoreFilter(db.GiftCards)
+                            .AsNoTracking()
+                            .Where(g =>
+                                g.Status == GiftCardStatus.Active &&
+                                g.ExpirationDate.HasValue &&
+                                g.ExpirationDate.Value > now &&
+                                g.ExpirationDate.Value <= warnCutoff)
+                            .Select(g => new { g.Id, g.CurrentBalance })
+                            .ToListAsync(cancellationToken);
+
+                        warnList = candidates
+                            .Where(g => g.CurrentBalance > 0m)
+                            .Select(g => g.Id)
+                            .ToList();
+                    }
+                    else
+                    {
+                        warnList = await ApplyStoreFilter(db.GiftCards)
+                            .AsNoTracking()
+                            .Where(g =>
+                                g.Status == GiftCardStatus.Active &&
+                                g.CurrentBalance > 0m &&
+                                g.ExpirationDate.HasValue &&
+                                g.ExpirationDate.Value > now &&
+                                g.ExpirationDate.Value <= warnCutoff)
+                            .Select(g => g.Id)
+                            .ToListAsync(cancellationToken);
+                    }
                 }
 
                 return (expireList, warnList);
@@ -1383,7 +1407,7 @@ public class GiftCardService(
                         (GiftCard Card, decimal PreviousBalance)? expiredEntry = null;
                         using (var scope = efCoreScopeProvider.CreateScope())
                         {
-                            var committed = await scope.ExecuteWithContextAsync(async db =>
+                            var committed = await scope.ExecuteWriteWithContextAsync(async db =>
                             {
                                 var card = await ApplyStoreFilter(db.GiftCards)
                                     .FirstOrDefaultAsync(g => g.Id == cardId, cancellationToken);
@@ -1458,7 +1482,7 @@ public class GiftCardService(
                         (GiftCard Card, int DaysLeft)? expiringEntry = null;
                         using (var scope = efCoreScopeProvider.CreateScope())
                         {
-                            var committed = await scope.ExecuteWithContextAsync(async db =>
+                            var committed = await scope.ExecuteWriteWithContextAsync(async db =>
                             {
                                 var card = await ApplyStoreFilter(db.GiftCards)
                                     .FirstOrDefaultAsync(g => g.Id == cardId, cancellationToken);

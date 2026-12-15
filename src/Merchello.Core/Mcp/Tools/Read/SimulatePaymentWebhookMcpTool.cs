@@ -1,17 +1,23 @@
 using System.Text.Json;
 using Merchello.Core.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Core.Mcp.Tools.Read;
 
 public class SimulatePaymentWebhookMcpTool(
     IPaymentProviderManager paymentProviderManager,
-    IMerchelloStoreSettingsService storeSettingsService) : IMcpTool
+    IMerchelloStoreSettingsService storeSettingsService,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IUserService? userService = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null) : IMcpTool
 {
     public string Name => "simulate_payment_webhook";
     public string Description => "Simulates a template-generated test webhook event for a payment provider in Test Mode without mutating real live orders.";
@@ -39,6 +45,18 @@ public class SimulatePaymentWebhookMcpTool(
         if (provider == null || provider.Setting == null)
         {
             return McpToolResult.Error("not_found", $"Configured payment provider '{alias}' was not found.");
+        }
+
+        if (await McpGlobalProviderScopeGuard.EnsureAllowedAsync(
+                provider.Setting.StoreId,
+                context,
+                storeContext,
+                multiStoreService,
+                userService,
+                permissionEvaluator,
+                ct) is { } forbidden)
+        {
+            return forbidden;
         }
 
         if (!provider.Setting.IsTestMode)

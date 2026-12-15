@@ -104,7 +104,7 @@ public class AbandonedCheckoutDetectionJob(
         }
     }
 
-    private async Task RunDetectionCycleAsync(
+    internal async Task RunDetectionCycleAsync(
         TimeSpan abandonmentThreshold,
         TimeSpan expiryThreshold,
         CancellationToken ct)
@@ -131,23 +131,46 @@ public class AbandonedCheckoutDetectionJob(
                 }
 
                 var service = sp.GetRequiredService<IAbandonedCheckoutService>();
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => service.DetectAbandonedCheckoutsAsync(effectiveAbandonment, token),
-                    logger,
-                    "abandoned checkout detection step",
-                    token);
+                // Isolate each step (DB steps retry SQLite locks locally inside AbandonedCheckoutService)
+                // so a failure in step 3 never triggers an outer whole-store replay of step 2's external emails.
+                try
+                {
+                    await service.DetectAbandonedCheckoutsAsync(effectiveAbandonment, token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                {
+                    logger.LogError(ex, "Error running abandoned checkout detection step.");
+                }
 
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => service.SendScheduledRecoveryEmailsAsync(token),
-                    logger,
-                    "abandoned checkout recovery emails step",
-                    token);
+                try
+                {
+                    await service.SendScheduledRecoveryEmailsAsync(token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                {
+                    logger.LogError(ex, "Error running abandoned checkout recovery emails step.");
+                }
 
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => service.ExpireOldRecoveriesAsync(effectiveExpiry, token),
-                    logger,
-                    "abandoned checkout expiry step",
-                    token);
+                try
+                {
+                    await service.ExpireOldRecoveriesAsync(effectiveExpiry, token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                {
+                    logger.LogError(ex, "Error running abandoned checkout expiry step.");
+                }
             },
             ct);
     }

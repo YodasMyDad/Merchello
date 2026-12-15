@@ -66,4 +66,9 @@ public class CreateEmailConfigurationParameters
     /// Attachment aliases to enable for this configuration.
     /// </summary>
     public List<string>? AttachmentAliases { get; set; }
+
+    /// <summary>
+    /// Optional explicit target store ID (required when creating under All Stores scope).
+    /// </summary>
+    public Guid? StoreId { get; set; }
 }

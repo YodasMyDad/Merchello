@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -27,7 +28,7 @@ public class ProductTypeService(
         ProductType? productType = null;
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var alias = slugHelper.GenerateSlug(name);
 
@@ -64,7 +65,7 @@ public class ProductTypeService(
         ProductType? productType = null;
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             productType = await db.ProductTypes.FirstOrDefaultAsync(pt => pt.Id == id, cancellationToken);
 
@@ -107,7 +108,7 @@ public class ProductTypeService(
         var result = new CrudResult<bool>();
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var productType = await db.ProductTypes
                 .FirstOrDefaultAsync(pt => pt.Id == id, cancellationToken);

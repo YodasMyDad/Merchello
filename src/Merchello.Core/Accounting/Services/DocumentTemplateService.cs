@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -153,7 +154,7 @@ public partial class DocumentTemplateService(
         entity.StoreId = storeContext?.GetStampStoreId();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var created = await scope.ExecuteWithContextAsync(async db =>
+        var created = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var exists = await db.DocumentTemplates.AnyAsync(t => t.Alias == entity.Alias && t.StoreId == entity.StoreId, ct);
             if (exists)
@@ -202,7 +203,7 @@ public partial class DocumentTemplateService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.DocumentTemplates
                 .ApplyStoreScope(storeContext, t => t.StoreId)
@@ -271,7 +272,7 @@ public partial class DocumentTemplateService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.DocumentTemplates
                 .ApplyStoreScope(storeContext, t => t.StoreId)

@@ -42,7 +42,7 @@ public sealed class NoUnboundedCompositeKeyAssignmentAnalyzer : DiagnosticAnalyz
         }
 
         var value = AnalyzerUtilities.UnwrapConversions(assignment.Value);
-        if (!IsUnboundedCompositeString(value))
+        if (!IsUnboundedCompositeString(value) && !IsLocalHoldingUnboundedCompositeString(value))
         {
             return;
         }
@@ -51,6 +51,49 @@ public sealed class NoUnboundedCompositeKeyAssignmentAnalyzer : DiagnosticAnalyz
             DiagnosticDescriptors.NoUnboundedCompositeKeyAssignment,
             assignment.Syntax.GetLocation(),
             targetProp.Property.Name));
+    }
+
+    private static bool IsLocalHoldingUnboundedCompositeString(IOperation value)
+    {
+        if (value is not ILocalReferenceOperation localReference)
+        {
+            return false;
+        }
+
+        var root = (IOperation)localReference;
+        while (root.Parent is not null)
+        {
+            root = root.Parent;
+        }
+
+        var local = localReference.Local;
+        var hasUnboundedAssignment = false;
+        foreach (var op in root.Descendants())
+        {
+            if (op is IVariableDeclaratorOperation { Initializer.Value: { } initValue } declarator &&
+                SymbolEqualityComparer.Default.Equals(declarator.Symbol, local))
+            {
+                if (IsUnboundedCompositeString(AnalyzerUtilities.UnwrapConversions(initValue)))
+                {
+                    hasUnboundedAssignment = true;
+                }
+            }
+            else if (op is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } localAssign &&
+                     SymbolEqualityComparer.Default.Equals(target.Local, local))
+            {
+                if (IsUnboundedCompositeString(AnalyzerUtilities.UnwrapConversions(localAssign.Value)))
+                {
+                    hasUnboundedAssignment = true;
+                }
+                else
+                {
+                    // Reassigned to a normalized/bounded value before use
+                    hasUnboundedAssignment = false;
+                }
+            }
+        }
+
+        return hasUnboundedAssignment;
     }
 
     private static bool IsUnboundedCompositeString(IOperation value)

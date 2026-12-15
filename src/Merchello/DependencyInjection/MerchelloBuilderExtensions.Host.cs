@@ -1,3 +1,4 @@
+using System.Net;
 using System.Threading.RateLimiting;
 using Merchello.Authorization;
 using Merchello.Authorization.Mapping;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
@@ -143,17 +145,61 @@ internal static partial class MerchelloBuilderExtensions
             }
         });
 
-        // Register Merchello rate limiter (post-routing so [EnableRateLimiting] metadata is visible),
-        // store context middleware followed by Google Auto Discount and Agent Authentication middleware
-        // (post-pipeline so OpenIddict authentication & authorization have already run, Backoffice
-        // per-store RBAC sees the authenticated Umbraco user, and store-scoped middlewares observe
-        // the resolved IStoreContext), and SignalR hubs via Umbraco's pipeline filter.
+        // Opt-in reverse-proxy forwarded-header configuration (Merchello:ReverseProxy) so
+        // RateLimitingMiddleware and AtomicRateLimiter observe real client IPs behind trusted
+        // reverse proxies without ever clearing KnownProxies/KnownIPNetworks unless opted in.
+        var reverseProxySettings = new ReverseProxySettings();
+        builder.Config.GetSection("Merchello:ReverseProxy").Bind(reverseProxySettings);
+        if (reverseProxySettings.Enabled)
+        {
+            builder.Services.Configure<ForwardedHeadersOptions>(options =>
+            {
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                if (reverseProxySettings.ForwardHost)
+                {
+                    options.ForwardedHeaders |= ForwardedHeaders.XForwardedHost;
+                }
+
+                options.ForwardLimit = reverseProxySettings.ForwardLimit;
+
+                if (reverseProxySettings.ClearDefaultKnownProxies)
+                {
+                    options.KnownProxies.Clear();
+                    options.KnownIPNetworks.Clear();
+                }
+
+                foreach (var proxyEntry in reverseProxySettings.KnownProxies)
+                {
+                    if (!string.IsNullOrWhiteSpace(proxyEntry) &&
+                        IPAddress.TryParse(proxyEntry.Trim(), out var ip))
+                    {
+                        options.KnownProxies.Add(ip);
+                    }
+                }
+
+                foreach (var networkEntry in reverseProxySettings.KnownNetworks)
+                {
+                    if (!string.IsNullOrWhiteSpace(networkEntry) &&
+                        System.Net.IPNetwork.TryParse(networkEntry.Trim(), out var network))
+                    {
+                        options.KnownIPNetworks.Add(network);
+                    }
+                }
+            });
+        }
+
+        // Register optional ForwardedHeaders (pre-routing), Merchello rate limiter at the start
+        // of post-pipeline (after UseRouting & UseAuthentication so [EnableRateLimiting] endpoint
+        // metadata is visible AND HttpContext.User is populated for per-user "downloads" buckets,
+        // while still rejecting throttled traffic before MerchelloStoreContextMiddleware resolves
+        // store state), followed by Google Auto Discount, Agent Authentication, and SignalR hubs.
         builder.Services.Configure<UmbracoPipelineOptions>(options =>
             options.AddFilter(new UmbracoPipelineFilter(
                 "Merchello",
-                postRouting: app => app.UseRateLimiter(),
+                preRouting: reverseProxySettings.Enabled ? app => app.UseForwardedHeaders() : null,
                 postPipeline: app =>
                 {
+                    app.UseRateLimiter();
                     app.UseMiddleware<MerchelloStoreContextMiddleware>();
                     app.UseGoogleAutoDiscount();
                     app.UseAgentAuthentication();

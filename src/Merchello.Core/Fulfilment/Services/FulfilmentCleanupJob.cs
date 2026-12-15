@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -125,7 +126,7 @@ public class FulfilmentCleanupJob(
 
         // Clean up old sync logs and expired webhook logs in a single ExecuteWithContextAsync call
         var syncLogCutoff = now.AddDays(-_settings.SyncLogRetentionDays);
-        var (deletedSyncLogs, deletedWebhookLogs) = await scope.ExecuteWithContextAsync(async db =>
+        var (deletedSyncLogs, deletedWebhookLogs) = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var syncDeleted = await db.FulfilmentSyncLogs
                 .Where(l => l.StartedAt < syncLogCutoff)

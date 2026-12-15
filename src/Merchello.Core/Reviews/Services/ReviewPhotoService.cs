@@ -193,6 +193,74 @@ public partial class ReviewPhotoService(
         return JsonSerializer.Serialize(photos, JsonOptions);
     }
 
+    public Task<bool> HasCandidateOrphanPhotosAsync(TimeSpan minAge, CancellationToken ct = default)
+    {
+        var root = StorageRoot;
+        if (!Directory.Exists(root))
+        {
+            return Task.FromResult(false);
+        }
+
+        var cutoffUtc = DateTime.UtcNow - minAge;
+        foreach (var filePath in Directory.EnumerateFiles(root))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (new FileInfo(filePath).LastWriteTimeUtc <= cutoffUtc)
+                {
+                    return Task.FromResult(true);
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient file access issues and continue scanning
+            }
+        }
+
+        return Task.FromResult(false);
+    }
+
+    public Task<int> CleanupOrphanedPhotosAsync(
+        TimeSpan minAge,
+        IReadOnlySet<string> referencedTokens,
+        CancellationToken ct = default)
+    {
+        var root = StorageRoot;
+        if (!Directory.Exists(root))
+        {
+            return Task.FromResult(0);
+        }
+
+        var cutoffUtc = DateTime.UtcNow - minAge;
+        var deleted = 0;
+        foreach (var filePath in Directory.EnumerateFiles(root))
+        {
+            ct.ThrowIfCancellationRequested();
+            var token = Path.GetFileName(filePath);
+            if (referencedTokens.Contains(token))
+            {
+                continue;
+            }
+
+            try
+            {
+                var info = new FileInfo(filePath);
+                if (info.LastWriteTimeUtc <= cutoffUtc)
+                {
+                    info.Delete();
+                    deleted++;
+                }
+            }
+            catch (IOException ex)
+            {
+                logger.LogDebug(ex, "Skipping locked orphan review photo '{Token}'; will retry next cycle.", token);
+            }
+        }
+
+        return Task.FromResult(deleted);
+    }
+
     public static string SanitizePlainText(string? input, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(input))

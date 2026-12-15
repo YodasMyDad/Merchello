@@ -13,6 +13,12 @@ internal static class SearchBundleAvailabilityHelper
 {
     private const int MaxBundleNestingDepth = 16;
 
+    /// <summary>
+    /// Sentinel warehouse ID placed in an exploded bundle's warehouse set when all resolved leaf
+    /// components are digital products (no physical leaves), marking it unconditionally in stock.
+    /// </summary>
+    internal static readonly Guid DigitalOnlyBundleSentinel = Guid.Empty;
+
     internal static async Task<Dictionary<Guid, HashSet<Guid>>> ComputeExplodedBundleInStockWarehousesAsync(
         MerchelloDbContext db,
         IReadOnlyCollection<Guid>? targetBundleProductIds,
@@ -132,6 +138,14 @@ internal static class SearchBundleAvailabilityHelper
                 .Where(kvp => !digitalLeafIds.Contains(kvp.Key))
                 .ToList();
 
+            if (physicalLeaves.Count == 0)
+            {
+                // Digital-only ExplodeComponents bundle (all leaves are digital): unconditionally in stock
+                // regardless of whether root warehouses or store warehouse allow-lists are configured.
+                inStockWarehouses.Add(DigitalOnlyBundleSentinel);
+                continue;
+            }
+
             var candidateWarehouses = warehousesByRoot.TryGetValue(bundle.ProductRootId, out var rootWhIds) && rootWhIds.Count > 0
                 ? rootWhIds
                 : physicalLeaves
@@ -203,6 +217,11 @@ internal static class SearchBundleAvailabilityHelper
             {
                 if (explodedBundleInStockWarehouses.TryGetValue(variant.Id, out var bundleWhIds))
                 {
+                    if (bundleWhIds.Contains(DigitalOnlyBundleSentinel))
+                    {
+                        hasNoWarehousesUnrestrictedInStock = true;
+                    }
+
                     inStockWarehouseIds.UnionWith(bundleWhIds);
                 }
 
@@ -241,7 +260,7 @@ internal static class SearchBundleAvailabilityHelper
         HashSet<Guid> inStockWarehouseIds,
         HashSet<Guid>? allowedWarehouseIds)
     {
-        if (isDigitalProduct)
+        if (isDigitalProduct || inStockWarehouseIds.Contains(DigitalOnlyBundleSentinel))
         {
             return true;
         }

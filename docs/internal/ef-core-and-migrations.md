@@ -8,8 +8,8 @@ Separate migration assemblies share one `MerchelloDbContext` (`src/Merchello.Cor
 
 | Project | Key Types | `ProviderName` |
 | --- | --- | --- |
-| `Merchello.Core` | `MerchelloDbContext`, `IMerchelloMigrationProvider`, `IMerchelloMigrationProviderSetup`, `RunMerchMigration`, `JsonDbFunctions` | Shared |
-| `Merchello.Core.Sqlite` | `SqliteDbContextFactory`, `SqliteMigrationProvider` (`MigrateAsync` + `PRAGMA journal_mode=WAL;`), `EFCoreSqliteComposer`, `Migrations/` | `Microsoft.Data.Sqlite` (also `Microsoft.Data.SQLite`) |
+| `Merchello.Core` | `MerchelloDbContext`, `IMerchelloMigrationProvider`, `IMerchelloMigrationProviderSetup`, `RunMerchMigration`, `JsonDbFunctions`, `MerchelloSqliteLocks`, `MerchelloEfCoreScopeExtensions` | Shared |
+| `Merchello.Core.Sqlite` | `SqliteDbContextFactory`, `SqliteMigrationProvider` (`MigrateAsync` + `PRAGMA journal_mode=WAL;` + idempotent `umbracoLock` row `-9001` seeding), `EFCoreSqliteComposer`, `Migrations/` | `Microsoft.Data.Sqlite` (also `Microsoft.Data.SQLite`) |
 | `Merchello.Core.SqlServer` | `SqlServerDbContextFactory`, `SqlServerMigrationProvider`, `EFCoreSqlServerComposer`, `Migrations/` | `Microsoft.Data.SqlClient` |
 
 ### Runtime Registration & Startup Migration
@@ -28,22 +28,41 @@ Separate migration assemblies share one `MerchelloDbContext` (`src/Merchello.Cor
 
 Inject `IEFCoreScopeProvider<MerchelloDbContext>` in services only (never controllers):
 ```csharp
+// Pure read scope (stays BEGIN DEFERRED on SQLite for 100% concurrent WAL reads):
+using var readScope = scopeProvider.CreateScope();
+var entity = await readScope.ExecuteWithContextAsync(async db =>
+    await db.Products.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct));
+readScope.Complete();
+
+// Write scope (promotes SQLite deferred transaction before the first SELECT; pass-through on SQL Server):
 using var scope = scopeProvider.CreateScope();
-var result = await scope.ExecuteWithContextAsync(async db =>
+var result = await scope.ExecuteWriteWithContextAsync(async db =>
 {
     var entity = await db.Products.FirstOrDefaultAsync(x => x.Id == id, ct);
     await db.SaveChangesAsync(ct);
     return entity;
-});
+}, ct);
 scope.Complete();
 ```
 
+### SQLite WAL Write-Scope Promotion (`SQLITE_BUSY_SNAPSHOT` Prevention)
+Umbraco wraps SQLite connections with `SqliteAddPreferDeferredInterceptor` (`BEGIN DEFERRED`), which keeps concurrent WAL readers fast. However, if a mutating `EFCoreScope` executes a `SELECT` before its first write and another writer commits in between, SQLite fails the read-to-write upgrade with `SQLITE_BUSY_SNAPSHOT` (`Error 5 / 517`) and `Microsoft.Data.Sqlite` stalls for the full 30-second command timeout.
+- **Never remove `SqliteAddPreferDeferredInterceptor`** — pure read scopes (`ExecuteWithContextAsync`) stay `BEGIN DEFERRED` and remain concurrent in WAL mode.
+- **Always use `scope.ExecuteWriteWithContextAsync(...)` (enforced by `MERCH041`)** for any `EFCoreScope` that calls `SaveChangesAsync`, `SaveChangesAsyncLogged`, `SaveChanges`, `ExecuteUpdateAsync`, `ExecuteDeleteAsync`, or mutating `ExecuteSql*` (or call `await db.EnsureSqliteWriteLockAsync(ct)` before the first `SELECT` in conditional-write scopes).
+- **How promotion works (`MerchelloEfCoreScopeExtensions`):**
+  1. Immediately returns on SQL Server (`!db.Database.IsSqlite()` — zero extra SQL and zero global lock contention), when no transaction is active, or when the ambient `DbTransaction` was already promoted (re-entrant nested scopes tracked via `ConditionalWeakTable<DbTransaction, object>`).
+  2. Executes `UPDATE umbracoLock SET value = (CASE WHEN value = 1 THEN -1 ELSE 1 END) WHERE id = -9001;` (`MerchelloSqliteLocks.WriteLockId = -9001`, `WriteLockName = "Merchello.SqliteWrite"`) as statement #1 (before any `SELECT`), promoting the deferred transaction to a `RESERVED` write lock identically to Umbraco's `SqliteDistributedLockingMechanism`.
+  3. Row `-9001` is seeded idempotently on startup in `SqliteMigrationProvider.ApplySqliteConcurrencyPragmasAsync` (zero EF Core migrations), self-heals at runtime if missing (`rowsAffected == 0`), and gracefully falls back in isolated SQLite unit-test databases that lack `umbracoLock`.
+  4. Delegates to `IEfCoreScope<MerchelloDbContext>.ExecuteWithContextAsync(...)` so existing `Moq` setups stay compatible.
+- **Keep Umbraco's SQLite timeout & package boundaries intact:** Do **not** register a custom `PRAGMA busy_timeout` interceptor or reference `Umbraco.Cms.Persistence.Sqlite` from `Merchello.Core.Sqlite` (Umbraco's own `Umbraco.Cms.Persistence.EFCore.Sqlite` intentionally stays independent of the NPoco SQLite provider so SQL Server hosts don't pull in `SqliteComposer`, and Umbraco relies on `Microsoft.Data.Sqlite`'s managed `CommandTimeout` retry loop — configured via `GlobalSettings:DatabaseCommandTimeout` — rather than native C `PRAGMA busy_timeout`, which would override shorter timeouts and ignore `CancellationToken`). Also never use `Cache=Shared` on file-backed WAL SQLite connection strings (Umbraco's `ConfigureSqliteConnectionStringCacheMode` strips it because shared-cache table locking causes `SQLITE_LOCKED`).
+
 **Critical pitfalls (enforced by `Merchello.ArchitectureAnalyzers`):**
-- **No nested transactions:** Never call `db.Database.BeginTransactionAsync()` inside `ExecuteWithContextAsync()`; rely on `EFCoreScope`'s transaction + unique constraints + `DbUpdateException`.
-- **No `await` after `scope.Complete()`:** Dispose the scope immediately after completing.
-- **One `ExecuteWithContextAsync` per `EFCoreScope` across I/O or nested scopes (SQLite CRITICAL):** Never hold a scope open across disk/HTTP I/O or nested service scopes and call `ExecuteWithContextAsync` a second time to write — causes 30s `SQLite Error 5: 'database is locked'` with `shareUmbracoConnection: true`. Use a short read scope (`AsNoTracking()`, `readScope.Complete()`), perform async I/O outside any scope, then open a short write scope (see `DataSyncService.CommitSessionAsync()`).
-- **Split queries & paging:** Use `.AsSplitQuery()` for multiple collection `.Include()`s; never paginate in memory after `.ToListAsync()`.
-- **No SQLite projection `Min()`/`Max()`:** Fails with `no such function: ef_min`. Select minimal columns, group/aggregate in memory, patch DTOs (`ProductService.QueryProductsSummary()`).
+- **Write scopes must promote on SQLite (`MERCH041`):** Use `scope.ExecuteWriteWithContextAsync(...)` for every mutating `EFCoreScope`; keep pure read scopes on `ExecuteWithContextAsync(...)` (for usually-read, occasionally-write methods like `CheckoutService.GetBasket`, split into a pure read scope and an on-demand `ExecuteWriteWithContextAsync` scope).
+- **No nested transactions (`MERCH004`):** Never call `db.Database.BeginTransactionAsync()` inside `ExecuteWithContextAsync()` or `ExecuteWriteWithContextAsync()`; rely on `EFCoreScope`'s transaction + unique constraints + `DbUpdateException`.
+- **No `await` after `scope.Complete()` (`MERCH029`):** Dispose the scope immediately after completing.
+- **One `Execute[Write]WithContextAsync` per `EFCoreScope` across I/O or nested scopes (`MERCH028` — SQLite CRITICAL):** Never hold a scope open across disk/HTTP I/O or nested service scopes and call `Execute[Write]WithContextAsync` a second time — causes 30s `SQLite Error 5: 'database is locked'` with `shareUmbracoConnection: true`. Use a short read scope (`AsNoTracking()`, `readScope.Complete()`), perform async I/O outside any scope, then open a short write scope (see `DataSyncService.CommitSessionAsync()`).
+- **Split queries & paging (`MERCH025`, `MERCH027`):** Use `.AsSplitQuery()` for multiple collection `.Include()`s; never paginate in memory after `.ToListAsync()`.
+- **No SQLite projection `Min()`/`Max()` or `ef_compare` decimal filters under wrapped connections (`MERCH010`):** Fails with `no such function: ef_min` / `no such function: ef_compare` (under MiniProfiler's `ProfiledDbConnection`). Select minimal columns, aggregate/filter in memory, patch DTOs (`ProductService.QueryProductsSummary()`, `GiftCardService.ProcessExpirationsAsync()`).
 - **`JsonElement` unwrapping:** Call `.UnwrapJsonElement()` on `Dictionary<string, object>` / `ExtendedData` entries before `Convert.*`/`.ToString()`.
 
 ## 3. Background Jobs & SQLite Lock Handling (`HostedServiceRuntimeGate`)
@@ -55,7 +74,7 @@ scope.Complete();
 | `RunIsolatedAsync(run, ct)` | Wraps `Task.Run(() => run(ct))` inside `ExecutionContext.SuppressFlow()` so `AsyncLocal` scope state cannot leak (compatible with `.NET 11` runtime async; guarded by `HostedServiceRuntimeGateTests`) |
 | `WaitForRunLevelAsync(...)` | Polls `IRuntimeState.Level` every 2s until `RuntimeLevel.Run` (per-node memory jobs) |
 | `WaitForSchedulingNodeAsync(...)` / `ShouldExecuteTick(...)` | Restricts clustered DB jobs to `ServerRole.Single` / `SchedulingPublisher` (10s re-check for failover) |
-| `ExecuteWithSqliteLockRetryAsync(op, ..., maxAttempts = 4)` | Retries SQLite errors 5/6 or `"database [table] is locked"` (walking `InnerException`) with linear backoff `min(1200ms, 200ms * attempt)`; passthrough on SQL Server |
+| `ExecuteWithSqliteLockRetryAsync(op, ..., maxAttempts = 4)` | Retries SQLite errors 5/6/262 or `"database [table] is locked"` (walking `InnerException`) with linear backoff `min(1200ms, 200ms * attempt)`; passthrough on SQL Server |
 
 ### Mandatory Background Job Pattern
 1. Override `ExecuteAsync` with `HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken)`.
