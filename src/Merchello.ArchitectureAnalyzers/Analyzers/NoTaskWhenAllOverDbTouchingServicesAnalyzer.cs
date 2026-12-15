@@ -484,7 +484,7 @@ public sealed class NoTaskWhenAllOverDbTouchingServicesAnalyzer : DiagnosticAnal
         var ns = containingType.ContainingNamespace?.ToDisplayString() ?? string.Empty;
 
         // Direct EF Core scope / DbContext / EntityFrameworkQueryableExtensions async calls
-        if (typeName is "IEfCoreScope" or "IEFCoreScopeProvider" or "MerchelloDbContext" or "DbContext" or "EntityFrameworkQueryableExtensions")
+        if (typeName is "IEfCoreScope" or "IEFCoreScope" or "IEFCoreScopeProvider" or "MerchelloDbContext" or "DbContext" or "EntityFrameworkQueryableExtensions")
         {
             return true;
         }

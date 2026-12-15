@@ -9,7 +9,7 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Data.Extensions;
 
 /// <summary>
-/// Write-scope extension methods on <see cref="IEfCoreScope{TDbContext}"/> and <see cref="MerchelloDbContext"/>
+/// Write-scope extension methods on <see cref="IEFCoreScope{TDbContext}"/> and <see cref="MerchelloDbContext"/>
 /// that promote Umbraco's SQLite <c>BEGIN DEFERRED</c> transactions to a <c>RESERVED</c> write lock before the
 /// first <c>SELECT</c>, preventing 30-second <c>SQLITE_BUSY_SNAPSHOT</c> timeouts under WAL concurrency while
 /// keeping pure read scopes 100% concurrent and adding zero SQL/locking overhead on SQL Server.
@@ -32,11 +32,11 @@ public static class MerchelloEfCoreScopeExtensions
     /// <summary>
     /// Executes a write operation inside <paramref name="scope"/>, promoting SQLite deferred transactions
     /// to a <c>RESERVED</c> write lock before the callback's first query executes.
-    /// Delegates to <see cref="IEfCoreScope{TDbContext}.ExecuteWithContextAsync{T}(Func{TDbContext, Task{T}})"/>
+    /// Delegates to <see cref="IEFCoreScope{TDbContext}.ExecuteWithContextAsync{T}(Func{TDbContext, Task{T}})"/>
     /// so existing <c>Moq</c> unit tests remain compatible and SQL Server incurs zero extra SQL.
     /// </summary>
     public static Task<T> ExecuteWriteWithContextAsync<T>(
-        this IEfCoreScope<MerchelloDbContext> scope,
+        this IEFCoreScope<MerchelloDbContext> scope,
         Func<MerchelloDbContext, Task<T>> method,
         CancellationToken cancellationToken = default)
     {
@@ -55,7 +55,7 @@ public static class MerchelloEfCoreScopeExtensions
     /// to a <c>RESERVED</c> write lock before the callback's first query executes.
     /// </summary>
     public static Task ExecuteWriteWithContextAsync(
-        this IEfCoreScope<MerchelloDbContext> scope,
+        this IEFCoreScope<MerchelloDbContext> scope,
         Func<MerchelloDbContext, Task> method,
         CancellationToken cancellationToken = default)
     {

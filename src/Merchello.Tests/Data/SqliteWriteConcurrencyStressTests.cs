@@ -509,11 +509,11 @@ public class SqliteWriteConcurrencyStressTests : IDisposable
     }
 
     /// <summary>
-    /// Lightweight <see cref="IEfCoreScope{TDbContext}"/> mirroring Umbraco's real runtime SQLite pipeline:
+    /// Lightweight <see cref="IEFCoreScope{TDbContext}"/> mirroring Umbraco's real runtime SQLite pipeline:
     /// wraps <see cref="SqliteConnection"/> in <see cref="SqlitePreferDeferredTransactionsConnection"/> (<c>BEGIN DEFERRED</c>)
     /// without mutating <c>PRAGMA busy_timeout</c>, and binds EF Core via <c>UseTransaction</c>.
     /// </summary>
-    private sealed class DeferredSqliteEfCoreScope : IEfCoreScope<MerchelloDbContext>, IAsyncDisposable
+    private sealed class DeferredSqliteEfCoreScope : IEFCoreScope<MerchelloDbContext>, IAsyncDisposable
     {
         private readonly SqliteConnection _rawConnection;
         private readonly SqlitePreferDeferredTransactionsConnection _deferredConnection;
