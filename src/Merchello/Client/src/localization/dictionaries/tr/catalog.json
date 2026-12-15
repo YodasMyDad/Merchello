@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (eklentileri ve genişletilmiş verileri içerir)",
     "formatShopifyCompatible": "Shopify Uyumlu CSV",
     "fxDriftOrdersPrefix": "Kur Farklı Siparişler:",
-    "guidedOrderHeadline": "Rehberli 4 Adımlı Geçiş Sırası",
+    "guidedOrderHeadline": "Rehberli 6 Adımlı Geçiş Sırası",
     "guidedOrderIntro": "Envanterin varyantlarla, müşterilerin kayıtlı adreslerle ve geçmiş siparişlerin hem müşterilerle hem de kataloğunuzla %100 eşleşmesi için tam olarak bu sırayla içe aktarın.",
     "handleCountPlural": "%0% handle",
     "handleCountSingular": "%0% handle",

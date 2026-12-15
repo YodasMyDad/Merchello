@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV（包含加購項目與擴充資料）",
     "formatShopifyCompatible": "Shopify 相容 CSV",
     "fxDriftOrdersPrefix": "匯率偏差訂單：",
-    "guidedOrderHeadline": "引導式 4 步驟移轉順序",
+    "guidedOrderHeadline": "引導式 6 步驟移轉順序",
     "guidedOrderIntro": "請嚴格依照此順序匯入，以確保庫存能正確連結至規格變體、客戶連結至已儲存的地址，且歷史訂單能 100% 連結至客戶與您的商品目錄。",
     "handleCountPlural": "%0% 個控制代碼 (Handle)",
     "handleCountSingular": "%0% 個控制代碼 (Handle)",

@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV（包含附加项与扩展数据）",
     "formatShopifyCompatible": "Shopify 兼容 CSV",
     "fxDriftOrdersPrefix": "汇率偏差订单：",
-    "guidedOrderHeadline": "引导式 4 步迁移顺序",
+    "guidedOrderHeadline": "引导式 6 步迁移顺序",
     "guidedOrderIntro": "严格按此顺序导入，以确保库存关联到变体、客户关联到已保存的地址，且历史订单 100% 关联到客户和您的商品目录。",
     "handleCountPlural": "%0% 个句柄",
     "handleCountSingular": "%0% 个句柄",

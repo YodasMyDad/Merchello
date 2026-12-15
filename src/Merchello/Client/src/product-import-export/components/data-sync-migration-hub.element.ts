@@ -280,7 +280,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
           </div>
         </div>
 
-        <uui-box headline=${localizeTerm(this, "merchelloImportExport_guidedOrderHeadline", "Guided 4-Step Migration Order")}>
+        <uui-box headline=${localizeTerm(this, "merchelloImportExport_guidedOrderHeadline", "Guided 6-Step Migration Order")}>
           <p class="box-intro">
             ${localizeTerm(
               this,

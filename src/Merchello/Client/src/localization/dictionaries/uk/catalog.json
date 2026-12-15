@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (містить додаткові опції та розширені дані)",
     "formatShopifyCompatible": "CSV, сумісний із Shopify",
     "fxDriftOrdersPrefix": "Замовлення з курсовою різницею:",
-    "guidedOrderHeadline": "Покроковий порядок міграції (4 кроки)",
+    "guidedOrderHeadline": "Покроковий порядок міграції (6 кроків)",
     "guidedOrderIntro": "Виконуйте імпорт саме в такому порядку, щоб запаси прив'язалися до варіантів, клієнти — до збережених адрес, а історичні замовлення на 100% — як до клієнтів, так і до вашого каталогу.",
     "handleCountPlural": "%0% ідентифікаторів (handle)",
     "handleCountSingular": "%0% ідентифікатор (handle)",

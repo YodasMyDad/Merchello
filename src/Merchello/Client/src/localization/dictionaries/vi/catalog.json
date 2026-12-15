@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (bao gồm tiện ích bổ sung & dữ liệu mở rộng)",
     "formatShopifyCompatible": "CSV tương thích Shopify",
     "fxDriftOrdersPrefix": "Đơn hàng chênh lệch FX:",
-    "guidedOrderHeadline": "Thứ tự di chuyển 4 bước có hướng dẫn",
+    "guidedOrderHeadline": "Thứ tự di chuyển 6 bước có hướng dẫn",
     "guidedOrderIntro": "Hãy nhập theo đúng thứ tự này để tồn kho liên kết với biến thể, khách hàng liên kết với địa chỉ đã lưu và đơn hàng lịch sử liên kết 100% với cả khách hàng lẫn danh mục của bạn.",
     "handleCountPlural": "%0% mã handle",
     "handleCountSingular": "%0% mã handle",

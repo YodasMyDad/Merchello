@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (zahrnuje doplňky a rozšířená data)",
     "formatShopifyCompatible": "CSV kompatibilní se Shopify",
     "fxDriftOrdersPrefix": "Objednávky s kurzovým rozdílem (FX):",
-    "guidedOrderHeadline": "Doporučené pořadí migrace ve 4 krocích",
+    "guidedOrderHeadline": "Doporučené pořadí migrace v 6 krocích",
     "guidedOrderIntro": "Importujte přesně v tomto pořadí, aby se zásoby propojily s variantami, zákazníci s uloženými adresami a historické objednávky ze 100 % jak se zákazníky, tak s vaším katalogem.",
     "handleCountPlural": "%0% identifikátorů (handle)",
     "handleCountSingular": "%0% identifikátor (handle)",

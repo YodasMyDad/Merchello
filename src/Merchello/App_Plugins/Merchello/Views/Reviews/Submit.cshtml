@@ -2,7 +2,8 @@
 @{
     Layout = null;
     var inv = Model.Invitation;
-    var title = inv != null ? $"Review Your Order — {inv.StoreName}" : "Submit Your Review";
+    var storeName = string.IsNullOrWhiteSpace(inv?.StoreName) ? "Store" : inv.StoreName.Trim();
+    var title = inv != null ? $"Review Your Order — {storeName}" : "Submit Your Review";
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -115,7 +116,7 @@
     {
         <div class="mr-header">
             <span class="mr-badge">✓ Verified Buyer</span>
-            <h1>Review Your Order from @inv.StoreName</h1>
+            <h1>Review Your Order from @storeName</h1>
             <p>Hi @inv.CustomerName — thank you for order <strong>#@inv.InvoiceNumber</strong>.</p>
         </div>
 
@@ -182,7 +183,7 @@
         }
 
         <div style="text-align:center;">
-            <a class="mr-back" href="@Model.StoreHomeUrl">← Return to @inv.StoreName</a>
+            <a class="mr-back" href="@Model.StoreHomeUrl">← Return to @storeName</a>
         </div>
     }
 </div>

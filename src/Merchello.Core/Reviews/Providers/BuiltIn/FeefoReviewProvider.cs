@@ -52,6 +52,7 @@ public class FeefoReviewProvider(
                 Label = "API Key",
                 Description = "Optional Feefo API Key for entersaleremotely (stored encrypted).",
                 FieldType = ConfigurationFieldType.Password,
+                IsRequired = false,
                 IsSensitive = true
             },
             new ProviderConfigurationField
@@ -60,6 +61,7 @@ public class FeefoReviewProvider(
                 Label = "Feedback Delay (days)",
                 Description = "Days after order date to schedule Feefo feedback invitations.",
                 FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
                 DefaultValue = "7"
             },
             new ProviderConfigurationField
@@ -68,6 +70,7 @@ public class FeefoReviewProvider(
                 Label = "Sales Tags",
                 Description = "Optional comma-separated Feefo tags (e.g. channel=web,region=uk).",
                 FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
                 Placeholder = "channel=web"
             },
             new ProviderConfigurationField
@@ -76,6 +79,7 @@ public class FeefoReviewProvider(
                 Label = "Cache TTL (minutes)",
                 Description = "How long to cache fetched Feefo reviews.",
                 FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
                 DefaultValue = "30"
             }
         ];

@@ -1,13 +1,14 @@
 @model Merchello.Models.ReviewUnsubscribeViewModel
 @{
     Layout = null;
+    var storeName = string.IsNullOrWhiteSpace(Model.StoreName) ? "Store" : Model.StoreName.Trim();
 }
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Unsubscribe — @Model.StoreName</title>
+    <title>Unsubscribe — @storeName</title>
     <style>
         body {
             margin: 0;
@@ -59,7 +60,7 @@
         }
         else
         {
-            <a href="@Model.StoreHomeUrl">Return to @Model.StoreName</a>
+            <a href="@Model.StoreHomeUrl">Return to @storeName</a>
         }
     </div>
 </body>

@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (include opțiuni suplimentare și date extinse)",
     "formatShopifyCompatible": "CSV compatibil Shopify",
     "fxDriftOrdersPrefix": "Comenzi cu diferență de curs FX:",
-    "guidedOrderHeadline": "Ordine de migrare ghidată în 4 pași",
+    "guidedOrderHeadline": "Ordine de migrare ghidată în 6 pași",
     "guidedOrderIntro": "Importați exact în această ordine pentru ca stocul să se lege de variante, clienții să se lege de adresele salvate, iar comenzile istorice să se lege 100% atât de clienți, cât și de catalog.",
     "handleCountPlural": "%0% handle-uri",
     "handleCountSingular": "%0% handle",

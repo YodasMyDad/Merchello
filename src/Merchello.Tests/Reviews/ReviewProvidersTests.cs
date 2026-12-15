@@ -349,6 +349,39 @@ public class ReviewProvidersTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    [Fact]
+    public async Task BuiltInExternalReviewProviders_MarkOptionalConfigurationFieldsNotRequired()
+    {
+        var factory = CreateHttpClientFactory(new StubHttpHandler(_ => JsonResponse("{}")));
+
+        var trustpilot = new TrustpilotReviewProvider(factory, NullLogger<TrustpilotReviewProvider>.Instance);
+        var tpFields = (await trustpilot.GetConfigurationFieldsAsync()).ToDictionary(f => f.Key);
+        tpFields["businessUnitId"].IsRequired.ShouldBeTrue();
+        tpFields["apiKey"].IsRequired.ShouldBeTrue();
+        tpFields["apiSecret"].IsRequired.ShouldBeFalse();
+        tpFields["afsEmail"].IsRequired.ShouldBeFalse();
+        tpFields["invitationMode"].IsRequired.ShouldBeFalse();
+        tpFields["templateId"].IsRequired.ShouldBeFalse();
+        tpFields["locale"].IsRequired.ShouldBeFalse();
+        tpFields["cacheTtlMinutes"].IsRequired.ShouldBeFalse();
+
+        var feefo = new FeefoReviewProvider(factory, NullLogger<FeefoReviewProvider>.Instance);
+        var feefoFields = (await feefo.GetConfigurationFieldsAsync()).ToDictionary(f => f.Key);
+        feefoFields["merchantIdentifier"].IsRequired.ShouldBeTrue();
+        feefoFields["apiKey"].IsRequired.ShouldBeFalse();
+        feefoFields["feedbackDelayDays"].IsRequired.ShouldBeFalse();
+        feefoFields["salesTags"].IsRequired.ShouldBeFalse();
+        feefoFields["cacheTtlMinutes"].IsRequired.ShouldBeFalse();
+
+        var reviewsIo = new ReviewsIoReviewProvider(factory, NullLogger<ReviewsIoReviewProvider>.Instance);
+        var rioFields = (await reviewsIo.GetConfigurationFieldsAsync()).ToDictionary(f => f.Key);
+        rioFields["storeId"].IsRequired.ShouldBeTrue();
+        rioFields["apiKey"].IsRequired.ShouldBeTrue();
+        rioFields["region"].IsRequired.ShouldBeFalse();
+        rioFields["cacheTtlMinutes"].IsRequired.ShouldBeFalse();
+        rioFields["enableInvitations"].IsRequired.ShouldBeFalse();
+    }
+
     private static IHttpClientFactory CreateHttpClientFactory(HttpMessageHandler handler)
     {
         var mock = new Mock<IHttpClientFactory>();
