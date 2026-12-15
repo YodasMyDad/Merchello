@@ -8,6 +8,7 @@ import type {
   StoreConfigurationMcpDto,
   StoreConfigurationOrderTermsDto,
   StoreConfigurationPoliciesDto,
+  StoreConfigurationReviewsDto,
   StoreConfigurationStorePanelDto,
   StoreConfigurationUcpDto,
 } from "@api/merchello-api.js";
@@ -24,6 +25,7 @@ export type {
   StoreConfigurationEmailThemeDto,
   StoreConfigurationUcpDto,
   StoreConfigurationMcpDto,
+  StoreConfigurationReviewsDto,
 };
 
 export type SettingsTabKey =
@@ -31,6 +33,7 @@ export type SettingsTabKey =
   | "policies"
   | "checkout"
   | "email"
+  | "reviews"
   | "ucp"
   | "mcp"
   | "order-statuses"

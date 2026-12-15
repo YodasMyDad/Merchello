@@ -1830,6 +1830,17 @@
     "wbStep4": "4. 模拟运行差异",
     "wbStep5": "5. 运行与验证",
     "workflowStepsAria": "导入工作流步骤",
-    "workingMessage": "处理中..."
+    "workingMessage": "处理中...",
+    "adapterReviewsCsv": "评价 CSV（Judge.me / REVIEWS.io / Feefo / Trustpilot）",
+    "checklistReviewsBody": "从 Judge.me、REVIEWS.io、Feefo 或 Trustpilot 导出评价 CSV。Merchello 会自动识别列、通过句柄或 SKU 关联商品、与已导入订单交叉核验已购买家，并将买家照片下载至本地。",
+    "checklistReviewsTitle": "6. 商品评价 CSV：",
+    "countReviewPlural": "%0% 条评价",
+    "countReviewSingular": "%0% 条评价",
+    "exportReviewsDesc": "商品评价、星级评分、已验证买家徽章、商家回复和图片链接。",
+    "localizeReviewPhotosAria": "将外部评价图片 URL 下载到本地媒体存储",
+    "localizeReviewPhotosLabel": "下载并本地托管外部评价图片（Judge.me / CDN）",
+    "reviewsUpdateModeHint": "按外部评价 ID 或商品 + 作者邮箱 + 评价日期去重。已验证买家徽章会与已导入订单核对。",
+    "stepReviewsSubtitle": "从 Judge.me、REVIEWS.io、Feefo、Trustpilot 或 CSV 导入评价、评分、回复和买家照片。",
+    "stepReviewsTitle": "商品评价"
   }
 }

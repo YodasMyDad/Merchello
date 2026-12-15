@@ -351,11 +351,13 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IImportSourceAdapter, MerchelloExtendedCsvSourceAdapter>();
         builder.Services.AddScoped<IImportSourceAdapter, GenericCsvSourceAdapter>();
         builder.Services.AddScoped<IImportSourceAdapter, ShopifyAdminApiSourceAdapter>();
+        builder.Services.AddScoped<IImportSourceAdapter, ReviewsCsvSourceAdapter>();
         builder.Services.AddScoped<IDataSyncEntityProcessor, ProductDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncEntityProcessor, InventoryDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncEntityProcessor, CustomerDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncEntityProcessor, OrderDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncEntityProcessor, ShippingDataSyncProcessor>();
+        builder.Services.AddScoped<IDataSyncEntityProcessor, ReviewDataSyncProcessor>();
         builder.Services.AddScoped<IDataSyncService, DataSyncService>();
 
         // Digital Products
@@ -405,6 +407,13 @@ internal static partial class MerchelloBuilderExtensions
         // Address Lookup
         builder.Services.AddScoped<IAddressLookupProviderManager, AddressLookupProviderManager>();
         builder.Services.AddScoped<IAddressLookupService, AddressLookupService>();
+
+        // Reviews & Pluggable Review Providers
+        builder.Services.AddSingleton<Core.Reviews.Factories.ReviewFactory>();
+        builder.Services.AddScoped<Core.Reviews.Services.Interfaces.IReviewPhotoService, Core.Reviews.Services.ReviewPhotoService>();
+        builder.Services.AddScoped<Core.Reviews.Providers.Interfaces.IReviewProviderManager, Core.Reviews.Providers.ReviewProviderManager>();
+        builder.Services.AddScoped<Core.Reviews.Services.Interfaces.IReviewService, Core.Reviews.Services.ReviewService>();
+        builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Reviews.Services.ReviewsDsarExportContributor>();
 
         // Warehouses & Suppliers
         builder.Services.AddScoped<IWarehouseService, WarehouseService>();

@@ -1,3 +1,5 @@
+using Merchello.Core.Settings.Models;
+
 namespace Merchello.Core.ConfigSync.Dtos;
 
 /// <summary>
@@ -21,4 +23,5 @@ public class StoreConfigSettingsSnapshotDto
     public string TaxCalculationSource { get; set; } = "Destination";
     public string MeasurementSystem { get; set; } = "Metric";
     public bool? HeadlessCatalogRequireApiKey { get; set; }
+    public MerchelloStoreReviewsSettings? Reviews { get; set; }
 }

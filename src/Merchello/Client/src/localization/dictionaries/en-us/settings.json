@@ -44,7 +44,8 @@
     "badgeColorPickerAria": "Badge color picker",
     "badgeColorHexAria": "Badge color hex",
     "searchSystemWideNotice": "The active search provider and product index are shared across all stores. Storefront search queries automatically filter results to each store's assigned catalog.",
-    "discoveredSearchProvidersHintPrefix": "Select the active storefront catalog search backend. Third-party providers (Algolia, Elasticsearch, Meilisearch, Azure AI Search) register automatically via"
+    "discoveredSearchProvidersHintPrefix": "Select the active storefront catalog search backend. Third-party providers (Algolia, Elasticsearch, Meilisearch, Azure AI Search) register automatically via",
+    "reviewsEnableInvitationsDescription": "Automatically schedule verified review request emails after fulfillment or payment."
   },
   "merchelloWebhooks": {
     "guidePractice4": "4. **Handle retries idempotently** — Failed deliveries are retried automatically with backoff (default: 1m, 5m, 15m, 1h) and honor `Retry-After` on `429`/`503`. Deduplicate using `X-Merchello-Delivery-Id`."

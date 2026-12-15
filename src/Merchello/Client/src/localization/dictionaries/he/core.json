@@ -46,7 +46,8 @@
     "notificationHandlers": "מטפלי התראות",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "פרוטוקול המסחר האוניברסלי (UCP)",
-    "settingsUcpFlowTesterHeadline": "בודק תהליכי UCP"
+    "settingsUcpFlowTesterHeadline": "בודק תהליכי UCP",
+    "reviews": "ביקורות"
   },
   "user": {
     "permissionsEntityGroup_merchello": "הרשאות Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "ניהול ספקי שירות ופרטי גישה",
     "providersManageDescription": "הגדרת ספקי שירות לתשלומים, משלוחים, מיסים, אספקת הזמנות, שערי חליפין ואיתור כתובות וכן פרטי גישת API.",
     "refundCapLabel": "תקרת החזר כספי",
-    "refundCapDescription": "הגדרת תקרה אופציונלית לסכום ההחזר המרבי (במטבע החנות) שחברי קבוצה זו רשאים לבצע."
+    "refundCapDescription": "הגדרת תקרה אופציונלית לסכום ההחזר המרבי (במטבע החנות) שחברי קבוצה זו רשאים לבצע.",
+    "reviewsReadLabel": "צפייה בביקורות",
+    "reviewsReadDescription": "צפייה בביקורות מוצרים, דירוגים, תורי פיקוח וייצואי ביקורות.",
+    "reviewsWriteLabel": "פיקוח וניהול ביקורות",
+    "reviewsWriteDescription": "אישור, דחייה, סימון כספאם, מענה, מחיקה וייבוא של ביקורות מוצרים."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "קטלוג Merchello (קריאה)",

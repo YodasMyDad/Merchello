@@ -714,11 +714,17 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         value: String(DataSyncEntityType.Shipping),
         selected: this._entityType === DataSyncEntityType.Shipping,
       },
+      {
+        name: localizeTerm(this, "merchelloImportExport_stepReviewsTitle", "Product Reviews"),
+        value: String(DataSyncEntityType.Reviews),
+        selected: this._entityType === DataSyncEntityType.Reviews,
+      },
     ];
 
     const adapterSelectOptions = [
       { name: localizeTerm(this, "merchelloImportExport_adapterAutoDetect", "Auto-detect (Recommended)"), value: "", selected: this._adapterAlias === "" },
       { name: localizeTerm(this, "merchelloImportExport_adapterShopifyCsv", "Shopify CSV (2025/2026 Native)"), value: "shopify-csv", selected: this._adapterAlias === "shopify-csv" },
+      { name: localizeTerm(this, "merchelloImportExport_adapterReviewsCsv", "Reviews CSV (Judge.me / REVIEWS.io / Feefo / Trustpilot)"), value: "reviews-csv", selected: this._adapterAlias === "reviews-csv" },
       { name: localizeTerm(this, "merchelloImportExport_adapterMerchelloCsv", "Merchello Extended CSV"), value: "merchello-extended-csv", selected: this._adapterAlias === "merchello-extended-csv" },
       { name: localizeTerm(this, "merchelloImportExport_adapterGenericCsv", "Generic / Custom CSV"), value: "generic-csv", selected: this._adapterAlias === "generic-csv" },
     ];
@@ -1379,9 +1385,20 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   </span>
                 `
               : nothing}
+            ${session.entityType === DataSyncEntityType.Reviews
+              ? html`
+                  <span class="muted">
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_reviewsUpdateModeHint",
+                      "Deduplicates by external review ID or product + author email + review date. Verified-buyer badges are cross-checked against imported orders.",
+                    )}
+                  </span>
+                `
+              : nothing}
           </div>
 
-          ${session.entityType !== DataSyncEntityType.Customers && this._warehouses.length > 0
+          ${session.entityType !== DataSyncEntityType.Customers && session.entityType !== DataSyncEntityType.Reviews && this._warehouses.length > 0
             ? html`
                 <div class="control-group">
                   <uui-label for="opt-warehouse">
@@ -1689,6 +1706,43 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                       this,
                       "merchelloImportExport_createMissingWarehousesLabel",
                       "Auto-create missing warehouses from source locations",
+                    )}
+                  </uui-toggle>
+                </div>
+              `
+            : nothing}
+
+          ${session.entityType === DataSyncEntityType.Reviews
+            ? html`
+                <div class="toggle-group">
+                  <uui-toggle
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_localizeReviewPhotosAria",
+                      "Download external review photo URLs into local media storage",
+                    )}
+                    .checked=${opts.localizeReviewPhotos ?? true}
+                    @change=${(e: Event) =>
+                      this._updateOption("localizeReviewPhotos", (e.target as HTMLInputElement).checked)}>
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_localizeReviewPhotosLabel",
+                      "Download & locally host external review photos (Judge.me / CDN)",
+                    )}
+                  </uui-toggle>
+                  <uui-toggle
+                    label=${localizeTerm(
+                      this,
+                      "merchelloImportExport_continueOnImageFailureAria",
+                      "Continue importing rows if an external photo download fails",
+                    )}
+                    .checked=${opts.continueOnImageFailure}
+                    @change=${(e: Event) =>
+                      this._updateOption("continueOnImageFailure", (e.target as HTMLInputElement).checked)}>
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_continueOnImageFailureLabel",
+                      "Continue if an external photo fails to download",
                     )}
                   </uui-toggle>
                 </div>

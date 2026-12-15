@@ -17,6 +17,7 @@ import { manifests as productTypes } from "@product-types/manifest.js";
 import { manifests as productFeed } from "@product-feed/manifest.js";
 import { manifests as productImportExport } from "@product-import-export/manifest.js";
 import { manifests as providers } from "@providers/manifest.js";
+import { manifests as reviews } from "@reviews/manifest.js";
 import { manifests as analytics } from "@analytics/manifest.js";
 import { manifests as discounts } from "@discounts/manifest.js";
 import { manifests as draftOrders } from "@draft-orders/manifest.js";
@@ -70,6 +71,7 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...productFeed,
   ...productImportExport,
   ...providers,
+  ...reviews,
   ...analytics,
   ...discounts,
   ...draftOrders,

@@ -57,6 +57,7 @@ public static class Constants
         public const string DraftOrders = "merchello-draft-orders";
         public const string Subscriptions = "merchello-subscriptions";
         public const string Markets = "merchello-markets";
+        public const string Reviews = "merchello-reviews";
     }
 
     public static class Cookies
@@ -244,6 +245,7 @@ public static class Constants
         public const string TranslationsPrefix = "merchello:translations:";
         public const string CatalogPrefix = "merchello:catalog:";
         public const string SearchPrefix = "merchello:search:";
+        public const string ReviewsPrefix = "merchello:reviews:";
         public const string CheckoutSessionPrefix = "MerchelloCheckout_";
         public const string BasketSessionKey = "Basket";
     }
@@ -262,6 +264,7 @@ public static class Constants
         public const string Translations = "merchello:translations";
         public const string Catalog = "merchello:catalog";
         public const string Search = "merchello:search";
+        public const string Reviews = "merchello:reviews";
     }
 
     public static class MultiStore
@@ -555,6 +558,10 @@ public static class Constants
 
         // Fulfilment
         public const string FulfilmentSupplierOrder = "fulfilment.supplier_order";
+
+        // Reviews
+        public const string ReviewRequest = "review.request";
+        public const string ReviewReminder = "review.reminder";
     }
 
     public static class StatusLabels
@@ -740,5 +747,19 @@ public static class Constants
         public const string Json = "json";
         public const string Csv = "csv";
         public const string Tsv = "tsv";
+    }
+
+    /// <summary>
+    /// Built-in review provider aliases.
+    /// </summary>
+    public static class ReviewProviders
+    {
+        public static class Aliases
+        {
+            public const string Merchello = "merchello";
+            public const string ReviewsIo = "reviews-io";
+            public const string Trustpilot = "trustpilot";
+            public const string Feefo = "feefo";
+        }
     }
 }

@@ -46,7 +46,8 @@
     "notificationHandlers": "Obsługa powiadomień",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "Tester przepływu UCP"
+    "settingsUcpFlowTesterHeadline": "Tester przepływu UCP",
+    "reviews": "Opinie"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Uprawnienia Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Zarządzanie dostawcami usług i danymi uwierzytelniającymi",
     "providersManageDescription": "Konfigurowanie dostawców płatności, wysyłki, podatków, realizacji zamówień, kursów walut i wyszukiwania adresów oraz danych uwierzytelniających API.",
     "refundCapLabel": "Limit zwrotów",
-    "refundCapDescription": "Opcjonalne ograniczenie maksymalnej kwoty zwrotu (w walucie sklepu), jaką mogą przetwarzać członkowie tej grupy."
+    "refundCapDescription": "Opcjonalne ograniczenie maksymalnej kwoty zwrotu (w walucie sklepu), jaką mogą przetwarzać członkowie tej grupy.",
+    "reviewsReadLabel": "Wyświetl opinie",
+    "reviewsReadDescription": "Wyświetlaj opinie o produktach, oceny, kolejki moderacji i eksporty opinii.",
+    "reviewsWriteLabel": "Moderuj i zarządzaj opiniami",
+    "reviewsWriteDescription": "Zatwierdzaj, odrzucaj, oznaczaj jako spam, odpowiadaj, usuwaj i importuj opinie o produktach."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Katalog Merchello (odczyt)",

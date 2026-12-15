@@ -29,6 +29,7 @@ import type {
   SettingsTabKey,
   StoreConfigurationDto,
   StoreConfigurationMcpDto,
+  StoreConfigurationReviewsDto,
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
@@ -195,6 +196,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       this._activeTab = "checkout";
     } else if (tabParam === "email") {
       this._activeTab = "email";
+    } else if (tabParam === "reviews") {
+      this._activeTab = "reviews";
     } else if (tabParam === "ucp") {
       this._activeTab = "ucp";
     } else if (tabParam === "order-statuses") {
@@ -2894,6 +2897,508 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     `;
   }
 
+  private _getReviewsConfig(): StoreConfigurationReviewsDto {
+    const existing = this._configuration?.reviews;
+    return {
+      enabled: existing?.enabled ?? true,
+      autoApproveVerified: existing?.autoApproveVerified ?? true,
+      autoApproveUnverified: existing?.autoApproveUnverified ?? false,
+      allowGuestReviews: existing?.allowGuestReviews ?? true,
+      requireVerifiedToReview: existing?.requireVerifiedToReview ?? false,
+      allowPhotoUploads: existing?.allowPhotoUploads ?? true,
+      maxPhotosPerReview: existing?.maxPhotosPerReview ?? 4,
+      maxPhotoSizeMb: existing?.maxPhotoSizeMb ?? 5,
+      enableReviewInvitations: existing?.enableReviewInvitations ?? false,
+      invitationTrigger: existing?.invitationTrigger ?? 0,
+      invitationDelayDays: existing?.invitationDelayDays ?? 7,
+      sendReminderEmail: existing?.sendReminderEmail ?? true,
+      reminderDelayDays: existing?.reminderDelayDays ?? 7,
+      requireMarketingConsent: existing?.requireMarketingConsent ?? false,
+      defaultSort: existing?.defaultSort ?? 0,
+    };
+  }
+
+  private _normalizeInvitationTriggerValue(value: number | string | undefined): number {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    switch (value) {
+      case "OrderDelivered":
+      case "1":
+        return 1;
+      case "OrderPaid":
+      case "2":
+        return 2;
+      default:
+        return 0;
+    }
+  }
+
+  private _normalizeDefaultSortValue(value: number | string | undefined): number {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    switch (value) {
+      case "HighestRated":
+      case "1":
+        return 1;
+      case "LowestRated":
+      case "2":
+        return 2;
+      case "MostHelpful":
+      case "3":
+        return 3;
+      default:
+        return 0;
+    }
+  }
+
+  private _updateReviewsConfig(patch: Partial<StoreConfigurationReviewsDto>): void {
+    if (!this._configuration) return;
+    this._isDirty = true;
+    this._configuration = {
+      ...this._configuration,
+      reviews: {
+        ...this._getReviewsConfig(),
+        ...patch,
+      },
+    };
+    this.#dispatchSaveState();
+  }
+
+  private _renderReviewsTab(): unknown {
+    const reviews = this._getReviewsConfig();
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const triggerValue = String(this._normalizeInvitationTriggerValue(reviews.invitationTrigger));
+    const sortValue = String(this._normalizeDefaultSortValue(reviews.defaultSort));
+
+    const triggerOptions = [
+      {
+        name: localizeTerm(this, "merchelloSettings_reviewsTriggerShipmentCreated", "When shipment is created"),
+        value: "0",
+        selected: triggerValue === "0",
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_reviewsTriggerOrderDelivered", "When order is delivered"),
+        value: "1",
+        selected: triggerValue === "1",
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_reviewsTriggerOrderPaid", "When order is paid"),
+        value: "2",
+        selected: triggerValue === "2",
+      },
+    ];
+
+    const sortOptions = [
+      {
+        name: localizeTerm(this, "merchelloReviews_sortMostRecent", "Most recent"),
+        value: "0",
+        selected: sortValue === "0",
+      },
+      {
+        name: localizeTerm(this, "merchelloReviews_sortHighestRated", "Highest rated"),
+        value: "1",
+        selected: sortValue === "1",
+      },
+      {
+        name: localizeTerm(this, "merchelloReviews_sortLowestRated", "Lowest rated"),
+        value: "2",
+        selected: sortValue === "2",
+      },
+      {
+        name: localizeTerm(this, "merchelloReviews_sortMostHelpful", "Most helpful"),
+        value: "3",
+        selected: sortValue === "3",
+      },
+    ];
+
+    return html`
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_reviewsModerationHeadline",
+          "Product Reviews & Moderation",
+        )}>
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_reviewsEnabledLabel", "Enable Product Reviews")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsEnabledDescription",
+            "Show product reviews and star ratings on the storefront and accept new submissions.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(this, "merchelloSettings_reviewsEnabledLabel", "Enable Product Reviews")}
+              .checked=${reviews.enabled}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ enabled: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsAutoApproveVerifiedLabel",
+            "Auto-Approve Verified Buyer Reviews",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsAutoApproveVerifiedDescription",
+            "Automatically publish reviews submitted by verified purchasers without manual moderation.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsAutoApproveVerifiedLabel",
+                "Auto-Approve Verified Buyer Reviews",
+              )}
+              .checked=${reviews.autoApproveVerified}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ autoApproveVerified: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsAutoApproveUnverifiedLabel",
+            "Auto-Approve Unverified Reviews",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsAutoApproveUnverifiedDescription",
+            "Automatically publish reviews when no matching order is found. Recommended off to prevent spam.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsAutoApproveUnverifiedLabel",
+                "Auto-Approve Unverified Reviews",
+              )}
+              .checked=${reviews.autoApproveUnverified}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ autoApproveUnverified: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_reviewsAllowGuestLabel", "Allow Guest Reviews")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsAllowGuestDescription",
+            "Allow shoppers who are not signed into a customer account to submit product reviews.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(this, "merchelloSettings_reviewsAllowGuestLabel", "Allow Guest Reviews")}
+              .checked=${reviews.allowGuestReviews}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ allowGuestReviews: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsRequireVerifiedLabel",
+            "Require Verified Purchase",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsRequireVerifiedDescription",
+            "Only accept reviews from verified buyers (either via invitation token or matched email/order history).",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsRequireVerifiedLabel",
+                "Require Verified Purchase",
+              )}
+              .checked=${reviews.requireVerifiedToReview}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ requireVerifiedToReview: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_reviewsDefaultSortLabel", "Default Review Sort Order")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsDefaultSortDescription",
+            "Initial sort order used by storefront product review widgets.",
+          )}>
+          <div slot="editor">
+            <uui-select
+              label=${localizeTerm(this, "merchelloSettings_reviewsDefaultSortLabel", "Default Review Sort Order")}
+              .options=${sortOptions}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({
+                  defaultSort: Number((e.target as HTMLSelectElement).value) || 0,
+                })}>
+            </uui-select>
+          </div>
+        </umb-property-layout>
+      </uui-box>
+
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_reviewsPhotosHeadline",
+          "Customer Photo Uploads",
+        )}>
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_reviewsAllowPhotosLabel", "Allow Photo Uploads")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsAllowPhotosDescription",
+            "Let reviewers attach product photos (JPEG, PNG, or WebP) validated by magic bytes.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(this, "merchelloSettings_reviewsAllowPhotosLabel", "Allow Photo Uploads")}
+              .checked=${reviews.allowPhotoUploads}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ allowPhotoUploads: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotosLabel", "Max Photos per Review")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsMaxPhotosDescription",
+            "Maximum number of photos a reviewer can attach to a single review (1–10).",
+          )}>
+          <div slot="editor">
+            <uui-input
+              type="number"
+              min="1"
+              max="10"
+              label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotosLabel", "Max Photos per Review")}
+              .value=${String(reviews.maxPhotosPerReview)}
+              ?disabled=${!canWriteSettings || !reviews.allowPhotoUploads}
+              @input=${(e: Event) => {
+                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 10) {
+                  this._updateReviewsConfig({ maxPhotosPerReview: parsed });
+                }
+              }}>
+            </uui-input>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotoSizeLabel", "Max Photo Size (MB)")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsMaxPhotoSizeDescription",
+            "Maximum upload size per review photo in megabytes (1–25 MB).",
+          )}>
+          <div slot="editor">
+            <uui-input
+              type="number"
+              min="1"
+              max="25"
+              label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotoSizeLabel", "Max Photo Size (MB)")}
+              .value=${String(reviews.maxPhotoSizeMb)}
+              ?disabled=${!canWriteSettings || !reviews.allowPhotoUploads}
+              @input=${(e: Event) => {
+                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 25) {
+                  this._updateReviewsConfig({ maxPhotoSizeMb: parsed });
+                }
+              }}>
+            </uui-input>
+          </div>
+        </umb-property-layout>
+      </uui-box>
+
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_reviewsInvitationsHeadline",
+          "Automated Post-Purchase Invitations",
+        )}>
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsEnableInvitationsLabel",
+            "Enable Review Invitation Emails",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsEnableInvitationsDescription",
+            "Automatically schedule verified review request emails after fulfilment or payment.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsEnableInvitationsLabel",
+                "Enable Review Invitation Emails",
+              )}
+              .checked=${reviews.enableReviewInvitations}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ enableReviewInvitations: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_reviewsInvitationTriggerLabel", "Invitation Trigger")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsInvitationTriggerDescription",
+            "Order lifecycle event that schedules the post-purchase review invitation.",
+          )}>
+          <div slot="editor">
+            <uui-select
+              label=${localizeTerm(this, "merchelloSettings_reviewsInvitationTriggerLabel", "Invitation Trigger")}
+              .options=${triggerOptions}
+              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({
+                  invitationTrigger: Number((e.target as HTMLSelectElement).value) || 0,
+                })}>
+            </uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsInvitationDelayDaysLabel",
+            "Invitation Delay (Days)",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsInvitationDelayDaysDescription",
+            "Number of days after the trigger event before sending the initial review request.",
+          )}>
+          <div slot="editor">
+            <uui-input
+              type="number"
+              min="0"
+              max="90"
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsInvitationDelayDaysLabel",
+                "Invitation Delay (Days)",
+              )}
+              .value=${String(reviews.invitationDelayDays)}
+              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
+              @input=${(e: Event) => {
+                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 90) {
+                  this._updateReviewsConfig({ invitationDelayDays: parsed });
+                }
+              }}>
+            </uui-input>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsSendReminderLabel",
+            "Send Follow-Up Reminder",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsSendReminderDescription",
+            "Send one polite reminder if the customer has not reviewed after the first email.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsSendReminderLabel",
+                "Send Follow-Up Reminder",
+              )}
+              .checked=${reviews.sendReminderEmail}
+              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ sendReminderEmail: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsReminderDelayDaysLabel",
+            "Reminder Delay (Days)",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsReminderDelayDaysDescription",
+            "Days after the first invitation email before sending a single reminder.",
+          )}>
+          <div slot="editor">
+            <uui-input
+              type="number"
+              min="1"
+              max="60"
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsReminderDelayDaysLabel",
+                "Reminder Delay (Days)",
+              )}
+              .value=${String(reviews.reminderDelayDays)}
+              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations || !reviews.sendReminderEmail}
+              @input=${(e: Event) => {
+                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 60) {
+                  this._updateReviewsConfig({ reminderDelayDays: parsed });
+                }
+              }}>
+            </uui-input>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsRequireConsentLabel",
+            "Require Marketing Consent",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_reviewsRequireConsentDescription",
+            "Only send review invitations to customers who opted into marketing communications.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_reviewsRequireConsentLabel",
+                "Require Marketing Consent",
+              )}
+              .checked=${reviews.requireMarketingConsent}
+              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
+              @change=${(e: Event) =>
+                this._updateReviewsConfig({ requireMarketingConsent: (e.target as HTMLInputElement).checked })}>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+      </uui-box>
+    `;
+  }
+
   private _renderCurrentTab(): unknown {
     switch (this._activeTab) {
       case "store":
@@ -2904,6 +3409,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderCheckoutTab();
       case "email":
         return this._renderEmailTab();
+      case "reviews":
+        return this._renderReviewsTab();
       case "ucp":
         return this._renderUcpTab();
       case "mcp":
@@ -3541,6 +4048,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const tabPoliciesLabel = localizeTerm(this, "merchelloSettings_tabPolicies", "Policies");
     const tabCheckoutLabel = localizeTerm(this, "merchelloSettings_tabCheckout", "Checkout");
     const tabEmailLabel = localizeTerm(this, "merchelloCommon_email", "Email");
+    const tabReviewsLabel = localizeTerm(this, "merchelloSettings_tabReviews", "Reviews");
     const tabUcpLabel = localizeTerm(this, "merchello_settingsUcpTab", "UCP");
     const tabMcpLabel = localizeTerm(this, "merchelloSettings_tabMcp", "AI & MCP");
     const tabOrderStatusesLabel = localizeTerm(
@@ -3646,6 +4154,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </uui-tab>
         <uui-tab label=${tabEmailLabel} ?active=${this._activeTab === "email"} @click=${() => (this._activeTab = "email")}>
           ${tabEmailLabel}
+        </uui-tab>
+        <uui-tab label=${tabReviewsLabel} ?active=${this._activeTab === "reviews"} @click=${() => (this._activeTab = "reviews")}>
+          ${tabReviewsLabel}
         </uui-tab>
         <uui-tab .label=${tabUcpLabel} ?active=${this._activeTab === "ucp"} @click=${() => (this._activeTab = "ucp")}>
           ${tabUcpLabel}

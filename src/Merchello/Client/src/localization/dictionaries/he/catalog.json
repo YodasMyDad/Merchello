@@ -1830,6 +1830,17 @@
     "wbStep4": "4. השוואת הרצת ניסיון",
     "wbStep5": "5. הרצה ואימות",
     "workflowStepsAria": "שלבי תהליך הייבוא",
-    "workingMessage": "מעבד..."
+    "workingMessage": "מעבד...",
+    "adapterReviewsCsv": "קובץ CSV לביקורות (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "ייצאו ביקורות מ-Judge.me, REVIEWS.io, Feefo או Trustpilot כקובץ CSV. Merchello מזהה עמודות אוטומטית, מקשר מוצרים לפי handle או SKU, מאמת רוכשים מול הזמנות מיובאות ומוריד תמונות לקוחות לאחסון מקומי.",
+    "checklistReviewsTitle": "6. קובץ CSV לביקורות מוצרים:",
+    "countReviewPlural": "%0% ביקורות",
+    "countReviewSingular": "%0% ביקורת",
+    "exportReviewsDesc": "ביקורות מוצרים, דירוגי כוכבים, תגי רכישה מאומתת, תגובות סוחר וכתובות תמונות.",
+    "localizeReviewPhotosAria": "הורדת כתובות תמונות ביקורת חיצוניות לאחסון המדיה המקומי",
+    "localizeReviewPhotosLabel": "הורדה ואחסון מקומי של תמונות ביקורת חיצוניות (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "מונע כפילויות לפי מזהה ביקורת חיצוני או מוצר + אימייל כותב + תאריך ביקורת. תגי רכישה מאומתת נבדקים מול הזמנות מיובאות.",
+    "stepReviewsSubtitle": "ייבאו ביקורות, דירוגים, תגובות ותמונות לקוחות מ-Judge.me, REVIEWS.io, Feefo, Trustpilot או CSV.",
+    "stepReviewsTitle": "ביקורות מוצרים"
   }
 }

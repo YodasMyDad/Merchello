@@ -18,6 +18,7 @@ import {
   MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
   MERCHELLO_PROVIDERS_ENTITY_TYPE,
+  MERCHELLO_REVIEWS_ENTITY_TYPE,
   MERCHELLO_ROOT_ENTITY_TYPE,
   MERCHELLO_SHIPPING_ENTITY_TYPE,
   MERCHELLO_STORES_ENTITY_TYPE,
@@ -40,6 +41,8 @@ const IMPORT_EXPORT_PERMISSIONS = [
   MERCHELLO_PERMISSIONS.customersWrite,
   MERCHELLO_PERMISSIONS.ordersRead,
   MERCHELLO_PERMISSIONS.ordersWrite,
+  MERCHELLO_PERMISSIONS.reviewsRead,
+  MERCHELLO_PERMISSIONS.reviewsWrite,
 ];
 
 export const manifests: Array<UmbExtensionManifest> = [
@@ -241,6 +244,8 @@ export const manifests: Array<UmbExtensionManifest> = [
           MERCHELLO_PERMISSIONS.customersWrite,
           MERCHELLO_PERMISSIONS.ordersRead,
           MERCHELLO_PERMISSIONS.ordersWrite,
+          MERCHELLO_PERMISSIONS.reviewsRead,
+          MERCHELLO_PERMISSIONS.reviewsWrite,
         ],
       },
     ],
@@ -363,6 +368,21 @@ export const manifests: Array<UmbExtensionManifest> = [
     },
     conditions: [
       { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.discountsRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Reviews",
+    name: "Reviews Menu Item",
+    weight: 250,
+    meta: {
+      label: "#merchello_reviews",
+      icon: "icon-rate",
+      entityType: MERCHELLO_REVIEWS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.reviewsRead },
     ],
   },
   {

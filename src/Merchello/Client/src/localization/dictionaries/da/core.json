@@ -46,7 +46,8 @@
     "notificationHandlers": "Notifikationshåndteringer",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP-flowtester"
+    "settingsUcpFlowTesterHeadline": "UCP-flowtester",
+    "reviews": "Anmeldelser"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-rettigheder"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Administrer udbydere og legitimationsoplysninger",
     "providersManageDescription": "Konfigurer betalings-, leverings-, moms-, 3PL-, valutakurs- og adresseopslagsudbydere samt API-nøgler.",
     "refundCapLabel": "Refusionsgrænse",
-    "refundCapDescription": "Begræns eventuelt det maksimale refusionsbeløb (i butikkens valuta), som medlemmer af denne gruppe må behandle."
+    "refundCapDescription": "Begræns eventuelt det maksimale refusionsbeløb (i butikkens valuta), som medlemmer af denne gruppe må behandle.",
+    "reviewsReadLabel": "Vis anmeldelser",
+    "reviewsReadDescription": "Vis produktanmeldelser, bedømmelser, modereringskøer og anmeldelseseksporter.",
+    "reviewsWriteLabel": "Moderer og administrer anmeldelser",
+    "reviewsWriteDescription": "Godkend, afvis, marker som spam, besvar, slet og importer produktanmeldelser."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello-katalog (Læs)",

@@ -46,7 +46,8 @@
     "notificationHandlers": "Obrađivači obavijesti",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP tester tijeka"
+    "settingsUcpFlowTesterHeadline": "UCP tester tijeka",
+    "reviews": "Recenzije"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Dozvole za Merchello"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Upravljanje pružateljima usluga i vjerodajnicama",
     "providersManageDescription": "Konfiguriranje pružatelja usluga plaćanja, dostave, poreza, izvršavanja narudžbi, tečajeva valuta i pretraživanja adresa te API vjerodajnica.",
     "refundCapLabel": "Ograničenje povrata novca",
-    "refundCapDescription": "Opcionalno ograničite maksimalni iznos povrata (u valuti trgovine) koji članovi ove grupe mogu obraditi."
+    "refundCapDescription": "Opcionalno ograničite maksimalni iznos povrata (u valuti trgovine) koji članovi ove grupe mogu obraditi.",
+    "reviewsReadLabel": "Pregledaj recenzije",
+    "reviewsReadDescription": "Pregledajte recenzije proizvoda, ocjene, redove moderiranja i izvoze recenzija.",
+    "reviewsWriteLabel": "Moderiraj i upravljaj recenzijama",
+    "reviewsWriteDescription": "Odobrite, odbijte, označite kao neželjenu poštu, odgovorite, obrišite i uvezite recenzije proizvoda."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello katalog (čitanje)",

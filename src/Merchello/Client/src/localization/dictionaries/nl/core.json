@@ -46,7 +46,8 @@
     "notificationHandlers": "Meldingshandlers",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP-flowtester"
+    "settingsUcpFlowTesterHeadline": "UCP-flowtester",
+    "reviews": "Beoordelingen"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-rechten"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Providers & toegangsgegevens beheren",
     "providersManageDescription": "Betalings-, verzend-, btw-, fulfilment-, wisselkoers- en adresproviders en API-sleutels configureren.",
     "refundCapLabel": "Terugbetalingslimiet",
-    "refundCapDescription": "Stel optioneel een maximumbedrag voor terugbetalingen (in winkelvaluta) in dat leden van deze groep mogen verwerken."
+    "refundCapDescription": "Stel optioneel een maximumbedrag voor terugbetalingen (in winkelvaluta) in dat leden van deze groep mogen verwerken.",
+    "reviewsReadLabel": "Beoordelingen bekijken",
+    "reviewsReadDescription": "Bekijk productbeoordelingen, scores, moderatiewachtrijen en beoordelingsexports.",
+    "reviewsWriteLabel": "Beoordelingen modereren en beheren",
+    "reviewsWriteDescription": "Productbeoordelingen goedkeuren, afwijzen, als spam markeren, beantwoorden, verwijderen en importeren."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello-catalogus (Lezen)",

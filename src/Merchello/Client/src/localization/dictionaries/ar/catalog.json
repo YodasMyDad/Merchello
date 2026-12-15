@@ -1830,6 +1830,17 @@
     "wbStep4": "4. المعاينة التجريبية",
     "wbStep5": "5. التشغيل والتحقق",
     "workflowStepsAria": "خطوات سير عمل الاستيراد",
-    "workingMessage": "جارٍ التنفيذ..."
+    "workingMessage": "جارٍ التنفيذ...",
+    "adapterReviewsCsv": "ملف CSV للمراجعات (Judge.me / REVIEWS.io / Feefo / Trustpilot)",
+    "checklistReviewsBody": "قم بتصدير المراجعات من Judge.me أو REVIEWS.io أو Feefo أو Trustpilot بصيغة CSV. يكتشف Merchello الأعمدة تلقائياً، ويربط المنتجات عبر المعرف أو SKU، ويتحقق من المشترين المؤكدين مقابل الطلبات المستوردة، ويحفظ صور العملاء محلياً.",
+    "checklistReviewsTitle": "6. ملف CSV لمراجعات المنتجات:",
+    "countReviewPlural": "%0% مراجعات",
+    "countReviewSingular": "%0% مراجعة",
+    "exportReviewsDesc": "مراجعات المنتجات وتقييمات النجوم وشارات المشتري المعتمد وردود التاجر وروابط الصور.",
+    "localizeReviewPhotosAria": "تنزيل روابط صور المراجعات الخارجية إلى وحدة تخزين الوسائط المحلية",
+    "localizeReviewPhotosLabel": "تنزيل واستضافة صور المراجعات الخارجية محلياً (Judge.me / CDN)",
+    "reviewsUpdateModeHint": "يزيل التكرارات حسب معرف المراجعة الخارجي أو المنتج + البريد الإلكتروني للكاتب + تاريخ المراجعة. يتم التحقق من شارات المشتري المعتمد مقابل الطلبات المستوردة.",
+    "stepReviewsSubtitle": "استيراد المراجعات والتقييمات والردود وصور العملاء من Judge.me أو REVIEWS.io أو Feefo أو Trustpilot أو CSV.",
+    "stepReviewsTitle": "مراجعات المنتجات"
   }
 }

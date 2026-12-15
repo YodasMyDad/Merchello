@@ -12,6 +12,7 @@ public static class DataSyncTargetSchema
             DataSyncEntityType.Customers => CustomerFields,
             DataSyncEntityType.Orders => OrderFields,
             DataSyncEntityType.Shipping => ShippingFields,
+            DataSyncEntityType.Reviews => ReviewFields,
             _ => []
         };
 
@@ -211,5 +212,28 @@ public static class DataSyncTargetSchema
         new() { Key = "ProviderKey", Label = "Shipping Provider", Group = "Shipping Method", MaxLength = 50, Description = "Defaults to flat-rate." },
         new() { Key = "ServiceType", Label = "Carrier Service Code", Group = "Shipping Method", MaxLength = 100 },
         new() { Key = "Description", Label = "Description / Notes", Group = "Shipping Method", MaxLength = 500 }
+    ];
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> ReviewFields { get; } =
+    [
+        new() { Key = "ProductHandle", Label = "Product Handle / Slug", Group = "Product Link", MaxLength = 1000, Description = "Product URL handle (e.g. Judge.me product_handle) matched against RootUrl or Shopify:Handle." },
+        new() { Key = "ProductSku", Label = "Product SKU", Group = "Product Link", MaxLength = 200, Description = "Variant SKU matched against Merchello products (used by REVIEWS.io / Feefo)." },
+        new() { Key = "ExternalProductId", Label = "External Product ID", Group = "Product Link", MaxLength = 200, Description = "External platform product ID (e.g. Shopify product_id)." },
+        new() { Key = "Rating", Label = "Rating (1–5)", Group = "Review Content", Required = true, DataType = "int", Description = "Star rating from 1 to 5." },
+        new() { Key = "Title", Label = "Review Title", Group = "Review Content", MaxLength = 200 },
+        new() { Key = "Body", Label = "Review Body", Group = "Review Content", Required = true, MaxLength = 5000 },
+        new() { Key = "AuthorName", Label = "Reviewer Name", Group = "Reviewer", Required = true, MaxLength = 200 },
+        new() { Key = "AuthorEmail", Label = "Reviewer Email", Group = "Reviewer", MaxLength = 320, Description = "Used to cross-match Merchello customers and orders for Verified Buyer status." },
+        new() { Key = "ReviewerLocation", Label = "Reviewer Location", Group = "Reviewer", MaxLength = 150 },
+        new() { Key = "VariantSummary", Label = "Variant / Options", Group = "Product Link", MaxLength = 300 },
+        new() { Key = "DateReviewedUtc", Label = "Review Date (UTC)", Group = "Moderation & Dates", DataType = "datetime", Description = "Historical review date (supports Judge.me 'YYYY-MM-DD HH:mm:ss UTC' and ISO-8601)." },
+        new() { Key = "Source", Label = "Source", Group = "Moderation & Dates", MaxLength = 100, Description = "Origin channel (e.g. email, shop-app, web)." },
+        new() { Key = "Curated", Label = "Curated Flag", Group = "Moderation & Dates", MaxLength = 50, Description = "Judge.me moderation flag ('ok' or 'spam'). Spam rows are quarantined and never published." },
+        new() { Key = "Status", Label = "Status", Group = "Moderation & Dates", MaxLength = 50, Description = "Published / Approved / Pending / Hidden / Archived / Spam." },
+        new() { Key = "IsVerifiedBuyer", Label = "Verified Buyer", Group = "Moderation & Dates", DataType = "bool" },
+        new() { Key = "MerchantReply", Label = "Merchant Reply", Group = "Reply & Media", MaxLength = 4000 },
+        new() { Key = "MerchantReplyDateUtc", Label = "Reply Date (UTC)", Group = "Reply & Media", DataType = "datetime" },
+        new() { Key = "PictureUrls", Label = "Photo URLs", Group = "Reply & Media", Description = "Comma or whitespace-separated photo URLs (downloaded & localized into Umbraco Media)." },
+        new() { Key = "ExternalReviewId", Label = "External Review ID", Group = "Moderation & Dates", MaxLength = 200, Description = "Unique external review key (e.g. metaobject_handle) for clean deduplication." }
     ];
 }

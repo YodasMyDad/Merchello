@@ -117,7 +117,8 @@ public class StoreConfigSyncService(
                     OrderRoundingMode = (store?.OrderRoundingMode ?? OrderRoundingMode.Default).ToString(),
                     TaxCalculationSource = (store?.TaxCalculationSource ?? TaxCalculationSource.Destination).ToString(),
                     MeasurementSystem = (store?.MeasurementSystem ?? MeasurementSystem.Metric).ToString(),
-                    HeadlessCatalogRequireApiKey = store?.HeadlessCatalogRequireApiKey ?? false
+                    HeadlessCatalogRequireApiKey = store?.HeadlessCatalogRequireApiKey ?? false,
+                    Reviews = store?.Reviews ?? new MerchelloStoreReviewsSettings()
                 },
                 TaxGroups = taxGroups.Select(tg => new ConfigSyncTaxGroupDto
                 {
@@ -976,6 +977,7 @@ public class StoreConfigSyncService(
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.Markets, ct);
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.Tax, ct);
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Reviews, ct);
                 if (storeSettingsChanged)
                 {
                     await cacheService.RemoveByTagAsync("protocols", ct);
@@ -1088,7 +1090,11 @@ public class StoreConfigSyncService(
                store.OrderRoundingMode != parsedRounding ||
                 store.TaxCalculationSource != parsedTaxSource ||
                 store.MeasurementSystem != parsedMeasurement ||
-                (dto.HeadlessCatalogRequireApiKey.HasValue && store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey.Value);
+                (dto.HeadlessCatalogRequireApiKey.HasValue && store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey.Value) ||
+                (dto.Reviews != null && !string.Equals(
+                    System.Text.Json.JsonSerializer.Serialize(store.Reviews ?? new MerchelloStoreReviewsSettings()),
+                    System.Text.Json.JsonSerializer.Serialize(dto.Reviews),
+                    StringComparison.Ordinal));
     }
 
     private static bool AreTaxGroupRatesChanged(
@@ -1133,6 +1139,28 @@ public class StoreConfigSyncService(
         if (dto.HeadlessCatalogRequireApiKey.HasValue)
         {
             store.HeadlessCatalogRequireApiKey = dto.HeadlessCatalogRequireApiKey.Value;
+        }
+
+        if (dto.Reviews != null)
+        {
+            store.Reviews = new MerchelloStoreReviewsSettings
+            {
+                Enabled = dto.Reviews.Enabled,
+                AutoApproveVerified = dto.Reviews.AutoApproveVerified,
+                AutoApproveUnverified = dto.Reviews.AutoApproveUnverified,
+                AllowGuestReviews = dto.Reviews.AllowGuestReviews,
+                RequireVerifiedToReview = dto.Reviews.RequireVerifiedToReview,
+                AllowPhotoUploads = dto.Reviews.AllowPhotoUploads,
+                MaxPhotosPerReview = Math.Clamp(dto.Reviews.MaxPhotosPerReview, 0, 10),
+                MaxPhotoSizeMb = Math.Clamp(dto.Reviews.MaxPhotoSizeMb, 1, 20),
+                EnableReviewInvitations = dto.Reviews.EnableReviewInvitations,
+                InvitationTrigger = dto.Reviews.InvitationTrigger,
+                InvitationDelayDays = Math.Clamp(dto.Reviews.InvitationDelayDays, 0, 90),
+                SendReminderEmail = dto.Reviews.SendReminderEmail,
+                ReminderDelayDays = Math.Clamp(dto.Reviews.ReminderDelayDays, 1, 90),
+                RequireMarketingConsent = dto.Reviews.RequireMarketingConsent,
+                DefaultSort = dto.Reviews.DefaultSort
+            };
         }
     }
 }

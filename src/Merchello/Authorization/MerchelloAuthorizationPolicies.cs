@@ -47,6 +47,9 @@ public static class MerchelloAuthorizationPolicies
 
     public const string ProvidersManage = nameof(ProvidersManage);
 
+    public const string ReviewsRead = nameof(ReviewsRead);
+    public const string ReviewsWrite = nameof(ReviewsWrite);
+
     // =====================================================
     // Composite Cross-Domain Policies (AND / OR)
     // =====================================================
@@ -114,6 +117,9 @@ public static class MerchelloAuthorizationPolicies
         AddPermissionPolicy(options, SettingsWrite, MerchelloPermissions.Settings.Write);
 
         AddPermissionPolicy(options, ProvidersManage, MerchelloPermissions.Providers.Manage);
+
+        AddPermissionPolicy(options, ReviewsRead, MerchelloPermissions.Reviews.Read);
+        AddPermissionPolicy(options, ReviewsWrite, MerchelloPermissions.Reviews.Write);
 
         // Composite AND policy
         AddCompositePolicy(

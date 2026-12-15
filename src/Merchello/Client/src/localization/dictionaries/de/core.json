@@ -46,7 +46,8 @@
     "notificationHandlers": "Benachrichtigungs-Handler",
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
-    "settingsUcpFlowTesterHeadline": "UCP-Flow-Tester"
+    "settingsUcpFlowTesterHeadline": "UCP-Flow-Tester",
+    "reviews": "Bewertungen"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-Berechtigungen"
@@ -98,7 +99,11 @@
     "providersManageLabel": "Anbieter & Zugangsdaten verwalten",
     "providersManageDescription": "Zahlungs-, Versand-, Steuer-, Fulfilment-, Wechselkurs- und Adresssuchanbieter sowie API-Zugangsdaten konfigurieren.",
     "refundCapLabel": "Erstattungslimit",
-    "refundCapDescription": "Optionaler Höchstbetrag für Erstattungen (in Shopwährung), den Mitglieder dieser Gruppe verarbeiten dürfen."
+    "refundCapDescription": "Optionaler Höchstbetrag für Erstattungen (in Shopwährung), den Mitglieder dieser Gruppe verarbeiten dürfen.",
+    "reviewsReadLabel": "Bewertungen anzeigen",
+    "reviewsReadDescription": "Produktbewertungen, Sternebewertungen, Moderationswarteschlangen und Bewertungsexporte anzeigen.",
+    "reviewsWriteLabel": "Bewertungen moderieren & verwalten",
+    "reviewsWriteDescription": "Produktbewertungen genehmigen, ablehnen, als Spam markieren, beantworten, löschen und importieren."
   },
   "uaiToolScope": {
     "merchelloCatalogReadLabel": "Merchello Katalog (Lesen)",

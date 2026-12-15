@@ -144,6 +144,10 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasColumnName("McpJson")
             .ToJsonConversion(null);
 
+        builder.Property(x => x.Reviews)
+            .HasColumnName("ReviewsJson")
+            .ToJsonConversion(null);
+
         builder.Property(x => x.DateCreatedUtc)
             .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 

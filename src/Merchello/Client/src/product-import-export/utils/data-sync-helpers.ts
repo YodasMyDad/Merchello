@@ -44,6 +44,8 @@ export function getEntityLabel(entityType: DataSyncEntityType): string {
       return lookupLocalizedTerm("merchello_orders") ?? "Orders";
     case DataSyncEntityType.Shipping:
       return lookupLocalizedTerm("merchelloImportExport_entityShipping") ?? "Shipping";
+    case DataSyncEntityType.Reviews:
+      return lookupLocalizedTerm("merchello_reviews") ?? "Reviews";
     default:
       return lookupLocalizedTerm("merchelloImportExport_entityRecords") ?? "Records";
   }
@@ -65,6 +67,8 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
   const ordersDone = overview.totalInvoiceCount > 0;
   const shippingOptionCount = overview.shippingOptionCount ?? 0;
   const shippingDone = shippingOptionCount > 0;
+  const reviewCount = overview.reviewCount ?? 0;
+  const reviewsDone = reviewCount > 0;
 
   let nextEntity: DataSyncEntityType = DataSyncEntityType.Products;
   if (productsDone && !customersDone) {
@@ -75,12 +79,15 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
     nextEntity = DataSyncEntityType.Inventory;
   } else if (productsDone && customersDone && ordersDone && !shippingDone) {
     nextEntity = DataSyncEntityType.Shipping;
+  } else if (productsDone && customersDone && ordersDone && shippingDone && !reviewsDone) {
+    nextEntity = DataSyncEntityType.Reviews;
   }
 
   const productRootCountText = formatNumber(overview.productRootCount, 0);
   const variantCountText = formatNumber(overview.variantCount, 0);
   const warehouseCountText = formatNumber(overview.warehouseCount, 0);
   const shippingOptionCountText = formatNumber(shippingOptionCount, 0);
+  const reviewCountText = formatNumber(reviewCount, 0);
   const customerCountText = formatNumber(overview.customerCount, 0);
   const addressCountText = formatNumber(overview.customerAddressCount, 0);
   const totalInvoiceCountText = formatNumber(overview.totalInvoiceCount, 0);
@@ -98,6 +105,9 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
   const shippingCountLabel = shippingOptionCount === 1
     ? (lookupLocalizedTerm("merchelloImportExport_countShippingOptionSingular", shippingOptionCountText) ?? `${shippingOptionCountText} shipping option`)
     : (lookupLocalizedTerm("merchelloImportExport_countShippingOptionPlural", shippingOptionCountText) ?? `${shippingOptionCountText} shipping options`);
+  const reviewCountLabel = reviewCount === 1
+    ? (lookupLocalizedTerm("merchelloImportExport_countReviewSingular", reviewCountText) ?? `${reviewCountText} review`)
+    : (lookupLocalizedTerm("merchelloImportExport_countReviewPlural", reviewCountText) ?? `${reviewCountText} reviews`);
   const customerPart = overview.customerCount === 1
     ? (lookupLocalizedTerm("merchelloImportExport_countCustomerSingular", customerCountText) ?? `${customerCountText} customer`)
     : (lookupLocalizedTerm("merchelloImportExport_countCustomerPlural", customerCountText) ?? `${customerCountText} customers`);
@@ -174,6 +184,19 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
       isComplete: shippingDone,
       isRecommendedNext: nextEntity === DataSyncEntityType.Shipping,
     },
+    {
+      stepNumber: 6,
+      entityType: DataSyncEntityType.Reviews,
+      title: lookupLocalizedTerm("merchelloImportExport_stepReviewsTitle") ?? "Product Reviews",
+      subtitle:
+        lookupLocalizedTerm("merchelloImportExport_stepReviewsSubtitle") ??
+        "Import reviews, ratings, replies, and customer photos from Judge.me, REVIEWS.io, Feefo, Trustpilot, or CSV.",
+      icon: "icon-rate",
+      currentCount: reviewCount,
+      countLabel: reviewCountLabel,
+      isComplete: reviewsDone,
+      isRecommendedNext: nextEntity === DataSyncEntityType.Reviews,
+    },
   ];
 }
 
@@ -213,6 +236,8 @@ export function getNextMigrationEntity(current: DataSyncEntityType): DataSyncEnt
       return DataSyncEntityType.Orders;
     case DataSyncEntityType.Orders:
       return DataSyncEntityType.Shipping;
+    case DataSyncEntityType.Shipping:
+      return DataSyncEntityType.Reviews;
     default:
       return null;
   }
@@ -232,6 +257,8 @@ export function canImportDataSyncEntity(
       return permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
     case DataSyncEntityType.Shipping:
       return permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    case DataSyncEntityType.Reviews:
+      return permissions.has(MERCHELLO_PERMISSIONS.reviewsWrite);
     default:
       return false;
   }
@@ -251,6 +278,8 @@ export function canExportDataSyncEntity(
       return permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport]);
     case DataSyncEntityType.Shipping:
       return permissions.has(MERCHELLO_PERMISSIONS.settingsRead);
+    case DataSyncEntityType.Reviews:
+      return permissions.has(MERCHELLO_PERMISSIONS.reviewsRead);
     default:
       return false;
   }
@@ -270,6 +299,8 @@ export function canRevertDataSyncEntity(
       return permissions.has(MERCHELLO_PERMISSIONS.ordersDelete);
     case DataSyncEntityType.Shipping:
       return permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    case DataSyncEntityType.Reviews:
+      return permissions.has(MERCHELLO_PERMISSIONS.reviewsWrite);
     default:
       return false;
   }

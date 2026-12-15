@@ -1,0 +1,5 @@
+@model MerchelloReviewSchemaViewModel
+@if (Model.HasData)
+{
+    <script type="application/ld+json">@Html.Raw(Model.JsonLd)</script>
+}

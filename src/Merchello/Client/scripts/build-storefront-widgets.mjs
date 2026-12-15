@@ -17,6 +17,9 @@ const widgets = [
   { entry: "src/storefront-widgets/product-grid.element.ts", fileName: "product-grid.js" },
   { entry: "src/storefront-widgets/product-search.element.ts", fileName: "product-search.js" },
   { entry: "src/storefront-widgets/upsells.element.ts", fileName: "upsells.js" },
+  { entry: "src/storefront-widgets/star-rating.element.ts", fileName: "star-rating.js" },
+  { entry: "src/storefront-widgets/product-reviews.element.ts", fileName: "product-reviews.js" },
+  { entry: "src/storefront-widgets/reviews-carousel.element.ts", fileName: "reviews-carousel.js" },
 ];
 
 for (const widget of widgets) {
