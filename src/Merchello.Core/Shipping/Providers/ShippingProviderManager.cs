@@ -3,6 +3,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Reflection;
@@ -200,7 +201,7 @@ public class ShippingProviderManager(
         {
             using var scope = efCoreScopeProvider.CreateScope();
 
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allConfigs = await db.ProviderConfigurations
                     .OfType<ShippingProviderConfiguration>()
@@ -277,7 +278,7 @@ public class ShippingProviderManager(
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await scope.ExecuteWithContextAsync(async db =>
+            success = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var config = await db.ProviderConfigurations
                     .OfType<ShippingProviderConfiguration>()
@@ -357,7 +358,7 @@ public class ShippingProviderManager(
             bool success;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                success = await scope.ExecuteWithContextAsync<bool>(async db =>
+                success = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var matchingConfigs = await db.ProviderConfigurations
                         .OfType<ShippingProviderConfiguration>()
@@ -464,7 +465,7 @@ public class ShippingProviderManager(
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await scope.ExecuteWithContextAsync(async db =>
+            success = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var config = await db.ProviderConfigurations
                     .OfType<ShippingProviderConfiguration>()

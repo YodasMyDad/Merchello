@@ -14,6 +14,7 @@ using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Checkout.Notifications;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications;
@@ -405,33 +406,36 @@ public class CheckoutService(
         // Automatically propagate authenticated member CustomerId when caller did not specify one
         var resolvedCustomerId = parameters.CustomerId ?? await ResolveAuthenticatedCustomerIdAsync(httpContext, cancellationToken);
 
+        var basketCookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext);
+        var basketIdCookie = httpContext?.Request.Cookies[basketCookieName];
+        Guid? parsedCookieBasketId = !string.IsNullOrEmpty(basketIdCookie) && Guid.TryParse(basketIdCookie, out var parsedId)
+            ? parsedId
+            : null;
+
         Basket? anonBasket = null;
         Basket? userBasket = null;
         var needsRecalculationAfterMerge = false;
         var mergedIntoUserBasket = false;
         var linkedAnonymousBasketToCustomer = false;
+        var needsMerge = false;
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        // Pure WAL-concurrent read scope: 99.9% of GetBasket calls never write and should never take a SQLite write lock.
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            basket = await scope.ExecuteWithContextAsync(async db =>
+            basket = await readScope.ExecuteWithContextAsync(async db =>
             {
-                var scopedBaskets = db.Baskets.ApplyStoreScope(storeContext, b => b.StoreId);
+                var scopedBaskets = db.Baskets.AsNoTracking().ApplyStoreScope(storeContext, b => b.StoreId);
 
                 if (resolvedCustomerId.HasValue)
                 {
-                    // User is logged in (LineItems stored as JSON, loaded automatically)
                     userBasket = await scopedBaskets
                         .FirstOrDefaultAsync(b => b.CustomerId == resolvedCustomerId, cancellationToken);
                 }
 
-                // User is not logged in or has items added before logging in, retrieve using cookie
-                var basketCookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext);
-                var basketId = httpContext?.Request.Cookies[basketCookieName];
-                if (!string.IsNullOrEmpty(basketId) && Guid.TryParse(basketId, out var parsedBasketId))
+                if (parsedCookieBasketId.HasValue)
                 {
-                    // LineItems stored as JSON, loaded automatically with basket
                     anonBasket = await scopedBaskets
-                        .FirstOrDefaultAsync(b => b.Id == parsedBasketId, cancellationToken);
+                        .FirstOrDefaultAsync(b => b.Id == parsedCookieBasketId.Value, cancellationToken);
 
                     // Never allow an authenticated customer to read, claim, merge, or delete another customer's basket
                     // via a stale or cross-account MerchBasketId cookie. Preserve guest recovery when resolvedCustomerId is null,
@@ -453,17 +457,53 @@ public class CheckoutService(
 
                 if (resolvedCustomerId.HasValue && anonBasket != null && (userBasket == null || userBasket.Id != anonBasket.Id))
                 {
-                    // Merge baskets
-                    if (userBasket == null)
+                    needsMerge = true;
+                    return null;
+                }
+
+                return userBasket ?? anonBasket;
+            });
+
+            readScope.Complete();
+        }
+
+        // Only acquire a promoted SQLite write scope when an anonymous basket actually needs linking/merging into a member basket.
+        if (needsMerge && resolvedCustomerId.HasValue && parsedCookieBasketId.HasValue)
+        {
+            using var mergeScope = efCoreScopeProvider.CreateScope();
+            basket = await mergeScope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var scopedBaskets = db.Baskets.ApplyStoreScope(storeContext, b => b.StoreId);
+
+                var trackedUserBasket = await scopedBaskets
+                    .FirstOrDefaultAsync(b => b.CustomerId == resolvedCustomerId, cancellationToken);
+                var trackedAnonBasket = await scopedBaskets
+                    .FirstOrDefaultAsync(b => b.Id == parsedCookieBasketId.Value, cancellationToken);
+
+                if (trackedAnonBasket?.CustomerId.HasValue == true &&
+                    trackedAnonBasket.CustomerId != resolvedCustomerId &&
+                    !IsDraftLockedBasket(trackedAnonBasket))
+                {
+                    trackedAnonBasket = null;
+                }
+
+                if (trackedAnonBasket != null && IsDraftLockedBasket(trackedAnonBasket))
+                {
+                    return trackedAnonBasket;
+                }
+
+                if (trackedAnonBasket != null && (trackedUserBasket == null || trackedUserBasket.Id != trackedAnonBasket.Id))
+                {
+                    if (trackedUserBasket == null)
                     {
                         // No existing user basket, so assign the anonymous basket to the user
                         // and mark for recalculation so tax-exempt status and member/segment price lists apply immediately.
-                        anonBasket.CustomerId = resolvedCustomerId;
+                        trackedAnonBasket.CustomerId = resolvedCustomerId;
                         needsRecalculationAfterMerge = true;
                         linkedAnonymousBasketToCustomer = true;
 
                         var anonAbandoned = await db.AbandonedCheckouts
-                            .FirstOrDefaultAsync(ac => ac.BasketId == anonBasket.Id, cancellationToken);
+                            .FirstOrDefaultAsync(ac => ac.BasketId == trackedAnonBasket.Id, cancellationToken);
                         if (anonAbandoned != null)
                         {
                             anonAbandoned.CustomerId = resolvedCustomerId;
@@ -471,19 +511,19 @@ public class CheckoutService(
                     }
                     else
                     {
-                        MergeAnonymousBasketItems(userBasket, anonBasket);
+                        MergeAnonymousBasketItems(trackedUserBasket, trackedAnonBasket);
 
                         // Re-link or retire any abandoned checkout record pointing at the anonymous basket before removing it
                         var anonAbandoned = await db.AbandonedCheckouts
-                            .FirstOrDefaultAsync(ac => ac.BasketId == anonBasket.Id, cancellationToken);
+                            .FirstOrDefaultAsync(ac => ac.BasketId == trackedAnonBasket.Id, cancellationToken);
                         if (anonAbandoned != null)
                         {
                             var userAbandoned = await db.AbandonedCheckouts
-                                .FirstOrDefaultAsync(ac => ac.BasketId == userBasket.Id, cancellationToken);
+                                .FirstOrDefaultAsync(ac => ac.BasketId == trackedUserBasket.Id, cancellationToken);
                             if (userAbandoned == null &&
                                 anonAbandoned.Status is not (AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired))
                             {
-                                anonAbandoned.BasketId = userBasket.Id;
+                                anonAbandoned.BasketId = trackedUserBasket.Id;
                                 anonAbandoned.CustomerId = resolvedCustomerId;
                                 anonAbandoned.LastActivityUtc = DateTime.UtcNow;
                             }
@@ -501,7 +541,7 @@ public class CheckoutService(
                         }
 
                         // Remove the anonymous basket from the database
-                        db.Baskets.Remove(anonBasket);
+                        db.Baskets.Remove(trackedAnonBasket);
                         needsRecalculationAfterMerge = true;
                         mergedIntoUserBasket = true;
                         linkedAnonymousBasketToCustomer = true;
@@ -510,10 +550,10 @@ public class CheckoutService(
                     await db.SaveChangesAsync(cancellationToken);
                 }
 
-                return userBasket ?? anonBasket;
-            });
+                return trackedUserBasket ?? trackedAnonBasket;
+            }, cancellationToken);
 
-            scope.Complete();
+            mergeScope.Complete();
         }
 
         if (mergedIntoUserBasket && basket != null && httpContext != null && !httpContext.Response.HasStarted)
@@ -993,7 +1033,7 @@ public class CheckoutService(
                 // Phase 3 (scope): Persist basket with optimistic concurrency
                 {
                     using var saveScope = efCoreScopeProvider.CreateScope();
-                    await saveScope.ExecuteWithContextAsync<bool>(async db =>
+                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         if (isNewBasket)
                         {
@@ -1487,7 +1527,7 @@ public class CheckoutService(
                 // Phase 3 (scope): Persist basket with optimistic concurrency
                 {
                     using var saveScope = efCoreScopeProvider.CreateScope();
-                    await saveScope.ExecuteWithContextAsync<bool>(async db =>
+                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         db.Baskets.Update(basket);
                         basket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -1685,7 +1725,7 @@ public class CheckoutService(
                 // Phase 3 (scope): Persist basket with optimistic concurrency
                 {
                     using var saveScope = efCoreScopeProvider.CreateScope();
-                    await saveScope.ExecuteWithContextAsync<bool>(async db =>
+                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         db.Baskets.Update(basket);
                         basket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -1791,7 +1831,7 @@ public class CheckoutService(
         Basket? deletedBasket;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            deletedBasket = await writeScope.ExecuteWithContextAsync(async db =>
+            deletedBasket = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
                 if (tracked == null)
@@ -2181,7 +2221,7 @@ public class CheckoutService(
 
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
                         if (updatedBasket == null)
@@ -2246,7 +2286,7 @@ public class CheckoutService(
 
                     updatedBasket.DateUpdated = DateTime.UtcNow;
                     using var priceSaveScope = efCoreScopeProvider.CreateScope();
-                    await priceSaveScope.ExecuteWithContextAsync<bool>(async db =>
+                    await priceSaveScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         db.Baskets.Update(updatedBasket);
                         updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -2311,7 +2351,7 @@ public class CheckoutService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        await scope.ExecuteWithContextAsync<bool>(async db =>
+                        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
                             if (updatedBasket == null)
@@ -2657,7 +2697,7 @@ public class CheckoutService(
                     // ── Phase 1 (scope): Load basket, update address fields, save ──
                     {
                         using var loadScope = efCoreScopeProvider.CreateScope();
-                        await loadScope.ExecuteWithContextAsync<bool>(async db =>
+                        await loadScope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
                             if (updatedBasket == null)
@@ -2753,7 +2793,7 @@ public class CheckoutService(
                         {
                             updatedBasket.DateUpdated = DateTime.UtcNow;
                             using var currencyScope = efCoreScopeProvider.CreateScope();
-                            await currencyScope.ExecuteWithContextAsync<bool>(async db =>
+                            await currencyScope.ExecuteWriteWithContextAsync<bool>(async db =>
                             {
                                 db.Baskets.Update(updatedBasket);
                                 updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -2931,7 +2971,7 @@ public class CheckoutService(
                 // ── Phase 1b (write scope): Apply addresses and save ──
                 {
                     using var loadScope = efCoreScopeProvider.CreateScope();
-                    await loadScope.ExecuteWithContextAsync<bool>(async db =>
+                    await loadScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         fullUpdatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == fullBasketId, cancellationToken);
                         if (fullUpdatedBasket == null)
@@ -3055,7 +3095,7 @@ public class CheckoutService(
                 // ── Phase 3 (scope): Save calculated basket back to DB ──
                 {
                     using var saveScope = efCoreScopeProvider.CreateScope();
-                    await saveScope.ExecuteWithContextAsync<bool>(async db =>
+                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         db.Baskets.Update(fullUpdatedBasket);
                         fullUpdatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -3229,7 +3269,7 @@ public class CheckoutService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var freshBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basket.Id, cancellationToken);
                     if (freshBasket != null)
@@ -3607,7 +3647,7 @@ public class CheckoutService(
                 // ── Phase 3 (scope): Save calculated basket back to DB ──
                 {
                     using var saveScope = efCoreScopeProvider.CreateScope();
-                    await saveScope.ExecuteWithContextAsync<bool>(async db =>
+                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         db.Baskets.Update(updatedBasket);
                         updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -3731,7 +3771,7 @@ public class CheckoutService(
                 var shippingCountryChangedInit = false;
                 {
                     using var loadScope = efCoreScopeProvider.CreateScope();
-                    await loadScope.ExecuteWithContextAsync<bool>(async db =>
+                    await loadScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         updatedBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
                         if (updatedBasket == null) return false;
@@ -4056,7 +4096,7 @@ public class CheckoutService(
                 // ── Phase 3 (scope): Save calculated basket back to DB ──
                 {
                     using var saveScope = efCoreScopeProvider.CreateScope();
-                    await saveScope.ExecuteWithContextAsync<bool>(async db =>
+                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         db.Baskets.Update(updatedBasket);
                         updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();

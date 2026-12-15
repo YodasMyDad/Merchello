@@ -7,6 +7,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
@@ -281,7 +282,7 @@ public class CustomerService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            customer = await scope.ExecuteWithContextAsync(async db =>
+            customer = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Check uniqueness inside the scope for better concurrency handling
                 // The unique index on Email will catch any race conditions
@@ -354,7 +355,7 @@ public class CustomerService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var customer = await scope.ExecuteWithContextAsync(async db =>
+            var customer = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Try to find existing customer
                 var existing = await db.Customers
@@ -385,7 +386,7 @@ public class CustomerService(
             logger.LogWarning(ex, "Concurrent customer auto-creation detected for email {Email}; re-fetching existing customer", normalizedEmail);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var existing = await retryScope.ExecuteWithContextAsync(async db =>
+            var existing = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var customer = await db.Customers
                     .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct)
@@ -549,7 +550,7 @@ public class CustomerService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            customer = await scope.ExecuteWithContextAsync(async db =>
+            customer = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var toUpdate = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.Id, ct);
                 if (toUpdate == null)
@@ -747,7 +748,7 @@ public class CustomerService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            deleted = await scope.ExecuteWithContextAsync(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
                 if (toDelete == null) return false;
@@ -1450,7 +1451,7 @@ public class CustomerService(
     public async Task SetCustomerTagsAsync(Guid customerId, List<string> tags, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var customer = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
             if (customer == null) return false;

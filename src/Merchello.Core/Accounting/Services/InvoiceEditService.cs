@@ -12,6 +12,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -2691,7 +2692,7 @@ public class InvoiceEditService(
 
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    result = await scope.ExecuteWithContextAsync(async db =>
+                    result = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var invoice = await db.Invoices
                             .Include(i => i.Orders)!

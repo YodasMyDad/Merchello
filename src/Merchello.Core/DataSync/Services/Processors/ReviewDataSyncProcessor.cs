@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
@@ -510,7 +511,7 @@ public class ReviewDataSyncProcessor(
             if (preparedBatch.Count > 0)
             {
                 using var writeScope = efCoreScopeProvider.CreateScope();
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     foreach (var item in preparedBatch)
                     {

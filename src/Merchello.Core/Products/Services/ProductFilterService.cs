@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Extensions;
@@ -105,7 +106,7 @@ public class ProductFilterService(
         var filterGroup = productFilterGroupFactory.Create(name);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             db.ProductFilterGroups.Add(filterGroup);
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -133,7 +134,7 @@ public class ProductFilterService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Get the current filter count for sort order
             var filterCount = await db.ProductFilters
@@ -194,7 +195,7 @@ public class ProductFilterService(
         var result = new CrudResult<ProductFilterGroup>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filterGroup = await db.ProductFilterGroups
                 .Include(fg => fg.Filters)
@@ -226,7 +227,7 @@ public class ProductFilterService(
         var result = new CrudResult<bool>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filterGroup = await db.ProductFilterGroups
                 .Include(fg => fg.Filters)
@@ -268,7 +269,7 @@ public class ProductFilterService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var filterGroups = await db.ProductFilterGroups
                     .Where(fg => idList.Contains(fg.Id))
@@ -341,7 +342,7 @@ public class ProductFilterService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filter = await db.ProductFilters
                 .FirstOrDefaultAsync(f => f.Id == parameters.FilterId, cancellationToken);
@@ -374,7 +375,7 @@ public class ProductFilterService(
         var result = new CrudResult<bool>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filter = await db.ProductFilters
                 .FirstOrDefaultAsync(f => f.Id == filterId, cancellationToken);
@@ -412,7 +413,7 @@ public class ProductFilterService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var filters = await db.ProductFilters
                     .Where(f => f.ProductFilterGroupId == filterGroupId && idList.Contains(f.Id))
@@ -469,7 +470,7 @@ public class ProductFilterService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var product = await db.Products
                     .Include(p => p.Filters)

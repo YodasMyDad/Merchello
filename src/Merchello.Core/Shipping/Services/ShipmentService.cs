@@ -8,6 +8,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
@@ -66,7 +67,7 @@ public class ShipmentService(
         List<Shipment> shipments;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            shipments = await scope.ExecuteWithContextAsync(async db =>
+            shipments = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             // Load the order with its line items and shipments
             var order = await db.Orders
@@ -390,7 +391,7 @@ public class ShipmentService(
         bool created;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            created = await scope.ExecuteWithContextAsync<bool>(async db =>
+            created = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var order = await db.Orders
                     .ApplyStoreScope(storeContext, o => o.StoreId)
@@ -726,7 +727,7 @@ public class ShipmentService(
         bool updated;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync<bool>(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var shipment = await db.Shipments
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
@@ -985,7 +986,7 @@ public class ShipmentService(
         bool committed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            committed = await scope.ExecuteWithContextAsync<bool>(async db =>
+            committed = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var shipment = await db.Shipments
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
@@ -1276,7 +1277,7 @@ public class ShipmentService(
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await scope.ExecuteWithContextAsync(async db =>
+            success = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var shipment = await db.Shipments
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
@@ -1467,7 +1468,7 @@ public class ShipmentService(
             shipment.ExtendedData[UnallocatedLineItemIdsExtendedDataKey] = json;
 
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var tracked = await db.Shipments.FirstOrDefaultAsync(s => s.Id == shipment.Id, cancellationToken);
                 if (tracked == null)

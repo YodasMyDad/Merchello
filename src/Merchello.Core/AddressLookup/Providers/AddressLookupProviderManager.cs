@@ -3,6 +3,7 @@ using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Models;
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
@@ -186,7 +187,7 @@ public class AddressLookupProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -291,7 +292,7 @@ public class AddressLookupProviderManager(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await scope.ExecuteWithContextAsync(async db =>
+            success = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -375,7 +376,7 @@ public class AddressLookupProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()

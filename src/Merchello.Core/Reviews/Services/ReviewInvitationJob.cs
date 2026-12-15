@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Data.Interfaces;
 using Merchello.Core.Reviews.Factories;
 using Merchello.Core.Reviews.Models;
@@ -210,7 +211,7 @@ public class ReviewInvitationJob(
                 updated = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
                 {
                     using var prepScope = efCoreScopeProvider.CreateScope();
-                    var didUpdate = await prepScope.ExecuteWithContextAsync(async db =>
+                    var didUpdate = await prepScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, ct);
                         if (tracked == null)
@@ -291,7 +292,7 @@ public class ReviewInvitationJob(
                 await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
                 {
                     using var writeScope = efCoreScopeProvider.CreateScope();
-                    await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                    await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var tracked = await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == invitation.Id, writeCt);
                         if (tracked == null)

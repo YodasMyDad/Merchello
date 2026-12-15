@@ -489,7 +489,7 @@ public sealed class NoTaskWhenAllOverDbTouchingServicesAnalyzer : DiagnosticAnal
             return true;
         }
 
-        if (invocation.TargetMethod.Name == "ExecuteWithContextAsync")
+        if (invocation.TargetMethod.Name is "ExecuteWithContextAsync" or "ExecuteWriteWithContextAsync")
         {
             return true;
         }

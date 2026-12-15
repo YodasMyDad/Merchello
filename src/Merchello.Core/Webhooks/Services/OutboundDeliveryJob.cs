@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Settings.Services;
@@ -190,7 +191,7 @@ public class OutboundDeliveryJob(
         var emailCutoff = now.AddDays(-emailRetentionDays);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var (deletedWebhookRows, deletedEmailRows) = await scope.ExecuteWithContextAsync(async db =>
+        var (deletedWebhookRows, deletedEmailRows) = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var webhooks = await db.OutboundDeliveries
                 .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&

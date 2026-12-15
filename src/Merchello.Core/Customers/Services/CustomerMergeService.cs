@@ -10,6 +10,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Factories;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Notifications.CustomerNotifications;
@@ -296,7 +297,7 @@ public class CustomerMergeService(
         bool txSucceeded;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            txSucceeded = await scope.ExecuteWithContextAsync(async db =>
+            txSucceeded = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var source = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.SourceCustomerId, ct);
             var target = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.TargetCustomerId, ct);

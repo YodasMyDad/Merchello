@@ -291,6 +291,7 @@ public class CheckoutPaymentsOrchestrationService(
         }
         else
         {
+            guardService.RecordPaymentSessionReturnProof(invoiceId, result.SessionId, result.ClientSecret);
             logger.LogInformation(
                 "Payment session created for invoice {InvoiceId} with provider {Provider}, SessionId: {SessionId}",
                 invoiceId,
@@ -308,17 +309,21 @@ public class CheckoutPaymentsOrchestrationService(
         PaymentReturnQueryDto query,
         CancellationToken cancellationToken = default)
     {
+        var transactionId = !string.IsNullOrWhiteSpace(query.TransactionId)
+            ? query.TransactionId
+            : CurrentHttpContext.Request.Query["payment_intent"].FirstOrDefault();
+
         logger.LogInformation(
             "Payment return received: InvoiceId={InvoiceId}, TransactionId={TransactionId}, Provider={Provider}",
             query.InvoiceId,
-            query.TransactionId,
+            transactionId,
             query.Provider);
 
-        // If we have a transaction ID, check if payment was already recorded (via webhook)
-        if (!string.IsNullOrEmpty(query.TransactionId))
+        // If we have a transaction ID (including Stripe payment_intent return query param), check if payment was already recorded (via webhook)
+        if (!string.IsNullOrEmpty(transactionId))
         {
             var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
-                query.TransactionId,
+                transactionId,
                 cancellationToken);
 
             if (existingPayment != null)
@@ -327,7 +332,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     logger.LogWarning(
                         "HandleReturn: transaction {TransactionId} belongs to invoice {ActualInvoiceId}, not requested invoice {RequestedInvoiceId}.",
-                        query.TransactionId,
+                        transactionId,
                         existingPayment.InvoiceId,
                         query.InvoiceId.Value);
 
@@ -343,7 +348,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     logger.LogWarning(
                         "HandleReturn: ownership check failed for transaction {TransactionId} / invoice {InvoiceId}",
-                        query.TransactionId,
+                        transactionId,
                         existingPayment.InvoiceId);
 
                     return new PaymentReturnResultDto
@@ -1296,6 +1301,11 @@ public class CheckoutPaymentsOrchestrationService(
         }
         else
         {
+            if (invoice != null)
+            {
+                guardService.RecordPaymentSessionReturnProof(invoice.Id, result.SessionId, result.ClientSecret);
+            }
+
             logger.LogInformation(
                 "Payment session created for {PaymentType} with provider {Provider}, SessionId: {SessionId}",
                 invoice != null ? $"invoice {invoice.Id}" : "DirectForm (invoice deferred)",

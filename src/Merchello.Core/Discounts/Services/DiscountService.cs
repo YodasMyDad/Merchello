@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Factories;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -409,7 +410,7 @@ public class DiscountService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     discount.StoreId ??= storeContext?.GetStampStoreId();
                     db.Discounts.Add(discount);
@@ -768,7 +769,7 @@ public class DiscountService(
         {
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     db.Discounts.Update(discount);
                     await db.SaveChangesAsync(ct);
@@ -826,7 +827,7 @@ public class DiscountService(
         bool deleted;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            deleted = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.Discounts
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1041,7 +1042,7 @@ public class DiscountService(
         Discount? updatedDiscount;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            updatedDiscount = await writeScope.ExecuteWithContextAsync(async db =>
+            updatedDiscount = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.Discounts
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1153,7 +1154,7 @@ public class DiscountService(
             var persisted = new List<(Discount Discount, DiscountStatus OldStatus, DiscountStatus NewStatus)>();
 
             using var writeScope = efCoreScopeProvider.CreateScope();
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var discountsToUpdate = await db.Discounts
                     .Where(d => approvedIds.Contains(d.Id))
@@ -1489,7 +1490,7 @@ public class DiscountService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                inserted = await scope.ExecuteWithContextAsync(async db =>
+                inserted = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     if (hasLimits)
                     {
@@ -1664,7 +1665,7 @@ public class DiscountService(
     public async Task RemoveUsageAsync(Guid discountId, Guid invoiceId, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             await RemoveUsageAndReleaseBulkCouponInDbContextAsync(db, discountId, invoiceId, logger, ct);
             return true;
@@ -2141,7 +2142,7 @@ public class DiscountService(
         CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var withinLimits = await scope.ExecuteWithContextAsync(async db =>
+        var withinLimits = await scope.ExecuteWriteWithContextAsync(async db =>
             await VerifyUsageWithinLimitsOrRollbackInContextAsync(
                 db,
                 discountId,
@@ -2775,7 +2776,7 @@ public class DiscountService(
         var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existingDiscountCodes = await db.Discounts
                 .AsNoTracking()
@@ -2898,7 +2899,7 @@ public class DiscountService(
     {
         var result = new CrudResult<bool>();
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
             await db.DiscountCouponCodes
                 .ApplyStoreScope(storeContext, c => c.StoreId)
                 .Where(c => c.Id == couponCodeId && c.DiscountId == discountId)
@@ -2932,7 +2933,7 @@ public class DiscountService(
         var now = DateTime.UtcNow;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var matched = await db.DiscountCouponCodes
                 .AsNoTracking()

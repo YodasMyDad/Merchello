@@ -26,6 +26,7 @@ using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -897,7 +898,7 @@ public class InvoiceService(
                     try
                     {
                         var (createdInvoice, createdOrders, pendingSupersededReleases) =
-                            await scope.ExecuteWithContextAsync<(Invoice? Invoice, List<Order> Orders, List<StockReleaseItem> PendingSupersededReleases)>(async db =>
+                            await scope.ExecuteWriteWithContextAsync<(Invoice? Invoice, List<Order> Orders, List<StockReleaseItem> PendingSupersededReleases)>(async db =>
                             {
                                 // Generate next invoice number using configured generator/template (unique index prevents duplicates)
                                 var invoiceNumber = await GenerateNextInvoiceNumberAsync(
@@ -2985,7 +2986,7 @@ public class InvoiceService(
             // Phase 2: Short write scope with atomic conditional SQL claim for cancellation transitions.
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var order = await db.Orders
                         .Include(o => o.Invoice)
@@ -3222,7 +3223,7 @@ public class InvoiceService(
             // Phase 2: Short write scope with atomic SQL conditional state claim (cross-node safe).
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var order = await db.Orders
                         .Include(o => o.Invoice)
@@ -3525,7 +3526,7 @@ public class InvoiceService(
             // Phase 2: Short write scope with atomic SQL conditional state claims (cross-node safe).
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var invoice = await db.Invoices
                         .ApplyStoreScope(storeContext, i => i.StoreId)
@@ -4104,7 +4105,7 @@ public class InvoiceService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                deletedCount = await scope.ExecuteWithContextAsync(async db =>
+                deletedCount = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var now = DateTime.UtcNow;
                     var nonCancelledDeletedInvoiceIds = new List<Guid>();
@@ -4201,7 +4202,7 @@ public class InvoiceService(
         var result = new CrudResult<InvoiceNote>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
             if (invoice == null)
@@ -4300,7 +4301,7 @@ public class InvoiceService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices
                 .ApplyStoreScope(storeContext, i => i.StoreId)
@@ -4674,7 +4675,7 @@ public class InvoiceService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            supersededCount = await scope.ExecuteWithContextAsync(async db =>
+            supersededCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var (ids, releases) = await SupersedePreviousUnpaidInvoicesAsync(
                     db,
@@ -4777,7 +4778,7 @@ public class InvoiceService(
         var result = new CrudResult<T>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
             if (invoice == null)
@@ -4826,7 +4827,7 @@ public class InvoiceService(
         var result = new CrudResult<Invoice>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var invoice = await db.Invoices
                 .Include(i => i.Orders!)
@@ -6040,7 +6041,7 @@ public class InvoiceService(
                     Invoice? attemptInvoice = null;
                     List<Order> attemptOrders = [];
 
-                    result = await scope.ExecuteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
+                    result = await scope.ExecuteWriteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
                     {
                         // Generate next invoice number using configured generator/template (unique index prevents duplicates)
                         var invoiceNumber = await GenerateNextInvoiceNumberAsync(
@@ -6829,7 +6830,7 @@ public class InvoiceService(
             // Phase 3: Hold the per-discount lock only across the short write EFCoreScope commit.
             using var discountLock = await DiscountUsageLocks.AcquireLockAsync(discount.Id, cancellationToken);
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var invoice = await db.Invoices
                     .AsSplitQuery()
@@ -7505,7 +7506,7 @@ public class InvoiceService(
         var claimed = false;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
-            claimed = await claimScope.ExecuteWithContextAsync(async db =>
+            claimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 for (var attempt = 0; attempt < 3; attempt++)
                 {
@@ -7597,7 +7598,7 @@ public class InvoiceService(
                 try
                 {
                     using var deleteBasketScope = efCoreScopeProvider.CreateScope();
-                    await deleteBasketScope.ExecuteWithContextAsync(async db =>
+                    await deleteBasketScope.ExecuteWriteWithContextAsync(async db =>
                         await db.Baskets
                             .Where(b => b.Id == invoice.BasketId.Value)
                             .ExecuteDeleteAsync(postCommitCt));
@@ -7632,7 +7633,7 @@ public class InvoiceService(
         try
         {
             using var rollbackScope = efCoreScopeProvider.CreateScope();
-            await rollbackScope.ExecuteWithContextAsync<bool>(async db =>
+            await rollbackScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 for (var attempt = 0; attempt < 3; attempt++)
                 {

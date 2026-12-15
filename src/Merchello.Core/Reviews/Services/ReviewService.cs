@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Products.Models;
@@ -367,7 +368,7 @@ public class ReviewService(
         {
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var errorMessage = await scope.ExecuteWithContextAsync(async db =>
+            var errorMessage = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var nowUtc = DateTime.UtcNow;
                 var productRoot = await db.RootProducts
@@ -623,7 +624,7 @@ public class ReviewService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var error = await scope.ExecuteWithContextAsync(async db =>
+            var error = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var review = await db.ProductReviews
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -761,7 +762,7 @@ public class ReviewService(
         var tokenHash = ReviewFactory.ComputeTokenHash(rawToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var invitation = await db.ReviewInvitations
                 .FirstOrDefaultAsync(i => i.TokenHash == tokenHash, cancellationToken);
@@ -973,7 +974,7 @@ public class ReviewService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var found = await scope.ExecuteWithContextAsync(async db =>
+            var found = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var review = await db.ProductReviews
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -1034,7 +1035,7 @@ public class ReviewService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updatedCount = await scope.ExecuteWithContextAsync(async db =>
+            updatedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var reviews = await db.ProductReviews
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -1085,7 +1086,7 @@ public class ReviewService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var found = await scope.ExecuteWithContextAsync(async db =>
+            var found = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var review = await db.ProductReviews
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -1149,7 +1150,7 @@ public class ReviewService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var deleted = await scope.ExecuteWithContextAsync(async db =>
+            var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var review = await db.ProductReviews
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -1202,7 +1203,7 @@ public class ReviewService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deletedCount = await scope.ExecuteWithContextAsync(async db =>
+            deletedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var reviews = await db.ProductReviews
                     .ApplyStoreScope(storeContext, r => r.StoreId)

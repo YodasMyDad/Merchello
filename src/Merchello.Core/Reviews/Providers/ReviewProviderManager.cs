@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Reviews.Providers.Models;
@@ -214,7 +215,7 @@ public class ReviewProviderManager(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var now = DateTime.UtcNow;
 
@@ -336,7 +337,7 @@ public class ReviewProviderManager(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var now = DateTime.UtcNow;
                         var existing = await db.ProviderConfigurations

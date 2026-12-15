@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
@@ -115,7 +116,7 @@ public class AbandonedCheckoutService(
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.AbandonedCheckouts
                     .FirstOrDefaultAsync(ac => ac.BasketId == basketId, ct);
@@ -151,7 +152,7 @@ public class AbandonedCheckoutService(
         var displaySnapshot = await ResolveBasketCurrencyAndTotalAsync(basket, ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existing = await db.AbandonedCheckouts
                 .FirstOrDefaultAsync(ac => ac.BasketId == basket.Id, ct);
@@ -406,7 +407,7 @@ public class AbandonedCheckoutService(
         AbandonedCheckout? abandoned;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            abandoned = await scope.ExecuteWithContextAsync(async db =>
+            abandoned = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
                 if (record == null) return null;
@@ -441,7 +442,7 @@ public class AbandonedCheckoutService(
         AbandonedCheckout? abandoned;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            abandoned = await scope.ExecuteWithContextAsync(async db =>
+            abandoned = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
                 if (record == null) return null;
@@ -505,7 +506,7 @@ public class AbandonedCheckoutService(
             {
                 CheckoutRecoveryConvertedNotification? localNotification = null;
                 using var scope = efCoreScopeProvider.CreateScope();
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var openRecords = await db.AbandonedCheckouts
                         .ApplyStoreScope(storeContext, ac => ac.StoreId)
@@ -599,7 +600,7 @@ public class AbandonedCheckoutService(
         var result = new CrudResult<bool>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var record = await db.AbandonedCheckouts
                 .ApplyStoreScope(storeContext, ac => ac.StoreId)
@@ -643,7 +644,7 @@ public class AbandonedCheckoutService(
         return await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var updated = await scope.ExecuteWithContextAsync(async db =>
+            var updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var record = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.Id == id, ct);
                 if (record == null) return false;
@@ -873,7 +874,7 @@ public class AbandonedCheckoutService(
         var storeSettings = await GetEffectiveStoreSettingsAsync(ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var (token, invalidReason) = await scope.ExecuteWithContextAsync(async db =>
+        var (token, invalidReason) = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var record = await db.AbandonedCheckouts
                 .ApplyStoreScope(storeContext, ac => ac.StoreId)
@@ -1006,7 +1007,7 @@ public class AbandonedCheckoutService(
         Basket? basket;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            basket = await scope.ExecuteWithContextAsync(async db =>
+            basket = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var abandoned = await db.AbandonedCheckouts
                     .ApplyStoreScope(storeContext, ac => ac.StoreId)
@@ -1145,7 +1146,7 @@ public class AbandonedCheckoutService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updatedCount = await scope.ExecuteWithContextAsync(async db =>
+            updatedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var matches = await db.AbandonedCheckouts
                     .Where(ac =>
@@ -1354,7 +1355,7 @@ public class AbandonedCheckoutService(
         {
             var detected = new List<AbandonedCheckout>();
             using var scope = efCoreScopeProvider.CreateScope();
-            var detectedCount = await scope.ExecuteWithContextAsync(async db =>
+            var detectedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var candidates = await db.AbandonedCheckouts
                     .Include(ac => ac.Basket)
@@ -1645,7 +1646,7 @@ public class AbandonedCheckoutService(
         var count = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var expiredCount = await scope.ExecuteWithContextAsync(async db =>
+            var expiredCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var checkoutsToExpire = await db.AbandonedCheckouts
                     .ApplyStoreScope(storeContext, ac => ac.StoreId)

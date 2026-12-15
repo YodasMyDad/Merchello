@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
@@ -253,7 +254,7 @@ public class EmailConfigurationService(
         };
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             db.EmailConfigurations.Add(configuration);
             await db.SaveChangesAsync(ct);
@@ -340,7 +341,7 @@ public class EmailConfigurationService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var configuration = await scope.ExecuteWithContextAsync(async db =>
+        var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -387,7 +388,7 @@ public class EmailConfigurationService(
         List<Guid> abandonedDeliveryIds = [];
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var configuration = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -446,7 +447,7 @@ public class EmailConfigurationService(
         var result = new CrudResult<EmailConfiguration>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var configuration = await scope.ExecuteWithContextAsync(async db =>
+        var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -518,7 +519,7 @@ public class EmailConfigurationService(
     {
         var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             if (isSent)
             {

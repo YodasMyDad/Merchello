@@ -6,6 +6,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
@@ -469,7 +470,7 @@ public sealed class UpgradeAssistantService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var providerConfigs = await db.ProviderConfigurations.ToListAsync(ct);
                 foreach (var config in providerConfigs)
@@ -623,7 +624,7 @@ public sealed class UpgradeAssistantService(
         {
             var now = DateTime.UtcNow;
             using var scope = efCoreScopeProvider.CreateScope();
-            exemptedCount = await scope.ExecuteWithContextAsync(async db =>
+            exemptedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var candidates = await db.Invoices
                     .Include(i => i.Payments)
@@ -954,7 +955,7 @@ public sealed class UpgradeAssistantService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var supplier = await db.Suppliers.FirstOrDefaultAsync(s => s.Id == request.SupplierId, ct);
             if (supplier == null)

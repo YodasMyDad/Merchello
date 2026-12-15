@@ -13,6 +13,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DraftOrders.Models;
@@ -941,7 +942,7 @@ public class CustomerPrivacyService(
         // Record non-PII compliance audit log entry
         using (var auditScope = efCoreScopeProvider.CreateScope())
         {
-            await auditScope.ExecuteWithContextAsync(async db =>
+            await auditScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var entry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
                 {
@@ -1172,7 +1173,7 @@ public class CustomerPrivacyService(
         bool txSucceeded;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            txSucceeded = await scope.ExecuteWithContextAsync(async db =>
+            txSucceeded = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var trackedCustomer = await db.Customers.FirstOrDefaultAsync(c => c.Id == parameters.CustomerId, ct);
             if (trackedCustomer == null)
@@ -2617,7 +2618,7 @@ public class CustomerPrivacyService(
                     try
                     {
                         using var cleanupScope = efCoreScopeProvider.CreateScope();
-                        await cleanupScope.ExecuteWithContextAsync(async db =>
+                        await cleanupScope.ExecuteWriteWithContextAsync(async db =>
                         {
                             if (matchedSessionIdsToClear.Count > 0)
                             {

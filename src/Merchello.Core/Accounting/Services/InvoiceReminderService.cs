@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Payments.Models;
@@ -210,7 +211,7 @@ public class InvoiceReminderService(
         var claimed = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
-            var didClaim = await writeScope.ExecuteWithContextAsync(async db =>
+            var didClaim = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
                 if (trackedInvoice == null)
@@ -289,7 +290,7 @@ public class InvoiceReminderService(
         var claimedReminderNumber = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
-            var nextNumber = await writeScope.ExecuteWithContextAsync(async db =>
+            var nextNumber = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
                 if (trackedInvoice == null)

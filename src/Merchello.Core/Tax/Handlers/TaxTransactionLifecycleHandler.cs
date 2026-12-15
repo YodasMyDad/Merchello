@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Invoice;
@@ -1294,7 +1295,7 @@ public class TaxTransactionLifecycleHandler(
         CancellationToken cancellationToken)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var persisted = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
             if (persisted == null)

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.ExchangeRates.Models;
@@ -245,7 +246,7 @@ public class ExchangeRateProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
@@ -362,7 +363,7 @@ public class ExchangeRateProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()

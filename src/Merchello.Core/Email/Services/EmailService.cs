@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Interfaces;
@@ -229,7 +230,7 @@ public class EmailService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.OutboundDeliveries.Add(delivery);
                 await db.SaveChangesAsync(ct);
@@ -407,7 +408,7 @@ public class EmailService(
         var delivery = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var claimScope = efCoreScopeProvider.CreateScope();
-            var claimed = await claimScope.ExecuteWithContextAsync(async db =>
+            var claimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var claimedRows = await db.OutboundDeliveries
                     .Where(x => x.Id == deliveryId &&
@@ -581,7 +582,7 @@ public class EmailService(
             await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 using var updateScope = efCoreScopeProvider.CreateScope();
-                await updateScope.ExecuteWithContextAsync(async db =>
+                await updateScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     if (shouldRedactBody)
                     {
@@ -646,7 +647,7 @@ public class EmailService(
             await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 using var updateScope = efCoreScopeProvider.CreateScope();
-                await updateScope.ExecuteWithContextAsync(async db =>
+                await updateScope.ExecuteWriteWithContextAsync(async db =>
                     await db.OutboundDeliveries
                         .Where(x => x.Id == deliveryId)
                         .ExecuteUpdateAsync(s => s
@@ -666,7 +667,7 @@ public class EmailService(
             await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 using var updateScope = efCoreScopeProvider.CreateScope();
-                await updateScope.ExecuteWithContextAsync(async db =>
+                await updateScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     if (shouldRedactBody)
                     {
@@ -945,7 +946,7 @@ public class EmailService(
         OutboundDelivery? delivery;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            delivery = await scope.ExecuteWithContextAsync(async db =>
+            delivery = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existing = await db.OutboundDeliveries
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1012,7 +1013,7 @@ public class EmailService(
         {
             List<(Guid Id, Guid ConfigurationId)> attemptFailedStale = [];
             using var scope = efCoreScopeProvider.CreateScope();
-            var ids = await scope.ExecuteWithContextAsync(async db =>
+            var ids = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Recover stale Sending deliveries abandoned after a process crash/restart only if retries remain
                 var recoveredCount = await db.OutboundDeliveries

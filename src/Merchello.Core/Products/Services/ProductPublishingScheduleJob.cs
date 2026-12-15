@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Models;
@@ -128,7 +129,7 @@ public class ProductPublishingScheduleJob(
 
                 using (var efScope = efCoreScopeProvider.CreateScope())
                 {
-                    await efScope.ExecuteWithContextAsync(async db =>
+                    await efScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var toPublish = await db.RootProducts
                             .Where(p => p.Status == ProductStatus.Draft &&

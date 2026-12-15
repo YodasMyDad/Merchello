@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -135,7 +136,7 @@ public class UcpIdempotencyStore(
             try
             {
                 using var scope = efCoreScopeProvider.CreateScope();
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     db.ProtocolIdempotencyRecords.Add(record);
                     await db.SaveChangesAsync(ct);
@@ -200,7 +201,7 @@ public class UcpIdempotencyStore(
         CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var record = await db.ProtocolIdempotencyRecords
                 .FirstOrDefaultAsync(x => x.CompositeKeyHash == compositeKeyHash, ct);
@@ -224,7 +225,7 @@ public class UcpIdempotencyStore(
         CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
             await db.ProtocolIdempotencyRecords
                 .Where(x => x.CompositeKeyHash == compositeKeyHash && x.State == StateInProgress)
                 .ExecuteDeleteAsync(ct));
@@ -237,7 +238,7 @@ public class UcpIdempotencyStore(
         var now = DateTimeOffset.UtcNow;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             if (!db.Database.IsSqlite())
             {
@@ -295,7 +296,7 @@ public class UcpIdempotencyStore(
     private async Task<int> DeleteStaleInProgressRowAtomicallyAsync(Guid id, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             await db.ProtocolIdempotencyRecords
                 .Where(x => x.Id == id && x.State == StateInProgress)
                 .ExecuteDeleteAsync(ct));
@@ -310,7 +311,7 @@ public class UcpIdempotencyStore(
         CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             if (!db.Database.IsSqlite())
             {

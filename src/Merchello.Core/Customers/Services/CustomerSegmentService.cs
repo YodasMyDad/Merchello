@@ -5,6 +5,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CustomerSegmentNotifications;
@@ -150,7 +151,7 @@ public class CustomerSegmentService(
         var duplicateDetected = false;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            duplicateDetected = await writeScope.ExecuteWithContextAsync(async db =>
+            duplicateDetected = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == segment.Name, ct))
                 {
@@ -250,7 +251,7 @@ public class CustomerSegmentService(
         string? writeError;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            writeError = await writeScope.ExecuteWithContextAsync(async db =>
+            writeError = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (trimmedName != null &&
                     await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == trimmedName && s.Id != segmentId, ct))
@@ -317,7 +318,7 @@ public class CustomerSegmentService(
         bool deleted;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            deleted = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == segmentId, ct);
                 if (tracked == null)
@@ -411,7 +412,7 @@ public class CustomerSegmentService(
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync(async db =>
+                await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     // Verify segment exists and is manual
                     var segment = await db.CustomerSegments.AsNoTracking()
@@ -519,7 +520,7 @@ public class CustomerSegmentService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            removedCount = await scope.ExecuteWithContextAsync(async db =>
+            removedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Verify segment exists and is manual
                 var segment = await db.CustomerSegments.AsNoTracking()

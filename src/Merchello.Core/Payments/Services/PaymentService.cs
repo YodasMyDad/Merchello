@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Payment;
@@ -610,9 +611,16 @@ public class PaymentService(
         // captures, voids, refunds, webhooks, and invoice expiration (re-entrant when already held).
         await InvoicePaymentLocks.ExecuteLockedAsync(parameters.InvoiceId, async () =>
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
-                {
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            {
+                result = new CrudResult<Payment>();
+                createdPayment = null;
+                capturedTransitionPayment = null;
+                capturedTransitionAmount = 0m;
+
+                using var scope = efCoreScopeProvider.CreateScope();
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
                     var invoice = await db.Invoices
                         .AsNoTracking()
                         .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
@@ -904,9 +912,10 @@ public class PaymentService(
                             "Payment recorded: {PaymentId} for invoice {InvoiceId}, amount {Amount}, transaction {TransactionId}",
                             payment.Id, parameters.InvoiceId, parameters.Amount, parameters.TransactionId);
                     }
-                    catch (DbUpdateException) when (!string.IsNullOrEmpty(parameters.TransactionId) ||
-                                                    !string.IsNullOrEmpty(idempotencyKey) ||
-                                                    !string.IsNullOrEmpty(parameters.WebhookEventId))
+                    catch (DbUpdateException dbEx) when (!HostedServiceRuntimeGate.IsTransientSqliteLockException(dbEx) &&
+                                                         (!string.IsNullOrEmpty(parameters.TransactionId) ||
+                                                          !string.IsNullOrEmpty(idempotencyKey) ||
+                                                          !string.IsNullOrEmpty(parameters.WebhookEventId)))
                     {
                         // Unique constraint violation - concurrent insert detected
                         // Fetch the existing payment and return it (idempotent behavior)
@@ -957,9 +966,10 @@ public class PaymentService(
                         }
                     }
 
-                    return true;
-                });
+                        return true;
+                    }, cancellationToken);
                 scope.Complete();
+            }, logger, $"PaymentService.RecordPaymentAsync({parameters.InvoiceId})", cancellationToken);
         }, cancellationToken);
 
         // Clear in-flight idempotency marker as soon as the payment is durably committed,
@@ -1264,7 +1274,7 @@ public class PaymentService(
             try
             {
                 using var writeScope = efCoreScopeProvider.CreateScope();
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var refundTxId = refundResult.RefundTransactionId;
                     var existingConcurrent = await db.Payments
@@ -1331,7 +1341,7 @@ public class PaymentService(
             catch (DbUpdateException ex)
             {
                 using var reconcileScope = efCoreScopeProvider.CreateScope();
-                var reconciled = await reconcileScope.ExecuteWithContextAsync(async db =>
+                var reconciled = await reconcileScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var refundTxId = refundResult.RefundTransactionId;
                     var existing = await db.Payments
@@ -1900,7 +1910,7 @@ public class PaymentService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var invoice = await db.Invoices
                             .AsNoTracking()
@@ -2203,7 +2213,7 @@ public class PaymentService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var isPartialRefund = roundedAmount < originalPayment.Amount || existingRefunds > 0;
                     var invoice = await db.Invoices
@@ -2532,7 +2542,7 @@ public class PaymentService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     // Load all invoices with their payments (chunked for SQL Server parameter limits)
                     var invoices = new List<Invoice>();
@@ -2927,7 +2937,7 @@ public class PaymentService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId, postCaptureCt);
                     if (tracked == null)
@@ -3135,7 +3145,7 @@ public class PaymentService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId, postVoidCt);
                     if (tracked == null)
@@ -3281,7 +3291,7 @@ public class PaymentService(
         await InvoicePaymentLocks.ExecuteLockedAsync(parentInvoiceId.Value, async () =>
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     if (!string.IsNullOrWhiteSpace(parameters.WebhookEventId))
                     {
@@ -3500,7 +3510,7 @@ public class PaymentService(
         await InvoicePaymentLocks.ExecuteLockedAsync(lockInvoiceId ?? Guid.Empty, async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var payment = await FindOriginalPaymentForWebhookAsync(
                         db,
@@ -3714,7 +3724,7 @@ public class PaymentService(
         await InvoicePaymentLocks.ExecuteLockedAsync(resolvedInvoiceId ?? Guid.Empty, async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     Payment? matched = null;
                     if (!string.IsNullOrWhiteSpace(parameters.TransactionId))
@@ -3886,7 +3896,7 @@ public class PaymentService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var invoice = await db.Invoices.FirstOrDefaultAsync(
                     i => i.Id == invoiceId && !i.IsDeleted && !i.IsCancelled,

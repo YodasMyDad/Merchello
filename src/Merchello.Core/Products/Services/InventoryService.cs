@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Factories;
@@ -178,7 +179,7 @@ public class InventoryService(
                     var committed = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        committed = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        committed = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var compIds = components.Select(c => c.ComponentProductId).Distinct().ToList();
                             var warehousesByProduct = await db.ProductWarehouses
@@ -469,7 +470,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -623,7 +624,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -765,7 +766,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .Include(pw => pw.Product)
@@ -1142,7 +1143,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -1272,7 +1273,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);

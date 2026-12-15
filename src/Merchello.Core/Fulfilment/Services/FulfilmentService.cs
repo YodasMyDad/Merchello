@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
@@ -167,7 +168,7 @@ public class FulfilmentService(
         {
             var claimTimestamp = DateTime.UtcNow;
             var claimStaleCutoff = claimTimestamp - StaleSubmissionLease;
-            await claimScope.ExecuteWithContextAsync(async db =>
+            await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var claimedRows = await db.Orders
                     .Where(o => o.Id == orderId
@@ -272,7 +273,7 @@ public class FulfilmentService(
             {
                 using (var persistScope = efCoreScopeProvider.CreateScope())
                 {
-                    persistedOrder = await persistScope.ExecuteWithContextAsync(async db =>
+                    persistedOrder = await persistScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var trackedOrder = await db.Orders
                             .Include(o => o.Invoice)
@@ -647,7 +648,7 @@ public class FulfilmentService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            order = await scope.ExecuteWithContextAsync(async db =>
+            order = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.Orders
                     .ApplyStoreScope(storeContext, o => o.StoreId)
@@ -961,7 +962,7 @@ public class FulfilmentService(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (order, shipment) = await scope.ExecuteWithContextAsync(async db =>
+                    (order, shipment) = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         // Find the order within active store scope
                         var foundOrder = await db.Orders
@@ -2081,7 +2082,7 @@ public class FulfilmentService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var tracked = await db.Shipments.FirstOrDefaultAsync(s => s.Id == shipmentId, cancellationToken);
                 if (tracked == null)
@@ -2285,7 +2286,7 @@ public class FulfilmentService(
         using var scope = efCoreScopeProvider.CreateScope();
         try
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.FulfilmentWebhookLogs.Add(log);
                 await db.SaveChangesAsync(cancellationToken);
@@ -2314,7 +2315,7 @@ public class FulfilmentService(
         var completedAt = DateTime.UtcNow;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existing = await db.FulfilmentWebhookLogs
                 .FirstOrDefaultAsync(x => x.ProviderConfigurationId == providerConfigId && x.MessageId == resolvedMessageId, cancellationToken);
@@ -2349,7 +2350,7 @@ public class FulfilmentService(
         var resolvedMessageId = messageId.Trim();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existing = await db.FulfilmentWebhookLogs
                 .FirstOrDefaultAsync(x => x.ProviderConfigurationId == providerConfigId && x.MessageId == resolvedMessageId, cancellationToken);

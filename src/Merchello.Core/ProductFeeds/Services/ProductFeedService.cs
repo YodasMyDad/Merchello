@@ -5,6 +5,7 @@ using System.Text.Json;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Factories;
 using Merchello.Core.ProductFeeds.Models;
@@ -196,7 +197,7 @@ public class ProductFeedService(
         ProductFeed? created;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            created = await scope.ExecuteWithContextAsync(async db =>
+            created = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var slug = await BuildCreateSlugAsync(db, baseSlug, cancellationToken);
                 if (string.IsNullOrWhiteSpace(slug))
@@ -297,7 +298,7 @@ public class ProductFeedService(
         ProductFeed? updated;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var entity = await db.Set<ProductFeed>()
                     .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -387,7 +388,7 @@ public class ProductFeedService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var entity = await db.Set<ProductFeed>()
                     .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -467,7 +468,7 @@ public class ProductFeedService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
                     if (tracked == null)
@@ -927,7 +928,7 @@ public class ProductFeedService(
 
                 using (var writeScope = efCoreScopeProvider.CreateScope())
                 {
-                    await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                    await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken);
                         if (tracked == null)
@@ -1019,7 +1020,7 @@ public class ProductFeedService(
 
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, cancellationToken);
                     if (tracked == null)
@@ -1233,7 +1234,7 @@ public class ProductFeedService(
         try
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var tracked = await db.Set<ProductFeed>().FirstOrDefaultAsync(x => x.Id == feedId, CancellationToken.None);
                 if (tracked == null)

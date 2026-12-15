@@ -16,6 +16,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
@@ -1446,7 +1447,7 @@ public class PostPurchaseUpsellService(
         CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, ct);
             if (invoice == null)

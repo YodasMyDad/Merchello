@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
@@ -221,7 +222,7 @@ public class UnpaidInvoiceExpirationService(
 
                 using (var writeScope = efCoreScopeProvider.CreateScope())
                 {
-                    cancelledThisInvoice = await writeScope.ExecuteWithContextAsync(async db =>
+                    cancelledThisInvoice = await writeScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var invoice = await db.Invoices
                             .Include(i => i.Payments)

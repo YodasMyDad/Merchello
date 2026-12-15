@@ -1,5 +1,6 @@
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Factories;
 using Merchello.Core.Localization.Models;
@@ -220,7 +221,7 @@ public class CatalogLocalizationService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var rootExists = await db.RootProducts.AnyAsync(p => p.Id == dto.ProductRootId, ct);
                 if (!rootExists)
@@ -485,7 +486,7 @@ public class CatalogLocalizationService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existing = await db.ProductCollectionTranslations
                     .FirstOrDefaultAsync(t => t.ProductCollectionId == dto.EntityId && t.Culture == culture, ct);
@@ -554,7 +555,7 @@ public class CatalogLocalizationService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existing = await db.ProductFilterTranslations
                     .FirstOrDefaultAsync(t => t.ProductFilterId == dto.EntityId && t.Culture == culture, ct);
@@ -649,7 +650,7 @@ public class CatalogLocalizationService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (allowedWarehouseIds != null)
                 {
@@ -763,7 +764,7 @@ public class CatalogLocalizationService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (storeContext != null)
                 {

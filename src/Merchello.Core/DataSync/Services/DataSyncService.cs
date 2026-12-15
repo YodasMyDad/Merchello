@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Adapters.Interfaces;
 using Merchello.Core.DataSync.Dtos;
@@ -394,7 +395,7 @@ public class DataSyncService(
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.DataSyncSessions.Update(session);
                 await db.SaveChangesAsync(cancellationToken);
@@ -466,7 +467,7 @@ public class DataSyncService(
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.DataSyncSessions.Update(session);
                 await db.SaveChangesAsync(cancellationToken);
@@ -540,7 +541,7 @@ public class DataSyncService(
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.DataSyncSessions.Update(session);
                 await db.SaveChangesAsync(cancellationToken);
@@ -758,7 +759,7 @@ public class DataSyncService(
         bool committed;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            committed = await writeScope.ExecuteWithContextAsync(async db =>
+            committed = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var updatedRows = await db.DataSyncSessions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -819,7 +820,7 @@ public class DataSyncService(
             storeId: storeContext?.GetStampStoreId());
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             db.DataSyncRuns.Add(run);
             await db.SaveChangesAsync(cancellationToken);
@@ -961,7 +962,7 @@ public class DataSyncService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            run = await scope.ExecuteWithContextAsync(async db =>
+            run = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -1030,7 +1031,7 @@ public class DataSyncService(
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                (run, records, revertClaimedInDb) = await scope.ExecuteWithContextAsync(async db =>
+                (run, records, revertClaimedInDb) = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var r = await db.DataSyncRuns
                         .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -1139,7 +1140,7 @@ public class DataSyncService(
                 int keptInvoices;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (removedInvoices, keptInvoices) = await scope.ExecuteWithContextAsync(async db =>
+                    (removedInvoices, keptInvoices) = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var removed = 0;
                         var kept = 0;
@@ -1564,7 +1565,7 @@ public class DataSyncService(
                 int keptOptions;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (removedOptions, keptOptions) = await scope.ExecuteWithContextAsync(async db =>
+                    (removedOptions, keptOptions) = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var removed = 0;
                         var kept = 0;
@@ -1619,7 +1620,7 @@ public class DataSyncService(
                 int keptWarehouses;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (removedWarehouses, keptWarehouses) = await scope.ExecuteWithContextAsync(async db =>
+                    (removedWarehouses, keptWarehouses) = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var removed = 0;
                         var kept = 0;
@@ -1699,7 +1700,7 @@ public class DataSyncService(
                 int removedReviews;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    removedReviews = await scope.ExecuteWithContextAsync(async db =>
+                    removedReviews = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var removed = 0;
                         foreach (var chunk in createdReviewIds.Chunk(100))
@@ -1734,7 +1735,7 @@ public class DataSyncService(
             var stageMessage = tally.BuildStageMessage();
             using (var updateScope = efCoreScopeProvider.CreateScope())
             {
-                await updateScope.ExecuteWithContextAsync(async db =>
+                await updateScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, cancellationToken);
                     tracked.Status = DataSyncRunStatus.Reverted;
@@ -1768,7 +1769,7 @@ public class DataSyncService(
                 try
                 {
                     using var resetScope = efCoreScopeProvider.CreateScope();
-                    await resetScope.ExecuteWithContextAsync(async db =>
+                    await resetScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         await db.DataSyncRuns
                             .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted)
@@ -1892,7 +1893,7 @@ public class DataSyncService(
         var optionsJson = request.Options != null ? JsonSerializer.Serialize(request.Options, JsonOptions) : null;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync(async db =>
+        var saved = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.DataSyncMappingPresets
                 .FirstOrDefaultAsync(p => p.EntityType == request.EntityType && p.Name == scopedStorageName, cancellationToken);
@@ -1937,7 +1938,7 @@ public class DataSyncService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var preset = await db.DataSyncMappingPresets.FirstOrDefaultAsync(p => p.Id == presetId, cancellationToken);
             if (preset == null || !MatchesPresetStoreScope(preset.Name, storeContext))
@@ -2260,7 +2261,7 @@ public class DataSyncService(
         Guid? claimedRunId;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
-            claimedRunId = await claimScope.ExecuteWithContextAsync(async db =>
+            claimedRunId = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var queuedRuns = await db.DataSyncRuns
                     .AsNoTracking()
@@ -2361,7 +2362,7 @@ public class DataSyncService(
         var cutoff = DateTime.UtcNow.AddMinutes(-Math.Max(10, _settings.StaleRunTimeoutMinutes));
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var count = await scope.ExecuteWithContextAsync(async db =>
+        var count = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var stale = await db.DataSyncRuns
                 .Where(r => r.Status == DataSyncRunStatus.Running &&
@@ -2397,7 +2398,7 @@ public class DataSyncService(
         int removed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            removed = await scope.ExecuteWithContextAsync(async db =>
+            removed = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var expiredSessions = await db.DataSyncSessions
                     .Where(s => s.DateUpdatedUtc < sessionCutoff && s.Status != DataSyncSessionStatus.Committed)
@@ -2547,7 +2548,7 @@ public class DataSyncService(
         await RevalidateAndPersistSessionAsync(session, document, mappings, defaultOptions, [], cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             db.DataSyncSessions.Add(session);
             await db.SaveChangesAsync(cancellationToken);
@@ -2720,7 +2721,7 @@ public class DataSyncService(
 
         using (var saveScope = efCoreScopeProvider.CreateScope())
         {
-            await saveScope.ExecuteWithContextAsync(async db =>
+            await saveScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, ct);
                 tracked.Status = finalStatus;
@@ -2829,7 +2830,7 @@ public class DataSyncService(
 
         using (var saveScope = efCoreScopeProvider.CreateScope())
         {
-            await saveScope.ExecuteWithContextAsync(async db =>
+            await saveScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, ct);
                 tracked.Status = DataSyncRunStatus.Completed;
@@ -2866,7 +2867,7 @@ public class DataSyncService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == progress.RunId, ct);
                 if (tracked == null || tracked.Status != DataSyncRunStatus.Running)
@@ -2903,7 +2904,7 @@ public class DataSyncService(
         DataSyncRun? run;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            run = await scope.ExecuteWithContextAsync(async db =>
+            run = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == runId, ct);
                 if (tracked == null)
@@ -3132,7 +3133,7 @@ public class DataSyncService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db => await db.DataSyncRuns
+        await scope.ExecuteWriteWithContextAsync(async db => await db.DataSyncRuns
             .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.RevertedAtUtc, nowUtc), cancellationToken));
         scope.Complete();
@@ -3361,7 +3362,7 @@ public class DataSyncService(
                 .ToList();
 
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existingIds = (await db.DataSyncRunRecords
                     .AsNoTracking()

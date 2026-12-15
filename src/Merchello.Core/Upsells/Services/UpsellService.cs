@@ -1,6 +1,7 @@
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.UpsellNotifications;
 using Merchello.Core.Settings.Extensions;
@@ -160,7 +161,7 @@ public class UpsellService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.UpsellRules.Add(rule);
                 await db.SaveChangesAsync(ct);
@@ -318,7 +319,7 @@ public class UpsellService(
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.UpsellRules.Update(rule);
                 await db.SaveChangesAsync(ct);
@@ -375,7 +376,7 @@ public class UpsellService(
         bool deleted;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            deleted = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.UpsellRules.FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct);
                 if (tracked == null)
@@ -449,7 +450,7 @@ public class UpsellService(
         {
             var attemptTransitions = new List<(UpsellRule Rule, UpsellStatus OldStatus, UpsellStatus NewStatus)>();
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 // Transition Scheduled -> Active when StartsAt is reached
                 var scheduledToActivate = await db.UpsellRules
@@ -630,7 +631,7 @@ public class UpsellService(
         UpsellRule? updatedRule;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            updatedRule = await writeScope.ExecuteWithContextAsync(async db =>
+            updatedRule = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.UpsellRules.FirstOrDefaultAsync(r => r.Id == upsellRuleId, ct);
                 if (tracked == null)

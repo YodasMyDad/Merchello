@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
@@ -558,7 +559,7 @@ public class SubscriptionService(
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.Subscriptions.Add(subscription);
                 if (parameters.InitialInvoiceId.HasValue && parameters.InitialInvoiceId.Value != Guid.Empty)
@@ -639,7 +640,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -718,7 +719,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -794,7 +795,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -879,7 +880,7 @@ public class SubscriptionService(
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -1140,7 +1141,7 @@ public class SubscriptionService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var outcome = await scope.ExecuteWithContextAsync(async db =>
+                        var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var sub = await db.Subscriptions
                                 .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -1421,7 +1422,7 @@ public class SubscriptionService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -1485,7 +1486,7 @@ public class SubscriptionService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)

@@ -7,6 +7,7 @@ using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Factories;
 using Merchello.Core.DraftOrders.Models;
@@ -127,7 +128,7 @@ public class DraftOrderService(
                 try
                 {
                     using var scope = efCoreScopeProvider.CreateScope();
-                    await scope.ExecuteWithContextAsync(async db =>
+                    await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         db.DraftOrders.Add(draft);
                         await db.SaveChangesAsync(ct);
@@ -221,7 +222,7 @@ public class DraftOrderService(
             DraftOrder? updated = null;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                updated = await scope.ExecuteWithContextAsync(async db =>
+                updated = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var tracked = await db.DraftOrders
                         .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -423,7 +424,7 @@ public class DraftOrderService(
         DraftOrder? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DraftOrders
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -744,7 +745,7 @@ public class DraftOrderService(
 
                 using (var pinScope = efCoreScopeProvider.CreateScope())
                 {
-                    holdPinned = await pinScope.ExecuteWithContextAsync(async db =>
+                    holdPinned = await pinScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var rows = await db.DraftOrders
                             .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -856,7 +857,7 @@ public class DraftOrderService(
                     try
                     {
                         using var scope = efCoreScopeProvider.CreateScope();
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             // Atomic status guard inside transaction prevents concurrent double-conversion
                             var claimed = await db.DraftOrders
@@ -1249,7 +1250,7 @@ public class DraftOrderService(
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync(async db =>
+                await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var tracked = await db.DraftOrders
                         .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1302,7 +1303,7 @@ public class DraftOrderService(
             Invoice? invoice = null;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                transitioned = await scope.ExecuteWithContextAsync(async db =>
+                transitioned = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var rows = await db.DraftOrders
                         .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1356,7 +1357,7 @@ public class DraftOrderService(
             await ReleaseInventoryHoldInternalAsync(existing, ct);
 
             using var scope = efCoreScopeProvider.CreateScope();
-            var deleted = await scope.ExecuteWithContextAsync(async db =>
+            var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DraftOrders
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1431,7 +1432,7 @@ public class DraftOrderService(
 
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    var outcome = await scope.ExecuteWithContextAsync(async db =>
+                    var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var checkNow = DateTime.UtcNow;
                         DraftOrder? linkSnapshot = null;
@@ -1803,7 +1804,7 @@ public class DraftOrderService(
         int claimed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            claimed = await scope.ExecuteWithContextAsync(async db =>
+            claimed = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.DraftOrders
                     .Where(d => d.Id == draft.Id && d.ReserveInventory)
                     .ExecuteUpdateAsync(s => s
@@ -1825,7 +1826,7 @@ public class DraftOrderService(
     private async Task ClearReserveInventoryFlagAsync(Guid draftId, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
             await db.DraftOrders
                 .Where(d => d.Id == draftId)
                 .ExecuteUpdateAsync(s => s
@@ -1839,7 +1840,7 @@ public class DraftOrderService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 await db.DraftOrders
                     .ApplyStoreScope(storeContext, d => d.StoreId)

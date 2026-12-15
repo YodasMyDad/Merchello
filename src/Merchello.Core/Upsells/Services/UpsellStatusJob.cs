@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -192,7 +193,7 @@ public class UpsellStatusJob(
         var cutoff = DateTime.UtcNow.AddDays(-_settings.EventRetentionDays);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             await db.UpsellEvents
                 .Where(e => e.DateCreated < cutoff)
                 .ExecuteDeleteAsync(ct));

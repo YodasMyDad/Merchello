@@ -1,4 +1,6 @@
+using System.Data;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Data.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -81,6 +83,53 @@ public class SqliteMigrationProvider(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Unable to enable SQLite WAL mode. Continuing with existing journal mode.");
+        }
+
+        await EnsureMerchelloWriteLockRowAsync(context, cancellationToken);
+    }
+
+    private async Task EnsureMerchelloWriteLockRowAsync(
+        MerchelloDbContext context,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var connection = context.Database.GetDbConnection();
+            var shouldClose = connection.State != ConnectionState.Open;
+            if (shouldClose)
+            {
+                await context.Database.OpenConnectionAsync(cancellationToken);
+            }
+
+            try
+            {
+                await using var checkCommand = connection.CreateCommand();
+                checkCommand.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'umbracoLock' LIMIT 1;";
+                var exists = await checkCommand.ExecuteScalarAsync(cancellationToken);
+                if (exists is null or DBNull)
+                {
+                    return;
+                }
+
+                await context.Database.ExecuteSqlRawAsync(
+                    $"INSERT OR IGNORE INTO umbracoLock (id, value, name) VALUES ({MerchelloSqliteLocks.WriteLockId}, 1, '{MerchelloSqliteLocks.WriteLockName}');",
+                    cancellationToken);
+                MerchelloEfCoreScopeExtensions.NotifyUmbracoLockSeeded(connection.DataSource);
+            }
+            finally
+            {
+                if (shouldClose)
+                {
+                    await context.Database.CloseConnectionAsync();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Unable to seed Merchello SQLite write lock row ({LockId}) in umbracoLock. Runtime self-heal will retry on first write.",
+                MerchelloSqliteLocks.WriteLockId);
         }
     }
 }

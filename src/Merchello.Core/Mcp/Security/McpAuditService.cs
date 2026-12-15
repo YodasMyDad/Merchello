@@ -1,5 +1,6 @@
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -49,7 +50,7 @@ public class McpAuditService(
             }
 
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.AuditTrailEntries.Add(entry);
                 await db.SaveChangesAsync(ct);

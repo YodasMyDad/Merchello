@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -209,7 +210,7 @@ public class WebhookService(
         };
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             db.WebhookSubscriptions.Add(subscription);
             await db.SaveChangesAsync(ct);
@@ -234,7 +235,7 @@ public class WebhookService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var subscription = await db.WebhookSubscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -432,7 +433,7 @@ public class WebhookService(
     public async Task<bool> DeleteSubscriptionAsync(Guid subscriptionId, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var subscription = await db.WebhookSubscriptions
                 .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -675,7 +676,7 @@ public class WebhookService(
         // or caller cancellation can never prevent other subscribers from receiving their queued rows.
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var subscriptionIds = queuedDeliveries.Select(x => x.Subscription.Id).Distinct().ToList();
                 var dbSubscriptions = await db.WebhookSubscriptions
@@ -1015,7 +1016,7 @@ public class WebhookService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.OutboundDeliveries.Add(delivery);
 
@@ -1060,7 +1061,7 @@ public class WebhookService(
         int transitioned;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            transitioned = await scope.ExecuteWithContextAsync(async db =>
+            transitioned = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.OutboundDeliveries
                     .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.Id == deliveryId &&
@@ -1094,7 +1095,7 @@ public class WebhookService(
             await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 using var scope = efCoreScopeProvider.CreateScope();
-                var res = await scope.ExecuteWithContextAsync(async db =>
+                var res = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     // Abandon stale Sending deliveries that have already reached/exceeded MaxRetries
                     var abandoned = await db.OutboundDeliveries
@@ -1525,7 +1526,7 @@ public class WebhookService(
         return await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var delivery = await scope.ExecuteWithContextAsync(async db =>
+            var delivery = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var query = db.OutboundDeliveries
                     .Where(d => d.Id == deliveryId &&
@@ -1574,7 +1575,7 @@ public class WebhookService(
         await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.OutboundDeliveries
                     .Where(d => d.Id == deliveryId && d.Status == OutboundDeliveryStatus.Sending)
                     .ExecuteUpdateAsync(setters => setters
@@ -1597,7 +1598,7 @@ public class WebhookService(
         await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var delivery = await db.OutboundDeliveries
                     .FirstOrDefaultAsync(d => d.Id == deliveryId, ct);
@@ -1640,7 +1641,7 @@ public class WebhookService(
         await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var persistedDelivery = await db.OutboundDeliveries
                     .FirstOrDefaultAsync(d => d.Id == delivery.Id, ct);
@@ -1764,7 +1765,7 @@ public class WebhookService(
         var newSecret = GenerateSecret();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var subscription = await db.WebhookSubscriptions
                 .ApplyStoreScope(storeContext, s => s.StoreId)

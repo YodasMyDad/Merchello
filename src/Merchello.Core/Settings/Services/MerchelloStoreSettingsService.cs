@@ -6,6 +6,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Models;
@@ -695,7 +696,7 @@ public class MerchelloStoreSettingsService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var persisted = await scope.ExecuteWithContextAsync(async db =>
+            var persisted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
@@ -728,7 +729,7 @@ public class MerchelloStoreSettingsService(
                 normalizedStoreKey);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var persisted = await retryScope.ExecuteWithContextAsync(async db =>
+            var persisted = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct)
@@ -755,7 +756,7 @@ public class MerchelloStoreSettingsService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var outcome = await scope.ExecuteWithContextAsync(async db =>
+            var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
@@ -798,7 +799,7 @@ public class MerchelloStoreSettingsService(
                 normalizedStoreKey);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var outcome = await retryScope.ExecuteWithContextAsync(async db =>
+            var outcome = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct)

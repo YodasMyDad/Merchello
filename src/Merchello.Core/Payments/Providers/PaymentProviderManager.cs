@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -319,7 +320,7 @@ public class PaymentProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
@@ -407,7 +408,7 @@ public class PaymentProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
@@ -448,7 +449,7 @@ public class PaymentProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
@@ -550,7 +551,7 @@ public class PaymentProviderManager(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var settings = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
@@ -1312,7 +1313,7 @@ public class PaymentProviderManager(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
                     db, providerSettingId, targetStoreId, cancellationToken);
@@ -1408,7 +1409,7 @@ public class PaymentProviderManager(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
                     db, providerSettingId, targetStoreId, cancellationToken);
@@ -1616,7 +1617,7 @@ public class PaymentProviderManager(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var trackedSetting = await ResolveWritableProviderSettingForMethodMutationAsync(
                         db, providerSettingId, targetStoreId, cancellationToken);
@@ -1771,7 +1772,7 @@ public class PaymentProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 const string giftCardProviderAlias = Constants.PaymentProviders.Aliases.GiftCard;
                 var existingKeys = await db.ProviderConfigurations

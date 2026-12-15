@@ -1,5 +1,6 @@
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
@@ -222,7 +223,7 @@ public class McpRequestAuthenticator(
         var now = DateTime.UtcNow;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var grant = await scope.ExecuteWithContextAsync(async db =>
+        var grant = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.McpOAuthGrants
                 .FirstOrDefaultAsync(g => g.AccessTokenHash == tokenHash, ct);
