@@ -336,6 +336,29 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
           </div>
         `;
 
+      case "Number":
+      case "Percentage":
+      case "Currency":
+        return html`
+          <div class="form-field">
+            <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
+            ${field.description
+              ? html`<p class="field-description">${field.description}</p>`
+              : nothing}
+            <uui-input
+              id="${field.key}"
+              label="${field.label}"
+              type="number"
+              step="any"
+              .value=${value}
+              placeholder="${field.placeholder ?? ""}"
+              ?required=${field.isRequired}
+              @input=${(e: Event) =>
+                this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
+            ></uui-input>
+          </div>
+        `;
+
       case "Select":
         return html`
           <div class="form-field">

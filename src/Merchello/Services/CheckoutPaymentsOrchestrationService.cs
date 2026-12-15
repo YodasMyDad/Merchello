@@ -875,9 +875,13 @@ public class CheckoutPaymentsOrchestrationService(
 
         var resolvedMethodAlias = methodDefinition.Alias;
 
-        // Check if this is a DirectForm payment method (e.g., Purchase Order)
-        // For DirectForm types, we defer invoice creation and address/stock validation until ProcessDirectPayment.
-        var isDirectForm = methodDefinition.IntegrationType == PaymentIntegrationType.DirectForm;
+        // Check if this is a deferred DirectForm payment method (e.g., Purchase Order).
+        // Deferred DirectForm types skip address/stock validation and invoice creation until ProcessDirectPayment.
+        // Invoice-backed DirectForm types (RequiresInvoiceBeforeSession = true) create/reuse the invoice up front
+        // so CreatePaymentSessionAsync receives the real InvoiceId, balance due, and currency.
+        var deferInvoiceForDirectForm =
+            methodDefinition.IntegrationType == PaymentIntegrationType.DirectForm &&
+            !methodDefinition.RequiresInvoiceBeforeSession;
 
         // Fallback to basket addresses if session is empty (session expired, different browser, etc.)
         // The basket addresses are persisted to the database, while session is volatile (HTTP session)
@@ -891,7 +895,7 @@ public class CheckoutPaymentsOrchestrationService(
             session.ShippingAddress = basket.ShippingAddress;
         }
 
-        if (!isDirectForm)
+        if (!deferInvoiceForDirectForm)
         {
             // Validate checkout session has progressed far enough for payment.
             // If the session is still at the Information step, the customer hasn't completed
@@ -991,7 +995,7 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         // Ensure server-side payment fee and payment-method discounts reflect the submitted provider/method
-        if (!isDirectForm)
+        if (!deferInvoiceForDirectForm)
         {
             await SyncSubmittedPaymentMethodAsync(
                 basket,
@@ -1003,7 +1007,7 @@ public class CheckoutPaymentsOrchestrationService(
 
         // Check for an existing reusable unpaid invoice BEFORE stock availability check
         // so the customer's own unpaid reservation on the last remaining unit does not lock them out on retry.
-        Invoice? existingUnpaidInvoice = !isDirectForm
+        Invoice? existingUnpaidInvoice = !deferInvoiceForDirectForm
             ? await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken)
             : null;
         if (existingUnpaidInvoice != null &&
@@ -1012,9 +1016,9 @@ public class CheckoutPaymentsOrchestrationService(
             existingUnpaidInvoice = null;
         }
 
-        // Re-validate stock availability before creating a new order (skip for DirectForm field preview and
+        // Re-validate stock availability before creating a new order (skip for deferred DirectForm field preview and
         // skip when reusing an invoice whose reservations already cover this basket's exact items).
-        if (!isDirectForm && existingUnpaidInvoice == null)
+        if (!deferInvoiceForDirectForm && existingUnpaidInvoice == null)
         {
             var availability = await storefrontContextService.GetBasketAvailabilityAsync(
                 basket.LineItems,
@@ -1057,9 +1061,9 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
-        // Get or create invoice from basket (skip for DirectForm - will be created in ProcessDirectPayment)
+        // Get or create invoice from basket (skip for deferred DirectForm - will be created in ProcessDirectPayment)
         Invoice? invoice = null;
-        if (!isDirectForm)
+        if (!deferInvoiceForDirectForm)
         {
             // Release any prior unpaid gift-card-only holds on a superseded or abandoned redirect invoice
             // so customers who hit Back from a redirect gateway or changed basket items regain their balance immediately.
@@ -1114,10 +1118,10 @@ public class CheckoutPaymentsOrchestrationService(
                 basket.Id);
         }
 
-        // Split-tender gift card handling for redirect and hosted-fields payment sessions
+        // Split-tender gift card handling for redirect, hosted-fields, widget, and invoice-backed DirectForm sessions
         decimal? sessionAmountOverride = null;
         var redirectRedeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
-        if (invoice != null && !isDirectForm && giftCardService != null && session.AppliedGiftCards.Count > 0)
+        if (invoice != null && !deferInvoiceForDirectForm && giftCardService != null && session.AppliedGiftCards.Count > 0)
         {
             if (methodDefinition.IntegrationType == PaymentIntegrationType.Redirect)
             {
@@ -2204,6 +2208,16 @@ public class CheckoutPaymentsOrchestrationService(
         if (request.InvoiceId.HasValue && request.InvoiceId.Value != Guid.Empty)
         {
             invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId.Value, cancellationToken);
+            if (invoice == null && authorizedMethod.RequiresInvoiceBeforeSession)
+            {
+                return CheckoutApiResult.NotFound(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = request.InvoiceId.Value,
+                    ErrorMessage = "Invoice not found."
+                });
+            }
+
             if (invoice != null)
             {
                 var directMethodParityError = guardService.ValidateInvoicePaymentMethodParity(
