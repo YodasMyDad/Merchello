@@ -1963,14 +1963,26 @@ public class ShipmentService(
             .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.TrackStock, pw.Stock })
             .ToListAsync(cancellationToken);
 
-        foreach (var row in stockRows)
+        var stockRowMap = stockRows.ToDictionary(r => (r.ProductId, r.WarehouseId));
+
+        foreach (var (key, requiredQty) in requiredByKey)
         {
+            if (!stockRowMap.TryGetValue(key, out var row))
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = $"Product {key.ProductId} not found in warehouse {key.WarehouseId}.",
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return false;
+            }
+
             if (!row.TrackStock)
             {
                 continue;
             }
 
-            if (requiredByKey.TryGetValue((row.ProductId, row.WarehouseId), out var requiredQty) && row.Stock < requiredQty)
+            if (row.Stock < requiredQty)
             {
                 result.Messages.Add(new ResultMessage
                 {

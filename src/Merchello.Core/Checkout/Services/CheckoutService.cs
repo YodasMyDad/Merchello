@@ -560,16 +560,17 @@ public class CheckoutService(
             if (!IsDraftLockedBasket(basket))
             {
                 // When an anonymous basket was just linked/merged to an authenticated customer who belongs
-                // to customer segments, clear retail frozen unit prices so segment price lists apply.
+                // to customer segments or Umbraco member groups, clear retail frozen unit prices so audience price lists apply.
                 if (linkedAnonymousBasketToCustomer &&
                     resolvedCustomerId.HasValue &&
-                    customerSegmentService != null &&
                     basket.LineItems.Any(li => li.FrozenUnitPrice.HasValue))
                 {
-                    var customerSegments = await customerSegmentService.GetCustomerSegmentIdsAsync(
-                        resolvedCustomerId.Value,
+                    var (customerSegments, memberGroupKeys, memberGroupNames) = await ResolvePricingAudienceAsync(
+                        resolvedCustomerId,
                         cancellationToken);
-                    if (customerSegments.Count > 0)
+                    if (customerSegments is { Count: > 0 } ||
+                        memberGroupKeys is { Count: > 0 } ||
+                        memberGroupNames is { Count: > 0 })
                     {
                         foreach (var frozenItem in basket.LineItems.Where(li => li.LineItemType == LineItemType.Product && li.FrozenUnitPrice.HasValue))
                         {

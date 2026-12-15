@@ -171,39 +171,52 @@ public class FulfilmentProvidersApiController(
 
         var existingConfiguration = provider.Configuration;
         var updatedSettingsJson = existingConfiguration.SettingsJson;
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            existingConfiguration.StoreId,
+            storeContext);
 
-        if (request.Configuration != null)
+        if (request.Configuration != null || crossingGlobalToStore)
         {
             var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
-            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
             var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
             var existingConfig = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson);
 
-            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-                existingConfiguration.StoreId,
-                storeContext);
-            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-                filteredSubmitted,
-                existingConfig,
-                fields);
-
-            if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+            if (request.Configuration == null)
             {
-                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                if (crossingGlobalToStore &&
+                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingConfig, sensitiveKeys))
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
             }
-
-            if (targetChanged &&
-                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
+            else
             {
-                return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
-            }
+                var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
+                var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+                    filteredSubmitted,
+                    existingConfig,
+                    fields);
 
-            var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                filteredSubmitted,
-                (crossingGlobalToStore || targetChanged) ? null : existingConfig,
-                sensitiveKeys);
-            updatedSettingsJson = JsonSerializer.Serialize(mergedConfig);
+                if (crossingGlobalToStore &&
+                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
+
+                if (targetChanged &&
+                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
+                {
+                    return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
+                }
+
+                var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                    filteredSubmitted,
+                    (crossingGlobalToStore || targetChanged) ? null : existingConfig,
+                    sensitiveKeys);
+                updatedSettingsJson = JsonSerializer.Serialize(mergedConfig);
+            }
         }
 
         var updatedConfiguration = new FulfilmentProviderConfiguration

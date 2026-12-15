@@ -275,7 +275,7 @@ public class SubscriptionService(
         }
 
         var initialStoreScopeTarget = await ResolveStoreScopeMetadataAsync(parameters.StoreId, ct);
-        using var initialStoreScope = BeginSubscriptionStoreScope(initialStoreScopeTarget);
+        using var initialStoreScope = storeContext.BeginResolvedStoreScope(initialStoreScopeTarget);
 
         var runtime = storeSettingsService != null
             ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
@@ -462,7 +462,7 @@ public class SubscriptionService(
         var effectiveStoreScopeTarget = effectiveStoreId.HasValue && effectiveStoreId != parameters.StoreId
             ? await ResolveStoreScopeMetadataAsync(effectiveStoreId, ct)
             : null;
-        using var effectiveStoreScope = BeginSubscriptionStoreScope(effectiveStoreScopeTarget);
+        using var effectiveStoreScope = storeContext.BeginResolvedStoreScope(effectiveStoreScopeTarget);
 
         var registered = await paymentProviderManager.GetProviderAsync(providerAlias, requireEnabled: false, ct);
         ProviderSubscriptionResult? providerResult = null;
@@ -611,7 +611,7 @@ public class SubscriptionService(
         // Notify provider outside DB scope inside the subscription's owning store scope;
         // if provider only supports immediate cancel, reflect that locally.
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var effectiveCancelAtPeriodEnd = cancelAtPeriodEnd;
         var gatewayMutated = false;
@@ -691,7 +691,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var gatewayMutated = false;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
@@ -767,7 +767,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var gatewayMutated = false;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
@@ -848,7 +848,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var gatewayMutated = false;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
@@ -921,7 +921,7 @@ public class SubscriptionService(
         }
 
         var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = BeginSubscriptionStoreScope(storeScopeTarget);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
         if (registered?.Provider is not ISubscriptionPaymentProvider subProvider || !subProvider.SubscriptionCapabilities.SupportsCustomerPortal)
@@ -1597,21 +1597,6 @@ public class SubscriptionService(
         scope.Complete();
 
         return (storeId.Value, meta.StoreKey, meta.Item2, meta.isMultiStoreActive || !meta.Item2);
-    }
-
-    private IDisposable? BeginSubscriptionStoreScope(
-        (Guid StoreId, string? StoreKey, bool IsDefault, bool IsMultiStoreActive)? target)
-    {
-        if (storeContext == null || target == null)
-        {
-            return null;
-        }
-
-        return storeContext.BeginScope(
-            target.Value.StoreId,
-            target.Value.StoreKey,
-            isDefaultStore: target.Value.IsDefault,
-            isMultiStoreActive: target.Value.IsMultiStoreActive);
     }
 
     private async Task<Subscription?> TryLoadDuplicateRenewalSubscriptionAsync(

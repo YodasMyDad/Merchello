@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Dtos;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -549,7 +550,7 @@ public class PostPurchaseUpsellService(
 
         var effectiveSettings = await GetEffectiveStoreSettingsAsync(ct);
         var priceIncludesTax = effectiveSettings.DisplayPricesIncTax || invoice.PricesIncludeTax;
-        var shippingIncludesTax = effectiveSettings.ShippingPricesIncludeTax;
+        var shippingIncludesTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
 
         var shippingTaxDelta = await EstimateShippingTaxDeltaAsync(invoice, shippingDelta, taxDelta, shippingIncludesTax, ct);
         var productTaxDelta = currencyService.Round(Math.Max(0m, taxDelta - shippingTaxDelta), invoice.CurrencyCode);
@@ -1345,6 +1346,8 @@ public class PostPurchaseUpsellService(
 
         if (taxProviderManager != null && !string.IsNullOrWhiteSpace(countryCode))
         {
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             var shippingTaxConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(countryCode, regionCode, ct);
             if (shippingTaxConfig.Mode == ShippingTaxMode.NotTaxed)
             {
@@ -1544,7 +1547,7 @@ public class PostPurchaseUpsellService(
             invoice.ShippingAddress?.CountyState?.RegionCode)
         {
             CatalogPricesIncludeTax = invoice.PricesIncludeTax,
-            ShippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax
+            ShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings)
         };
     }
 

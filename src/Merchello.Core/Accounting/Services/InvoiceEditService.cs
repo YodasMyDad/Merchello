@@ -770,9 +770,10 @@ public class InvoiceEditService(
                 {
                     var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode, effectiveStoreCurrency);
                     var parentSku = product.Sku ?? $"PROD-{product.Id:N}"[..20];
-                    var addonSku = !string.IsNullOrWhiteSpace(addon.SkuSuffix)
+                    var rawAddonSku = !string.IsNullOrWhiteSpace(addon.SkuSuffix)
                         ? $"{parentSku}-{addon.SkuSuffix}"
                         : $"{parentSku}-ADDON";
+                    var addonSku = rawAddonSku.Length <= 200 ? rawAddonSku : rawAddonSku[..200];
                     virtualLineItems.Add(new VirtualLineItem
                     {
                         Id = Guid.NewGuid(),
@@ -5675,12 +5676,10 @@ public class InvoiceEditService(
     private static string BuildCustomAddonSku(string parentSku, CustomItemAddonDto addon, int index)
     {
         var suffix = addon.SkuSuffix?.Trim();
-        if (!string.IsNullOrWhiteSpace(suffix))
-        {
-            return $"{parentSku}-{suffix}";
-        }
-
-        return $"{parentSku}-ADDON-{index + 1}";
+        var raw = !string.IsNullOrWhiteSpace(suffix)
+            ? $"{parentSku}-{suffix}"
+            : $"{parentSku}-ADDON-{index + 1}";
+        return raw.Length <= 200 ? raw : raw[..200];
     }
 
     /// <summary>
@@ -5940,7 +5939,8 @@ public class InvoiceEditService(
         var addonTaxGroupId = isTaxable ? taxGroupId : null;
         foreach (var addon in normalizedAddons)
         {
-            var addonSku = $"{parentSku}{addon.SkuSuffix ?? $"-ADDON-{addon.OptionValueId:N}"[..15]}";
+            var rawAddonSku = $"{parentSku}{addon.SkuSuffix ?? $"-ADDON-{addon.OptionValueId:N}"[..15]}";
+            var addonSku = rawAddonSku.Length <= 200 ? rawAddonSku : rawAddonSku[..200];
             var addonPrice = ConvertStoreToPresentmentCurrency(invoice, addon.PriceAdjustment, currencyCode, effectiveStoreCurrency);
             var addonLineItem = LineItemFactory.CreateAddonForOrderEdit(
                 orderId: targetOrder.Id,

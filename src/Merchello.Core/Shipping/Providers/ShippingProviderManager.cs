@@ -29,10 +29,13 @@ public class ShippingProviderManager(
     ICacheService? cacheService = null,
     IStoreContext? storeContext = null) : IShippingProviderManager, IDisposable
 {
+    private static readonly TimeSpan RetiredSlotGracePeriod = TimeSpan.FromMinutes(1);
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredShippingProvider>> _storeCaches = new();
+    private readonly ConcurrentQueue<(ProviderStoreScopeHelper.CacheSlot<RegisteredShippingProvider> Slot, DateTime RetiredAtUtc)> _retiredSlots = new();
+    private long _cacheVersion;
     private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredShippingProvider>> GetProvidersAsync(CancellationToken cancellationToken = default)
@@ -55,6 +58,8 @@ public class ShippingProviderManager(
                 return cachedSlot.Providers;
             }
 
+            DrainExpiredRetiredSlots();
+            var versionBeforeLoad = Volatile.Read(ref _cacheVersion);
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredShippingProvider> registeredProviders = [];
             try
@@ -73,7 +78,7 @@ public class ShippingProviderManager(
 
                 var providerInstances = extensionManager.GetInstances<IShippingProvider>(
                         predicate: null,
-                        useCaching: true,
+                        useCaching: cacheKey == Guid.Empty,
                         serviceProvider: newScope.ServiceProvider)
                     .Where(p => p != null)
                     .Cast<IShippingProvider>()
@@ -119,7 +124,21 @@ public class ShippingProviderManager(
                     registeredProviders.Add(new RegisteredShippingProvider(provider, configuration));
                 }
 
-                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredShippingProvider>(registeredProviders, newScope);
+                var newSlot = new ProviderStoreScopeHelper.CacheSlot<RegisteredShippingProvider>(registeredProviders, newScope);
+                if (Volatile.Read(ref _cacheVersion) == versionBeforeLoad)
+                {
+                    if (_storeCaches.TryGetValue(cacheKey, out var previousSlot))
+                    {
+                        RetireSlot(previousSlot);
+                    }
+
+                    _storeCaches[cacheKey] = newSlot;
+                }
+                else
+                {
+                    RetireSlot(newSlot);
+                }
+
                 return registeredProviders;
             }
             catch
@@ -291,7 +310,8 @@ public class ShippingProviderManager(
                             ProviderKey = config.ProviderKey,
                             DisplayName = config.DisplayName,
                             IsEnabled = enabled,
-                            SettingsJson = config.SettingsJson,
+                            // Never clone global credentials into a disabled store shadow row.
+                            SettingsJson = enabled ? config.SettingsJson : null,
                             SortOrder = config.SortOrder,
                             CreateDate = DateTime.UtcNow,
                             UpdateDate = DateTime.UtcNow
@@ -494,31 +514,7 @@ public class ShippingProviderManager(
     {
         if (Volatile.Read(ref _disposed) != 0) return;
 
-        try
-        {
-            _cacheLock.Wait();
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
-
-        try
-        {
-            if (Volatile.Read(ref _disposed) != 0) return;
-            DisposeProviders();
-        }
-        finally
-        {
-            try
-            {
-                _cacheLock.Release();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Ignore if disposed concurrently
-            }
-        }
+        EvictAndRetireSlots(storeId: null);
     }
 
     // Runs after the configuration write has committed: never observe the request token, or an aborted
@@ -539,18 +535,7 @@ public class ShippingProviderManager(
         try
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            if (targetStoreId.HasValue)
-            {
-                if (_storeCaches.TryRemove(targetStoreId.Value, out var slot))
-                {
-                    DisposeProviderList(slot.Providers);
-                    slot.ServiceScope.Dispose();
-                }
-            }
-            else
-            {
-                DisposeProviders();
-            }
+            EvictAndRetireSlots(targetStoreId);
         }
         finally
         {
@@ -561,6 +546,48 @@ public class ShippingProviderManager(
             catch (ObjectDisposedException)
             {
                 // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    private void EvictAndRetireSlots(Guid? storeId)
+    {
+        Interlocked.Increment(ref _cacheVersion);
+
+        if (storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            if (_storeCaches.TryRemove(storeId.Value, out var evictedSlot))
+            {
+                RetireSlot(evictedSlot);
+            }
+        }
+        else
+        {
+            foreach (var key in _storeCaches.Keys.ToList())
+            {
+                if (_storeCaches.TryRemove(key, out var evictedSlot))
+                {
+                    RetireSlot(evictedSlot);
+                }
+            }
+        }
+
+        DrainExpiredRetiredSlots();
+    }
+
+    private void RetireSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredShippingProvider> slot)
+    {
+        _retiredSlots.Enqueue((slot, DateTime.UtcNow));
+    }
+
+    private void DrainExpiredRetiredSlots()
+    {
+        var cutoffUtc = DateTime.UtcNow - RetiredSlotGracePeriod;
+        while (_retiredSlots.TryPeek(out var oldest) && oldest.RetiredAtUtc <= cutoffUtc)
+        {
+            if (_retiredSlots.TryDequeue(out var dequeued))
+            {
+                DisposeSlot(dequeued.Slot);
             }
         }
     }
@@ -598,13 +625,24 @@ public class ShippingProviderManager(
     /// </summary>
     private void DisposeProviders()
     {
-        var slots = _storeCaches.Values.ToList();
-        _storeCaches.Clear();
-        foreach (var slot in slots)
+        foreach (var key in _storeCaches.Keys.ToList())
         {
-            DisposeProviderList(slot.Providers);
-            slot.ServiceScope.Dispose();
+            if (_storeCaches.TryRemove(key, out var slot))
+            {
+                DisposeSlot(slot);
+            }
         }
+
+        while (_retiredSlots.TryDequeue(out var retired))
+        {
+            DisposeSlot(retired.Slot);
+        }
+    }
+
+    private void DisposeSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredShippingProvider> slot)
+    {
+        DisposeProviderList(slot.Providers);
+        slot.ServiceScope.Dispose();
     }
 
     private void DisposeProviderList(IReadOnlyCollection<RegisteredShippingProvider>? providers)

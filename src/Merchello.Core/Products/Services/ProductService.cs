@@ -2239,7 +2239,16 @@ public class ProductService(
             if (request.MetaDescription != null) productRoot.MetaDescription = request.MetaDescription;
             if (request.PageTitle != null) productRoot.PageTitle = request.PageTitle;
             if (request.NoIndex.HasValue) productRoot.NoIndex = request.NoIndex.Value;
-            if (request.OpenGraphImage != null) productRoot.OpenGraphImage = request.OpenGraphImage;
+            if (request.OpenGraphImage != null)
+            {
+                if (request.OpenGraphImage.Length > 255)
+                {
+                    result.AddErrorMessage("Open Graph image value cannot exceed 255 characters.");
+                    return false;
+                }
+
+                productRoot.OpenGraphImage = request.OpenGraphImage;
+            }
             if (request.CanonicalUrl != null) productRoot.CanonicalUrl = request.CanonicalUrl;
 
             if (request.ElementTypeAlias != null)

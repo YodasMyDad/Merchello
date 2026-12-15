@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -19,6 +20,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
@@ -36,12 +39,33 @@ public class PaymentProvidersApiController(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICurrencyService? currencyService = null,
     ILogger<PaymentProvidersApiController>? logger = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
-    private IActionResult? EnsureTestModeEnabled(PaymentProviderSetting setting)
+    private async Task<IActionResult?> EnsureTestModeAndScopeAllowedAsync(
+        PaymentProviderSetting setting,
+        CancellationToken cancellationToken)
     {
+        if (ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(setting.StoreId, storeContext))
+        {
+            var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+                permissionEvaluator,
+                backOfficeSecurityAccessor,
+                multiStoreService,
+                authorizationHelper,
+                User,
+                cancellationToken);
+            if (!canMutateGlobal)
+            {
+                return Forbid();
+            }
+        }
+
         if (setting.IsTestMode)
         {
             return null;
@@ -227,6 +251,72 @@ public class PaymentProvidersApiController(
         }
 
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
+        var nextIsTestMode = request.IsTestMode ?? setting.IsTestMode;
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            setting.StoreId,
+            storeContext);
+        var testModeChanged = setting.IsTestMode != nextIsTestMode;
+        string? nextConfiguration = null;
+
+        if (request.Configuration != null || crossingGlobalToStore || testModeChanged)
+        {
+            var fields = provider != null
+                ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
+                : [];
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
+
+            if (request.Configuration == null)
+            {
+                if (crossingGlobalToStore &&
+                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingValues, sensitiveKeys))
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
+
+                if (testModeChanged &&
+                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingValues, sensitiveKeys))
+                {
+                    return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
+                }
+            }
+            else
+            {
+                var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
+                var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+                    filteredSubmitted,
+                    existingValues,
+                    fields);
+
+                if (crossingGlobalToStore &&
+                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
+
+                if (testModeChanged &&
+                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+                {
+                    return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
+                }
+
+                if (targetChanged &&
+                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+                {
+                    return BadRequest("Credentials must be re-entered when changing the provider target host or domain.");
+                }
+
+                var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                    filteredSubmitted,
+                    (crossingGlobalToStore || targetChanged || testModeChanged) ? null : existingValues,
+                    sensitiveKeys);
+
+                nextConfiguration = JsonSerializer.Serialize(mergedValues);
+            }
+        }
 
         if (request.DisplayName != null)
         {
@@ -248,41 +338,9 @@ public class PaymentProvidersApiController(
             setting.IsVaultingEnabled = request.IsVaultingEnabled.Value;
         }
 
-        if (request.Configuration != null)
+        if (nextConfiguration != null)
         {
-            var fields = provider != null
-                ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
-                : [];
-            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
-
-            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-                setting.StoreId,
-                storeContext);
-            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-                filteredSubmitted,
-                existingValues,
-                fields);
-
-            if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
-            {
-                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
-            }
-
-            if (targetChanged &&
-                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
-            {
-                return BadRequest("Credentials must be re-entered when changing the provider target host or domain.");
-            }
-
-            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                filteredSubmitted,
-                (crossingGlobalToStore || targetChanged) ? null : existingValues,
-                sensitiveKeys);
-
-            setting.Configuration = JsonSerializer.Serialize(mergedValues);
+            setting.Configuration = nextConfiguration;
         }
 
         setting.DateUpdated = DateTime.UtcNow;
@@ -393,7 +451,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -491,7 +549,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -622,7 +680,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -734,7 +792,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -824,7 +882,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -896,7 +954,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -977,7 +1035,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -1055,7 +1113,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }

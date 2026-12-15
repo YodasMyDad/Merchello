@@ -25,6 +25,8 @@ using Merchello.Core.Mcp.Models;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Reviews.Models;
+using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -53,7 +55,8 @@ public class CustomerPrivacyService(
     IEnumerable<IDsarExportContributor>? dsarContributors = null,
     ICustomLineItemFileService? customLineItemFileService = null,
     IDraftOrderService? draftOrderService = null,
-    IDataSyncArtifactService? dataSyncArtifactService = null) : ICustomerPrivacyService
+    IDataSyncArtifactService? dataSyncArtifactService = null,
+    IReviewPhotoService? reviewPhotoService = null) : ICustomerPrivacyService
 {
     private const string AnonymizedNamePlaceholder = "Anonymized";
     private const string RedactedPlaceholder = "[Redacted]";
@@ -95,7 +98,8 @@ public class CustomerPrivacyService(
         "bcc",
         "replyTo",
         "attachments",
-        "attachmentNames"
+        "attachmentNames",
+        "listUnsubscribeUrl"
     };
 
     /// <inheritdoc />
@@ -1154,6 +1158,7 @@ public class CustomerPrivacyService(
 
         List<Guid> deliveryIdsForAttachmentCleanup = [];
         HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> reviewPhotoTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
         List<Guid> draftIdsToReleaseInventoryHolds = [];
         HashSet<string> dataSyncArtifactPathsToDelete = new(StringComparer.OrdinalIgnoreCase);
         List<(Guid EntityId, bool IsSession, string Kind, string FilePath)> candidateDataSyncArtifacts = [];
@@ -1642,6 +1647,29 @@ public class CustomerPrivacyService(
                 .Select(d => d.Id)
                 .ToList();
 
+            var reviewInvitationsById = new Dictionary<Guid, ReviewInvitation>();
+            var directInvitations = await db.ReviewInvitations
+                .Where(i => i.CustomerId == trackedCustomer.Id ||
+                            normalizedHistoricalEmails.Contains(i.CustomerEmail.ToLower()))
+                .ToListAsync(ct);
+            foreach (var inv in directInvitations)
+            {
+                reviewInvitationsById[inv.Id] = inv;
+            }
+            foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ReviewInvitations
+                    .Where(i => chunkIds.Contains(i.InvoiceId))
+                    .ToListAsync(ct);
+                foreach (var inv in batch)
+                {
+                    reviewInvitationsById.TryAdd(inv.Id, inv);
+                }
+            }
+            var reviewInvitationsToAnonymize = reviewInvitationsById.Values.ToList();
+            var reviewInvitationIds = reviewInvitationsToAnonymize.Select(i => i.Id).ToList();
+
             // (14) Scrub merchelloOutboundDeliveries & collect delivery IDs for disk attachment cleanup (single batched pass across all historical emails)
             var matchingDeliveryIds = await GetMatchingOutboundDeliveryIdsAsync(
                 db,
@@ -1657,7 +1685,8 @@ public class CustomerPrivacyService(
                 ct,
                 ownedDraftOrderIds,
                 giftCardIds,
-                subscriptionIds);
+                subscriptionIds,
+                reviewInvitationIds);
 
             var deliveries = new List<OutboundDelivery>();
             foreach (var chunk in matchingDeliveryIds.Chunk(SqlInClauseChunkSize))
@@ -2332,21 +2361,61 @@ public class CustomerPrivacyService(
                 }
             }
 
-            // (24) Anonymize ProductReviews and cancel/anonymize ReviewInvitations
-            var reviewsToAnonymize = await db.ProductReviews
+            // (24) Anonymize ProductReviews (chunked invoiceIds, Title/Body/MerchantReply redaction, PhotosJson cleanup) and cancel/anonymize ReviewInvitations
+            var reviewsById = new Dictionary<Guid, ProductReview>();
+            var directReviews = await db.ProductReviews
                 .Where(r => r.CustomerId == trackedCustomer.Id ||
-                            (r.InvoiceId.HasValue && invoiceIds.Contains(r.InvoiceId.Value)) ||
                             (r.AuthorEmail != null && normalizedHistoricalEmails.Contains(r.AuthorEmail.ToLower())))
                 .ToListAsync(ct);
-            foreach (var review in reviewsToAnonymize)
+            foreach (var r in directReviews)
+            {
+                reviewsById[r.Id] = r;
+            }
+            foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProductReviews
+                    .Where(r => r.InvoiceId.HasValue && chunkIds.Contains(r.InvoiceId.Value))
+                    .ToListAsync(ct);
+                foreach (var r in batch)
+                {
+                    reviewsById.TryAdd(r.Id, r);
+                }
+            }
+
+            foreach (var review in reviewsById.Values)
             {
                 review.CustomerId = null;
                 review.AuthorEmail = null;
                 review.AuthorName = "Anonymous";
                 review.ReviewerLocation = null;
+                if (!string.IsNullOrWhiteSpace(review.Title))
+                {
+                    review.Title = RedactCustomerTokens(review.Title, historicalEmails, originalFullName);
+                }
+                if (!string.IsNullOrWhiteSpace(review.Body))
+                {
+                    review.Body = RedactCustomerTokens(review.Body, historicalEmails, originalFullName) ?? string.Empty;
+                }
                 if (!string.IsNullOrWhiteSpace(review.MerchantReply))
                 {
                     review.MerchantReply = RedactCustomerTokens(review.MerchantReply, historicalEmails, originalFullName);
+                }
+
+                if (!string.IsNullOrWhiteSpace(review.PhotosJson))
+                {
+                    var photos = reviewPhotoService != null
+                        ? reviewPhotoService.ParsePhotosJson(review.PhotosJson)
+                        : ParseReviewPhotosFallback(review.PhotosJson);
+                    foreach (var photo in photos)
+                    {
+                        if (!string.IsNullOrWhiteSpace(photo.StorageToken))
+                        {
+                            reviewPhotoTokensToDelete.Add(photo.StorageToken.Trim());
+                        }
+                    }
+
+                    review.PhotosJson = null;
                 }
 
                 review.ExtendedData = [];
@@ -2354,21 +2423,17 @@ public class CustomerPrivacyService(
                 review.DateUpdatedUtc = anonymizedAtUtc;
             }
 
-            var reviewInvitationsToAnonymize = await db.ReviewInvitations
-                .Where(i => i.CustomerId == trackedCustomer.Id ||
-                            invoiceIds.Contains(i.InvoiceId) ||
-                            normalizedHistoricalEmails.Contains(i.CustomerEmail.ToLower()))
-                .ToListAsync(ct);
             foreach (var invitation in reviewInvitationsToAnonymize)
             {
                 invitation.CustomerId = null;
                 invitation.CustomerEmail = anonEmail;
                 invitation.CustomerName = "Anonymous";
+                invitation.TokenHash = $"erased-{invitation.Id:N}";
                 invitation.LastError = null;
-                if (invitation.Status is Merchello.Core.Reviews.Models.ReviewInvitationStatus.Scheduled
-                    or Merchello.Core.Reviews.Models.ReviewInvitationStatus.Sent)
+                if (invitation.Status is ReviewInvitationStatus.Scheduled
+                    or ReviewInvitationStatus.Sent)
                 {
-                    invitation.Status = Merchello.Core.Reviews.Models.ReviewInvitationStatus.Cancelled;
+                    invitation.Status = ReviewInvitationStatus.Cancelled;
                 }
             }
 
@@ -2605,6 +2670,39 @@ public class CustomerPrivacyService(
             }
         }
 
+        // 3e. Best-effort deletion of uploaded product review photos on disk
+        if (reviewPhotoTokensToDelete.Count > 0)
+        {
+            if (reviewPhotoService != null)
+            {
+                foreach (var photoToken in reviewPhotoTokensToDelete)
+                {
+                    try
+                    {
+                        reviewPhotoService.DeletePhoto(photoToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        warnings.Add($"Failed to delete uploaded review photo '{photoToken}': {ex.Message}");
+                        logger.LogWarning(ex, "Failed to delete uploaded review photo {PhotoToken} during GDPR erasure", photoToken);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var photoToken in reviewPhotoTokensToDelete)
+                {
+                    AddExternalRef(
+                        externalChecklist,
+                        seenExternalRefs,
+                        "Review Photo File",
+                        "LocalFileSystem",
+                        photoToken,
+                        "Delete uploaded product review photo associated with the erased customer.");
+                }
+            }
+        }
+
         // 4. Optional deletion of linked Umbraco Member account
         if (parameters.DeleteLinkedMember && originalMemberKey.HasValue)
         {
@@ -2803,6 +2901,18 @@ public class CustomerPrivacyService(
         }
     }
 
+    private static List<ReviewPhotoDescriptor> ParseReviewPhotosFallback(string photosJson)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<ReviewPhotoDescriptor>>(photosJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     private static async Task<HashSet<Guid>> GetMatchingOutboundDeliveryIdsAsync(
         MerchelloDbContext db,
         Guid customerId,
@@ -2817,7 +2927,8 @@ public class CustomerPrivacyService(
         CancellationToken ct,
         List<Guid>? draftOrderIds = null,
         List<Guid>? giftCardIds = null,
-        List<Guid>? subscriptionIds = null)
+        List<Guid>? subscriptionIds = null,
+        List<Guid>? reviewInvitationIds = null)
     {
         IQueryable<OutboundDelivery> baseQuery = db.OutboundDeliveries.AsNoTracking();
         if (emailOnly)
@@ -2911,6 +3022,10 @@ public class CustomerPrivacyService(
         if (subscriptionIds is { Count: > 0 })
         {
             await AddEntityMatchesAsync(baseQuery, "Subscription", subscriptionIds, matchingIds, ct);
+        }
+        if (reviewInvitationIds is { Count: > 0 })
+        {
+            await AddEntityMatchesAsync(baseQuery, "ReviewInvitation", reviewInvitationIds, matchingIds, ct);
         }
 
         return matchingIds;

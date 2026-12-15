@@ -587,21 +587,19 @@ public class TaxTransactionLifecycleHandler(
 
     private async Task<bool> ResolveShippingPricesIncludeTaxAsync(Invoice invoice, CancellationToken cancellationToken)
     {
-        if (TryGetExtendedDataBool(invoice, TaxLifecycleExtendedDataKeys.ShippingPricesIncludeTax, out var snapshotted))
-        {
-            return snapshotted;
-        }
-
+        var storeShippingPricesIncludeTax = false;
         if (storeSettingsService != null)
         {
             var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
             if (runtime != null)
             {
-                return runtime.Merchello.ShippingPricesIncludeTax;
+                storeShippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
             }
         }
 
-        return false;
+        return InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(
+            invoice.ExtendedData,
+            storeShippingPricesIncludeTax);
     }
 
     private async Task<Address?> ResolveOriginAddressAsync(Invoice invoice, CancellationToken cancellationToken)

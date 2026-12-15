@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
@@ -3497,12 +3498,29 @@ public class PaymentService(
                         return true;
                     }
 
+                    var owningInvoice = await db.Invoices.FirstOrDefaultAsync(
+                        i => i.Id == payment.InvoiceId,
+                        cancellationToken);
+                    var processedDisputeEvents = owningInvoice != null
+                        ? ReadBoundedStringSet(owningInvoice.ExtendedData, "Merchello:ProcessedDisputeEvents")
+                        : [];
+                    var disputeIdNormalized = string.IsNullOrWhiteSpace(parameters.DisputeId)
+                        ? null
+                        : parameters.DisputeId.Trim();
+                    var disputeEventKey = disputeIdNormalized != null
+                        ? $"{payment.Id:N}:{disputeIdNormalized}:{(parameters.IsResolved ? "resolved" : "opened")}"
+                        : null;
+                    var disputeResolvedKey = disputeIdNormalized != null
+                        ? $"{payment.Id:N}:{disputeIdNormalized}:resolved"
+                        : null;
+
                     if (parameters.IsResolved)
                     {
                         var outcome = string.IsNullOrWhiteSpace(parameters.Outcome) ? "resolved" : parameters.Outcome.Trim();
                         var normalizedOutcome = outcome.Length > 100 ? outcome[..100] : outcome;
-                        if (!payment.IsDisputed &&
-                            string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase))
+                        if ((!payment.IsDisputed &&
+                             string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase)) ||
+                            (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)))
                         {
                             result.ResultObject = payment;
                             logger.LogInformation(
@@ -3517,19 +3535,28 @@ public class PaymentService(
                     }
                     else
                     {
-                        if (payment.IsDisputed &&
-                            string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase))
+                        // Never allow a replayed DisputeOpened webhook to re-open a dispute that is already open or already resolved.
+                        if ((payment.IsDisputed &&
+                             string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase)) ||
+                            (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)) ||
+                            (disputeResolvedKey != null && processedDisputeEvents.Contains(disputeResolvedKey)) ||
+                            (disputeIdNormalized == null && !payment.IsDisputed && !string.IsNullOrWhiteSpace(payment.DisputeStatus)))
                         {
                             result.ResultObject = payment;
                             logger.LogInformation(
-                                "Dispute already open for payment {PaymentId}; skipping duplicate update and notification.",
-                                payment.Id);
+                                "Dispute event already recorded or resolved for payment {PaymentId} (DisputeId={DisputeId}, Status={Status}); skipping duplicate update and notification.",
+                                payment.Id, parameters.DisputeId, payment.DisputeStatus);
                             return true;
                         }
 
                         payment.IsDisputed = true;
                         payment.DisputeStatus = "open";
                         payment.DateDisputedUtc = DateTime.UtcNow;
+                    }
+
+                    if (disputeEventKey != null && owningInvoice != null)
+                    {
+                        RecordBoundedStringSetEntry(owningInvoice.ExtendedData, "Merchello:ProcessedDisputeEvents", processedDisputeEvents, disputeEventKey);
                     }
 
                     if (!string.IsNullOrWhiteSpace(parameters.Reason))
@@ -3591,6 +3618,48 @@ public class PaymentService(
         return result;
     }
 
+    private static List<string> ReadBoundedStringSet(Dictionary<string, object> extendedData, string key)
+    {
+        if (!extendedData.TryGetValue(key, out var raw))
+        {
+            return [];
+        }
+
+        var text = raw?.UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(text) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static void RecordBoundedStringSetEntry(
+        Dictionary<string, object> extendedData,
+        string key,
+        List<string> existing,
+        string entry,
+        int maxEntries = 25)
+    {
+        if (!existing.Contains(entry, StringComparer.Ordinal))
+        {
+            existing.Add(entry);
+            while (existing.Count > maxEntries)
+            {
+                existing.RemoveAt(0);
+            }
+        }
+
+        extendedData[key] = JsonSerializer.Serialize(existing);
+    }
+
     /// <inheritdoc />
     public async Task<CrudResult<Payment?>> RecordPaymentFailureAsync(
         RecordPaymentFailureParameters parameters,
@@ -3598,7 +3667,11 @@ public class PaymentService(
     {
         var result = new CrudResult<Payment?>();
         Payment? voidedAuthorizedPayment = null;
+        var isDuplicateFailureWebhook = false;
         Guid? resolvedInvoiceId = parameters.InvoiceId;
+        var failureWebhookKey = !string.IsNullOrWhiteSpace(parameters.WebhookEventId)
+            ? $"{parameters.ProviderAlias.Trim().ToLowerInvariant()}:{parameters.WebhookEventId.Trim()}"
+            : null;
 
         if (!resolvedInvoiceId.HasValue && !string.IsNullOrWhiteSpace(parameters.TransactionId))
         {
@@ -3670,26 +3743,50 @@ public class PaymentService(
                         result.ResultObject = matched;
                     }
 
-                    // Clear pending async payment marker when the provider reports failure/cancellation
-                    // so the invoice can return to normal unpaid expiration rules.
+                    // Clear pending async payment marker and durably record WebhookEventId on the invoice
+                    // so replayed failure/cancellation webhooks across restarts or load-balanced nodes never re-fire notifications.
                     if (resolvedInvoiceId.HasValue && resolvedInvoiceId.Value != Guid.Empty)
                     {
                         var pendingInvoice = await db.Invoices.FirstOrDefaultAsync(
                             i => i.Id == resolvedInvoiceId.Value && !i.IsDeleted && !i.IsCancelled,
                             cancellationToken);
-                        if (pendingInvoice != null &&
-                            pendingInvoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc))
+                        if (pendingInvoice != null)
                         {
-                            var recordedTx = pendingInvoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.PendingPaymentTransactionId, out var rawTx)
-                                ? rawTx.UnwrapJsonElement()?.ToString()
-                                : null;
-                            if (string.IsNullOrWhiteSpace(recordedTx) ||
-                                string.IsNullOrWhiteSpace(parameters.TransactionId) ||
-                                string.Equals(recordedTx, parameters.TransactionId, StringComparison.Ordinal))
+                            var invoiceModified = false;
+                            if (failureWebhookKey != null)
                             {
-                                pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc);
-                                pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentProviderAlias);
-                                pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentTransactionId);
+                                var processedFailures = ReadBoundedStringSet(pendingInvoice.ExtendedData, "Merchello:ProcessedFailureWebhooks");
+                                if (processedFailures.Contains(failureWebhookKey))
+                                {
+                                    isDuplicateFailureWebhook = true;
+                                    logger.LogInformation(
+                                        "Skipping duplicate payment failure webhook {WebhookEventId} for invoice {InvoiceId}.",
+                                        parameters.WebhookEventId, resolvedInvoiceId);
+                                    return true;
+                                }
+
+                                RecordBoundedStringSetEntry(pendingInvoice.ExtendedData, "Merchello:ProcessedFailureWebhooks", processedFailures, failureWebhookKey);
+                                invoiceModified = true;
+                            }
+
+                            if (pendingInvoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc))
+                            {
+                                var recordedTx = pendingInvoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.PendingPaymentTransactionId, out var rawTx)
+                                    ? rawTx.UnwrapJsonElement()?.ToString()
+                                    : null;
+                                if (string.IsNullOrWhiteSpace(recordedTx) ||
+                                    string.IsNullOrWhiteSpace(parameters.TransactionId) ||
+                                    string.Equals(recordedTx, parameters.TransactionId, StringComparison.Ordinal))
+                                {
+                                    pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc);
+                                    pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentProviderAlias);
+                                    pendingInvoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentTransactionId);
+                                    invoiceModified = true;
+                                }
+                            }
+
+                            if (invoiceModified)
+                            {
                                 pendingInvoice.DateUpdated = DateTime.UtcNow;
                                 await db.SaveChangesAsync(cancellationToken);
                             }
@@ -3700,6 +3797,11 @@ public class PaymentService(
                 });
             scope.Complete();
         }, cancellationToken);
+
+        if (isDuplicateFailureWebhook)
+        {
+            return result;
+        }
 
         if (voidedAuthorizedPayment != null)
         {

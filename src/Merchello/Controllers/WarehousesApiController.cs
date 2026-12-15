@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
@@ -12,6 +13,7 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Dtos;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -29,6 +31,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -43,10 +46,22 @@ public class WarehousesApiController(
     IFtpClientFactory ftpClientFactory,
     AddressFactory addressFactory,
     IProviderSettingsProtector? providerSettingsProtector = null,
-    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
+
+    private Task<bool> CanMutateGlobalSuppliersAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
     #region Warehouses
 
     /// <summary>
@@ -596,8 +611,14 @@ public class WarehousesApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<SupplierDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateSupplier([FromBody] CreateSupplierDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalSuppliersAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (dto.SupplierDirectProfile != null)
         {
             var profileValidationError = ValidateSupplierDirectProfile(dto.SupplierDirectProfile);
@@ -641,9 +662,15 @@ public class WarehousesApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<SupplierDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateSupplier(Guid id, [FromBody] UpdateSupplierDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalSuppliersAsync(ct))
+        {
+            return Forbid();
+        }
+
         // Get existing supplier to merge ExtendedData
         var existingSupplier = await supplierService.GetSupplierByIdAsync(id, ct);
         if (existingSupplier == null)
@@ -702,11 +729,17 @@ public class WarehousesApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<TestSupplierFtpConnectionResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestSupplierFtpConnection(
         [FromBody] TestSupplierFtpConnectionDto dto,
         CancellationToken ct = default)
     {
+        if (!await CanMutateGlobalSuppliersAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (!Enum.TryParse<SupplierDirectDeliveryMethod>(dto.DeliveryMethod, true, out var deliveryMethod) ||
             deliveryMethod is not (SupplierDirectDeliveryMethod.Ftp or SupplierDirectDeliveryMethod.Sftp))
         {
@@ -850,9 +883,15 @@ public class WarehousesApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteSupplier(Guid id, [FromQuery] bool force = false, CancellationToken ct = default)
     {
+        if (!await CanMutateGlobalSuppliersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await supplierService.DeleteSupplierAsync(id, force, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -1005,9 +1044,13 @@ public class WarehousesApiController(
         }
         else if (ftpSettings?.Password is { Length: > 0 } existingStoredPassword)
         {
+            // Never carry over a stored FTP/SFTP password when the delivery method/protocol changed (e.g. SFTP -> FTP).
+            var canCarryOverWithoutFtpDto = existingProfile != null && existingProfile.DeliveryMethod == deliveryMethod;
             ftpSettings = ftpSettings with
             {
-                Password = _settingsProtector.Protect(existingStoredPassword)
+                Password = canCarryOverWithoutFtpDto
+                    ? _settingsProtector.Protect(existingStoredPassword)
+                    : null
             };
         }
 
@@ -1091,6 +1134,13 @@ public class WarehousesApiController(
             var isPasswordMissingOrMasked =
                 string.IsNullOrWhiteSpace(submittedPassword) ||
                 ProviderSettingsMaskingHelper.IsMaskedValue(submittedPassword);
+
+            if (dto.FtpSettings == null &&
+                existingProfile?.FtpSettings?.Password is { Length: > 0 } &&
+                existingProfile.DeliveryMethod != deliveryMethod)
+            {
+                return "SupplierDirectProfile.ftpSettings.password must be re-entered when changing the FTP/SFTP host, port, protocol, or username.";
+            }
 
             if (dto.FtpSettings != null &&
                 isPasswordMissingOrMasked &&

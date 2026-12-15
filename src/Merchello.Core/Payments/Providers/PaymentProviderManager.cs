@@ -28,8 +28,11 @@ public class PaymentProviderManager(
     IProviderSettingsProtector? providerSettingsProtector = null,
     IStoreContext? storeContext = null) : IPaymentProviderManager, IDisposable, IAsyncDisposable
 {
+    private static readonly TimeSpan RetiredSlotGracePeriod = TimeSpan.FromMinutes(1);
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>> _storeCaches = new();
+    private readonly ConcurrentQueue<(ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider> Slot, DateTime RetiredAtUtc)> _retiredSlots = new();
+    private long _cacheVersion;
     private volatile bool _disposed;
 
     /// <inheritdoc />
@@ -55,6 +58,8 @@ public class PaymentProviderManager(
                 return cachedSlot.Providers;
             }
 
+            DrainExpiredRetiredSlots();
+            var versionBeforeLoad = Volatile.Read(ref _cacheVersion);
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredPaymentProvider> registeredProviders = [];
             try
@@ -75,7 +80,7 @@ public class PaymentProviderManager(
                 // Discover fresh isolated provider implementations
                 var providerInstances = extensionManager.GetInstances<IPaymentProvider>(
                         predicate: null,
-                        useCaching: true,
+                        useCaching: cacheKey == Guid.Empty,
                         serviceProvider: newScope.ServiceProvider)
                     .Where(p => p != null)
                     .Cast<IPaymentProvider>()
@@ -140,7 +145,21 @@ public class PaymentProviderManager(
                     registeredProviders.Add(new RegisteredPaymentProvider(provider, setting));
                 }
 
-                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>(registeredProviders, newScope);
+                var newSlot = new ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>(registeredProviders, newScope);
+                if (Volatile.Read(ref _cacheVersion) == versionBeforeLoad)
+                {
+                    if (_storeCaches.TryGetValue(cacheKey, out var previousSlot))
+                    {
+                        RetireSlot(previousSlot);
+                    }
+
+                    _storeCaches[cacheKey] = newSlot;
+                }
+                else
+                {
+                    RetireSlot(newSlot);
+                }
+
                 return registeredProviders;
             }
             catch
@@ -373,7 +392,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache so provider gets reconfigured
-        await RefreshCacheAsync(CancellationToken.None);
+        await RefreshCacheForStoreAsync(targetStoreId, CancellationToken.None);
 
         return result;
     }
@@ -413,7 +432,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache
-        await RefreshCacheAsync(CancellationToken.None);
+        await RefreshCacheForStoreAsync(targetStoreId, CancellationToken.None);
 
         return result;
     }
@@ -472,7 +491,8 @@ public class PaymentProviderManager(
                             IsEnabled = enabled,
                             IsTestMode = setting.IsTestMode,
                             IsVaultingEnabled = setting.IsVaultingEnabled,
-                            Configuration = setting.Configuration,
+                            // Never clone global credentials into a disabled store shadow row.
+                            Configuration = enabled ? setting.Configuration : null,
                             MethodSettingsJson = setting.MethodSettingsJson,
                             SortOrder = setting.SortOrder,
                             DateCreated = DateTime.UtcNow,
@@ -499,7 +519,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache
-        await RefreshCacheAsync(CancellationToken.None);
+        await RefreshCacheForStoreAsync(targetStoreId, CancellationToken.None);
 
         return result;
     }
@@ -601,32 +621,14 @@ public class PaymentProviderManager(
             return;
         }
 
-        try
-        {
-            _cacheLock.Wait();
-        }
-        catch (ObjectDisposedException) when (_disposed)
-        {
-            return;
-        }
-
-        try
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            DisposeProviders();
-        }
-        finally
-        {
-            _cacheLock.Release();
-        }
+        EvictAndRetireSlots(storeId: null);
     }
 
     /// <inheritdoc />
-    public async Task RefreshCacheAsync(CancellationToken cancellationToken = default)
+    public Task RefreshCacheAsync(CancellationToken cancellationToken = default) =>
+        RefreshCacheForStoreAsync(storeId: null, cancellationToken);
+
+    private async Task RefreshCacheForStoreAsync(Guid? storeId, CancellationToken cancellationToken)
     {
         if (_disposed)
         {
@@ -649,11 +651,60 @@ public class PaymentProviderManager(
                 return;
             }
 
-            DisposeProviders();
+            EvictAndRetireSlots(storeId);
         }
         finally
         {
-            _cacheLock.Release();
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    private void EvictAndRetireSlots(Guid? storeId)
+    {
+        Interlocked.Increment(ref _cacheVersion);
+
+        if (storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            if (_storeCaches.TryRemove(storeId.Value, out var evictedSlot))
+            {
+                RetireSlot(evictedSlot);
+            }
+        }
+        else
+        {
+            foreach (var key in _storeCaches.Keys.ToList())
+            {
+                if (_storeCaches.TryRemove(key, out var evictedSlot))
+                {
+                    RetireSlot(evictedSlot);
+                }
+            }
+        }
+
+        DrainExpiredRetiredSlots();
+    }
+
+    private void RetireSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider> slot)
+    {
+        _retiredSlots.Enqueue((slot, DateTime.UtcNow));
+    }
+
+    private void DrainExpiredRetiredSlots()
+    {
+        var cutoffUtc = DateTime.UtcNow - RetiredSlotGracePeriod;
+        while (_retiredSlots.TryPeek(out var oldest) && oldest.RetiredAtUtc <= cutoffUtc)
+        {
+            if (_retiredSlots.TryDequeue(out var dequeued))
+            {
+                DisposeSlot(dequeued.Slot);
+            }
         }
     }
 
@@ -1817,34 +1868,44 @@ public class PaymentProviderManager(
     /// </summary>
     private void DisposeProviders()
     {
-        var slots = _storeCaches.Values.ToList();
-        _storeCaches.Clear();
-
-        foreach (var slot in slots)
+        foreach (var key in _storeCaches.Keys.ToList())
         {
-            foreach (var registered in slot.Providers)
+            if (_storeCaches.TryRemove(key, out var slot))
             {
-                if (registered.Provider is IDisposable disposable)
+                DisposeSlot(slot);
+            }
+        }
+
+        while (_retiredSlots.TryDequeue(out var retired))
+        {
+            DisposeSlot(retired.Slot);
+        }
+    }
+
+    private void DisposeSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider> slot)
+    {
+        foreach (var registered in slot.Providers)
+        {
+            if (registered.Provider is IDisposable disposable)
+            {
+                try
                 {
-                    try
-                    {
-                        disposable.Dispose();
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Error disposing payment provider {ProviderAlias}", registered.Metadata.Alias);
-                    }
+                    disposable.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Error disposing payment provider {ProviderAlias}", registered.Metadata.Alias);
                 }
             }
+        }
 
-            try
-            {
-                slot.ServiceScope.Dispose();
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Error disposing payment provider scope");
-            }
+        try
+        {
+            slot.ServiceScope.Dispose();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Error disposing payment provider scope");
         }
     }
 

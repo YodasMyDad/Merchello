@@ -496,6 +496,22 @@ public class DigitalProductService(
 
         using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
 
+        Guid? invoiceStoreId = null;
+        if (storeContext != null)
+        {
+            using var storeLookupScope = efCoreScopeProvider.CreateScope();
+            invoiceStoreId = await storeLookupScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => i.Id == parameters.InvoiceId)
+                    .Select(i => i.StoreId)
+                    .FirstOrDefaultAsync(ct));
+            storeLookupScope.Complete();
+        }
+
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
         // Validate configuration and build replacement links BEFORE deleting any existing links
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,

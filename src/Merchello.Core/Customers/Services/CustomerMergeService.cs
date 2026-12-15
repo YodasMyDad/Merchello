@@ -114,23 +114,23 @@ public class CustomerMergeService(
                 }
             }
 
-            // Saved payment method deduplication preview (UQ: CustomerId, ProviderAlias, ProviderMethodId)
+            // Saved payment method deduplication preview (UQ: StoreId, CustomerId, ProviderAlias, ProviderMethodId)
             var sourceMethods = await db.SavedPaymentMethods.AsNoTracking()
                 .Where(m => m.CustomerId == sourceCustomerId)
-                .Select(m => new { m.ProviderAlias, m.ProviderMethodId })
+                .Select(m => new { m.StoreId, m.ProviderAlias, m.ProviderMethodId })
                 .ToListAsync(ct);
             var targetMethodKeys = (await db.SavedPaymentMethods.AsNoTracking()
                     .Where(m => m.CustomerId == targetCustomerId)
-                    .Select(m => new { m.ProviderAlias, m.ProviderMethodId })
+                    .Select(m => new { m.StoreId, m.ProviderAlias, m.ProviderMethodId })
                     .ToListAsync(ct))
-                .Select(m => BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId))
+                .Select(m => BuildPaymentMethodDedupKey(m.StoreId, m.ProviderAlias, m.ProviderMethodId))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var methodsToTransfer = 0;
             var duplicateMethods = 0;
             foreach (var m in sourceMethods)
             {
-                if (targetMethodKeys.Add(BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId)))
+                if (targetMethodKeys.Add(BuildPaymentMethodDedupKey(m.StoreId, m.ProviderAlias, m.ProviderMethodId)))
                 {
                     methodsToTransfer++;
                 }
@@ -386,7 +386,7 @@ public class CustomerMergeService(
                 }
             }
 
-            // 4. Merge SavedPaymentMethods (honor UQ(CustomerId, ProviderAlias, ProviderMethodId); never revoke shared token)
+            // 4. Merge SavedPaymentMethods (honor UQ(StoreId, CustomerId, ProviderAlias, ProviderMethodId); never revoke shared token)
             var sourceMethods = await db.SavedPaymentMethods
                 .Where(m => m.CustomerId == source.Id)
                 .ToListAsync(ct);
@@ -395,27 +395,30 @@ public class CustomerMergeService(
                 .ToListAsync(ct);
 
             var targetMethodsByKey = targetMethods
-                .GroupBy(m => BuildPaymentMethodDedupKey(m.ProviderAlias, m.ProviderMethodId), StringComparer.OrdinalIgnoreCase)
+                .GroupBy(m => BuildPaymentMethodDedupKey(m.StoreId, m.ProviderAlias, m.ProviderMethodId), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
             var duplicateMethodIdMap = new Dictionary<Guid, Guid>();
-            var targetHasDefaultMethod = targetMethods.Any(m => m.IsDefault);
+            var targetDefaultStores = targetMethods
+                .Where(m => m.IsDefault)
+                .Select(m => m.StoreId)
+                .ToHashSet();
 
             var methodsTransferred = 0;
             var duplicateMethodsSkipped = 0;
             foreach (var method in sourceMethods)
             {
-                var key = BuildPaymentMethodDedupKey(method.ProviderAlias, method.ProviderMethodId);
+                var key = BuildPaymentMethodDedupKey(method.StoreId, method.ProviderAlias, method.ProviderMethodId);
                 if (!targetMethodsByKey.TryGetValue(key, out var survivingTargetMethodId))
                 {
                     targetMethodsByKey[key] = method.Id;
                     method.CustomerId = target.Id;
-                    if (method.IsDefault && targetHasDefaultMethod)
+                    if (method.IsDefault && targetDefaultStores.Contains(method.StoreId))
                     {
                         method.IsDefault = false;
                     }
                     else if (method.IsDefault)
                     {
-                        targetHasDefaultMethod = true;
+                        targetDefaultStores.Add(method.StoreId);
                     }
 
                     method.DateUpdated = mergedAtUtc;
@@ -1192,8 +1195,8 @@ public class CustomerMergeService(
     private static string BuildAddressDedupKey(CustomerAddress address) =>
         $"{address.AddressType}|{address.AddressOne?.Trim().ToLowerInvariant()}|{address.AddressTwo?.Trim().ToLowerInvariant()}|{address.TownCity?.Trim().ToLowerInvariant()}|{address.CountyStateCode?.Trim().ToLowerInvariant()}|{address.PostalCode?.Trim().ToLowerInvariant()}|{address.CountryCode?.Trim().ToLowerInvariant()}";
 
-    private static string BuildPaymentMethodDedupKey(string providerAlias, string providerMethodId) =>
-        $"{providerAlias.Trim().ToLowerInvariant()}|{providerMethodId.Trim()}";
+    private static string BuildPaymentMethodDedupKey(Guid? storeId, string providerAlias, string providerMethodId) =>
+        $"{(storeId.HasValue ? storeId.Value.ToString("N") : "global")}|{providerAlias.Trim().ToLowerInvariant()}|{providerMethodId.Trim()}";
 
     private static CustomerListItemDto MapToListItemDto(Customer customer, int orderCount) => new()
     {

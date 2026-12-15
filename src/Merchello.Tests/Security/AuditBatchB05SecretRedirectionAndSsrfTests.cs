@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Merchello.Controllers;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
@@ -248,6 +249,14 @@ public class AuditBatchB05SecretRedirectionAndSsrfTests : IClassFixture<ServiceT
         supplierServiceMock.Setup(s => s.GetSupplierByIdAsync(supplierId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(supplier);
 
+        var adminUser = new Mock<Umbraco.Cms.Core.Models.Membership.IUser>();
+        var backOfficeSecurity = new Mock<Umbraco.Cms.Core.Security.IBackOfficeSecurity>();
+        backOfficeSecurity.SetupGet(x => x.CurrentUser).Returns(adminUser.Object);
+        var backOfficeAccessor = new Mock<Umbraco.Cms.Core.Security.IBackOfficeSecurityAccessor>();
+        backOfficeAccessor.SetupGet(x => x.BackOfficeSecurity).Returns(backOfficeSecurity.Object);
+        var permissionEvaluator = new Mock<IMerchelloPermissionEvaluator>();
+        permissionEvaluator.Setup(x => x.IsAdministrator(adminUser.Object)).Returns(true);
+
         var controller = new WarehousesApiController(
             _fixture.GetService<IWarehouseService>(),
             supplierServiceMock.Object,
@@ -255,7 +264,9 @@ public class AuditBatchB05SecretRedirectionAndSsrfTests : IClassFixture<ServiceT
             _fixture.GetService<IShippingService>(),
             _fixture.GetService<IProductService>(),
             Mock.Of<IFtpClientFactory>(),
-            new AddressFactory());
+            new AddressFactory(),
+            backOfficeSecurityAccessor: backOfficeAccessor.Object,
+            permissionEvaluator: permissionEvaluator.Object);
 
         // Downgrading SFTP -> FTP and swapping Host while omitting password MUST return 400
         var hijackAttempt = await controller.UpdateSupplier(

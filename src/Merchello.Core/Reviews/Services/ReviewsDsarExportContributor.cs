@@ -21,8 +21,9 @@ public class ReviewsDsarExportContributor(
         var normalizedEmail = customerEmail?.Trim().ToLowerInvariant();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var reviews = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductReviews
+        var (reviews, invitations) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var matchedReviews = await db.ProductReviews
                 .AsNoTracking()
                 .Where(r => !r.IsAnonymized &&
                             (r.CustomerId == customerId ||
@@ -40,6 +41,7 @@ public class ReviewsDsarExportContributor(
                     r.Rating,
                     r.Title,
                     r.Body,
+                    r.PhotosJson,
                     Status = r.Status.ToString(),
                     r.IsVerifiedBuyer,
                     r.MerchantReply,
@@ -47,9 +49,42 @@ public class ReviewsDsarExportContributor(
                     r.DateReviewedUtc,
                     r.DateCreatedUtc
                 })
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+
+            var matchedInvitations = await db.ReviewInvitations
+                .AsNoTracking()
+                .Where(i => i.CustomerId == customerId ||
+                            (normalizedEmail != null && i.CustomerEmail.ToLower() == normalizedEmail))
+                .OrderByDescending(i => i.DateCreatedUtc)
+                .Select(i => new
+                {
+                    i.Id,
+                    i.InvoiceId,
+                    i.OrderId,
+                    i.CustomerEmail,
+                    i.CustomerName,
+                    Status = i.Status.ToString(),
+                    i.ScheduledForUtc,
+                    i.SentAtUtc,
+                    i.CompletedAtUtc,
+                    i.ReminderSentAtUtc,
+                    i.DateCreatedUtc
+                })
+                .ToListAsync(ct);
+
+            return (matchedReviews, matchedInvitations);
+        });
         scope.Complete();
 
-        return reviews.Count == 0 ? null : reviews;
+        if (reviews.Count == 0 && invitations.Count == 0)
+        {
+            return null;
+        }
+
+        return new
+        {
+            Reviews = reviews,
+            Invitations = invitations
+        };
     }
 }
