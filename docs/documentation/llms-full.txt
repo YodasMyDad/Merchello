@@ -3904,7 +3904,7 @@ flowchart TB
 ### Lifecycle Guarantees
 
 - **Inventory reservation:** Adding to basket or opening `/checkout` does **not** lock stock. Tracked inventory is validated and reserved (`ReservedStock += qty`) when payment starts and the unpaid `Invoice` is created. `UnpaidInvoiceExpirationJob` cancels unpaid invoices after `UnpaidInvoiceExpirationHours` (default **24 hours**) and releases reservations.
-- **Invoice creation:** `POST /pay` (or `POST /express`) creates the `Invoice` and one `Order` per shipping group, locking the presentment-to-store exchange rate. Retrying payment reuses the matching unpaid invoice rather than creating duplicates. `DirectForm` methods (e.g. Purchase Order) defer invoice creation until validation passes in `POST /process-direct-payment`.
+- **Invoice creation:** `POST /pay` (or `POST /express`) creates the `Invoice` and one `Order` per shipping group, locking the presentment-to-store exchange rate. Retrying payment reuses the matching unpaid invoice rather than creating duplicates. `DirectForm` methods (e.g. Purchase Order) defer invoice creation until validation passes in `POST /process-direct-payment`, unless the method opts into `RequiresInvoiceBeforeSession = true` (which creates/reuses the invoice up front so `CreatePaymentSessionAsync` receives the real `InvoiceId`, balance due, and currency).
 - **Basket & session clearing:** On payment confirmation, Merchello deletes the `MerchBasketId` cookie and clears `CheckoutSession`. Rendering `/checkout/confirmation/{invoiceId}` defensively clears both cookie and per-request cache before rendering or redirecting to `ConfirmationRedirectUrl`.
 - **Confirmation security & post-purchase:** `/checkout/confirmation/{invoiceId}` and `/checkout/post-purchase/{invoiceId}` require a Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie bound to `invoiceId` and emit `Cache-Control: no-store`. Set **Confirmation Redirect URL** in **Merchello → Store Settings → Checkout** to redirect to `{url}?invoiceId={id}&invoiceNumber={number}`. Products with `DigitalDeliveryMethod.InstantDownload` show download links directly on confirmation ([Digital Products](../products/digital-products.md)). Eligible logged-in shoppers with a vaulted payment method see one-click offers at `/checkout/post-purchase/{invoiceId}`.
 
@@ -3934,7 +3934,7 @@ Checkout is provider-agnostic via `IPaymentProvider`. Each enabled method declar
 | `Redirect` (`0`) | Redirects to an external hosted payment page, then returns to `/checkout/return` | Stripe Checkout, Amazon Pay, Mollie, Quickpay, Revolut, Buckaroo, Nets Easy, Opayo, Kustom, Klarna |
 | `HostedFields` (`10`) | Embeds PCI-compliant card iframes inline via provider SDK | Stripe Elements / Card Elements, Braintree Hosted Fields, WorldPay Access Checkout |
 | `Widget` (`20`) | Renders an embedded wallet button or local payment widget | Apple Pay, Google Pay, PayPal Buttons, Shop Pay, Braintree EU local methods |
-| `DirectForm` (`30`) | Renders server-defined form fields (invoice deferred until validation passes) | Purchase Order (checkout), Gift Card, Zero-Value, Manual Payment (backoffice only) |
+| `DirectForm` (`30`) | Renders server-defined form fields (invoice deferred until validation passes by default, or created up front when `RequiresInvoiceBeforeSession = true`) | Purchase Order (checkout), Gift Card, Zero-Value, Manual Payment (backoffice only) |
 
 Methods with `IsExpressCheckout = true` render at the top of checkout, skip address/shipping forms, and create + capture in one call ([Express Checkout](./express-checkout.md)).
 
@@ -6801,7 +6801,7 @@ Set `PaymentMethodDefinition.MethodType` using `PaymentMethodTypes` (`Cards`, `A
 | `Redirect` | External hosted page | `RedirectParams` | `PaymentSessionResult.Redirect(...)` |
 | `HostedFields` | Provider SDK iframes | `PaymentMethodToken` | `PaymentSessionResult.HostedFields(...)` |
 | `Widget` | Embedded SDK widget/button | `AuthorizationToken` | `PaymentSessionResult.Widget(...)` |
-| `DirectForm` | Inline HTML form fields | `FormData` | `PaymentSessionResult.DirectForm(...)` |
+| `DirectForm` | Inline HTML form fields (deferring invoice creation by default; set `RequiresInvoiceBeforeSession = true` for invoice-bound instructions such as crypto or bank references) | `FormData` | `PaymentSessionResult.DirectForm(...)` |
 
 ## Frontend Adapters (`HostedFields` & `Widget`)
 
@@ -7187,7 +7187,7 @@ await fetch('/api/merchello/checkout/shipping', {
 
 | Method | Route | Contract & Notes |
 | --- | --- | --- |
-| `GET` | `/payment-methods` | `PaymentMethodDto[]` (`providerAlias`, `methodAlias`, `displayName`, `iconHtml`, `checkoutIconHtml`, `integrationType` [`0` Redirect, `10` HostedFields, `20` Widget, `30` DirectForm], `supportsVaulting`, `isExpressCheckout`, `methodType`). *(Stripe exposes `cards-elements`, `cards-hosted`, and `cards` — always pass the returned `methodAlias`.)* |
+| `GET` | `/payment-methods` | `PaymentMethodDto[]` (`providerAlias`, `methodAlias`, `displayName`, `iconHtml`, `checkoutIconHtml`, `integrationType` [`0` Redirect, `10` HostedFields, `20` Widget, `30` DirectForm], `requiresInvoiceBeforeSession`, `supportsVaulting`, `isExpressCheckout`, `methodType`). *(Stripe exposes `cards-elements`, `cards-hosted`, and `cards` — always pass the returned `methodAlias`.)* |
 | `GET` | `/payment-options` | `CheckoutPaymentOptionsDto`: `providers`, `savedPaymentMethods`, `hasSavedPaymentMethods`, `canSavePaymentMethods`. |
 | `POST` | `/payment-method` | Saves selected method (`SelectPaymentMethodDto`) on session → `CheckoutBasketDto` (`400` if invalid). |
 | `POST` | `/pay` & `/{invoiceId}/pay` | Creates invoice from basket (`/pay`) or reuses unpaid invoice (`/{invoiceId}/pay`). Req (`InitiatePaymentDto`): `{ providerAlias, methodAlias, returnUrl, cancelUrl, savePaymentMethod }`. Res (`PaymentSessionResultDto`): `{ success, invoiceId, sessionId, integrationType, redirectUrl, clientToken, clientSecret, javaScriptSdkUrl, sdkConfiguration, adapterUrl, providerAlias, methodAlias, formFields }`. `400` includes `correlationId` & `unavailableItems`; `404` if invoice missing. |

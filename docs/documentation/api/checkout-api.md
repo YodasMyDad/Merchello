@@ -114,7 +114,7 @@ await fetch('/api/merchello/checkout/shipping', {
 
 | Method | Route | Contract & Notes |
 | --- | --- | --- |
-| `GET` | `/payment-methods` | `PaymentMethodDto[]` (`providerAlias`, `methodAlias`, `displayName`, `iconHtml`, `checkoutIconHtml`, `integrationType` [`0` Redirect, `10` HostedFields, `20` Widget, `30` DirectForm], `supportsVaulting`, `isExpressCheckout`, `methodType`). *(Stripe exposes `cards-elements`, `cards-hosted`, and `cards` — always pass the returned `methodAlias`.)* |
+| `GET` | `/payment-methods` | `PaymentMethodDto[]` (`providerAlias`, `methodAlias`, `displayName`, `iconHtml`, `checkoutIconHtml`, `integrationType` [`0` Redirect, `10` HostedFields, `20` Widget, `30` DirectForm], `requiresInvoiceBeforeSession`, `supportsVaulting`, `isExpressCheckout`, `methodType`). *(Stripe exposes `cards-elements`, `cards-hosted`, and `cards` — always pass the returned `methodAlias`.)* |
 | `GET` | `/payment-options` | `CheckoutPaymentOptionsDto`: `providers`, `savedPaymentMethods`, `hasSavedPaymentMethods`, `canSavePaymentMethods`. |
 | `POST` | `/payment-method` | Saves selected method (`SelectPaymentMethodDto`) on session → `CheckoutBasketDto` (`400` if invalid). |
 | `POST` | `/pay` & `/{invoiceId}/pay` | Creates invoice from basket (`/pay`) or reuses unpaid invoice (`/{invoiceId}/pay`). Req (`InitiatePaymentDto`): `{ providerAlias, methodAlias, returnUrl, cancelUrl, savePaymentMethod }`. Res (`PaymentSessionResultDto`): `{ success, invoiceId, sessionId, integrationType, redirectUrl, clientToken, clientSecret, javaScriptSdkUrl, sdkConfiguration, adapterUrl, providerAlias, methodAlias, formFields }`. `400` includes `correlationId` & `unavailableItems`; `404` if invoice missing. |

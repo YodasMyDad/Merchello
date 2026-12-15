@@ -83,7 +83,7 @@ Set `PaymentMethodDefinition.MethodType` using `PaymentMethodTypes` (`Cards`, `A
 | `Redirect` | External hosted page | `RedirectParams` | `PaymentSessionResult.Redirect(...)` |
 | `HostedFields` | Provider SDK iframes | `PaymentMethodToken` | `PaymentSessionResult.HostedFields(...)` |
 | `Widget` | Embedded SDK widget/button | `AuthorizationToken` | `PaymentSessionResult.Widget(...)` |
-| `DirectForm` | Inline HTML form fields | `FormData` | `PaymentSessionResult.DirectForm(...)` |
+| `DirectForm` | Inline HTML form fields (deferring invoice creation by default; set `RequiresInvoiceBeforeSession = true` for invoice-bound instructions such as crypto or bank references) | `FormData` | `PaymentSessionResult.DirectForm(...)` |
 
 ## Frontend Adapters (`HostedFields` & `Widget`)
 
