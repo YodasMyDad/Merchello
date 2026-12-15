@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (inclui extras e dados estendidos)",
     "formatShopifyCompatible": "CSV compatível com a Shopify",
     "fxDriftOrdersPrefix": "Encomendas com desvio cambial (FX):",
-    "guidedOrderHeadline": "Ordem guiada de migração em 4 passos",
+    "guidedOrderHeadline": "Ordem guiada de migração em 6 passos",
     "guidedOrderIntro": "Importe por esta ordem exata para que o inventário fique associado às variantes, os clientes às moradas guardadas e as encomendas históricas fiquem 100% associadas aos clientes e ao seu catálogo.",
     "handleCountPlural": "%0% identificadores",
     "handleCountSingular": "%0% identificador",

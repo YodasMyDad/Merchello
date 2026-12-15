@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Uitgebreide CSV (inclusief uitbreidingen en uitgebreide gegevens)",
     "formatShopifyCompatible": "Shopify-compatibele CSV",
     "fxDriftOrdersPrefix": "Bestellingen met koersverschil:",
-    "guidedOrderHeadline": "Begeleide migratievolgorde in 4 stappen",
+    "guidedOrderHeadline": "Begeleide migratievolgorde in 6 stappen",
     "guidedOrderIntro": "Importeer in deze exacte volgorde zodat voorraad aan varianten wordt gekoppeld, klanten aan opgeslagen adressen en historische bestellingen 100% aan zowel klanten als uw catalogus.",
     "handleCountPlural": "%0% handles",
     "handleCountSingular": "%0% handle",

@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Udvidet CSV (inkluderer tilvalg og udvidede data)",
     "formatShopifyCompatible": "Shopify-kompatibel CSV",
     "fxDriftOrdersPrefix": "Ordrer med kursafvigelse:",
-    "guidedOrderHeadline": "Guidet 4-trins migreringsrækkefølge",
+    "guidedOrderHeadline": "Guidet 6-trins migreringsrækkefølge",
     "guidedOrderIntro": "Importer i denne præcise rækkefølge, så lager knyttes til varianter, kunder knyttes til gemte adresser, og historiske ordrer knyttes 100% til både kunder og dit katalog.",
     "handleCountPlural": "%0% handles",
     "handleCountSingular": "%0% handle",

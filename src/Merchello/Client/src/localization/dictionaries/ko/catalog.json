@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV(추가 옵션 및 확장 데이터 포함)",
     "formatShopifyCompatible": "Shopify 호환 CSV",
     "fxDriftOrdersPrefix": "환율 변동 주문:",
-    "guidedOrderHeadline": "단계별 4단계 마이그레이션 순서",
+    "guidedOrderHeadline": "단계별 6단계 마이그레이션 순서",
     "guidedOrderIntro": "재고가 변형 상품에 연결되고, 고객이 저장된 주소에 연결되며, 과거 주문이 고객 및 카탈로그 모두에 100% 연결되도록 반드시 이 순서대로 가져오세요.",
     "handleCountPlural": "핸들 %0%개",
     "handleCountSingular": "핸들 %0%개",

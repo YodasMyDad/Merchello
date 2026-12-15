@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (כולל תוספות ונתונים מורחבים)",
     "formatShopifyCompatible": "CSV תואם Shopify",
     "fxDriftOrdersPrefix": "הזמנות עם הפרשי FX:",
-    "guidedOrderHeadline": "סדר הגירה מודרך ב-4 שלבים",
+    "guidedOrderHeadline": "סדר הגירה מודרך ב-6 שלבים",
     "guidedOrderIntro": "בצע ייבוא בסדר המדויק הזה כדי שהמלאי יקושר לווריאציות, הלקוחות יקושרו לכתובות השמורות, וההזמנות ההיסטוריות יקושרו ב-100% הן ללקוחות והן לקטלוג שלך.",
     "handleCountPlural": "%0% מזהי handle",
     "handleCountSingular": "מזהה handle %0%",

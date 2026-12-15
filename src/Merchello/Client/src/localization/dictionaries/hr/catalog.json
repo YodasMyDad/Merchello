@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (uključuje dodatke i proširene podatke)",
     "formatShopifyCompatible": "CSV kompatibilan sa sustavom Shopify",
     "fxDriftOrdersPrefix": "Narudžbe s odstupanjem tečaja:",
-    "guidedOrderHeadline": "Vođeni redoslijed migracije u 4 koraka",
+    "guidedOrderHeadline": "Vođeni redoslijed migracije u 6 koraka",
     "guidedOrderIntro": "Uvozite točno ovim redoslijedom kako bi se zaliha povezala s varijantama, kupci sa spremljenim adresama, a povijesne narudžbe u potpunosti povezale i s kupcima i s vašim katalogom.",
     "handleCountPlural": "%0% identifikatora",
     "handleCountSingular": "%0% identifikator",
