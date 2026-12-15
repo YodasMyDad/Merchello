@@ -174,6 +174,7 @@ export class MerchelloProductReviewsElement extends LitElement {
     }
 
     .hist-track {
+      display: block;
       height: 8px;
       background: var(--merchello-surface-subtle, #f3f4f6);
       border-radius: 9999px;
@@ -181,6 +182,7 @@ export class MerchelloProductReviewsElement extends LitElement {
     }
 
     .hist-fill {
+      display: block;
       height: 100%;
       background: var(--merchello-star-color, #f59e0b);
       border-radius: 9999px;
