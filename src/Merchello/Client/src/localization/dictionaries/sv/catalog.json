@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (inkluderar tillägg och utökade data)",
     "formatShopifyCompatible": "Shopify-kompatibel CSV",
     "fxDriftOrdersPrefix": "Beställningar med valutakursavvikelse:",
-    "guidedOrderHeadline": "Guidad migreringsordning i 4 steg",
+    "guidedOrderHeadline": "Guidad migreringsordning i 6 steg",
     "guidedOrderIntro": "Importera i exakt denna ordning så att lagersaldo kopplas till varianter, kunder kopplas till sparade adresser och historiska beställningar kopplas till 100 % till både kunder och din katalog.",
     "handleCountPlural": "%0% handles",
     "handleCountSingular": "%0% handle",

@@ -6,6 +6,10 @@ using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Models;
 using Merchello.Tests.TestInfrastructure;
 using Merchello.Widgets.Models;
 using Merchello.Widgets.ViewComponents;
@@ -128,5 +132,38 @@ public class ReviewControllersAndWidgetsTests : IClassFixture<ServiceTestFixture
         var providers = (await providersController.GetProviders(CancellationToken.None)).ToList();
         providers.Count.ShouldBeGreaterThanOrEqualTo(4);
         providers.Single(p => p.Alias == Constants.ReviewProviders.Aliases.Merchello).IsActive.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ReviewSubmissionController_Unsubscribe_FallsBackToStoreWhenStoreNameIsEmpty()
+    {
+        var reviewService = _fixture.GetService<IReviewService>();
+        var settingsMock = new Mock<IMerchelloStoreSettingsService>();
+        var runtime = new MerchelloStoreRuntimeSettings
+        {
+            Merchello = new MerchelloSettings
+            {
+                Store = new StoreSettings { Name = "   " }
+            }
+        };
+        settingsMock.Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(runtime);
+
+        var controller = new ReviewSubmissionController(reviewService, settingsMock.Object)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext()
+            }
+        };
+
+        var getResult = await controller.Unsubscribe("invalid-token", CancellationToken.None);
+        var getView = getResult.ShouldBeOfType<ViewResult>();
+        var getVm = getView.Model.ShouldBeOfType<ReviewUnsubscribeViewModel>();
+        getVm.StoreName.ShouldBe("Store");
+
+        var postResult = await controller.ConfirmUnsubscribe("invalid-token", null, CancellationToken.None);
+        var postView = postResult.ShouldBeOfType<ViewResult>();
+        var postVm = postView.Model.ShouldBeOfType<ReviewUnsubscribeViewModel>();
+        postVm.StoreName.ShouldBe("Store");
     }
 }

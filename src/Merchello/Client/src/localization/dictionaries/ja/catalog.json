@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV（アドオンと拡張データを含む）",
     "formatShopifyCompatible": "Shopify 互換 CSV",
     "fxDriftOrdersPrefix": "為替差額のある注文:",
-    "guidedOrderHeadline": "ガイド付き 4 ステップ移行順序",
+    "guidedOrderHeadline": "ガイド付き 6 ステップ移行順序",
     "guidedOrderIntro": "在庫がバリエーションに、顧客が保存済み住所に、過去の注文が顧客とカタログの双方に 100% リンクされるよう、この正確な順序でインポートしてください。",
     "handleCountPlural": "%0% 件のハンドル",
     "handleCountSingular": "%0% 件のハンドル",

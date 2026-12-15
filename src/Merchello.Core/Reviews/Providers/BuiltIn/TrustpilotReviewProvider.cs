@@ -62,6 +62,7 @@ public class TrustpilotReviewProvider(
                 Label = "API Secret",
                 Description = "Trustpilot API Secret for OAuth 2.0 invitations (stored encrypted; optional in AFS-only mode).",
                 FieldType = ConfigurationFieldType.Password,
+                IsRequired = false,
                 IsSensitive = true
             },
             new ProviderConfigurationField
@@ -70,6 +71,7 @@ public class TrustpilotReviewProvider(
                 Label = "AFS Invitation Email",
                 Description = "Your unique Trustpilot AFS email address (e.g., yourstore.com+xxxx@invite.trustpilot.com).",
                 FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
                 Placeholder = "store@invitations.trustpilot.com"
             },
             new ProviderConfigurationField
@@ -78,6 +80,7 @@ public class TrustpilotReviewProvider(
                 Label = "Invitation Mode",
                 Description = "Choose how invitations are sent to Trustpilot.",
                 FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
                 DefaultValue = "Afs",
                 Options =
                 [
@@ -91,7 +94,8 @@ public class TrustpilotReviewProvider(
                 Key = "templateId",
                 Label = "Invitation Template ID",
                 Description = "Optional Trustpilot invitation email template ID (API mode).",
-                FieldType = ConfigurationFieldType.Text
+                FieldType = ConfigurationFieldType.Text,
+                IsRequired = false
             },
             new ProviderConfigurationField
             {
@@ -99,6 +103,7 @@ public class TrustpilotReviewProvider(
                 Label = "Locale",
                 Description = "Invitation locale (e.g. en-US, en-GB).",
                 FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
                 DefaultValue = "en-US"
             },
             new ProviderConfigurationField
@@ -107,6 +112,7 @@ public class TrustpilotReviewProvider(
                 Label = "Cache TTL (minutes)",
                 Description = "How long to cache fetched Trustpilot reviews.",
                 FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
                 DefaultValue = "30"
             }
         ];

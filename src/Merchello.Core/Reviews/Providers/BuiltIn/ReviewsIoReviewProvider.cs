@@ -61,6 +61,7 @@ public class ReviewsIoReviewProvider(
                 Label = "Region",
                 Description = "REVIEWS.io API region endpoint.",
                 FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
                 DefaultValue = "uk",
                 Options =
                 [
@@ -74,6 +75,7 @@ public class ReviewsIoReviewProvider(
                 Label = "Cache TTL (minutes)",
                 Description = "How long to cache fetched reviews before refreshing from REVIEWS.io.",
                 FieldType = ConfigurationFieldType.Text,
+                IsRequired = false,
                 DefaultValue = "30"
             },
             new ProviderConfigurationField
@@ -82,6 +84,7 @@ public class ReviewsIoReviewProvider(
                 Label = "Send Invitations to REVIEWS.io",
                 Description = "Automatically push order review invitations to REVIEWS.io.",
                 FieldType = ConfigurationFieldType.Checkbox,
+                IsRequired = false,
                 DefaultValue = "true"
             }
         ];

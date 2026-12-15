@@ -45,7 +45,7 @@ public class ReviewSubmissionController(
     public async Task<IActionResult> Unsubscribe([FromQuery] string? token, CancellationToken ct)
     {
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var storeName = runtimeSettings.Merchello.Store?.Name ?? "Store";
+        var storeName = ResolveStoreName(runtimeSettings.Merchello.Store?.Name);
         var storeHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext);
 
         if (string.IsNullOrWhiteSpace(token))
@@ -107,7 +107,7 @@ public class ReviewSubmissionController(
         }
 
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var storeName = runtimeSettings.Merchello.Store?.Name ?? "Store";
+        var storeName = ResolveStoreName(runtimeSettings.Merchello.Store?.Name);
 
         return View("Reviews/Unsubscribe", new ReviewUnsubscribeViewModel
         {
@@ -121,4 +121,7 @@ public class ReviewSubmissionController(
             StoreHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext)
         });
     }
+
+    private static string ResolveStoreName(string? configuredName) =>
+        string.IsNullOrWhiteSpace(configuredName) ? "Store" : configuredName.Trim();
 }

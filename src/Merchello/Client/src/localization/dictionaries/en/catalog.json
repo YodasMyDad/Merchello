@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (includes add-ons & extended data)",
     "formatShopifyCompatible": "Shopify Compatible CSV",
     "fxDriftOrdersPrefix": "FX Drift Orders:",
-    "guidedOrderHeadline": "Guided 4-Step Migration Order",
+    "guidedOrderHeadline": "Guided 6-Step Migration Order",
     "guidedOrderIntro": "Import in this exact order so inventory links to variants, customers link to saved addresses, and historical orders link 100% to both customers and your catalogue.",
     "handleCountPlural": "%0% handles",
     "handleCountSingular": "%0% handle",

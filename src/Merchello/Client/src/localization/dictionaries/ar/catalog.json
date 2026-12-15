@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "CSV الموسّع من Merchello (يشمل الإضافات والبيانات الموسّعة)",
     "formatShopifyCompatible": "CSV متوافق مع Shopify",
     "fxDriftOrdersPrefix": "طلبات انحراف سعر الصرف (FX):",
-    "guidedOrderHeadline": "ترتيب الترحيل الإرشادي من 4 خطوات",
+    "guidedOrderHeadline": "ترتيب الترحيل الإرشادي من 6 خطوات",
     "guidedOrderIntro": "استورد بهذا الترتيب الدقيق حتى يرتبط المخزون بالمتغيرات، ويرتبط العملاء بالعناوين المحفوظة، وترتبط الطلبات التاريخية بنسبة 100% بكل من العملاء والكتالوج الخاص بك.",
     "handleCountPlural": "%0% معرّفات (handles)",
     "handleCountSingular": "%0% معرّف (handle)",

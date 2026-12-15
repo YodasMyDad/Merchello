@@ -1578,7 +1578,7 @@
     "formatMerchelloExtended": "Merchello Extended CSV (incluye complementos y datos extendidos)",
     "formatShopifyCompatible": "CSV compatible con Shopify",
     "fxDriftOrdersPrefix": "Pedidos con variación FX:",
-    "guidedOrderHeadline": "Orden de migración guiada en 4 pasos",
+    "guidedOrderHeadline": "Orden de migración guiada en 6 pasos",
     "guidedOrderIntro": "Importa en este orden exacto para que el inventario se vincule a las variantes, los clientes se vinculen a las direcciones guardadas y los pedidos históricos se vinculen al 100 % tanto con los clientes como con tu catálogo.",
     "handleCountPlural": "%0% handles",
     "handleCountSingular": "%0% handle",
