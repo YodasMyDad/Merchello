@@ -919,6 +919,7 @@ public class PaymentProviderManager(
                     CheckoutStyle = checkoutStyle,
                     Description = methodDef.Description,
                     IntegrationType = methodDef.IntegrationType,
+                    RequiresInvoiceBeforeSession = methodDef.RequiresInvoiceBeforeSession,
                     SupportsVaulting = registered.Metadata.SupportsVaultedPayments
                         && registered.Setting?.IsVaultingEnabled == true
                         && (methodDef.IntegrationType == PaymentIntegrationType.HostedFields

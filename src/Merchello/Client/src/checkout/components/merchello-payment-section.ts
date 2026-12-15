@@ -31,9 +31,10 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
           selectedMethod.integrationType === IntegrationType.DirectForm),
     );
     const isDirectForm = selectedMethod?.integrationType === IntegrationType.DirectForm;
+    const isDeferredDirectForm = isDirectForm && !selectedMethod?.requiresInvoiceBeforeSession;
     const needsDetailsPrompt =
       hasEmbeddedForm &&
-      !isDirectForm &&
+      !isDeferredDirectForm &&
       !s.paymentSession &&
       !s.isPaymentFormInitializing &&
       !this.engine.canInitializePaymentForm(selectedMethod);

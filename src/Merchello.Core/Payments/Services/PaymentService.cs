@@ -105,13 +105,16 @@ public class PaymentService(
                 $"Payment provider '{parameters.ProviderAlias}' is not available or not enabled.");
         }
 
-        // Check if this is a DirectForm method that doesn't require an invoice
-        // DirectForm methods (e.g., Purchase Order) defer invoice creation until form submission
-        // to prevent ghost orders when form validation fails
+        // Check if this is a deferred DirectForm method that doesn't require an invoice up front
+        // (e.g., Purchase Order defers invoice creation until form submission to prevent ghost orders).
+        // DirectForm methods with RequiresInvoiceBeforeSession = true fall through to load the invoice
+        // so they receive the real InvoiceId, balance due, and currency.
+        var targetMethodAlias = parameters.MethodAlias ?? parameters.ProviderAlias;
         var methodDefinition = registeredProvider.Provider.GetAvailablePaymentMethods()
-            .FirstOrDefault(m => m.Alias == (parameters.MethodAlias ?? parameters.ProviderAlias));
+            .FirstOrDefault(m => string.Equals(m.Alias, targetMethodAlias, StringComparison.OrdinalIgnoreCase));
 
-        if (methodDefinition?.IntegrationType == PaymentIntegrationType.DirectForm)
+        if (methodDefinition?.IntegrationType == PaymentIntegrationType.DirectForm &&
+            !methodDefinition.RequiresInvoiceBeforeSession)
         {
             // DirectForm methods don't need an invoice - they just return form fields
             // The invoice is created later in ProcessDirectPayment after form validation
