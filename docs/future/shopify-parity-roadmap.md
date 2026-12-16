@@ -48,7 +48,7 @@ Status legend: `[ ] Pending` · `[~] In Progress` · `[x] Done` · `[-] Skipped 
 | Phase | Wave | Title | Strategy | DB Migration | Depends On | Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Phase 1** | 1 — Stabilize | Compliance & Financial Ledger Bug Fixes | Core | Yes | None | `[x] Done` | 2026-12-16 · Migration: `AddCustomerMarketingConsentAuditFields` · GDPR consent audit + optional double opt-in (`RequireMarketingDoubleOptIn = false` default), explicit opt-out & express checkout preservation, cart-recovery unsubscribe propagation, lost chargeback ledger debit (`PaymentType.Chargeback` / `InvoicePaymentStatus.ChargedBack`), refund/chargeback date attribution by `Payment.DateCreated`. |
-| **Phase 2** | 1 — Stabilize | Customer Account Portal Completion | Core | No | None | `[ ] Pending` | |
+| **Phase 2** | 1 — Stabilize | Customer Account Portal Completion | Core | No | None | `[x] Done` | 2026-12-16 · No migration · Wired Saved Payment Methods mutations (`/setup`, `/confirm`, `/set-default`, `DELETE`) with Stripe/Braintree/PayPal redirect support, Country+Region dropdowns & full address fields (`company`, `addressTwo`, `regionCode`, `phone`), Orders pagination ("Load more") + full breakdown/addresses, customer-scoped `GET /orders/{invoiceId}/invoice-pdf`, header Sign Out + Profile password change + safe `returnUrl` polish, 63 new 28-language localization keys, Vitest + backend integration/IDOR/CSRF tests, and live browser QA. |
 | **Phase 3** | 1 — Stabilize | Backoffice Quick-Win Wiring & PDF Branding | Core | No | None | `[ ] Pending` | |
 | **Phase 4** | 1 — Stabilize | Starter Site & Storefront Widget Wiring | Core | No | None | `[ ] Pending` | |
 | **Phase 5** | 2 — Merchant Cockpit | Returns, Exchanges & Item-Level Refunds (RMA) | Core + Automate/AI | Yes | Phase 1 | `[ ] Pending` | Spec: [returns-rma.md](returns-rma.md) |
@@ -87,12 +87,12 @@ Status legend: `[ ] Pending` · `[~] In Progress` · `[x] Done` · `[-] Skipped 
 
 ### Phase 2: Customer Account Portal Completion
 **Goal:** Make `<merchello-account-portal>` genuinely usable for real shoppers by wiring existing backend endpoints and closing portal UX gaps.
-- [ ] **Saved Payment Methods mutations:** Wire existing `POST /setup`, `POST /confirm`, `POST /{id}/set-default`, and `DELETE /{id}` endpoints from `StorefrontSavedPaymentMethodsController` into `src/Merchello/Client/src/storefront-widgets/account-portal.element.ts` (currently read-only).
-- [ ] **Fix Address Book form:** Replace raw text `"Country Name"` / `"Country Code"` inputs in `account-portal.element.ts` with populated Country + Region/State dropdowns and add `addressTwo`, `company`, `regionCode`, and `phone` fields.
-- [ ] **Orders tab pagination & full detail:** Remove the hardcoded `pageSize=25` cap with pagination / "Load more"; render already-returned `subTotal`, `discount`, `shipping`, `tax`, `total`, `billingAddress`, and `shippingAddress`.
-- [ ] **Customer PDF Invoice download:** Add customer-scoped `GET /api/merchello/account/orders/{invoiceId}/invoice-pdf` on `CustomerAccountApiController` (enforcing `IsAnonymized == false` + `CustomerId` IDOR check + `IOrderDocumentRenderer`) and wire a "Download Invoice" button in the portal.
-- [ ] **Account auth controls:** Add a **Sign Out** button and basic password-change / return-URL polish in `<merchello-account-portal>`.
-- [ ] **Tests & Localization:** Add Vitest + backend integration tests and 28-language localization keys.
+- [x] **Saved Payment Methods mutations:** Wire existing `POST /setup`, `POST /confirm`, `POST /{id}/set-default`, and `DELETE /{id}` endpoints from `StorefrontSavedPaymentMethodsController` into `src/Merchello/Client/src/storefront-widgets/account-portal.element.ts` (currently read-only).
+- [x] **Fix Address Book form:** Replace raw text `"Country Name"` / `"Country Code"` inputs in `account-portal.element.ts` with populated Country + Region/State dropdowns and add `addressTwo`, `company`, `regionCode`, and `phone` fields.
+- [x] **Orders tab pagination & full detail:** Remove the hardcoded `pageSize=25` cap with pagination / "Load more"; render already-returned `subTotal`, `discount`, `shipping`, `tax`, `total`, `billingAddress`, and `shippingAddress`.
+- [x] **Customer PDF Invoice download:** Add customer-scoped `GET /api/merchello/account/orders/{invoiceId}/invoice-pdf` on `CustomerAccountApiController` (enforcing `IsAnonymized == false` + `CustomerId` IDOR check + `IOrderDocumentRenderer`) and wire a "Download Invoice" button in the portal.
+- [x] **Account auth controls:** Add a **Sign Out** button and basic password-change / return-URL polish in `<merchello-account-portal>`.
+- [x] **Tests & Localization:** Add Vitest + backend integration tests and 28-language localization keys.
 
 ### Phase 3: Backoffice Quick-Win Wiring & PDF Branding
 **Goal:** Close high-friction Backoffice UI gaps where the backend already supports the capability.

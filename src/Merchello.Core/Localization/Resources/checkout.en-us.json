@@ -48,5 +48,8 @@
   "widget.addToCart": "Add to Cart",
   "widget.unableToAddToCart": "Unable to add item to cart.",
   "widget.networkErrorAddToCart": "Network error adding item to cart.",
-  "widget.networkErrorSearch": "Network error searching catalog."
+  "widget.networkErrorSearch": "Network error searching catalog.",
+  "account.paymentMethodSetupCancelled": "Payment method setup was canceled.",
+  "account.selectRegion": "Select state / region (optional)",
+  "account.regionPlaceholder": "State / Region (optional)"
 }

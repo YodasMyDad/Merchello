@@ -1,3 +1,7 @@
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -41,7 +45,9 @@ public class CustomerAccountApiController(
     IStoreContext? storeContext = null,
     IRateLimiter? rateLimiter = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
+    ICorsPolicyProvider? corsPolicyProvider = null,
+    IOrderDocumentRenderer? orderDocumentRenderer = null,
+    ICheckoutMemberService? checkoutMemberService = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -122,6 +128,52 @@ public class CustomerAccountApiController(
 
         var detail = await customerAccountService.GetOrderDetailAsync(customer.Id, id, ct);
         return detail == null ? NotFound() : Ok(detail);
+    }
+
+    [HttpGet("orders/{invoiceId:guid}/invoice-pdf")]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK, "application/pdf")]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> DownloadInvoicePdf(Guid invoiceId, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "invoice-pdf", 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
+        }
+
+        if (orderDocumentRenderer == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Invoice PDF rendering is currently unavailable." });
+        }
+
+        // Enforce strict customer ownership, non-deleted status, and active store scope before rendering.
+        var detail = await customerAccountService.GetOrderDetailAsync(customer.Id, invoiceId, ct);
+        if (detail == null)
+        {
+            return NotFound();
+        }
+
+        var rendered = await orderDocumentRenderer.RenderInvoicePdfAsync(invoiceId, templateAlias: null, ct);
+        if (rendered == null)
+        {
+            return NotFound();
+        }
+
+        if (Response != null)
+        {
+            Response.Headers["Cache-Control"] = "private, no-store";
+        }
+
+        return File(rendered.Content, rendered.ContentType, rendered.FileName);
     }
 
     [HttpPost("orders/{id:guid}/reorder")]
@@ -541,6 +593,132 @@ public class CustomerAccountApiController(
         var res = await subscriptionService.CreateCustomerPortalUrlAsync(id, returnUrl, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to open billing portal." });
         return Ok(new { url = res.ResultObject });
+    }
+
+    // =========================================================================
+    // Customer Account Authentication Controls
+    // =========================================================================
+
+    [HttpPost("sign-out")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> SignOut(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sign-out", 20, TimeSpan.FromMinutes(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
+        }
+
+        if (checkoutMemberService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Sign out is currently unavailable." });
+        }
+
+        await checkoutMemberService.SignOutAsync(ct);
+
+        if (Response != null && HttpContext != null)
+        {
+            Response.Cookies.Delete(
+                StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext),
+                StorefrontCookieHelper.BuildDeleteOptions(
+                    settings?.Value.Cookies,
+                    HttpContext,
+                    httpOnly: true,
+                    defaultSameSite: SameSiteMode.Strict));
+            Response.Cookies.Delete(
+                StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext),
+                StorefrontCookieHelper.BuildDeleteOptions(
+                    settings?.Value.Cookies,
+                    HttpContext,
+                    httpOnly: true));
+            HttpContext.Items.Remove("merchello:Basket");
+        }
+
+        return Ok(new { success = true });
+    }
+
+    [HttpPost("change-password")]
+    [ProducesResponseType<ChangePasswordResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ChangePasswordResultDto>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequestDto dto, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "change-password", 5, TimeSpan.FromMinutes(15));
+        if (rateLimited != null)
+        {
+            return rateLimited;
+        }
+
+        if (checkoutMemberService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Password change is currently unavailable." });
+        }
+
+        if (!customer.MemberKey.HasValue)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.CurrentPassword) || string.IsNullOrWhiteSpace(dto.NewPassword))
+        {
+            return BadRequest(new ChangePasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "Current password and new password are required."
+            });
+        }
+
+        if (dto.ConfirmPassword != null && !string.Equals(dto.NewPassword, dto.ConfirmPassword, StringComparison.Ordinal))
+        {
+            return BadRequest(new ChangePasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "New password and confirmation do not match."
+            });
+        }
+
+        var result = await checkoutMemberService.ChangePasswordAsync(
+            new ChangePasswordParameters
+            {
+                MemberKey = customer.MemberKey.Value,
+                CurrentPassword = dto.CurrentPassword,
+                NewPassword = dto.NewPassword
+            },
+            ct);
+
+        if (!result.Success)
+        {
+            return BadRequest(result);
+        }
+
+        return Ok(result);
     }
 
     private string ResolveSafeSameOriginReturnUrl(string? candidate, string fallback)

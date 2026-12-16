@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using Merchello.Controllers;
+using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -42,7 +43,9 @@ public class PostAuditAccountCsrfTests
         nameof(CustomerAccountApiController.CancelSubscription),
         nameof(CustomerAccountApiController.PauseSubscription),
         nameof(CustomerAccountApiController.ResumeSubscription),
-        nameof(CustomerAccountApiController.CreateSubscriptionPortalSession)
+        nameof(CustomerAccountApiController.CreateSubscriptionPortalSession),
+        nameof(CustomerAccountApiController.SignOut),
+        nameof(CustomerAccountApiController.ChangePassword)
     ];
 
     public static TheoryData<string> MutatingActionNames()
@@ -86,6 +89,7 @@ public class PostAuditAccountCsrfTests
         harness.SubscriptionService.VerifyNoOtherCalls();
         harness.SavedPaymentMethodService.VerifyNoOtherCalls();
         harness.DigitalProductService.VerifyNoOtherCalls();
+        harness.CheckoutMemberService.VerifyNoOtherCalls();
         harness.RateLimiter.VerifyNoOtherCalls();
     }
 
@@ -351,6 +355,7 @@ public class PostAuditAccountCsrfTests
         public Mock<ISubscriptionService> SubscriptionService { get; } = new();
         public Mock<ISavedPaymentMethodService> SavedPaymentMethodService { get; } = new();
         public Mock<IDigitalProductService> DigitalProductService { get; } = new();
+        public Mock<ICheckoutMemberService> CheckoutMemberService { get; } = new();
         public Mock<IRateLimiter> RateLimiter { get; } = new();
 
         public CustomerAccountApiController Create(
@@ -386,7 +391,8 @@ public class PostAuditAccountCsrfTests
                 subscriptionService: SubscriptionService.Object,
                 rateLimiter: withRateLimiter ? RateLimiter.Object : null,
                 storeSettingsService: storeSettingsService,
-                corsPolicyProvider: corsPolicyProvider);
+                corsPolicyProvider: corsPolicyProvider,
+                checkoutMemberService: CheckoutMemberService.Object);
         }
     }
 }

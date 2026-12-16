@@ -160,8 +160,8 @@ Self-service endpoints backing the drop-in `<merchello-account-portal>` widget a
 
 | Area | Method & Route | Purpose |
 | --- | --- | --- |
-| **Profile** | `GET /profile`, `PUT /profile` | Read or update customer profile (`UpdateCustomerProfileDto`) |
-| **Orders** | `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder` | Paginated order history, invoice/order detail, and one-click reorder into basket |
+| **Profile &amp; Auth** | `GET /profile`, `PUT /profile`, `POST /change-password`, `POST /sign-out` | Read or update customer profile (`UpdateCustomerProfileDto`), change signed-in member password (`ChangePasswordRequestDto`), and sign out (clearing storefront basket/confirmation cookies) |
+| **Orders** | `GET /orders`, `GET /orders/{id}`, `GET /orders/{invoiceId}/invoice-pdf`, `POST /orders/{id}/reorder` | Paginated order history, invoice/order detail, customer-scoped PDF invoice download (`application/pdf`, `Cache-Control: private, no-store`), and one-click reorder into basket |
 | **Addresses** | `GET /addresses`, `GET /addresses/{id}`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` | Saved address book CRUD (`CreateCustomerAddressDto`, `UpdateCustomerAddressDto`) and default toggle |
 | **Gift Cards, Downloads & Cards** | `GET /gift-cards`, `GET /downloads`, `GET /payment-methods` | List customer's gift cards/balances, digital downloads, and vaulted payment methods |
 | **Subscriptions** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/portal` | Inspect recurring subscriptions, self-service cancel/pause/resume, and open provider billing portal sessions |

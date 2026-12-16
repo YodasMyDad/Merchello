@@ -196,6 +196,15 @@ public class StorefrontSavedPaymentMethodsController(
             return Unauthorized(new { error = "Please sign in to manage your payment methods." });
         }
 
+        if (!TryAcquireVaultRateLimit("set-default", customer.Id))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                success = false,
+                error = "Too many attempts. Please wait a moment and try again."
+            });
+        }
+
         // Verify the payment method belongs to this customer
         var method = await savedPaymentMethodService.GetPaymentMethodAsync(id, ct);
         if (method == null || method.CustomerId != customer.Id)
@@ -224,6 +233,15 @@ public class StorefrontSavedPaymentMethodsController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Please sign in to manage your payment methods." });
+        }
+
+        if (!TryAcquireVaultRateLimit("delete", customer.Id))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                success = false,
+                error = "Too many attempts. Please wait a moment and try again."
+            });
         }
 
         // Verify the payment method belongs to this customer

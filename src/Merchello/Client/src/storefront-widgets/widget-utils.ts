@@ -27,6 +27,8 @@ export const MERCHELLO_EVENTS = {
   OPEN_CART: "merchello:open-cart",
   COUNTRY_CHANGED: "merchello:country-changed",
   CURRENCY_CHANGED: "merchello:currency-changed",
+  SIGNED_OUT: "merchello:signed-out",
+  VAULT_SETUP_READY: "merchello:vault-setup-ready",
 } as const;
 
 export interface MerchelloStoreWindowConfig {
@@ -455,6 +457,49 @@ export function getMonogram(name: string | null | undefined): string {
 
 export function dispatchMerchelloEvent<T = Record<string, unknown>>(name: string, detail?: T): void {
   window.dispatchEvent(detail === undefined ? new CustomEvent(name) : new CustomEvent<T>(name, { detail }));
+}
+
+const externalScriptPromises = new Map<string, Promise<void>>();
+
+export function loadExternalScript(src: string): Promise<void> {
+  const safeSrc = resolveSafeExternalUrl(src);
+  if (!safeSrc || !safeSrc.startsWith("https://")) {
+    return Promise.reject(new Error("Only HTTPS script URLs are supported."));
+  }
+
+  const cached = externalScriptPromises.get(safeSrc);
+  if (cached) {
+    return cached;
+  }
+
+  if (typeof document === "undefined") {
+    return Promise.reject(new Error("Document is unavailable."));
+  }
+
+  const existing = Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]")).find(
+    (s) => s.src === safeSrc || s.getAttribute("src") === safeSrc,
+  );
+  if (existing) {
+    const resolved = Promise.resolve();
+    externalScriptPromises.set(safeSrc, resolved);
+    return resolved;
+  }
+
+  const promise = new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = safeSrc;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      externalScriptPromises.delete(safeSrc);
+      script.remove();
+      reject(new Error(`Failed to load script: ${safeSrc}`));
+    };
+    document.head.appendChild(script);
+  });
+
+  externalScriptPromises.set(safeSrc, promise);
+  return promise;
 }
 
 export function formatCurrencyFallback(

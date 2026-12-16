@@ -24,13 +24,13 @@ flowchart LR
 
 ## Included Portal Tabs (7)
 
-1. **Orders:** Full order history, itemized receipts, tracking numbers, and **1-click Reorder** (adds items back to the active basket and dispatches `merchello:cart-updated`).
+1. **Orders:** Paginated order history ("Load more"), itemized receipts with full financial breakdown (subtotal, discount, shipping, payment fee, tax, total) and billing/shipping addresses, **PDF Invoice download**, tracking numbers, and **1-click Reorder** (adds items back to the active basket and dispatches `merchello:cart-updated`).
 2. **Subscriptions:** View recurring plans across Stripe, PayPal, and Braintree; pause, resume, cancel, or launch the hosted provider billing portal.
-3. **Addresses:** Create, edit, delete, and set default shipping/billing addresses reused automatically in `/checkout`.
-4. **Profile:** Update member contact details and marketing preferences.
+3. **Addresses:** Create, edit, delete, and set default shipping/billing addresses with populated Country &amp; Region/State dropdowns plus company, line 2, and phone fields, reused automatically in `/checkout`.
+4. **Profile &amp; Account Security:** Update member contact details, marketing preferences, and change password directly in-portal; sign out cleanly from the portal header (with optional `logout-redirect-url` and automatic safe `returnUrl` preservation on sign-in links).
 5. **Gift Cards:** View customer-assigned gift cards, balances, and expiration dates.
 6. **Digital Downloads:** Re-download purchased digital products via signed HMAC tokens.
-7. **Saved Payment Methods:** Inspect and manage vaulted cards/wallets (see [Saved Payment Methods](../payments/saved-payment-methods.md)).
+7. **Saved Payment Methods:** Add new cards/wallets (Stripe SetupIntent, Braintree Drop-in, PayPal Vault redirect, or custom providers), set default, and remove saved methods with inline confirmation (see [Saved Payment Methods](../payments/saved-payment-methods.md)).
 
 ## Drop-In Setup
 
@@ -73,12 +73,12 @@ All routes enforce authenticated Umbraco Member identity and strict customer-own
 
 | Area | Endpoints |
 | --- | --- |
-| **Profile** | `GET /profile`, `PUT /profile` |
-| **Orders** | `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder` |
+| **Profile &amp; Auth** | `GET /profile`, `PUT /profile`, `POST /change-password`, `POST /sign-out` |
+| **Orders** | `GET /orders`, `GET /orders/{id}`, `GET /orders/{invoiceId}/invoice-pdf`, `POST /orders/{id}/reorder` |
 | **Addresses** | `GET /addresses`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` |
 | **Subscriptions** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/portal` |
 | **Gift Cards** | `GET /gift-cards` *(anonymous checkout balance check: `POST /api/merchello/checkout/gift-cards/check-balance`)* |
-| **Downloads &amp; Cards** | `GET /downloads`, `GET /payment-methods` |
+| **Downloads &amp; Cards** | `GET /downloads`, `GET /payment-methods` *(mutations via `/api/merchello/storefront/payment-methods/{providers,setup,confirm,{id}/set-default,{id}}`)* |
 
 ## Related Guides
 

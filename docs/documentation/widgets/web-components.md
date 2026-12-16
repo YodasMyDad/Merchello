@@ -254,22 +254,29 @@ Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merch
 
 ## `<merchello-account-portal>`
 
-Full Umbraco Member self-service portal backed by `/api/merchello/account/*`: Orders + 1-click Reorder, Subscriptions (pause/resume/cancel/billing portal), Address Book CRUD, Profile, Gift Cards, Digital Downloads, and Saved Payment Methods.
+Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*`: paginated Orders with full financial breakdown, addresses, PDF invoice download, and 1-click Reorder; Subscriptions (pause/resume/cancel/billing portal); Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password; Gift Cards; Digital Downloads; Saved Payment Methods (add/set-default/remove); and header Sign Out with safe `returnUrl` preservation.
 
 ```html
 <merchello-account-portal
   login-url="/login"
-  checkout-url="/checkout">
+  return-url="/account"
+  logout-redirect-url="/"
+  checkout-url="/checkout"
+  orders-page-size="20">
 </merchello-account-portal>
 ```
 
 | Attribute | Default | Description |
 |-----------|---------|-------------|
 | `api-base` | `"/api/merchello/account"` | Account API root |
-| `login-url` | `"/login"` | Sign-in link shown when the API returns `401` |
+| `login-url` | `"/login"` | Sign-in link shown when the API returns `401` (automatically appends safe relative `?returnUrl=...` when on a non-root page) |
+| `return-url` | Current relative path | Optional explicit same-origin relative return path appended to `login-url` |
+| `logout-redirect-url` | `""` | Optional safe URL to navigate to after signing out (when omitted, renders the sign-in card in place) |
 | `checkout-url` | Auto (`/checkout`) | Checkout link displayed after reordering |
+| `orders-page-size` | `20` | Number of orders fetched per page (1–100) for "Load more orders" pagination |
 
-**CSS Parts:** `portal`, `header`, `tabs`, `tab`, `panel`, `banner`, `button`.
+**Events dispatched:** `merchello:cart-updated` (on reorder &amp; sign-out), `merchello:signed-out`, `merchello:vault-setup-ready`.
+**CSS Parts:** `portal`, `header`, `sign-out-button`, `tabs`, `tab`, `panel`, `banner`, `button`.
 
 ---
 

@@ -25,7 +25,7 @@ Vaulting is opt-in per provider (**Merchello → Providers → Payments → Conf
 ## Saving During Checkout vs. "My Account → Add Card"
 
 - **During checkout:** Pass `"savePaymentMethod": true` on `InitiatePaymentDto` (`POST /api/merchello/checkout/pay`). On success, `ISavedPaymentMethodService.SaveFromCheckoutAsync()` persists the token and `ConsentDateUtc`/`ConsentIpAddress`.
-- **Standalone "My Account → Add Card" flow** ([`StorefrontSavedPaymentMethodsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontSavedPaymentMethodsController.cs)):
+- **Standalone "My Account → Add Card" flow** ([`StorefrontSavedPaymentMethodsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontSavedPaymentMethodsController.cs)) — wired out of the box in the `<merchello-account-portal>` **Saved Cards** tab (add via Stripe SetupIntent, Braintree Drop-in, PayPal Vault redirect, or custom providers; set default; inline-confirmed delete):
 
 ```text
 Browser (My Account)                 Merchello API                         Payment Provider

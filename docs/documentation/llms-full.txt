@@ -1497,22 +1497,29 @@ Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merch
 
 ## `<merchello-account-portal>`
 
-Full Umbraco Member self-service portal backed by `/api/merchello/account/*`: Orders + 1-click Reorder, Subscriptions (pause/resume/cancel/billing portal), Address Book CRUD, Profile, Gift Cards, Digital Downloads, and Saved Payment Methods.
+Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*`: paginated Orders with full financial breakdown, addresses, PDF invoice download, and 1-click Reorder; Subscriptions (pause/resume/cancel/billing portal); Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password; Gift Cards; Digital Downloads; Saved Payment Methods (add/set-default/remove); and header Sign Out with safe `returnUrl` preservation.
 
 ```html
 <merchello-account-portal
   login-url="/login"
-  checkout-url="/checkout">
+  return-url="/account"
+  logout-redirect-url="/"
+  checkout-url="/checkout"
+  orders-page-size="20">
 </merchello-account-portal>
 ```
 
 | Attribute | Default | Description |
 |-----------|---------|-------------|
 | `api-base` | `"/api/merchello/account"` | Account API root |
-| `login-url` | `"/login"` | Sign-in link shown when the API returns `401` |
+| `login-url` | `"/login"` | Sign-in link shown when the API returns `401` (automatically appends safe relative `?returnUrl=...` when on a non-root page) |
+| `return-url` | Current relative path | Optional explicit same-origin relative return path appended to `login-url` |
+| `logout-redirect-url` | `""` | Optional safe URL to navigate to after signing out (when omitted, renders the sign-in card in place) |
 | `checkout-url` | Auto (`/checkout`) | Checkout link displayed after reordering |
+| `orders-page-size` | `20` | Number of orders fetched per page (1–100) for "Load more orders" pagination |
 
-**CSS Parts:** `portal`, `header`, `tabs`, `tab`, `panel`, `banner`, `button`.
+**Events dispatched:** `merchello:cart-updated` (on reorder &amp; sign-out), `merchello:signed-out`, `merchello:vault-setup-ready`.
+**CSS Parts:** `portal`, `header`, `sign-out-button`, `tabs`, `tab`, `panel`, `banner`, `button`.
 
 ---
 
@@ -2057,13 +2064,13 @@ flowchart LR
 
 ## Included Portal Tabs (7)
 
-1. **Orders:** Full order history, itemized receipts, tracking numbers, and **1-click Reorder** (adds items back to the active basket and dispatches `merchello:cart-updated`).
+1. **Orders:** Paginated order history ("Load more"), itemized receipts with full financial breakdown (subtotal, discount, shipping, payment fee, tax, total) and billing/shipping addresses, **PDF Invoice download**, tracking numbers, and **1-click Reorder** (adds items back to the active basket and dispatches `merchello:cart-updated`).
 2. **Subscriptions:** View recurring plans across Stripe, PayPal, and Braintree; pause, resume, cancel, or launch the hosted provider billing portal.
-3. **Addresses:** Create, edit, delete, and set default shipping/billing addresses reused automatically in `/checkout`.
-4. **Profile:** Update member contact details and marketing preferences.
+3. **Addresses:** Create, edit, delete, and set default shipping/billing addresses with populated Country &amp; Region/State dropdowns plus company, line 2, and phone fields, reused automatically in `/checkout`.
+4. **Profile &amp; Account Security:** Update member contact details, marketing preferences, and change password directly in-portal; sign out cleanly from the portal header (with optional `logout-redirect-url` and automatic safe `returnUrl` preservation on sign-in links).
 5. **Gift Cards:** View customer-assigned gift cards, balances, and expiration dates.
 6. **Digital Downloads:** Re-download purchased digital products via signed HMAC tokens.
-7. **Saved Payment Methods:** Inspect and manage vaulted cards/wallets (see [Saved Payment Methods](../payments/saved-payment-methods.md)).
+7. **Saved Payment Methods:** Add new cards/wallets (Stripe SetupIntent, Braintree Drop-in, PayPal Vault redirect, or custom providers), set default, and remove saved methods with inline confirmation (see [Saved Payment Methods](../payments/saved-payment-methods.md)).
 
 ## Drop-In Setup
 
@@ -2106,12 +2113,12 @@ All routes enforce authenticated Umbraco Member identity and strict customer-own
 
 | Area | Endpoints |
 | --- | --- |
-| **Profile** | `GET /profile`, `PUT /profile` |
-| **Orders** | `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder` |
+| **Profile &amp; Auth** | `GET /profile`, `PUT /profile`, `POST /change-password`, `POST /sign-out` |
+| **Orders** | `GET /orders`, `GET /orders/{id}`, `GET /orders/{invoiceId}/invoice-pdf`, `POST /orders/{id}/reorder` |
 | **Addresses** | `GET /addresses`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` |
 | **Subscriptions** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/portal` |
 | **Gift Cards** | `GET /gift-cards` *(anonymous checkout balance check: `POST /api/merchello/checkout/gift-cards/check-balance`)* |
-| **Downloads &amp; Cards** | `GET /downloads`, `GET /payment-methods` |
+| **Downloads &amp; Cards** | `GET /downloads`, `GET /payment-methods` *(mutations via `/api/merchello/storefront/payment-methods/{providers,setup,confirm,{id}/set-default,{id}}`)* |
 
 ================================================================================
 TITLE: Storefront Context
@@ -7088,8 +7095,8 @@ Self-service endpoints backing the drop-in `<merchello-account-portal>` widget a
 
 | Area | Method & Route | Purpose |
 | --- | --- | --- |
-| **Profile** | `GET /profile`, `PUT /profile` | Read or update customer profile (`UpdateCustomerProfileDto`) |
-| **Orders** | `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder` | Paginated order history, invoice/order detail, and one-click reorder into basket |
+| **Profile &amp; Auth** | `GET /profile`, `PUT /profile`, `POST /change-password`, `POST /sign-out` | Read or update customer profile (`UpdateCustomerProfileDto`), change signed-in member password (`ChangePasswordRequestDto`), and sign out (clearing storefront basket/confirmation cookies) |
+| **Orders** | `GET /orders`, `GET /orders/{id}`, `GET /orders/{invoiceId}/invoice-pdf`, `POST /orders/{id}/reorder` | Paginated order history, invoice/order detail, customer-scoped PDF invoice download (`application/pdf`, `Cache-Control: private, no-store`), and one-click reorder into basket |
 | **Addresses** | `GET /addresses`, `GET /addresses/{id}`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` | Saved address book CRUD (`CreateCustomerAddressDto`, `UpdateCustomerAddressDto`) and default toggle |
 | **Gift Cards, Downloads & Cards** | `GET /gift-cards`, `GET /downloads`, `GET /payment-methods` | List customer's gift cards/balances, digital downloads, and vaulted payment methods |
 | **Subscriptions** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/portal` | Inspect recurring subscriptions, self-service cancel/pause/resume, and open provider billing portal sessions |

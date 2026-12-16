@@ -6,6 +6,7 @@ import {
   defineCustomElement,
   dispatchMerchelloEvent,
   formatWidgetString,
+  loadExternalScript,
   resolveCheckoutUrl,
   resolveSafeExternalUrl,
   resolveSafeUrl,
@@ -48,6 +49,32 @@ export interface PortalAddress {
   phone?: string | null;
 }
 
+export interface PortalOrderAddress {
+  name?: string | null;
+  company?: string | null;
+  addressOne?: string | null;
+  addressTwo?: string | null;
+  townCity?: string | null;
+  countyState?: string | null;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+export interface PortalCountry {
+  code: string;
+  name: string;
+}
+
+export interface PortalRegion {
+  countryCode: string;
+  regionCode: string;
+  name: string;
+}
+
 export interface PortalOrderItem {
   id: string;
   invoiceId?: string;
@@ -67,12 +94,21 @@ export interface PortalOrderDetail extends PortalOrderItem {
   discount: number;
   tax: number;
   shipping: number;
+  paymentFee?: number;
+  formattedSubTotal?: string;
+  formattedDiscount?: string;
+  formattedShipping?: string;
+  formattedPaymentFee?: string;
+  formattedTax?: string;
+  billingAddress?: PortalOrderAddress | null;
+  shippingAddress?: PortalOrderAddress | null;
   lineItems: Array<{
     id: string;
     name: string;
     sku?: string | null;
     quantity: number;
     unitPrice: number;
+    formattedUnitPrice?: string;
     total?: number;
     lineTotal?: number;
     formattedTotal?: string;
@@ -86,6 +122,7 @@ export interface PortalOrderDetail extends PortalOrderItem {
     status: string;
     dateShipped?: string | null;
     shippedDate?: string | null;
+    items?: string[];
   }>;
 }
 
@@ -112,10 +149,27 @@ export interface PortalDownload {
 
 export interface PortalSavedMethod {
   id: string;
+  providerAlias?: string | null;
   displayLabel: string;
   expiryFormatted?: string | null;
   isDefault: boolean;
   isExpired: boolean;
+}
+
+export interface PortalVaultProvider {
+  alias: string;
+  displayName: string;
+  iconHtml?: string | null;
+  requiresProviderCustomerId?: boolean;
+}
+
+export interface PortalVaultSetupSession {
+  providerAlias: string;
+  setupSessionId: string;
+  clientSecret?: string | null;
+  redirectUrl?: string | null;
+  providerCustomerId?: string | null;
+  sdkConfig?: Record<string, unknown> | null;
 }
 
 export interface PortalSubscription {
@@ -134,6 +188,61 @@ export interface PortalSubscription {
   nextBillingDate?: string | null;
   currentPeriodEnd?: string | null;
 }
+
+interface StripeCardElementLike {
+  mount(el: HTMLElement): void;
+  destroy(): void;
+}
+
+interface StripeElementsLike {
+  create(type: string, options?: Record<string, unknown>): StripeCardElementLike;
+}
+
+interface StripeClientLike {
+  elements(options?: Record<string, unknown>): StripeElementsLike;
+  confirmCardSetup(
+    clientSecret: string,
+    data?: Record<string, unknown>,
+  ): Promise<{
+    error?: { message?: string };
+    setupIntent?: { id?: string; status?: string };
+  }>;
+}
+
+interface BraintreeDropinLike {
+  requestPaymentMethod(): Promise<{ nonce: string }>;
+  teardown?(): Promise<void>;
+}
+
+interface VaultWindow {
+  Stripe?: (publishableKey: string) => StripeClientLike;
+  braintree?: {
+    dropin?: {
+      create(options: { authorization: string; container: HTMLElement }): Promise<BraintreeDropinLike>;
+    };
+  };
+}
+
+interface PendingVaultStorage {
+  providerAlias: string;
+  setupSessionId: string;
+  providerCustomerId?: string | null;
+  setAsDefault: boolean;
+}
+
+const VAULT_STORAGE_KEY = "merchello:account-vault-setup";
+const STRIPE_JS_URL = "https://js.stripe.com/v3/";
+const BRAINTREE_DROPIN_URL = "https://js.braintreegateway.com/web/dropin/1.43.0/js/dropin.min.js";
+
+const VALID_TABS = new Set<PortalTab>([
+  "orders",
+  "subscriptions",
+  "addresses",
+  "profile",
+  "gift-cards",
+  "downloads",
+  "payment-methods",
+]);
 
 function normalizeSubscriptionStatus(status: number | string): string {
   if (typeof status === "number") {
@@ -166,6 +275,97 @@ export function getSafeTrackingUrl(url: string | null | undefined): string | nul
   return resolveSafeExternalUrl(url);
 }
 
+export function resolveSignInUrl(
+  loginUrl: string,
+  explicitReturnUrl?: string | null,
+  currentLocation?: { pathname: string; search: string; hash: string; origin?: string } | null,
+): string {
+  const safeLoginUrl = resolveSafeUrl(loginUrl, true) ?? "/login";
+  const baseOrigin =
+    currentLocation?.origin && currentLocation.origin !== "null"
+      ? currentLocation.origin
+      : typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+        ? window.location.origin
+        : "https://merchello.local";
+
+  let loginParsed: URL;
+  try {
+    loginParsed = new URL(safeLoginUrl, baseOrigin);
+  } catch {
+    return safeLoginUrl;
+  }
+
+  if (loginParsed.searchParams.has("returnUrl") || loginParsed.searchParams.has("ReturnUrl")) {
+    return safeLoginUrl;
+  }
+
+  let candidateReturn: string | null = null;
+  if (explicitReturnUrl && explicitReturnUrl.trim()) {
+    const safeExplicit = resolveSafeUrl(explicitReturnUrl, true);
+    if (safeExplicit && safeExplicit.startsWith("/")) {
+      candidateReturn = safeExplicit;
+    }
+  } else if (currentLocation) {
+    const pathname = currentLocation.pathname || "/";
+    const search = currentLocation.search || "";
+    const hash = currentLocation.hash || "";
+    const isRootOnly = pathname === "/" && !search && !hash;
+    const isSameAsLoginPath =
+      loginParsed.origin === baseOrigin &&
+      loginParsed.pathname.replace(/\/+$/, "") === pathname.replace(/\/+$/, "");
+    if (!isRootOnly && !isSameAsLoginPath) {
+      candidateReturn = resolveSafeUrl(`${pathname}${search}${hash}`, true);
+    }
+  }
+
+  if (!candidateReturn || !candidateReturn.startsWith("/")) {
+    return safeLoginUrl;
+  }
+
+  loginParsed.searchParams.set("returnUrl", candidateReturn);
+  if (safeLoginUrl.startsWith("/")) {
+    return `${loginParsed.pathname}${loginParsed.search}${loginParsed.hash}`;
+  }
+  return loginParsed.toString();
+}
+
+function formatAddressLines(addr: PortalOrderAddress | PortalAddress | null | undefined): string[] {
+  if (!addr) return [];
+  const lines: string[] = [];
+  if (addr.name?.trim()) lines.push(addr.name.trim());
+  if (addr.company?.trim()) lines.push(addr.company.trim());
+  if (addr.addressOne?.trim()) lines.push(addr.addressOne.trim());
+  if (addr.addressTwo?.trim()) lines.push(addr.addressTwo.trim());
+  const cityRegionPostal = [addr.townCity, addr.countyState || addr.regionCode, addr.postalCode]
+    .map((v) => v?.trim())
+    .filter(Boolean)
+    .join(", ");
+  if (cityRegionPostal) lines.push(cityRegionPostal);
+  const country = addr.country?.trim() || addr.countryCode?.trim();
+  if (country) lines.push(country);
+  if (addr.phone?.trim()) lines.push(addr.phone.trim());
+  return lines;
+}
+
+function extractDownloadFileName(contentDisposition: string | null, fallback: string): string {
+  if (!contentDisposition) return fallback;
+  const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i.exec(contentDisposition);
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].trim()).replace(/[/\\]/g, "_");
+      if (decoded) return decoded;
+    } catch {
+      // Fall through to plain filename
+    }
+  }
+  const plainMatch = /filename\s*=\s*"?([^";\r\n]+)"?/i.exec(contentDisposition);
+  if (plainMatch?.[1]) {
+    const cleaned = plainMatch[1].trim().replace(/[/\\]/g, "_");
+    if (cleaned) return cleaned;
+  }
+  return fallback;
+}
+
 type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
 
 export class MerchelloAccountPortalElement extends LitElement {
@@ -175,11 +375,20 @@ export class MerchelloAccountPortalElement extends LitElement {
   @property({ type: String, attribute: "login-url" })
   public loginUrl = "/login";
 
+  @property({ type: String, attribute: "return-url" })
+  public returnUrl = "";
+
+  @property({ type: String, attribute: "logout-redirect-url" })
+  public logoutRedirectUrl = "";
+
   @property({ type: String, attribute: "checkout-url" })
   public checkoutUrl = "";
 
   @property({ type: String, attribute: "store-key" })
   public storeKey = "";
+
+  @property({ type: Number, attribute: "orders-page-size" })
+  public ordersPageSize = 20;
 
   @property({ type: String })
   public credentials: RequestCredentials = "same-origin";
@@ -194,36 +403,71 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _errorMessage = "";
   @state() private _busyAction: string | null = null;
   @state() private _confirmCancelSubscriptionId: string | null = null;
+  @state() private _confirmDeletePaymentMethodId: string | null = null;
   @state() private _profile: PortalProfile | null = null;
   @state() private _orders: PortalOrderItem[] = [];
+  @state() private _ordersPage = 1;
+  @state() private _totalOrders = 0;
+  @state() private _loadingMoreOrders = false;
   @state() private _selectedOrder: PortalOrderDetail | null = null;
   @state() private _addresses: PortalAddress[] = [];
+  @state() private _countries: PortalCountry[] = [];
+  @state() private _regions: PortalRegion[] = [];
+  @state() private _loadingRegions = false;
   @state() private _giftCards: PortalGiftCard[] = [];
   @state() private _downloads: PortalDownload[] = [];
   @state() private _paymentMethods: PortalSavedMethod[] = [];
+  @state() private _vaultProviders: PortalVaultProvider[] = [];
   @state() private _subscriptions: PortalSubscription[] = [];
   @state() private _strings: Record<string, string> = {};
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private _loadedLocalizationCulture: string | null = null;
   private _localizationPromise: Promise<void> | null = null;
+  private _countriesLoaded = false;
+  private _regionsCache = new Map<string, PortalRegion[]>();
+  private _regionsRequestId = 0;
 
   // Profile edit fields
   @state() private _firstName = "";
   @state() private _lastName = "";
   @state() private _acceptsMarketing = false;
 
+  // Password change fields
+  @state() private _currentPassword = "";
+  @state() private _newPassword = "";
+  @state() private _confirmNewPassword = "";
+  @state() private _passwordErrors: string[] = [];
+
   // Address form fields (create or edit)
   @state() private _showAddAddress = false;
   @state() private _editingAddressId: string | null = null;
   @state() private _addrLabel = "";
   @state() private _addrName = "";
+  @state() private _addrCompany = "";
   @state() private _addrLine1 = "";
+  @state() private _addrLine2 = "";
   @state() private _addrCity = "";
+  @state() private _addrCountyState = "";
+  @state() private _addrRegionCode = "";
   @state() private _addrPostal = "";
   @state() private _addrCountryName = "United States";
   @state() private _addrCountry = "US";
+  @state() private _addrPhone = "";
   @state() private _addrDefault = true;
+
+  // Saved payment method setup fields
+  @state() private _showAddPaymentMethod = false;
+  @state() private _selectedVaultProvider = "";
+  @state() private _vaultSetAsDefault = false;
+  @state() private _vaultSetupSession: PortalVaultSetupSession | null = null;
+  @state() private _vaultSdkMode: "none" | "stripe" | "braintree" | "custom" = "none";
+  @state() private _vaultSdkLoading = false;
+  @state() private _vaultCustomToken = "";
+
+  private _stripeClient: StripeClientLike | null = null;
+  private _stripeCardElement: StripeCardElementLike | null = null;
+  private _braintreeDropin: BraintreeDropinLike | null = null;
 
   private _refreshRequestId = 0;
   private _refreshAbortController: AbortController | null = null;
@@ -232,6 +476,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this._applyInitialTabFromUrl();
     void this.refresh();
   }
 
@@ -241,6 +486,8 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._refreshAbortController = null;
     this._orderDetailAbortController?.abort();
     this._orderDetailAbortController = null;
+    this._teardownVaultSdk();
+    this._clearPasswordFields();
   }
 
   protected override updated(changedProperties: PropertyValues): void {
@@ -248,6 +495,19 @@ export class MerchelloAccountPortalElement extends LitElement {
     if (changedProperties.has("culture")) {
       this._dir = resolveWidgetDirection(this.culture);
       void this._ensureLocalizationLoaded();
+    }
+  }
+
+  private _applyInitialTabFromUrl(): void {
+    if (typeof window === "undefined") return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab")?.trim().toLowerCase() as PortalTab | undefined;
+      if (tabParam && VALID_TABS.has(tabParam)) {
+        this._activeTab = tabParam;
+      }
+    } catch {
+      // Ignore malformed query string
     }
   }
 
@@ -261,6 +521,14 @@ export class MerchelloAccountPortalElement extends LitElement {
       return `${base.replace(/\/account$/i, "/storefront")}${path}`;
     }
     return `/api/merchello/storefront${path}`;
+  }
+
+  private _checkoutApiUrl(path: string): string {
+    const base = this.apiBase.replace(/\/+$/, "");
+    if (/\/account$/i.test(base)) {
+      return `${base.replace(/\/account$/i, "/checkout")}${path}`;
+    }
+    return `/api/merchello/checkout${path}`;
   }
 
   private _t(key: string, fallback: string, ...args: Array<string | number>): string {
@@ -347,6 +615,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._localizationPromise = null;
     }
   }
+
   private _resolveCheckoutUrl(): string {
     return resolveCheckoutUrl(this.checkoutUrl);
   }
@@ -359,24 +628,44 @@ export class MerchelloAccountPortalElement extends LitElement {
     return `${this.apiBase.replace(/\/+$/, "")}${path}`;
   }
 
-  private _handleUnauthorized(res: Response): boolean {
-    if (res.status !== 401) {
-      return false;
-    }
+  private _clearPasswordFields(): void {
+    this._currentPassword = "";
+    this._newPassword = "";
+    this._confirmNewPassword = "";
+    this._passwordErrors = [];
+  }
+
+  private _clearAuthenticatedState(preserveStatus = false): void {
     this._unauthenticated = true;
     this._profile = null;
     this._orders = [];
+    this._ordersPage = 1;
+    this._totalOrders = 0;
+    this._loadingMoreOrders = false;
     this._selectedOrder = null;
     this._addresses = [];
     this._giftCards = [];
     this._downloads = [];
     this._paymentMethods = [];
+    this._vaultProviders = [];
     this._subscriptions = [];
     this._confirmCancelSubscriptionId = null;
+    this._confirmDeletePaymentMethodId = null;
     this._showAddAddress = false;
     this._resetAddressForm();
+    this._closeAddPaymentMethod();
+    this._clearPasswordFields();
     this._errorMessage = "";
-    this._statusMessage = "";
+    if (!preserveStatus) {
+      this._statusMessage = "";
+    }
+  }
+
+  private _handleUnauthorized(res: Response): boolean {
+    if (res.status !== 401) {
+      return false;
+    }
+    this._clearAuthenticatedState(false);
     return true;
   }
 
@@ -415,13 +704,18 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._acceptsMarketing = profile.acceptsMarketing;
 
       await Promise.all([
-        this._loadOrders(controller.signal, requestId),
+        this._loadOrders(controller.signal, requestId, 1, false),
         this._loadSubscriptions(controller.signal, requestId),
         this._loadAddresses(controller.signal, requestId),
         this._loadGiftCards(controller.signal, requestId),
         this._loadDownloads(controller.signal, requestId),
         this._loadPaymentMethods(controller.signal, requestId),
+        this._loadVaultProviders(controller.signal, requestId),
       ]);
+
+      if (requestId === this._refreshRequestId && !controller.signal.aborted && !this._unauthenticated) {
+        await this._handlePendingVaultReturn();
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
@@ -436,17 +730,71 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
-  private async _loadOrders(signal?: AbortSignal, requestId?: number): Promise<void> {
+  private _getOrdersPageSize(): number {
+    const raw = Number(this.ordersPageSize);
+    if (!Number.isFinite(raw) || raw < 1) return 20;
+    return Math.min(100, Math.floor(raw));
+  }
+
+  private async _loadOrders(
+    signal?: AbortSignal,
+    requestId?: number,
+    page = 1,
+    append = false,
+  ): Promise<void> {
+    const pageSize = this._getOrdersPageSize();
     const res = await fetch(
-      this._url("/orders?page=1&pageSize=25"),
+      this._url(`/orders?page=${page}&pageSize=${pageSize}`),
       this._buildRequestInit(signal ? { signal } : {}),
     );
     if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
     if (this._handleUnauthorized(res)) return;
     if (res.ok) {
-      const data = (await res.json()) as { orders?: PortalOrderItem[]; items?: PortalOrderItem[] };
+      const data = (await res.json()) as {
+        orders?: PortalOrderItem[];
+        items?: PortalOrderItem[];
+        totalOrders?: number;
+        page?: number;
+      };
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
-      this._orders = data.orders ?? data.items ?? [];
+      const incoming = data.orders ?? data.items ?? [];
+      if (append) {
+        const seen = new Set(this._orders.map((o) => o.id ?? o.invoiceId ?? ""));
+        const deduped = incoming.filter((o) => {
+          const key = o.id ?? o.invoiceId ?? "";
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        this._orders = [...this._orders, ...deduped];
+      } else {
+        this._orders = incoming;
+      }
+      this._ordersPage = typeof data.page === "number" && data.page >= 1 ? data.page : page;
+      this._totalOrders =
+        typeof data.totalOrders === "number" && data.totalOrders >= this._orders.length
+          ? data.totalOrders
+          : this._orders.length;
+    }
+  }
+
+  private async _loadMoreOrders(): Promise<void> {
+    if (this._loadingMoreOrders || this._busyAction || this._orders.length >= this._totalOrders) {
+      return;
+    }
+    const requestId = this._refreshRequestId;
+    this._loadingMoreOrders = true;
+    this._errorMessage = "";
+    try {
+      await this._loadOrders(undefined, requestId, this._ordersPage + 1, true);
+    } catch {
+      if (requestId === this._refreshRequestId) {
+        this._errorMessage = this._t("account.loadNetworkError", "Network error loading your account.");
+      }
+    } finally {
+      if (requestId === this._refreshRequestId) {
+        this._loadingMoreOrders = false;
+      }
     }
   }
 
@@ -484,6 +832,52 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (requestId === this._orderDetailRequestId) {
         this._errorMessage = this._t("account.loadOrderDetailNetworkError", "Network error loading order details.");
       }
+    }
+  }
+
+  private async _downloadInvoicePdf(invoiceId: string, invoiceNumber?: string): Promise<void> {
+    if (!invoiceId || this._busyAction) return;
+    this._busyAction = `invoice-pdf:${invoiceId}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url(`/orders/${encodeURIComponent(invoiceId)}/invoice-pdf`),
+        this._buildRequestInit(),
+      );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.downloadInvoiceError", "Unable to download invoice PDF.");
+        return;
+      }
+
+      const blob = await res.blob();
+      const fallbackName = `Invoice-${(invoiceNumber || invoiceId).replace(/[^a-zA-Z0-9._-]/g, "_")}.pdf`;
+      const fileName = extractDownloadFileName(res.headers.get("content-disposition"), fallbackName);
+
+      if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = objectUrl;
+        anchor.download = fileName;
+        anchor.rel = "noopener";
+        anchor.setAttribute("data-router-slot", "disabled");
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => {
+          URL.revokeObjectURL(objectUrl);
+        }, 1000);
+      }
+    } catch {
+      this._errorMessage = this._t("account.downloadInvoiceNetworkError", "Network error downloading invoice PDF.");
+    } finally {
+      this._busyAction = null;
     }
   }
 
@@ -538,6 +932,142 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
+  private async _ensureCountriesLoaded(): Promise<void> {
+    if (this._countriesLoaded && this._countries.length > 0) {
+      return;
+    }
+    try {
+      const res = await fetch(this._checkoutApiUrl("/billing/countries"), this._buildRequestInit());
+      if (res.ok) {
+        const raw = (await res.json().catch(() => null)) as PortalCountry[] | { countries?: PortalCountry[] } | null;
+        const parsed = Array.isArray(raw) ? raw : Array.isArray(raw?.countries) ? raw.countries : [];
+        if (parsed.length > 0) {
+          this._countries = parsed
+            .filter((c) => Boolean(c?.code && c?.name))
+            .map((c) => ({ code: c.code.trim().toUpperCase(), name: c.name.trim() }));
+          this._countriesLoaded = true;
+          this._syncSelectedCountryName();
+          return;
+        }
+      }
+
+      const fallbackRes = await fetch(this._storefrontApiUrl("/shipping/countries"), this._buildRequestInit());
+      if (fallbackRes.ok) {
+        const raw = (await fallbackRes.json().catch(() => null)) as
+          | PortalCountry[]
+          | { countries?: PortalCountry[] }
+          | null;
+        const parsed = Array.isArray(raw) ? raw : Array.isArray(raw?.countries) ? raw.countries : [];
+        if (parsed.length > 0) {
+          this._countries = parsed
+            .filter((c) => Boolean(c?.code && c?.name))
+            .map((c) => ({ code: c.code.trim().toUpperCase(), name: c.name.trim() }));
+          this._countriesLoaded = true;
+          this._syncSelectedCountryName();
+        }
+      }
+    } catch {
+      // Gracefully fall back to current country option when country catalog is unreachable
+    }
+  }
+
+  private _syncSelectedCountryName(): void {
+    const code = this._addrCountry.trim().toUpperCase();
+    const match = this._countries.find((c) => c.code === code);
+    if (match) {
+      this._addrCountryName = match.name;
+    }
+  }
+
+  private async _loadRegionsForCountry(countryCode: string): Promise<void> {
+    const normalized = countryCode.trim().toUpperCase();
+    const reqId = ++this._regionsRequestId;
+    if (!normalized) {
+      this._regions = [];
+      this._loadingRegions = false;
+      return;
+    }
+
+    const cached = this._regionsCache.get(normalized);
+    if (cached) {
+      this._regions = cached;
+      this._loadingRegions = false;
+      this._reconcileSelectedRegion(cached);
+      return;
+    }
+
+    this._loadingRegions = true;
+    try {
+      let regions: PortalRegion[] = [];
+      const res = await fetch(
+        this._checkoutApiUrl(`/billing/regions/${encodeURIComponent(normalized)}`),
+        this._buildRequestInit(),
+      );
+      if (reqId !== this._regionsRequestId) return;
+      if (res.ok) {
+        const raw = (await res.json().catch(() => null)) as PortalRegion[] | { regions?: PortalRegion[] } | null;
+        const parsed = Array.isArray(raw) ? raw : Array.isArray(raw?.regions) ? raw.regions : [];
+        regions = parsed
+          .filter((r) => Boolean(r?.regionCode && r?.name))
+          .map((r) => ({
+            countryCode: normalized,
+            regionCode: r.regionCode.trim().toUpperCase(),
+            name: r.name.trim(),
+          }));
+      }
+
+      this._regionsCache.set(normalized, regions);
+      this._regions = regions;
+      this._reconcileSelectedRegion(regions);
+    } catch {
+      if (reqId === this._regionsRequestId) {
+        this._regions = [];
+      }
+    } finally {
+      if (reqId === this._regionsRequestId) {
+        this._loadingRegions = false;
+      }
+    }
+  }
+
+  private _reconcileSelectedRegion(regions: PortalRegion[]): void {
+    if (regions.length === 0) return;
+    const code = this._addrRegionCode.trim().toUpperCase();
+    if (code) {
+      const byCode = regions.find((r) => r.regionCode === code);
+      if (byCode) {
+        this._addrRegionCode = byCode.regionCode;
+        this._addrCountyState = byCode.name;
+        return;
+      }
+    }
+    const name = this._addrCountyState.trim().toLowerCase();
+    if (name) {
+      const byName = regions.find((r) => r.name.toLowerCase() === name || r.regionCode.toLowerCase() === name);
+      if (byName) {
+        this._addrRegionCode = byName.regionCode;
+        this._addrCountyState = byName.name;
+      }
+    }
+  }
+
+  private _handleCountrySelectChange(code: string): void {
+    const normalized = code.trim().toUpperCase();
+    this._addrCountry = normalized;
+    const matched = this._countries.find((c) => c.code === normalized);
+    this._addrCountryName = matched?.name ?? normalized;
+    this._addrRegionCode = "";
+    this._addrCountyState = "";
+    void this._loadRegionsForCountry(normalized);
+  }
+
+  private _handleRegionSelectChange(regionCode: string): void {
+    const normalized = regionCode.trim().toUpperCase();
+    this._addrRegionCode = normalized;
+    const matched = this._regions.find((r) => r.regionCode === normalized);
+    this._addrCountyState = matched?.name ?? "";
+  }
+
   private async _loadGiftCards(signal?: AbortSignal, requestId?: number): Promise<void> {
     const res = await fetch(
       this._url("/gift-cards"),
@@ -577,6 +1107,532 @@ export class MerchelloAccountPortalElement extends LitElement {
       const data = (await res.json()) as PortalSavedMethod[];
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
       this._paymentMethods = data;
+    }
+  }
+
+  private async _loadVaultProviders(signal?: AbortSignal, requestId?: number): Promise<void> {
+    try {
+      const res = await fetch(
+        this._storefrontApiUrl("/payment-methods/providers"),
+        this._buildRequestInit(signal ? { signal } : {}),
+      );
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      if (this._handleUnauthorized(res)) return;
+      if (res.ok) {
+        const raw = (await res.json().catch(() => [])) as PortalVaultProvider[];
+        if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+        this._vaultProviders = Array.isArray(raw) ? raw.filter((p) => Boolean(p?.alias)) : [];
+        if (
+          this._vaultProviders.length > 0 &&
+          !this._vaultProviders.some((p) => p.alias === this._selectedVaultProvider)
+        ) {
+          this._selectedVaultProvider = this._vaultProviders[0].alias;
+        }
+      }
+    } catch {
+      // Non-critical: portal still shows existing saved methods if providers endpoint is unreachable
+    }
+  }
+
+  private _teardownVaultSdk(): void {
+    try {
+      this._stripeCardElement?.destroy();
+    } catch {
+      // Ignore SDK teardown errors
+    }
+    this._stripeCardElement = null;
+    this._stripeClient = null;
+
+    if (this._braintreeDropin) {
+      const dropin = this._braintreeDropin;
+      this._braintreeDropin = null;
+      void dropin.teardown?.().catch(() => {});
+    }
+  }
+
+  private _closeAddPaymentMethod(): void {
+    this._teardownVaultSdk();
+    this._showAddPaymentMethod = false;
+    this._vaultSetupSession = null;
+    this._vaultSdkMode = "none";
+    this._vaultSdkLoading = false;
+    this._vaultCustomToken = "";
+  }
+
+  private _openAddPaymentMethod(): void {
+    this._teardownVaultSdk();
+    this._vaultSetupSession = null;
+    this._vaultSdkMode = "none";
+    this._vaultSdkLoading = false;
+    this._vaultCustomToken = "";
+    this._vaultSetAsDefault = this._paymentMethods.length === 0;
+    if (!this._selectedVaultProvider && this._vaultProviders.length > 0) {
+      this._selectedVaultProvider = this._vaultProviders[0].alias;
+    }
+    this._showAddPaymentMethod = true;
+    this._errorMessage = "";
+    this._statusMessage = "";
+  }
+
+  private _buildVaultReturnUrls(providerAlias: string, setAsDefault: boolean): { returnUrl: string; cancelUrl: string } {
+    if (typeof window === "undefined" || !window.location?.href) {
+      return {
+        returnUrl: `/account?tab=payment-methods&merchelloVaultAction=confirm&merchelloVaultProvider=${encodeURIComponent(providerAlias)}&merchelloVaultDefault=${setAsDefault ? "1" : "0"}`,
+        cancelUrl: `/account?tab=payment-methods&merchelloVaultAction=cancel&merchelloVaultProvider=${encodeURIComponent(providerAlias)}`,
+      };
+    }
+
+    const base = new URL(window.location.href);
+    const cleanParams = [
+      "merchelloVaultAction",
+      "merchelloVaultProvider",
+      "merchelloVaultDefault",
+      "approval_token_id",
+      "setup_intent",
+      "setup_intent_client_secret",
+      "redirect_status",
+    ];
+    for (const key of cleanParams) {
+      base.searchParams.delete(key);
+    }
+
+    const ret = new URL(base.toString());
+    ret.searchParams.set("tab", "payment-methods");
+    ret.searchParams.set("merchelloVaultAction", "confirm");
+    ret.searchParams.set("merchelloVaultProvider", providerAlias);
+    ret.searchParams.set("merchelloVaultDefault", setAsDefault ? "1" : "0");
+
+    const cancel = new URL(base.toString());
+    cancel.searchParams.set("tab", "payment-methods");
+    cancel.searchParams.set("merchelloVaultAction", "cancel");
+    cancel.searchParams.set("merchelloVaultProvider", providerAlias);
+
+    return { returnUrl: ret.toString(), cancelUrl: cancel.toString() };
+  }
+
+  private _writePendingVaultStorage(data: PendingVaultStorage): void {
+    try {
+      window.sessionStorage?.setItem(VAULT_STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore storage restrictions (e.g. private browsing / sandboxed iframes)
+    }
+  }
+
+  private _readAndClearPendingVaultStorage(): PendingVaultStorage | null {
+    try {
+      const raw = window.sessionStorage?.getItem(VAULT_STORAGE_KEY);
+      window.sessionStorage?.removeItem(VAULT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<PendingVaultStorage>;
+      if (parsed && typeof parsed.providerAlias === "string" && typeof parsed.setupSessionId === "string") {
+        return {
+          providerAlias: parsed.providerAlias,
+          setupSessionId: parsed.setupSessionId,
+          providerCustomerId: typeof parsed.providerCustomerId === "string" ? parsed.providerCustomerId : null,
+          setAsDefault: Boolean(parsed.setAsDefault),
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  }
+
+  private async _handlePendingVaultReturn(): Promise<void> {
+    if (typeof window === "undefined" || !window.location?.search) return;
+    let url: URL;
+    try {
+      url = new URL(window.location.href);
+    } catch {
+      return;
+    }
+
+    const action = url.searchParams.get("merchelloVaultAction")?.trim().toLowerCase();
+    if (action !== "confirm" && action !== "cancel") {
+      return;
+    }
+
+    const stored = this._readAndClearPendingVaultStorage();
+    const providerAlias = url.searchParams.get("merchelloVaultProvider")?.trim() || stored?.providerAlias || "";
+    const setupSessionId =
+      url.searchParams.get("approval_token_id")?.trim() ||
+      url.searchParams.get("setup_intent")?.trim() ||
+      url.searchParams.get("setupSessionId")?.trim() ||
+      stored?.setupSessionId ||
+      "";
+    const setAsDefault =
+      url.searchParams.get("merchelloVaultDefault") === "1" || Boolean(stored?.setAsDefault);
+
+    // Strip transient vault return parameters from the address bar cleanly
+    for (const key of [
+      "merchelloVaultAction",
+      "merchelloVaultProvider",
+      "merchelloVaultDefault",
+      "approval_token_id",
+      "setup_intent",
+      "setup_intent_client_secret",
+      "redirect_status",
+    ]) {
+      url.searchParams.delete(key);
+    }
+    try {
+      window.history?.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Ignore history API errors
+    }
+
+    this._activeTab = "payment-methods";
+
+    if (action === "cancel") {
+      this._statusMessage = this._t("account.paymentMethodSetupCancelled", "Payment method setup was cancelled.");
+      return;
+    }
+
+    if (!providerAlias || !setupSessionId) {
+      this._errorMessage = this._t("account.paymentMethodConfirmError", "Unable to save payment method.");
+      return;
+    }
+
+    await this._confirmVaultSetup({
+      providerAlias,
+      setupSessionId,
+      providerCustomerId: stored?.providerCustomerId ?? null,
+      setAsDefault,
+    });
+  }
+
+  private async _startVaultSetup(e?: Event): Promise<void> {
+    e?.preventDefault();
+    const providerAlias = this._selectedVaultProvider.trim();
+    if (!providerAlias || this._busyAction) return;
+
+    this._busyAction = `vault-setup:${providerAlias}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    this._teardownVaultSdk();
+
+    try {
+      const { returnUrl, cancelUrl } = this._buildVaultReturnUrls(providerAlias, this._vaultSetAsDefault);
+      const res = await fetch(
+        this._storefrontApiUrl("/payment-methods/setup"),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            providerAlias,
+            returnUrl,
+            cancelUrl,
+          }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        errorMessage?: string;
+        error?: string;
+        setupSessionId?: string | null;
+        clientSecret?: string | null;
+        redirectUrl?: string | null;
+        providerCustomerId?: string | null;
+        sdkConfig?: Record<string, unknown> | null;
+      };
+      if (!res.ok || !data.success || !data.setupSessionId) {
+        this._errorMessage =
+          data.errorMessage ??
+          data.error ??
+          this._t("account.paymentMethodSetupError", "Unable to start payment method setup.");
+        return;
+      }
+
+      const session: PortalVaultSetupSession = {
+        providerAlias,
+        setupSessionId: data.setupSessionId,
+        clientSecret: data.clientSecret ?? null,
+        redirectUrl: data.redirectUrl ?? null,
+        providerCustomerId: data.providerCustomerId ?? null,
+        sdkConfig: data.sdkConfig ?? null,
+      };
+
+      // Redirect-based vault flow (e.g. PayPal approval URL)
+      if (session.redirectUrl) {
+        const safeRedirect = resolveSafeExternalUrl(session.redirectUrl);
+        if (!safeRedirect) {
+          this._errorMessage = this._t("account.paymentMethodSetupError", "Unable to start payment method setup.");
+          return;
+        }
+        this._writePendingVaultStorage({
+          providerAlias: session.providerAlias,
+          setupSessionId: session.setupSessionId,
+          providerCustomerId: session.providerCustomerId,
+          setAsDefault: this._vaultSetAsDefault,
+        });
+        window.location.assign(safeRedirect);
+        return;
+      }
+
+      this._vaultSetupSession = session;
+      const sdkConfig = session.sdkConfig ?? {};
+      const publishableKey = typeof sdkConfig.publishableKey === "string" ? sdkConfig.publishableKey.trim() : "";
+      const clientToken =
+        (typeof sdkConfig.clientToken === "string" ? sdkConfig.clientToken.trim() : "") ||
+        (providerAlias.toLowerCase() === "braintree" ? (session.clientSecret ?? "").trim() : "");
+
+      if (providerAlias.toLowerCase() === "stripe" && publishableKey && session.clientSecret) {
+        this._vaultSdkMode = "stripe";
+        this._vaultSdkLoading = true;
+        await this.updateComplete;
+        await this._mountStripeVaultForm(publishableKey);
+      } else if (providerAlias.toLowerCase() === "braintree" && clientToken) {
+        this._vaultSdkMode = "braintree";
+        this._vaultSdkLoading = true;
+        await this.updateComplete;
+        await this._mountBraintreeVaultForm(clientToken);
+      } else {
+        this._vaultSdkMode = "custom";
+        dispatchMerchelloEvent(MERCHELLO_EVENTS.VAULT_SETUP_READY, {
+          providerAlias: session.providerAlias,
+          setupSessionId: session.setupSessionId,
+          clientSecret: session.clientSecret,
+          providerCustomerId: session.providerCustomerId,
+          sdkConfig: session.sdkConfig,
+          setAsDefault: this._vaultSetAsDefault,
+        });
+      }
+    } catch {
+      this._errorMessage = this._t(
+        "account.paymentMethodSetupNetworkError",
+        "Network error starting payment method setup.",
+      );
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _mountStripeVaultForm(publishableKey: string): Promise<void> {
+    try {
+      const win = window as unknown as VaultWindow;
+      if (!win.Stripe) {
+        await loadExternalScript(STRIPE_JS_URL);
+      }
+      if (!win.Stripe) {
+        throw new Error("Stripe.js failed to initialize.");
+      }
+      await this.updateComplete;
+      const container = this.renderRoot.querySelector<HTMLElement>("#merchello-vault-mount");
+      if (!container) {
+        throw new Error("Payment form container unavailable.");
+      }
+      const stripe = win.Stripe(publishableKey);
+      const elements = stripe.elements();
+      const card = elements.create("card");
+      card.mount(container);
+      this._stripeClient = stripe;
+      this._stripeCardElement = card;
+    } catch {
+      this._errorMessage = this._t("account.paymentFormLoadError", "Unable to load payment form.");
+      this._vaultSdkMode = "custom";
+    } finally {
+      this._vaultSdkLoading = false;
+    }
+  }
+
+  private async _mountBraintreeVaultForm(clientToken: string): Promise<void> {
+    try {
+      const win = window as unknown as VaultWindow;
+      if (!win.braintree?.dropin) {
+        await loadExternalScript(BRAINTREE_DROPIN_URL);
+      }
+      if (!win.braintree?.dropin) {
+        throw new Error("Braintree Drop-in failed to initialize.");
+      }
+      await this.updateComplete;
+      const container = this.renderRoot.querySelector<HTMLElement>("#merchello-vault-mount");
+      if (!container) {
+        throw new Error("Payment form container unavailable.");
+      }
+      this._braintreeDropin = await win.braintree.dropin.create({
+        authorization: clientToken,
+        container,
+      });
+    } catch {
+      this._errorMessage = this._t("account.paymentFormLoadError", "Unable to load payment form.");
+      this._vaultSdkMode = "custom";
+    } finally {
+      this._vaultSdkLoading = false;
+    }
+  }
+
+  private async _submitVaultConfirm(e: Event): Promise<void> {
+    e.preventDefault();
+    const session = this._vaultSetupSession;
+    if (!session || this._busyAction) return;
+
+    this._busyAction = `vault-confirm:${session.providerAlias}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+
+    try {
+      let paymentMethodToken: string | undefined = this._vaultCustomToken.trim() || undefined;
+      let setupSessionId = session.setupSessionId;
+
+      if (this._vaultSdkMode === "stripe" && this._stripeClient && this._stripeCardElement && session.clientSecret) {
+        const result = await this._stripeClient.confirmCardSetup(session.clientSecret, {
+          payment_method: {
+            card: this._stripeCardElement,
+            billing_details: {
+              email: this._profile?.email || undefined,
+              name: [this._profile?.firstName, this._profile?.lastName].filter(Boolean).join(" ") || undefined,
+            },
+          },
+        });
+        if (result.error) {
+          this._errorMessage =
+            result.error.message ?? this._t("account.paymentMethodConfirmError", "Unable to save payment method.");
+          return;
+        }
+        if (result.setupIntent?.id) {
+          setupSessionId = result.setupIntent.id;
+        }
+      } else if (this._vaultSdkMode === "braintree" && this._braintreeDropin) {
+        const payload = await this._braintreeDropin.requestPaymentMethod();
+        paymentMethodToken = payload.nonce;
+      }
+
+      await this._confirmVaultSetup({
+        providerAlias: session.providerAlias,
+        setupSessionId,
+        paymentMethodToken,
+        providerCustomerId: session.providerCustomerId,
+        setAsDefault: this._vaultSetAsDefault,
+      });
+    } catch (err) {
+      this._errorMessage =
+        err instanceof Error && err.message
+          ? err.message
+          : this._t("account.paymentMethodConfirmError", "Unable to save payment method.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _confirmVaultSetup(params: {
+    providerAlias: string;
+    setupSessionId: string;
+    paymentMethodToken?: string;
+    providerCustomerId?: string | null;
+    setAsDefault: boolean;
+  }): Promise<boolean> {
+    try {
+      const res = await fetch(
+        this._storefrontApiUrl("/payment-methods/confirm"),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            providerAlias: params.providerAlias,
+            setupSessionId: params.setupSessionId,
+            paymentMethodToken: params.paymentMethodToken,
+            providerCustomerId: params.providerCustomerId ?? undefined,
+            setAsDefault: params.setAsDefault,
+          }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) {
+        return false;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.success) {
+        this._errorMessage =
+          data.error ?? data.message ?? this._t("account.paymentMethodConfirmError", "Unable to save payment method.");
+        return false;
+      }
+
+      this._closeAddPaymentMethod();
+      this._statusMessage = this._t("account.paymentMethodSaved", "Payment method saved.");
+      await this._loadPaymentMethods();
+      return true;
+    } catch {
+      this._errorMessage = this._t(
+        "account.paymentMethodConfirmNetworkError",
+        "Network error saving payment method.",
+      );
+      return false;
+    }
+  }
+
+  private async _setDefaultPaymentMethod(id: string): Promise<void> {
+    if (!id || this._busyAction) return;
+    this._busyAction = `default-payment-method:${id}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    this._confirmDeletePaymentMethodId = null;
+    try {
+      const res = await fetch(
+        this._storefrontApiUrl(`/payment-methods/${encodeURIComponent(id)}/set-default`),
+        this._buildRequestInit({ method: "POST" }),
+      );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ??
+          errData.message ??
+          this._t("account.defaultPaymentMethodError", "Unable to set default payment method.");
+        return;
+      }
+      this._statusMessage = this._t("account.defaultPaymentMethodUpdated", "Default payment method updated.");
+      await this._loadPaymentMethods();
+    } catch {
+      this._statusMessage = "";
+      this._errorMessage = this._t(
+        "account.defaultPaymentMethodNetworkError",
+        "Network error updating default payment method.",
+      );
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _deletePaymentMethod(id: string): Promise<void> {
+    if (!id || this._busyAction) return;
+    this._busyAction = `delete-payment-method:${id}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._storefrontApiUrl(`/payment-methods/${encodeURIComponent(id)}`),
+        this._buildRequestInit({ method: "DELETE" }),
+      );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ??
+          errData.message ??
+          this._t("account.paymentMethodDeleteError", "Unable to remove payment method.");
+        return;
+      }
+      this._confirmDeletePaymentMethodId = null;
+      this._statusMessage = this._t("account.paymentMethodDeleted", "Payment method removed.");
+      await this._loadPaymentMethods();
+    } catch {
+      this._statusMessage = "";
+      this._errorMessage = this._t(
+        "account.paymentMethodDeleteNetworkError",
+        "Network error removing payment method.",
+      );
+    } finally {
+      this._busyAction = null;
     }
   }
 
@@ -676,6 +1732,110 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
+  private async _handleSignOut(): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = "sign-out";
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url("/sign-out"),
+        this._buildRequestInit({ method: "POST" }),
+      );
+      if (res.status !== 401 && !res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.signOutError", "Unable to sign out right now.");
+        return;
+      }
+
+      this._clearAuthenticatedState(true);
+      this._statusMessage = this._t("account.signedOut", "You have been signed out.");
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+        source: "account-portal",
+        action: "sign-out",
+      });
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.SIGNED_OUT, {
+        source: "account-portal",
+      });
+
+      const safeLogoutUrl = resolveSafeUrl(this.logoutRedirectUrl, true);
+      if (safeLogoutUrl) {
+        window.location.assign(safeLogoutUrl);
+      }
+    } catch {
+      this._errorMessage = this._t("account.signOutNetworkError", "Network error signing out.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _changePassword(e: Event): Promise<void> {
+    e.preventDefault();
+    if (this._busyAction) return;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    this._passwordErrors = [];
+
+    if (!this._currentPassword || !this._newPassword) {
+      this._errorMessage = this._t(
+        "account.passwordRequiredError",
+        "Please enter your current password and a new password.",
+      );
+      return;
+    }
+
+    if (this._newPassword !== this._confirmNewPassword) {
+      this._errorMessage = this._t(
+        "account.passwordsDoNotMatch",
+        "New password and confirmation do not match.",
+      );
+      return;
+    }
+
+    this._busyAction = "change-password";
+    try {
+      const res = await fetch(
+        this._url("/change-password"),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            currentPassword: this._currentPassword,
+            newPassword: this._newPassword,
+            confirmPassword: this._confirmNewPassword,
+          }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        errorMessage?: string;
+        error?: string;
+        validationErrors?: string[];
+      };
+      if (!res.ok || !data.success) {
+        this._passwordErrors = Array.isArray(data.validationErrors)
+          ? data.validationErrors.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+          : [];
+        this._errorMessage =
+          data.errorMessage ??
+          data.error ??
+          this._t("account.passwordUpdateError", "Unable to update password.");
+        return;
+      }
+
+      this._clearPasswordFields();
+      this._statusMessage = this._t("account.passwordUpdated", "Password updated successfully.");
+    } catch {
+      this._errorMessage = this._t("account.passwordUpdateNetworkError", "Network error updating password.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
   private async _saveProfile(e: Event): Promise<void> {
     e.preventDefault();
     if (this._busyAction) return;
@@ -725,25 +1885,38 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._editingAddressId = addr.id;
     this._addrLabel = addr.label ?? "";
     this._addrName = addr.name ?? "";
+    this._addrCompany = addr.company ?? "";
     this._addrLine1 = addr.addressOne ?? "";
+    this._addrLine2 = addr.addressTwo ?? "";
     this._addrCity = addr.townCity ?? "";
+    this._addrCountyState = addr.countyState ?? "";
+    this._addrRegionCode = addr.regionCode ?? "";
     this._addrPostal = addr.postalCode ?? "";
-    this._addrCountry = addr.countryCode ?? "US";
-    this._addrCountryName = addr.country ?? addr.countryCode ?? "US";
+    this._addrCountry = (addr.countryCode ?? "US").trim().toUpperCase() || "US";
+    this._addrCountryName = addr.country ?? this._addrCountry;
+    this._addrPhone = addr.phone ?? "";
     this._addrDefault = addr.isDefault;
     this._showAddAddress = true;
+    void this._ensureCountriesLoaded();
+    void this._loadRegionsForCountry(this._addrCountry);
   }
 
   private _resetAddressForm(): void {
     this._editingAddressId = null;
     this._addrLabel = "";
     this._addrName = "";
+    this._addrCompany = "";
     this._addrLine1 = "";
+    this._addrLine2 = "";
     this._addrCity = "";
+    this._addrCountyState = "";
+    this._addrRegionCode = "";
     this._addrPostal = "";
     this._addrCountry = "US";
     this._addrCountryName = "United States";
+    this._addrPhone = "";
     this._addrDefault = true;
+    this._regions = [];
   }
 
   private async _saveAddress(e: Event): Promise<void> {
@@ -754,16 +1927,26 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._statusMessage = "";
     this._errorMessage = "";
     const countryCode = this._addrCountry.trim().toUpperCase() || "US";
-    const country = this._addrCountryName.trim() || countryCode;
+    const matchedCountry = this._countries.find((c) => c.code === countryCode);
+    const country = matchedCountry?.name || this._addrCountryName.trim() || countryCode;
+    const regionCode = this._addrRegionCode.trim().toUpperCase();
+    const matchedRegion = regionCode ? this._regions.find((r) => r.regionCode === regionCode) : undefined;
+    const countyState = matchedRegion?.name || this._addrCountyState.trim();
+
     const basePayload = {
       label: this._addrLabel.trim() || "Home",
       isDefault: this._addrDefault,
       name: this._addrName.trim(),
+      company: this._addrCompany.trim(),
       addressOne: this._addrLine1.trim(),
+      addressTwo: this._addrLine2.trim(),
       townCity: this._addrCity.trim(),
+      countyState,
+      regionCode,
       postalCode: this._addrPostal.trim(),
       country,
       countryCode,
+      phone: this._addrPhone.trim(),
     };
     // Omit addressType on edit so the server partial-update preserves the existing Billing/Shipping/Both type.
     const payload = isEdit ? basePayload : { ...basePayload, addressType: 3 };
@@ -865,9 +2048,14 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
 
     if (this._unauthenticated) {
-      const safeLoginUrl = resolveSafeUrl(this.loginUrl, true) ?? "/login";
+      const signInHref = resolveSignInUrl(
+        this.loginUrl,
+        this.returnUrl,
+        typeof window !== "undefined" ? window.location : null,
+      );
       return html`
         <div class="portal auth-card" part="portal" dir=${this._dir}>
+          ${this._statusMessage ? html`<div role="status" class="banner ok" part="banner">${this._statusMessage}</div>` : nothing}
           <h2>${this._t("account.signInTitle", "Sign in to view your account")}</h2>
           <p class="muted">
             ${this._t(
@@ -875,17 +2063,33 @@ export class MerchelloAccountPortalElement extends LitElement {
               "Track orders, manage saved addresses, view gift card balances, and access downloads.",
             )}
           </p>
-          <a class="btn primary" part="button" href=${safeLoginUrl}>${this._t("account.signInButton", "Sign In")}</a>
+          <a class="btn primary" part="button" href=${signInHref}>${this._t("account.signInButton", "Sign In")}</a>
         </div>
       `;
     }
 
+    const isBusy = Boolean(this._busyAction);
+    const isSigningOut = this._busyAction === "sign-out";
+
     return html`
       <div class="portal" part="portal" dir=${this._dir}>
         <header class="portal-header" part="header">
-          <div>
-            <h2>${this._t("account.title", "My Account")}</h2>
-            ${this._profile ? html`<p class="muted">${this._profile.email}</p>` : nothing}
+          <div class="header-top">
+            <div>
+              <h2>${this._t("account.title", "My Account")}</h2>
+              ${this._profile ? html`<p class="muted">${this._profile.email}</p>` : nothing}
+            </div>
+            <button
+              type="button"
+              class="btn"
+              part="sign-out-button"
+              ?disabled=${isBusy}
+              @click=${() => void this._handleSignOut()}
+            >
+              ${isSigningOut
+                ? this._t("account.signingOut", "Signing out...")
+                : this._t("account.signOut", "Sign Out")}
+            </button>
           </div>
           <nav class="tabs" part="tabs" aria-label=${this._t("account.sectionsAriaLabel", "Account sections")}>
             ${(
@@ -904,9 +2108,14 @@ export class MerchelloAccountPortalElement extends LitElement {
                   type="button"
                   part="tab"
                   class="tab ${this._activeTab === id ? "active" : ""}"
+                  aria-current=${this._activeTab === id ? "page" : "false"}
                   @click=${() => {
+                    if (this._activeTab === "payment-methods" && id !== "payment-methods") {
+                      this._closeAddPaymentMethod();
+                    }
                     this._activeTab = id;
                     this._confirmCancelSubscriptionId = null;
+                    this._confirmDeletePaymentMethodId = null;
                   }}
                 >
                   ${label}
@@ -934,8 +2143,22 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private _renderOrders() {
     const isBusy = Boolean(this._busyAction);
+    const locale = this._resolveCulture() || undefined;
+
     if (this._selectedOrder) {
       const o = this._selectedOrder;
+      const orderId = o.id ?? o.invoiceId ?? "";
+      const isDownloadingPdf = this._busyAction === `invoice-pdf:${orderId}`;
+      const subTotalFormatted = o.formattedSubTotal ?? formatMoney(o.subTotal, o.currencyCode, locale);
+      const discountFormatted = o.formattedDiscount ?? formatMoney(o.discount, o.currencyCode, locale);
+      const shippingFormatted = o.formattedShipping ?? formatMoney(o.shipping, o.currencyCode, locale);
+      const paymentFeeValue = o.paymentFee ?? 0;
+      const paymentFeeFormatted = o.formattedPaymentFee ?? formatMoney(paymentFeeValue, o.currencyCode, locale);
+      const taxFormatted = o.formattedTax ?? formatMoney(o.tax, o.currencyCode, locale);
+      const totalFormatted = o.formattedTotal ?? formatMoney(o.total, o.currencyCode, locale);
+      const billingLines = formatAddressLines(o.billingAddress);
+      const shippingLines = formatAddressLines(o.shippingAddress);
+
       return html`
         <div>
           <button
@@ -949,13 +2172,88 @@ export class MerchelloAccountPortalElement extends LitElement {
           >
             ${this._t("account.backToOrders", "← Back to Orders")}
           </button>
-          <h3>${this._t("account.orderHeading", "Order {0}", o.invoiceNumber)}</h3>
+          <h3 class="detail-heading">${this._t("account.orderHeading", "Order {0}", o.invoiceNumber)}</h3>
           <p class="muted">${this._formatDate(o.dateCreated)} • ${o.paymentStatus} • ${o.fulfillmentStatus}</p>
+
           <ul class="list">
             ${o.lineItems.map(
-              (li) => html`<li><span>${li.quantity} × ${li.name}</span><strong>${li.formattedTotal ?? li.formattedLineTotal ?? ""}</strong></li>`,
+              (li) => html`
+                <li>
+                  <div class="line-item-info">
+                    <span>${li.quantity} × ${li.name}</span>
+                    ${li.sku ? html`<span class="muted small">${this._t("account.skuLabel", "SKU: {0}", li.sku)}</span>` : nothing}
+                  </div>
+                  <strong>${li.formattedTotal ?? li.formattedLineTotal ?? formatMoney(li.total ?? li.lineTotal ?? li.unitPrice * li.quantity, o.currencyCode, locale)}</strong>
+                </li>
+              `,
             )}
           </ul>
+
+          <div class="card order-summary-card">
+            <h4>${this._t("account.orderSummary", "Order Summary")}</h4>
+            <dl class="totals-list">
+              <div class="totals-row">
+                <dt>${this._t("account.subtotal", "Subtotal")}</dt>
+                <dd>${subTotalFormatted}</dd>
+              </div>
+              ${o.discount > 0
+                ? html`
+                    <div class="totals-row discount">
+                      <dt>${this._t("account.discount", "Discount")}</dt>
+                      <dd>-${discountFormatted}</dd>
+                    </div>
+                  `
+                : nothing}
+              <div class="totals-row">
+                <dt>${this._t("account.shipping", "Shipping")}</dt>
+                <dd>${shippingFormatted}</dd>
+              </div>
+              ${paymentFeeValue > 0
+                ? html`
+                    <div class="totals-row">
+                      <dt>${this._t("account.paymentFee", "Payment Fee")}</dt>
+                      <dd>${paymentFeeFormatted}</dd>
+                    </div>
+                  `
+                : nothing}
+              <div class="totals-row">
+                <dt>${this._t("account.tax", "Tax")}</dt>
+                <dd>${taxFormatted}</dd>
+              </div>
+              <div class="totals-row totals-grand">
+                <dt>${this._t("account.total", "Total")}</dt>
+                <dd>${totalFormatted}</dd>
+              </div>
+            </dl>
+          </div>
+
+          ${billingLines.length > 0 || shippingLines.length > 0
+            ? html`
+                <div class="address-grid">
+                  ${billingLines.length > 0
+                    ? html`
+                        <div class="card">
+                          <h4>${this._t("account.billingAddress", "Billing Address")}</h4>
+                          <address class="address-block">
+                            ${billingLines.map((line) => html`<div>${line}</div>`)}
+                          </address>
+                        </div>
+                      `
+                    : nothing}
+                  ${shippingLines.length > 0
+                    ? html`
+                        <div class="card">
+                          <h4>${this._t("account.shippingAddress", "Shipping Address")}</h4>
+                          <address class="address-block">
+                            ${shippingLines.map((line) => html`<div>${line}</div>`)}
+                          </address>
+                        </div>
+                      `
+                    : nothing}
+                </div>
+              `
+            : nothing}
+
           ${o.shipments.length > 0
             ? html`
                 <h4>${this._t("account.shipments", "Shipments")}</h4>
@@ -977,12 +2275,23 @@ export class MerchelloAccountPortalElement extends LitElement {
                 </ul>
               `
             : nothing}
+
           <div class="actions">
+            <button
+              type="button"
+              class="btn"
+              ?disabled=${isBusy}
+              @click=${() => void this._downloadInvoicePdf(orderId, o.invoiceNumber)}
+            >
+              ${isDownloadingPdf
+                ? this._t("account.downloadingInvoice", "Downloading...")
+                : this._t("account.downloadInvoice", "Download Invoice")}
+            </button>
             <button
               type="button"
               class="btn primary"
               ?disabled=${isBusy}
-              @click=${() => void this._handleReorder(o.id ?? o.invoiceId ?? "")}
+              @click=${() => void this._handleReorder(orderId)}
             >
               ${this._t("account.reorderItems", "Reorder Items")}
             </button>
@@ -996,11 +2305,14 @@ export class MerchelloAccountPortalElement extends LitElement {
       return html`<p class="muted">${this._t("account.noOrders", "You haven't placed any orders yet.")}</p>`;
     }
 
+    const hasMoreOrders = this._orders.length < this._totalOrders;
+
     return html`
       <div class="cards">
         ${this._orders.map(
           (o) => {
             const orderId = o.id ?? o.invoiceId ?? "";
+            const isDownloadingPdf = this._busyAction === `invoice-pdf:${orderId}`;
             return html`
               <article class="card">
                 <div class="card-row">
@@ -1016,6 +2328,16 @@ export class MerchelloAccountPortalElement extends LitElement {
                   </button>
                   <button
                     type="button"
+                    class="btn"
+                    ?disabled=${isBusy}
+                    @click=${() => void this._downloadInvoicePdf(orderId, o.invoiceNumber)}
+                  >
+                    ${isDownloadingPdf
+                      ? this._t("account.downloadingInvoice", "Downloading...")
+                      : this._t("account.downloadInvoice", "Download Invoice")}
+                  </button>
+                  <button
+                    type="button"
                     class="btn primary"
                     ?disabled=${isBusy}
                     @click=${() => void this._handleReorder(orderId)}
@@ -1028,11 +2350,48 @@ export class MerchelloAccountPortalElement extends LitElement {
           },
         )}
       </div>
+      ${hasMoreOrders
+        ? html`
+            <div class="pagination-bar">
+              <span class="muted">
+                ${this._t("account.showingOrdersOf", "Showing {0} of {1} orders", this._orders.length, this._totalOrders)}
+              </span>
+              <button
+                type="button"
+                class="btn"
+                ?disabled=${this._loadingMoreOrders || isBusy}
+                @click=${() => void this._loadMoreOrders()}
+              >
+                ${this._loadingMoreOrders
+                  ? this._t("account.loadingMore", "Loading...")
+                  : this._t("account.loadMoreOrders", "Load more orders")}
+              </button>
+            </div>
+          `
+        : nothing}
     `;
   }
 
   private _renderAddresses() {
     const isBusy = Boolean(this._busyAction);
+    const currentCode = this._addrCountry.trim().toUpperCase();
+    const countryOptions: PortalCountry[] =
+      this._countries.length > 0
+        ? this._countries.some((c) => c.code === currentCode)
+          ? this._countries
+          : currentCode
+            ? [{ code: currentCode, name: this._addrCountryName || currentCode }, ...this._countries]
+            : this._countries
+        : currentCode
+          ? [{ code: currentCode, name: this._addrCountryName || currentCode }]
+          : [];
+
+    const currentRegionCode = this._addrRegionCode.trim().toUpperCase();
+    const regionOptions: PortalRegion[] =
+      this._regions.length > 0 && currentRegionCode && !this._regions.some((r) => r.regionCode === currentRegionCode)
+        ? [{ countryCode: currentCode, regionCode: currentRegionCode, name: this._addrCountyState || currentRegionCode }, ...this._regions]
+        : this._regions;
+
     return html`
       <div>
         <div class="actions" style="margin-bottom: 12px;">
@@ -1047,6 +2406,8 @@ export class MerchelloAccountPortalElement extends LitElement {
               } else {
                 this._resetAddressForm();
                 this._showAddAddress = true;
+                void this._ensureCountriesLoaded();
+                void this._loadRegionsForCountry(this._addrCountry);
               }
             }}
           >
@@ -1057,14 +2418,100 @@ export class MerchelloAccountPortalElement extends LitElement {
         ${this._showAddAddress
           ? html`
               <form class="form" @submit=${(e: Event) => void this._saveAddress(e)}>
-                <input placeholder=${this._t("account.addressLabelPlaceholder", "Label (Home, Office)")} .value=${this._addrLabel} @input=${(e: Event) => (this._addrLabel = (e.target as HTMLInputElement).value)} />
-                <input required placeholder=${this._t("account.fullNamePlaceholder", "Full Name")} .value=${this._addrName} @input=${(e: Event) => (this._addrName = (e.target as HTMLInputElement).value)} />
-                <input required placeholder=${this._t("account.addressLine1Placeholder", "Address Line 1")} .value=${this._addrLine1} @input=${(e: Event) => (this._addrLine1 = (e.target as HTMLInputElement).value)} />
-                <input required placeholder=${this._t("account.cityPlaceholder", "City")} .value=${this._addrCity} @input=${(e: Event) => (this._addrCity = (e.target as HTMLInputElement).value)} />
-                <input required placeholder=${this._t("account.postalCodePlaceholder", "Postal Code")} .value=${this._addrPostal} @input=${(e: Event) => (this._addrPostal = (e.target as HTMLInputElement).value)} />
-                <input required placeholder=${this._t("account.countryNamePlaceholder", "Country Name (e.g. United States)")} .value=${this._addrCountryName} @input=${(e: Event) => (this._addrCountryName = (e.target as HTMLInputElement).value)} />
-                <input required placeholder=${this._t("account.countryCodePlaceholder", "Country Code (US, GB)")} .value=${this._addrCountry} @input=${(e: Event) => (this._addrCountry = (e.target as HTMLInputElement).value)} />
-                <label>
+                <input
+                  name="label"
+                  placeholder=${this._t("account.addressLabelPlaceholder", "Label (Home, Office)")}
+                  .value=${this._addrLabel}
+                  @input=${(e: Event) => (this._addrLabel = (e.target as HTMLInputElement).value)}
+                />
+                <input
+                  name="name"
+                  required
+                  placeholder=${this._t("account.fullNamePlaceholder", "Full Name")}
+                  .value=${this._addrName}
+                  @input=${(e: Event) => (this._addrName = (e.target as HTMLInputElement).value)}
+                />
+                <input
+                  name="company"
+                  placeholder=${this._t("account.companyPlaceholder", "Company (optional)")}
+                  .value=${this._addrCompany}
+                  @input=${(e: Event) => (this._addrCompany = (e.target as HTMLInputElement).value)}
+                />
+                <input
+                  name="addressOne"
+                  required
+                  placeholder=${this._t("account.addressLine1Placeholder", "Address Line 1")}
+                  .value=${this._addrLine1}
+                  @input=${(e: Event) => (this._addrLine1 = (e.target as HTMLInputElement).value)}
+                />
+                <input
+                  name="addressTwo"
+                  placeholder=${this._t("account.addressLine2Placeholder", "Address Line 2 (optional)")}
+                  .value=${this._addrLine2}
+                  @input=${(e: Event) => (this._addrLine2 = (e.target as HTMLInputElement).value)}
+                />
+                <input
+                  name="townCity"
+                  required
+                  placeholder=${this._t("account.cityPlaceholder", "City")}
+                  .value=${this._addrCity}
+                  @input=${(e: Event) => (this._addrCity = (e.target as HTMLInputElement).value)}
+                />
+                <select
+                  name="countryCode"
+                  required
+                  aria-label=${this._t("account.selectCountry", "Select country")}
+                  .value=${currentCode}
+                  @change=${(e: Event) => this._handleCountrySelectChange((e.target as HTMLSelectElement).value)}
+                >
+                  ${countryOptions.length === 0
+                    ? html`<option value="">${this._t("account.selectCountry", "Select country")}</option>`
+                    : nothing}
+                  ${countryOptions.map(
+                    (c) => html`<option value=${c.code} ?selected=${c.code === currentCode}>${c.name}</option>`,
+                  )}
+                </select>
+                ${regionOptions.length > 0
+                  ? html`
+                      <select
+                        name="regionCode"
+                        aria-label=${this._t("account.selectRegion", "Select region (optional)")}
+                        ?disabled=${this._loadingRegions}
+                        .value=${currentRegionCode}
+                        @change=${(e: Event) => this._handleRegionSelectChange((e.target as HTMLSelectElement).value)}
+                      >
+                        <option value="">${this._t("account.selectRegion", "Select region (optional)")}</option>
+                        ${regionOptions.map(
+                          (r) => html`<option value=${r.regionCode} ?selected=${r.regionCode === currentRegionCode}>${r.name}</option>`,
+                        )}
+                      </select>
+                    `
+                  : html`
+                      <input
+                        name="countyState"
+                        placeholder=${this._t("account.regionPlaceholder", "County / Region (optional)")}
+                        .value=${this._addrCountyState}
+                        @input=${(e: Event) => {
+                          this._addrCountyState = (e.target as HTMLInputElement).value;
+                          this._addrRegionCode = "";
+                        }}
+                      />
+                    `}
+                <input
+                  name="postalCode"
+                  required
+                  placeholder=${this._t("account.postalCodePlaceholder", "Postal Code")}
+                  .value=${this._addrPostal}
+                  @input=${(e: Event) => (this._addrPostal = (e.target as HTMLInputElement).value)}
+                />
+                <input
+                  name="phone"
+                  type="tel"
+                  placeholder=${this._t("account.phonePlaceholder", "Phone (optional)")}
+                  .value=${this._addrPhone}
+                  @input=${(e: Event) => (this._addrPhone = (e.target as HTMLInputElement).value)}
+                />
+                <label class="checkbox-label">
                   <input type="checkbox" .checked=${this._addrDefault} @change=${(e: Event) => (this._addrDefault = (e.target as HTMLInputElement).checked)} />
                   ${this._t("account.setAsDefault", "Set as default")}
                 </label>
@@ -1081,14 +2528,28 @@ export class MerchelloAccountPortalElement extends LitElement {
           ? html`<p class="muted">${this._t("account.noSavedAddresses", "No saved addresses yet.")}</p>`
           : html`
               <div class="cards">
-                ${this._addresses.map(
-                  (a) => html`
+                ${this._addresses.map((a) => {
+                  const formatted = [
+                    a.company,
+                    a.addressOne,
+                    a.addressTwo,
+                    a.townCity,
+                    a.countyState || a.regionCode,
+                    a.postalCode,
+                    a.country || a.countryCode,
+                  ]
+                    .map((v) => v?.trim())
+                    .filter(Boolean)
+                    .join(", ");
+                  return html`
                     <article class="card">
                       <div class="card-row">
                         <strong>${a.label || a.name || this._t("account.savedAddressFallback", "Saved Address")}</strong>
                         ${a.isDefault ? html`<span class="badge">${this._t("account.defaultBadge", "Default")}</span>` : nothing}
                       </div>
-                      <p class="muted">${[a.addressOne, a.townCity, a.postalCode, a.country || a.countryCode].filter(Boolean).join(", ")}</p>
+                      ${a.name && a.label ? html`<p class="muted">${a.name}</p>` : nothing}
+                      <p class="muted">${formatted}</p>
+                      ${a.phone ? html`<p class="muted small">${a.phone}</p>` : nothing}
                       <div class="actions">
                         <button type="button" class="btn" ?disabled=${isBusy} @click=${() => this._startEditAddress(a)}>
                           ${this._t("account.edit", "Edit")}
@@ -1101,8 +2562,8 @@ export class MerchelloAccountPortalElement extends LitElement {
                         </button>
                       </div>
                     </article>
-                  `,
-                )}
+                  `;
+                })}
               </div>
             `}
       </div>
@@ -1111,19 +2572,73 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private _renderProfile() {
     const isBusy = Boolean(this._busyAction);
+    const isUpdatingPassword = this._busyAction === "change-password";
     return html`
-      <form class="form" @submit=${(e: Event) => void this._saveProfile(e)}>
-        <label>${this._t("account.firstName", "First Name")} <input .value=${this._firstName} @input=${(e: Event) => (this._firstName = (e.target as HTMLInputElement).value)} /></label>
-        <label>${this._t("account.lastName", "Last Name")} <input .value=${this._lastName} @input=${(e: Event) => (this._lastName = (e.target as HTMLInputElement).value)} /></label>
-        <label>
-          <input type="checkbox" .checked=${this._acceptsMarketing} @change=${(e: Event) => (this._acceptsMarketing = (e.target as HTMLInputElement).checked)} />
-          ${this._t("account.receivePromotionalEmails", "Receive promotional emails")}
-        </label>
-        ${this._profile?.marketingOptInLevel === 30 || this._profile?.marketingOptInLevel === "PendingConfirmation"
-          ? html`<p class="muted">${this._t("account.marketingConfirmationPendingHint", "Confirmation pending — please check your email to confirm your subscription.")}</p>`
-          : nothing}
-        <button type="submit" class="btn primary" ?disabled=${isBusy}>${this._t("account.saveProfile", "Save Profile")}</button>
-      </form>
+      <div class="profile-sections">
+        <form class="form" @submit=${(e: Event) => void this._saveProfile(e)}>
+          <label>${this._t("account.firstName", "First Name")} <input .value=${this._firstName} @input=${(e: Event) => (this._firstName = (e.target as HTMLInputElement).value)} /></label>
+          <label>${this._t("account.lastName", "Last Name")} <input .value=${this._lastName} @input=${(e: Event) => (this._lastName = (e.target as HTMLInputElement).value)} /></label>
+          <label class="checkbox-label">
+            <input type="checkbox" .checked=${this._acceptsMarketing} @change=${(e: Event) => (this._acceptsMarketing = (e.target as HTMLInputElement).checked)} />
+            ${this._t("account.receivePromotionalEmails", "Receive promotional emails")}
+          </label>
+          ${this._profile?.marketingOptInLevel === 30 || this._profile?.marketingOptInLevel === "PendingConfirmation"
+            ? html`<p class="muted">${this._t("account.marketingConfirmationPendingHint", "Confirmation pending — please check your email to confirm your subscription.")}</p>`
+            : nothing}
+          <button type="submit" class="btn primary" ?disabled=${isBusy}>${this._t("account.saveProfile", "Save Profile")}</button>
+        </form>
+
+        <hr class="section-divider" />
+
+        <form class="form password-form" @submit=${(e: Event) => void this._changePassword(e)}>
+          <h3>${this._t("account.changePasswordHeading", "Change Password")}</h3>
+          <label>
+            ${this._t("account.currentPassword", "Current Password")}
+            <input
+              type="password"
+              name="currentPassword"
+              autocomplete="current-password"
+              required
+              .value=${this._currentPassword}
+              @input=${(e: Event) => (this._currentPassword = (e.target as HTMLInputElement).value)}
+            />
+          </label>
+          <label>
+            ${this._t("account.newPassword", "New Password")}
+            <input
+              type="password"
+              name="newPassword"
+              autocomplete="new-password"
+              required
+              .value=${this._newPassword}
+              @input=${(e: Event) => (this._newPassword = (e.target as HTMLInputElement).value)}
+            />
+          </label>
+          <label>
+            ${this._t("account.confirmNewPassword", "Confirm New Password")}
+            <input
+              type="password"
+              name="confirmNewPassword"
+              autocomplete="new-password"
+              required
+              .value=${this._confirmNewPassword}
+              @input=${(e: Event) => (this._confirmNewPassword = (e.target as HTMLInputElement).value)}
+            />
+          </label>
+          ${this._passwordErrors.length > 0
+            ? html`
+                <ul class="validation-errors" role="alert">
+                  ${this._passwordErrors.map((err) => html`<li>${err}</li>`)}
+                </ul>
+              `
+            : nothing}
+          <button type="submit" class="btn primary" ?disabled=${isBusy}>
+            ${isUpdatingPassword
+              ? this._t("account.updatingPassword", "Updating...")
+              : this._t("account.updatePassword", "Update Password")}
+          </button>
+        </form>
+      </div>
     `;
   }
 
@@ -1174,20 +2689,183 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private _renderPaymentMethods() {
-    if (this._paymentMethods.length === 0) {
-      return html`<p class="muted">${this._t("account.noPaymentMethods", "No saved payment methods on file.")}</p>`;
-    }
+    const isBusy = Boolean(this._busyAction);
+    const isConfirmingVault = Boolean(this._busyAction?.startsWith("vault-confirm:"));
+
     return html`
-      <ul class="list">
-        ${this._paymentMethods.map(
-          (m) => html`
-            <li>
-              <span>${m.displayLabel} ${m.expiryFormatted ? `(${this._t("account.expShort", "exp {0}", m.expiryFormatted)})` : ""}</span>
-              ${m.isDefault ? html`<span class="badge">${this._t("account.defaultBadge", "Default")}</span>` : nothing}
-            </li>
-          `,
-        )}
-      </ul>
+      <div>
+        ${this._vaultProviders.length > 0
+          ? html`
+              <div class="actions" style="margin-bottom: 12px;">
+                <button
+                  type="button"
+                  class="btn primary"
+                  ?disabled=${isBusy}
+                  @click=${() => {
+                    if (this._showAddPaymentMethod) {
+                      this._closeAddPaymentMethod();
+                    } else {
+                      this._openAddPaymentMethod();
+                    }
+                  }}
+                >
+                  ${this._showAddPaymentMethod
+                    ? this._t("account.cancel", "Cancel")
+                    : this._t("account.addPaymentMethod", "+ Add Payment Method")}
+                </button>
+              </div>
+            `
+          : nothing}
+
+        ${this._showAddPaymentMethod
+          ? this._vaultSetupSession
+            ? html`
+                <form class="form card vault-form" @submit=${(e: Event) => void this._submitVaultConfirm(e)}>
+                  ${this._vaultSdkMode === "stripe" || this._vaultSdkMode === "braintree"
+                    ? html`
+                        ${this._vaultSdkLoading
+                          ? html`<p class="muted">${this._t("account.loadingPaymentForm", "Loading payment form...")}</p>`
+                          : nothing}
+                        <div id="merchello-vault-mount" class="vault-mount"></div>
+                      `
+                    : html`
+                        <input
+                          name="paymentMethodToken"
+                          placeholder=${this._t("account.paymentMethodTokenPlaceholder", "Payment method token (optional)")}
+                          .value=${this._vaultCustomToken}
+                          @input=${(e: Event) => (this._vaultCustomToken = (e.target as HTMLInputElement).value)}
+                        />
+                      `}
+                  <label class="checkbox-label">
+                    <input
+                      type="checkbox"
+                      .checked=${this._vaultSetAsDefault}
+                      @change=${(e: Event) => (this._vaultSetAsDefault = (e.target as HTMLInputElement).checked)}
+                    />
+                    ${this._t("account.setDefaultPaymentMethod", "Set as default payment method")}
+                  </label>
+                  <div class="actions">
+                    <button type="submit" class="btn primary" ?disabled=${isBusy || this._vaultSdkLoading}>
+                      ${isConfirmingVault
+                        ? this._t("account.savingPaymentMethod", "Saving...")
+                        : this._t("account.savePaymentMethod", "Save Payment Method")}
+                    </button>
+                    <button type="button" class="btn" ?disabled=${isBusy} @click=${() => this._closeAddPaymentMethod()}>
+                      ${this._t("account.cancel", "Cancel")}
+                    </button>
+                  </div>
+                </form>
+              `
+            : html`
+                <form class="form card vault-form" @submit=${(e: Event) => void this._startVaultSetup(e)}>
+                  ${this._vaultProviders.length > 1
+                    ? html`
+                        <label>
+                          ${this._t("account.paymentProvider", "Payment Provider")}
+                          <select
+                            name="providerAlias"
+                            .value=${this._selectedVaultProvider}
+                            @change=${(e: Event) => (this._selectedVaultProvider = (e.target as HTMLSelectElement).value)}
+                          >
+                            ${this._vaultProviders.map(
+                              (p) => html`<option value=${p.alias} ?selected=${p.alias === this._selectedVaultProvider}>${p.displayName}</option>`,
+                            )}
+                          </select>
+                        </label>
+                      `
+                    : html`
+                        <p class="muted">
+                          ${this._t("account.paymentProvider", "Payment Provider")}:
+                          <strong>${this._vaultProviders[0]?.displayName}</strong>
+                        </p>
+                      `}
+                  <label class="checkbox-label">
+                    <input
+                      type="checkbox"
+                      .checked=${this._vaultSetAsDefault}
+                      @change=${(e: Event) => (this._vaultSetAsDefault = (e.target as HTMLInputElement).checked)}
+                    />
+                    ${this._t("account.setDefaultPaymentMethod", "Set as default payment method")}
+                  </label>
+                  <div class="actions">
+                    <button type="submit" class="btn primary" ?disabled=${isBusy || !this._selectedVaultProvider}>
+                      ${this._t("account.continueToSetup", "Continue")}
+                    </button>
+                  </div>
+                </form>
+              `
+          : nothing}
+
+        ${this._paymentMethods.length === 0
+          ? html`<p class="muted">${this._t("account.noPaymentMethods", "No saved payment methods on file.")}</p>`
+          : html`
+              <div class="cards">
+                ${this._paymentMethods.map((m) => {
+                  const isConfirmingDelete = this._confirmDeletePaymentMethodId === m.id;
+                  return html`
+                    <article class="card">
+                      <div class="card-row">
+                        <span>
+                          <strong>${m.displayLabel}</strong>
+                          ${m.expiryFormatted ? html` <span class="muted">(${this._t("account.expShort", "exp {0}", m.expiryFormatted)})</span>` : nothing}
+                        </span>
+                        <span class="badge-group">
+                          ${m.isExpired ? html`<span class="badge expired">${this._t("account.expiredBadge", "Expired")}</span>` : nothing}
+                          ${m.isDefault ? html`<span class="badge">${this._t("account.defaultBadge", "Default")}</span>` : nothing}
+                        </span>
+                      </div>
+                      <div class="actions">
+                        ${!m.isDefault
+                          ? html`
+                              <button
+                                type="button"
+                                class="btn"
+                                ?disabled=${isBusy}
+                                @click=${() => void this._setDefaultPaymentMethod(m.id)}
+                              >
+                                ${this._t("account.makeDefault", "Make Default")}
+                              </button>
+                            `
+                          : nothing}
+                        ${isConfirmingDelete
+                          ? html`
+                              <span class="confirm-prompt" role="alert">
+                                ${this._t("account.removePaymentMethodPrompt", "Remove this saved payment method?")}
+                              </span>
+                              <button
+                                type="button"
+                                class="btn danger"
+                                ?disabled=${isBusy}
+                                @click=${() => void this._deletePaymentMethod(m.id)}
+                              >
+                                ${this._t("account.confirmRemove", "Confirm remove")}
+                              </button>
+                              <button
+                                type="button"
+                                class="btn"
+                                ?disabled=${isBusy}
+                                @click=${() => (this._confirmDeletePaymentMethodId = null)}
+                              >
+                                ${this._t("account.cancel", "Cancel")}
+                              </button>
+                            `
+                          : html`
+                              <button
+                                type="button"
+                                class="btn danger"
+                                ?disabled=${isBusy}
+                                @click=${() => (this._confirmDeletePaymentMethodId = m.id)}
+                              >
+                                ${this._t("account.delete", "Delete")}
+                              </button>
+                            `}
+                      </div>
+                    </article>
+                  `;
+                })}
+              </div>
+            `}
+      </div>
     `;
   }
 
@@ -1287,8 +2965,17 @@ export class MerchelloAccountPortalElement extends LitElement {
       padding-bottom: 16px;
       margin-bottom: 20px;
     }
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
     h2, h3, h4 { margin: 0 0 8px; }
+    .detail-heading { margin-top: 14px; }
     .muted { color: var(--merchello-muted, #6b7280); font-size: 0.9rem; margin: 4px 0; }
+    .small { font-size: 0.8rem; }
     .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .tab {
       border: 1px solid var(--merchello-border, #e5e7eb);
@@ -1310,9 +2997,21 @@ export class MerchelloAccountPortalElement extends LitElement {
       border-radius: 10px;
       padding: 16px;
     }
-    .card-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .card-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
     .list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
-    .list li { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid var(--merchello-border, #e5e7eb); border-radius: 8px; }
+    .list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--merchello-border, #e5e7eb); border-radius: 8px; }
+    .line-item-info { display: flex; flex-direction: column; gap: 2px; }
+    .order-summary-card { margin: 16px 0; }
+    .totals-list { margin: 8px 0 0; display: grid; gap: 6px; }
+    .totals-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 0.92rem; }
+    .totals-row dt { color: var(--merchello-muted, #6b7280); margin: 0; }
+    .totals-row dd { margin: 0; font-weight: 500; }
+    .totals-row.discount dd { color: var(--merchello-success, #065f46); }
+    .totals-grand { border-top: 1px solid var(--merchello-border, #e5e7eb); padding-top: 8px; margin-top: 4px; font-size: 1rem; }
+    .totals-grand dt, .totals-grand dd { color: inherit; font-weight: 700; }
+    .address-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 16px 0; }
+    .address-block { font-style: normal; font-size: 0.9rem; line-height: 1.5; color: var(--merchello-muted, #6b7280); }
+    .pagination-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .btn {
       display: inline-flex;
@@ -1335,17 +3034,35 @@ export class MerchelloAccountPortalElement extends LitElement {
     .btn.danger { color: var(--merchello-danger, #b91c1c); border-color: #fecaca; }
     .btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .confirm-prompt { align-self: center; font-size: 0.9rem; font-weight: 500; color: #991b1b; }
+    .badge-group { display: inline-flex; gap: 6px; align-items: center; }
     .badge { background: #ecfdf5; color: #065f46; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+    .badge.expired { background: #fef2f2; color: #991b1b; }
     .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 0.9rem; }
     .banner.error { background: #fef2f2; color: #991b1b; }
     .banner.ok { background: #ecfdf5; color: #065f46; }
-    .form { display: grid; gap: 10px; max-width: 440px; margin-bottom: 16px; }
-    .form input[type="text"], .form input:not([type="checkbox"]) {
+    .form { display: grid; gap: 10px; max-width: 460px; margin-bottom: 16px; }
+    .form label { display: grid; gap: 4px; font-size: 0.9rem; font-weight: 500; }
+    .form label.checkbox-label { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+    .form input[type="text"],
+    .form input:not([type="checkbox"]),
+    .form select {
       padding: 8px 10px;
       border: 1px solid var(--merchello-border, #d1d5db);
       border-radius: 8px;
       width: 100%;
       box-sizing: border-box;
+      font: inherit;
+      background: var(--merchello-bg, #ffffff);
+      color: inherit;
+    }
+    .section-divider { border: 0; border-top: 1px solid var(--merchello-border, #e5e7eb); margin: 20px 0; }
+    .validation-errors { margin: 0; padding-inline-start: 18px; color: #991b1b; font-size: 0.88rem; }
+    .vault-mount {
+      padding: 12px;
+      border: 1px solid var(--merchello-border, #d1d5db);
+      border-radius: 8px;
+      background: var(--merchello-bg, #ffffff);
+      min-height: 44px;
     }
     .auth-card { text-align: center; max-width: 420px; margin: 0 auto; }
   `;
