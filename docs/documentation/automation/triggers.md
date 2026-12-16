@@ -1,11 +1,11 @@
 ---
-title: Triggers Reference (36 Triggers)
-description: Complete reference for all 36 store-aware Umbraco Automate triggers provided by Umbraco.Community.Merchello.Automate, including aliases, required permissions, StoreId filters, and output bindings.
+title: Triggers Reference (45 Triggers)
+description: Complete reference for all 45 store-aware Umbraco Automate triggers provided by Umbraco.Community.Merchello.Automate, including aliases, required permissions, StoreId filters, and output bindings.
 ---
 
 # Triggers Reference
 
-`Umbraco.Community.Merchello.Automate` ships **36 store-aware event-driven triggers** under the **`Merchello`** group. Every trigger exposes `storeId` &amp; `storeKey` outputs and an optional **`Store`** (`StorePicker` / `StoreId`) filter (empty = match all stores).
+`Umbraco.Community.Merchello.Automate` ships **45 store-aware event-driven triggers** under the **`Merchello`** group. Every trigger exposes `storeId` &amp; `storeKey` outputs and an optional **`Store`** (`StorePicker` / `StoreId`) filter (empty = match all stores).
 
 All triggers share the following guarantees:
 
@@ -79,7 +79,7 @@ All triggers share the following guarantees:
 | `merchello.digitalProductDelivered` | **Digital Product Delivered** | `DigitalProductDeliveredNotification` | `Merchello.Orders.Read` | `MinLinkCount` | **Zero Secret Tokens:** `invoiceId`, `invoiceNumber`, `customerId`, `customerEmail`, `linkCount`, `fileNames`, `earliestExpiryUtc`, `deliveredAtUtc` |
 | `merchello.exchangeRateFetchFailed` | **Exchange Rate Fetch Failed** | `ExchangeRateFetchFailedNotification` | `Merchello.Settings.Read` | `ProviderAlias`, `MinConsecutiveFailures` | `providerAlias`, `baseCurrency`, `errorMessage`, `consecutiveFailureCount`, `occurredAtUtc` |
 
-## Custom Statuses, Gift Cards, Draft Orders &amp; Subscriptions (8 Triggers)
+## Custom Statuses, Gift Cards, Draft Orders &amp; Subscriptions (13 Triggers)
 
 | Alias | Display Name | Source Notification | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
 | --- | --- | --- | --- | --- | --- |
@@ -90,4 +90,9 @@ All triggers share the following guarantees:
 | `merchello.draftOrderConverted` | **Draft Order Converted** | `DraftOrderConvertedNotification` | `Merchello.Orders.Read` | `StoreId` *(picker)* | `draftOrderId`, `draftNumber`, `invoiceId`, `invoiceNumber`, `customerId`, `total`, `currencyCode`, `storeId`, `storeKey` |
 | `merchello.subscriptionCreated` | **Subscription Created** | `SubscriptionCreatedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `customerId`, `productId`, `planName`, `paymentProviderAlias`, `status`, `amount`, `currencyCode`, `storeId`, `storeKey` |
 | `merchello.subscriptionRenewed` | **Subscription Renewed** | `SubscriptionRenewedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `invoiceId`, `invoiceNumber`, `customerId`, `planName`, `amount`, `currencyCode`, `nextBillingDateUtc`, `storeId`, `storeKey` |
+| `merchello.subscriptionPaymentFailed` | **Subscription Payment Failed** | `SubscriptionPaymentFailedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `customerId`, `planName`, `paymentProviderAlias`, `status`, `failureReason`, `dateUpdatedUtc`, `storeId`, `storeKey` |
+| `merchello.subscriptionTrialEnding` | **Subscription Trial Ending** | `SubscriptionTrialEndingNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `customerId`, `planName`, `paymentProviderAlias`, `trialEndsAtUtc`, `dateUpdatedUtc`, `storeId`, `storeKey` |
+| `merchello.subscriptionPaused` | **Subscription Paused** | `SubscriptionPausedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `customerId`, `planName`, `paymentProviderAlias`, `pausedAtUtc`, `resumeAtUtc`, `storeId`, `storeKey` |
+| `merchello.subscriptionResumed` | **Subscription Resumed** | `SubscriptionResumedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `customerId`, `planName`, `paymentProviderAlias`, `status`, `nextBillingDateUtc`, `storeId`, `storeKey` |
 | `merchello.subscriptionCancelled` | **Subscription Cancelled** | `SubscriptionCancelledNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `customerId`, `planName`, `reason`, `cancelledAtUtc`, `storeId`, `storeKey` |
+| `merchello.subscriptionEnded` | **Subscription Ended** | `SubscriptionEndedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `StoreId` *(picker)* | `subscriptionId`, `customerId`, `planName`, `paymentProviderAlias`, `endedAtUtc`, `storeId`, `storeKey` |

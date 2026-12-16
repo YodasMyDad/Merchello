@@ -41,7 +41,7 @@ Registered in [`WebhookTopicRegistry`](https://github.com/YodasMyDad/Merchello/b
 | **Digital Products** | `digital.delivered` |
 | **Fulfilment** | `fulfilment.submitted`, `fulfilment.failed`, `fulfilment.inventory_updated`, `fulfilment.product_synced` |
 | **Gift Cards** | `gift_card.created`, `gift_card.activated`, `gift_card.redeemed`, `gift_card.reloaded`, `gift_card.expired` |
-| **Subscriptions** | `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.cancelled`, `subscription.paused`, `subscription.resumed`, `subscription.ended` |
+| **Subscriptions** | `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.cancelled`, `subscription.paused`, `subscription.resumed`, `subscription.ended` |
 
 ## Creating a Subscription
 

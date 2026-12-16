@@ -12,7 +12,7 @@ Merchello's transactional email pipeline connects internal [notifications](../no
 ## Pipeline
 
 ```text
-Notification -> EmailNotificationHandler (priority 2100; 32 notifications)
+Notification -> EmailNotificationHandler (priority 2100; 46 notifications)
   -> Resolve enabled configs for topic -> Validate tokens/addresses & render Razor/MJML & attachments
   -> Queue OutboundDelivery (Pending) -> Bounded inline dispatch (5s budget via Umbraco IEmailSender)
   -> Fallback / retries via OutboundDeliveryJob
@@ -52,9 +52,9 @@ Subject: "PO {{invoice.purchaseOrder | N/A}} — Invoice #{{invoice.invoiceNumbe
 !!! tip "Choosing `invoice.created` vs `order.created`"
     Multi-warehouse checkouts create **one `Invoice`** and **one `Order` per warehouse**. Use `invoice.created` for single-email customer confirmations or `order.created` for per-warehouse fulfilment alerts.
 
-## Email Topics (37 Across 11 Categories)
+## Email Topics (51 Across 13 Categories)
 
-Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/EmailTopicRegistry.cs) across **32** handled notifications with constants in [`Constants.EmailTopics`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L303) (always reference constants rather than raw strings):
+Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/EmailTopicRegistry.cs) across **46** handled notifications with constants in [`Constants.EmailTopics`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L303) (always reference constants rather than raw strings):
 
 | Category | Topics |
 | --- | --- |
@@ -69,12 +69,14 @@ Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/bl
 | **Fulfilment** | `fulfilment.supplier_order` *(Supplier Direct)* |
 | **Gift Cards** | `gift_card.delivered` *(from `GiftCardActivatedNotification`)*, `gift_card.expiring` *(from `GiftCardExpiringNotification`)* |
 | **Reviews** | `review.request`, `review.reminder` *(from `ReviewInvitationEmailNotification`)* |
+| **Returns** | `return.requested`, `return.approved`, `return.rejected`, `return.received`, `return.refunded`, `return.cancelled` |
+| **Subscriptions** | `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.paused`, `subscription.resumed`, `subscription.cancelled`, `subscription.ended` |
 
 ## Built-In MJML Templates & Rendering
 
-Merchello ships **22 compiled, responsive MJML `.cshtml` templates** in the NuGet RCL (`src/Merchello/App_Plugins/Merchello/Views/Emails/`), covering orders, payments (including `PaymentFailed.cshtml`), refunds, invoice reminders/overdue, shipments (preparing/shipped/delivered/cancelled), customer welcome, password reset, marketing double opt-in confirmation (`CustomerMarketingConfirmation.cshtml`), product review requests, digital delivery, supplier orders, low-stock alerts, and all 3 abandoned-cart stages.
+Merchello ships **37 compiled, responsive MJML `.cshtml` templates** in the NuGet RCL (`src/Merchello/App_Plugins/Merchello/Views/Emails/`), covering orders, payments (including `PaymentFailed.cshtml`), refunds, returns, subscriptions (`SubscriptionCreated` through `SubscriptionEnded`), invoice reminders/overdue, shipments (preparing/shipped/delivered/cancelled), customer welcome, password reset, marketing double opt-in confirmation (`CustomerMarketingConfirmation.cshtml`), product review requests, digital delivery, supplier orders, low-stock alerts, and all 3 abandoned-cart stages.
 
-- **One-click Starter Emails:** **Merchello > Emails → Create Starter Emails** (`POST /umbraco/api/v1/emails/starter-configs`) idempotently creates **disabled-by-default** configs for all 23 starter presets (existing topics skipped).
+- **One-click Starter Emails:** **Merchello > Emails → Create Starter Emails** (`POST /umbraco/api/v1/emails/starter-configs`) idempotently creates **disabled-by-default** configs for all 36 starter presets (existing topics skipped).
 - **Discovery & Host Overrides:** `IEmailTemplateDiscoveryService` merges RCL views (`BuiltIn`) with host `/Views/Emails/` (recursive, excluding `_*.cshtml` partials and `Shared/`). Default [`EmailSettings.TemplateViewLocations`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs#L12) searches `/Views/Emails/{0}.cshtml` first (`SiteOverride` / `SiteCustom`), then `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`. Templates expose `ModelTypeName` and `CompatibleTopics` so the picker warns on mismatches.
 - **Razor + MJML & Preview:** Strongly typed to `EmailModel<TNotification>` and compiled by [`IMjmlCompiler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs). Mix `@Html.Mjml()` helpers (`Merchello.Email.Extensions`: `Header`, `Footer(store, unsubscribeUrl)`, `Button`, `OrderSummary`, `LineItemsTable`, `AbandonedCartItems`, `UpsellSuggestions`) with raw MJML. Relative `/media/...` store logos resolve against Store `WebsiteUrl`, and `Footer()` renders Store `Address` (`AddressOne`, `AddressTwo`, `TownCity`, `PostalCode`, `Country`). Preview unsaved drafts via `POST /umbraco/api/v1/emails/preview-draft` (`ISampleNotificationFactory`) and theme colors/fonts under **Merchello > Store Settings > Email**.
 

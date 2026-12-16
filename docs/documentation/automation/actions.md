@@ -1,11 +1,11 @@
 ---
-title: Actions Reference (30 Actions)
-description: Complete reference for all 30 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including multi-store scoping, permissions, custom Backoffice pickers, branching outcomes, and outputs.
+title: Actions Reference (32 Actions)
+description: Complete reference for all 32 Umbraco Automate actions provided by Umbraco.Community.Merchello.Automate, including multi-store scoping, permissions, custom Backoffice pickers, branching outcomes, and outputs.
 ---
 
 # Actions Reference
 
-`Umbraco.Community.Merchello.Automate` provides **30 commerce actions** under the **`Merchello`** group. Every action enforces `Merchello.Section`, per-store User Group access, and its granular `Merchello.*` permission verb via `MerchelloAutomateAuthorizationMiddleware` (with optional **`Store`** picker scoping on actions and entity-resolved scoping on order/invoice/customer actions), delegates directly to Merchello's single-source-of-truth domain services, and pairs every entity ID, provider, custom status, currency, tag, Umbraco Member, and date setting with a native searchable Backoffice picker that toggles cleanly to `${...}` dynamic bindings (`ua-bindable-editor`).
+`Umbraco.Community.Merchello.Automate` provides **32 commerce actions** under the **`Merchello`** group. Every action enforces `Merchello.Section`, per-store User Group access, and its granular `Merchello.*` permission verb via `MerchelloAutomateAuthorizationMiddleware` (with optional **`Store`** picker scoping on actions and entity-resolved scoping on order/invoice/customer actions), delegates directly to Merchello's single-source-of-truth domain services, and pairs every entity ID, provider, custom status, currency, tag, Umbraco Member, and date setting with a native searchable Backoffice picker that toggles cleanly to `${...}` dynamic bindings (`ua-bindable-editor`).
 
 ## Orders & Invoices (6 Actions)
 
@@ -65,7 +65,7 @@ description: Complete reference for all 30 Umbraco Automate actions provided by 
 | `merchello.getSalesSummary` | **Get Sales Summary** | `Merchello.Reports.Read` | Default | `Period` (`Today`, `Yesterday`, `Last7Days`, `Last30Days`, `Custom`), optional `StartDateUtc` / `EndDateUtc` | `period`, `startDateUtc`, `endDateUtc`, `storeCurrencyCode`, `grossSales`, `grossSalesChangePercent`, `returningCustomerRate`, `ordersFulfilled`, `totalOrders`, `ordersToday`, `itemsOrderedToday`, `ordersFulfilledToday`, `outstandingInvoiceCount`, `overdueInvoiceCount`, `totalOutstandingValue` |
 | `merchello.invokeMerchelloAction` | **Invoke Merchello Action** | Target `ActionMetadata.RequiredPermission` *(verified at runtime)* | Default | `Merchello Action` *(Server-Side Action Picker)* `${...}`, optional entity GUIDs (`InvoiceId`, `OrderId`, `ProductRootId`, `ProductId`, `CustomerId`, `WarehouseId`, `SupplierId`) | `actionKey`, `success`, `message` |
 
-## Custom Statuses, Gift Cards, Draft Orders &amp; Subscriptions (5 Actions)
+## Custom Statuses, Gift Cards, Draft Orders &amp; Subscriptions (7 Actions)
 
 | Alias | Display Name | Required Permission | Named Outcomes | Key Settings & Bindings | Key Outputs |
 | --- | --- | --- | --- | --- | --- |
@@ -73,4 +73,6 @@ description: Complete reference for all 30 Umbraco Automate actions provided by 
 | `merchello.issueGiftCard` | **Issue Gift Card** | `Merchello.Discounts.Write` | Default | `InitialBalance`, `CurrencyCode`, `CardType`, `RecipientEmail` `${...}`, `RecipientName`, `CustomerId`, optional `ExpiresInDays`, `StoreId` | `giftCardId`, `code`, `initialBalance`, `currencyCode`, `status` *(never exposes sensitive pins)* |
 | `merchello.createDraftOrderPaymentLink` | **Create Draft Order Payment Link** | `Merchello.Orders.Write` | Default | `DraftOrderId` `${...}`, optional `ProviderAlias`, `StoreId` | `draftOrderId`, `paymentUrl`, `providerAlias`, `expiresAtUtc` |
 | `merchello.pauseSubscription` | **Pause Subscription** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, optional `ResumeAtUtc`, `StoreId` | `subscriptionId`, `status`, `isPaused`, `resumeAtUtc` |
+| `merchello.resumeSubscription` | **Resume Subscription** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, optional `StoreId` | `subscriptionId`, `status`, `isPaused`, `nextBillingDateUtc` |
+| `merchello.updateSubscriptionQuantity` | **Update Subscription Quantity** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, `Quantity`, optional `StoreId` | `subscriptionId`, `quantity`, `amount`, `currencyCode`, `approvalRedirectUrl` |
 | `merchello.cancelSubscription` | **Cancel Subscription** | `Merchello.Orders.Write` | Default | `SubscriptionId` `${...}`, `CancelAtPeriodEnd`, optional `Reason`, `StoreId` | `subscriptionId`, `status`, `cancelledAtUtc` |

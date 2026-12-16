@@ -2628,44 +2628,51 @@ SOURCE: docs/documentation/products/subscriptions.md
 ```mermaid
 flowchart LR
     Cart["Mixed or Subscription Cart<br/>(Member Auth + Recurring Consent)"] --> Initial["Checkout Creates Initial Invoice<br/>+ Provider Subscription<br/>(Stripe / PayPal / Braintree)"]
-    Initial --> Active["Subscription: Active / Trialing<br/>Tracked in Sales &gt; Subscriptions"]
-    Active --> Webhook["Provider Renewal Webhook<br/>(SubscriptionInvoice Deduplication)"]
-    Webhook --> Renewal["New Renewal Invoice Created<br/>+ SubscriptionRenewedNotification"]
-    Active --> Self["Account Portal &amp; Backoffice<br/>Pause / Resume / Cancel / Seat Qty"]
+    Initial --> Active["Subscription: Active / Trialing<br/>(or Unpaid pending PayPal approval)"]
+    Active --> Webhook["Provider Renewal / Dunning / Trial Webhook<br/>(Idempotent Deduplication)"]
+    Webhook --> Renewal["Renewal Invoice + Physical Fulfilment<br/>(Stock Reservation + 3PL) or Digital Delivery<br/>+ 8 Email &amp; Webhook Topics"]
+    Active --> Self["Account Portal &amp; Backoffice<br/>Pause / Resume / Cancel / Seat Qty / Sync"]
 ```
 
 ## Merchant Setup (Backoffice First)
 
-1. Configure **Stripe**, **PayPal**, or **Braintree** under **Merchello &rarr; Configuration &amp; Developer &rarr; Providers &rarr; Payments** with **Payment Vaulting enabled** and webhook signing configured so renewal webhooks sync automatically.
+1. Configure **Stripe**, **PayPal**, or **Braintree** under **Merchello &rarr; Configuration &amp; Developer &rarr; Providers &rarr; Payments** with **Payment Vaulting enabled** and webhook signing configured so renewal, dunning, and trial-ending webhooks sync automatically.
 2. Open any product under **Merchello &rarr; Catalog &amp; Marketing &rarr; Products**, enable **Sell as a recurring subscription product** on the **Details** tab, and configure:
    - **Billing Interval (`BillingInterval`):** `Daily`, `Weekly`, `Monthly`, or `Yearly`
    - **Interval Count:** e.g., `3` + `Monthly` for quarterly billing
-   - **Trial Days:** optional free trial window
-   - Optional external plan/price IDs (`Stripe:PriceId`, `PayPal:PlanId`, `Braintree:PlanId` in `ExtendedData` when mapping to pre-created gateway plans)
-3. Manage live subscribers under **Merchello &rarr; Sales &rarr; Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`).
+   - **Free Trial Days:** optional free trial window
+   - **Gateway Plan IDs (optional for Stripe &amp; PayPal, required for Braintree):** **Stripe Price ID** (`Stripe:PriceId`), **PayPal Plan ID** (`PayPal:PlanId`), and **Braintree Plan ID** (`Braintree:PlanId`), persisted cleanly in `ProductRoot.ExtendedData`. When omitted:
+     - **Stripe** dynamically creates inline `price_data` for the product and resolves the customer's default vaulted payment method automatically (including Stripe Checkout redirect sessions).
+     - **PayPal** automatically creates a PayPal Catalog Product and Billing Plan on demand using deterministic `PayPal-Request-Id` idempotency keys, returning a safe `https://` `ApprovalRedirectUrl` surfaced on Order Confirmation, the Customer Account Portal, and Backoffice until the subscriber activates recurring billing.
+     - **Braintree** requires a pre-created Plan ID in the Braintree Control Panel; checkout automatically guards and hides Braintree whenever a subscription product lacks `Braintree:PlanId`.
+3. Optionally create ready-to-enable **Subscription Emails** (`SubscriptionCreated`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionCancelled`, `SubscriptionEnded`) via **Merchello &rarr; Emails &rarr; Create Starter Emails**.
+4. Manage live subscribers under **Merchello &rarr; Sales &rarr; Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, dunning failure counters/reasons, and clickable renewal invoice links.
 
 ## Checkout Guardrails (`ICheckoutPaymentGuardService`)
 
-When a basket contains one or more subscription items, Merchello enforces six strict safety rules automatically:
+When a basket contains one or more subscription items, Merchello enforces seven strict safety rules automatically:
 
 1. **Authenticated Umbraco Member required:** Guest shoppers must sign in or create an account inline before paying.
 2. **Explicit recurring consent required:** `acceptedRecurringBilling == true` must be submitted (showing *"Due Today"* separately from *"Recurring Schedule"*).
 3. **Subscription-capable vaulted provider only:** Only enabled providers implementing `ISubscriptionPaymentProvider` with `SupportsVaultedPayments == true` and `IsVaultingEnabled == true` are returned in checkout payment options; non-supporting providers are rejected on submit.
-4. **Forced payment vaulting:** `SavePaymentMethod` is enforced `true` so renewal charges have a valid payment method on file.
-5. **Express Checkout disabled:** Express wallet submissions return `ErrorCode = "SUBSCRIPTION_NOT_SUPPORTED"`.
-6. **Zero-dollar / 100%-gift-card checkout disabled:** Subscription checkouts reject `$0` completion (`"Subscription orders require a payment method on file for recurring billing."`).
+4. **Product-level gateway plan validation:** `ValidateSubscriptionProviderForProductsAsync` verifies provider-specific prerequisites (such as `Braintree:PlanId` on every subscription product in the basket) before charging.
+5. **Forced payment vaulting:** `SavePaymentMethod` is enforced `true` so renewal charges have a valid payment method on file, and newly vaulted saved payment methods are linked back onto provisioned subscriptions automatically.
+6. **Express Checkout disabled:** Express wallet submissions return `ErrorCode = "SUBSCRIPTION_NOT_SUPPORTED"`.
+7. **Zero-dollar / 100%-gift-card checkout disabled:** Subscription checkouts reject `$0` completion (`"Subscription orders require a payment method on file for recurring billing."`).
 
-!!! info "Renewal Tax Handling &amp; Deduplication"
-    On net-priced stores (`PricesIncludeTax = false`), Merchello provisions the recurring gateway amount as **net + destination tax** (stamping `SubscriptionTaxIncludedInRenewal` in `Subscription.ExtendedData`) and splits each settled renewal webhook back into accurate `SubTotal`, `Tax`, and `Total` amounts. Tax-exempt authenticated B2B members are billed net with `Tax = 0`. Every renewal webhook is linked via `SubscriptionInvoice` so replayed webhooks never create duplicate renewal invoices.
+!!! info "Physical &amp; Digital Renewals, Tax Handling &amp; Entitlement Revocation"
+    - **Physical product renewals:** `SubscriptionService.ProcessRenewalWebhookAsync` creates a `LineItemType.Product` renewal order assigned to the subscription's saved/priority warehouse with `OrderStatus.ReadyToFulfill`, reserves warehouse stock via `IInventoryService` (transitioning to `OrderStatus.AwaitingStock` and skipping 3PL submission on shortage), and submits eligible orders to `IFulfilmentSubmissionService` post-commit.
+    - **Digital product renewals &amp; revocation:** Digital renewals mark the order `Completed`, issue fresh download links via `IDigitalProductService.CreateDownloadLinksWithStatusAsync`, and publish `DigitalProductDeliveredNotification`. `DigitalProductService` automatically revokes subscription download access when a subscription enters `Cancelled`, `Ended`, `Paused`, or `Unpaid` while keeping access active during `Active` (including `CancelAtPeriodEnd`), `Trialing`, and `PastDue`, and never revoking one-time digital items purchased in mixed carts.
+    - **Tax &amp; deduplication:** On net-priced stores (`PricesIncludeTax = false`), Merchello provisions the recurring gateway amount as **net + destination tax** (stamping `SubscriptionTaxIncludedInRenewal` in `Subscription.ExtendedData`) and splits each settled renewal webhook back into accurate `SubTotal`, `Tax`, and `Total` amounts. Tax-exempt authenticated B2B members are billed net with `Tax = 0`. Every renewal webhook deduplicates on `ProviderInvoiceId` and fallback `transactionId` so replayed webhooks never create duplicate renewal invoices.
 
 ## Self-Service Portal &amp; Backoffice REST APIs
 
 | Surface | Endpoints |
 | --- | --- |
 | **Customer Portal (`/api/merchello/account`)** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/portal` *(hosted provider billing portal URL)* |
-| **Backoffice (`/umbraco/api/v1/subscriptions`)** | `GET ""`, `GET /metrics`, `GET /{id}`, `POST /{id}/cancel`, `POST /{id}/pause`, `POST /{id}/resume`, `PUT /{id}/quantity` |
+| **Backoffice (`/umbraco/api/v1/subscriptions`)** | `GET ""`, `GET /metrics`, `GET /{id}`, `POST /{id}/cancel`, `POST /{id}/pause`, `POST /{id}/resume`, `PUT /{id}/quantity`, `POST /{id}/sync` *(pull latest state from payment provider)* |
 
-Drop `<merchello-account-portal>` (or `@await Component.InvokeAsync("MerchelloAccountPortal")`) onto `/account` to give subscribers full self-service controls automatically ([Customer Account Portal](../storefront/drop-in-widgets.md)).
+Drop `<merchello-account-portal>` (or `@await Component.InvokeAsync("MerchelloAccountPortal")`) onto `/account` to give subscribers capability-aware Pause/Resume/Cancel/Manage Billing controls, dunning alerts, PayPal recurring approval CTAs, and expandable billing invoice history automatically ([Customer Account Portal](../storefront/drop-in-widgets.md)).
 
 ## Developer Customization (`ISubscriptionPaymentProvider`)
 
@@ -2682,7 +2689,8 @@ public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymen
     {
         SupportsPause = true,
         SupportsQuantityUpdate = true,
-        SupportsCancelAtPeriodEnd = true
+        SupportsCancelAtPeriodEnd = true,
+        SupportsTrialPeriods = true
     };
 
     public Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -2707,11 +2715,13 @@ public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymen
 !!! note "Braintree seat quantity updates require `unitAmount`"
     Braintree stores total recurring price rather than a separate seat-count field. `ISubscriptionService.UpdateQuantityAsync` calls the 3-argument `UpdateSubscriptionQuantityAsync(providerSubscriptionId, quantity, unitAmount)` overload automatically (`Price = Round(unitAmount * Math.Max(1, quantity))`).
 
-### Automating Subscription Lifecycle Events
+### Emails, Webhooks, Automation &amp; AI Copilot
 
-- **Triggers (`Umbraco.Automate`):** `Subscription Created`, `Subscription Renewed`, `Subscription Cancelled`.
-- **Actions (`Umbraco.Automate`):** `Pause Subscription`, `Cancel Subscription`.
-- **Umbraco.AI Copilot:** `SearchSubscriptionsTool` lets staff query active, past-due, and cancelled subscriptions directly in Copilot.
+- **Transactional Emails (8 Topics &amp; Built-In MJML Templates):** `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.paused`, `subscription.resumed`, `subscription.cancelled`, `subscription.ended`.
+- **Outbound Webhooks (8 Topics):** `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.paused`, `subscription.resumed`, `subscription.cancelled`, `subscription.ended`.
+- **Triggers (`Umbraco.Automate` — 8 Triggers):** `Subscription Created`, `Subscription Renewed`, `Subscription Payment Failed`, `Subscription Trial Ending`, `Subscription Paused`, `Subscription Resumed`, `Subscription Cancelled`, `Subscription Ended`.
+- **Actions (`Umbraco.Automate` — 4 Actions):** `Pause Subscription`, `Resume Subscription`, `Update Subscription Quantity`, `Cancel Subscription`.
+- **Umbraco.AI Copilot &amp; Built-in MCP:** `SearchSubscriptionsTool`, `GetSubscriptionTool`, `MerchelloSubscriptionEntityAdapter`, plus MCP tools `search_subscriptions`, `get_subscription`, and `get_subscription_metrics`.
 
 ================================================================================
 TITLE: Gift Cards & Store Credit
@@ -5593,14 +5603,14 @@ Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbra
 Core Merchello has **zero runtime dependency** on Umbraco.AI:
 
 1. **`Umbraco.Community.Merchello` (Built-In Frontend Support):**
-   - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/manifest.ts` using local TS interface mirrors (`uai-entity-adapter.types.ts`) — safely ignored when Umbraco.AI is absent: `Merchello.AI.EntityAdapter.{Product,Order,Customer,Discount,Email,Upsell}`.
+   - Ships passive `uaiEntityAdapter` manifests in `src/Merchello/Client/src/ai/manifest.ts` using local TS interface mirrors (`uai-entity-adapter.types.ts`) — safely ignored when Umbraco.AI is absent: `Merchello.AI.EntityAdapter.{Product,Order,Return,Subscription,Customer,Discount,Email,Upsell}`.
    - Every routable Merchello workspace exposes a reactive RxJS `unique` observable (`id` / `"new"` / `undefined`) synced with `UmbEntityContext.setUnique(...)` so `UaiWorkspaceRegistryContext` tracks the active record.
    - `MerchelloProductsWorkspaceContext` implements Umbraco 17.8+'s content workspace surface (`IS_CONTENT_WORKSPACE_CONTEXT = true`, `UMB_CONTENT_WORKSPACE_CONTEXT`, `UMB_PROPERTY_STRUCTURE_WORKSPACE_CONTEXT`, `contentTypeAliases`, `getContentTypeProperties`, `propertyStructureById`) with `<umb-property-dataset>` + `<umb-property>` so the **TipTap AI toolbar** and property-level Prompts attach to descriptions and custom [Element Type properties](../products/element-type-properties.md) automatically.
    - Provides localization keys (`uaiToolScope_{camelCaseId}Label`/`Description`) for Merchello's 7 tool scopes across all **28 Umbraco languages** and passive Merchello pickers (`StorePicker`, `ProductRootPicker`, `CollectionPicker`) used by Context Resource Types.
 2. **`Umbraco.Community.Merchello.AI` (Optional Companion NuGet Package):**
-   - Registers **6 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping and custom order sub-status serialization on Orders).
+   - Registers **8 backend `IAIEntityAdapter`** implementations (including **Product Type subtypes** for Prompt scoping, Returns, Subscriptions, and custom order sub-status serialization on Orders).
    - Auto-registers **3 native `AIContextResourceTypeBase`** resources (**Merchello Store**, **Merchello Product**, **Merchello Collection**) selectable in **AI → Contexts** using native Merchello pickers.
-   - Auto-registers **7 `AIToolScopeBase` scopes**, **25 permission-gated `AIToolBase` tools** (22 read-only + 3 guarded Backoffice staging tools, with explicit `storeKey` scoping across all 24 store-scoped tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).
+   - Auto-registers **7 `AIToolScopeBase` scopes**, **28 permission-gated `AIToolBase` tools** (25 read-only + 3 guarded Backoffice staging tools, with explicit `storeKey` scoping across all 27 store-scoped tools), and **`MerchelloKnowledgeSet`** (`id: "merchello"`).
 
 ## Compatibility & Installation
 
@@ -5644,7 +5654,7 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
     On **Umbraco.AI 19**, Knowledge Sets are no longer injected globally into every agent/prompt by default. After installing `Umbraco.Community.Merchello.AI` `4.x`, verify **Merchello Commerce** (`merchello`) appears under **AI → Knowledge Sets** and explicitly opt it into each Agent or Prompt that should receive Merchello domain guidance.
 
 !!! note "Host dependencies & automatic composition"
-    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 25 tools, 7 scopes, 3 Context Resource Types, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters, tools, and context resource types as **singletons**, every Merchello implementation injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).
+    `Umbraco.Community.Merchello.AI` references only `Umbraco.AI.Core` contracts — install `Umbraco.AI` plus an LLM provider package (`Umbraco.AI.OpenAI`, `Umbraco.AI.Anthropic`, etc.). No manual `Program.cs` wiring is needed: `MerchelloAIComposer` runs `builder.AddMerchelloAI()` automatically, and Umbraco.AI discovers all 28 tools, 7 scopes, 3 Context Resource Types, and `MerchelloKnowledgeSet` via `IDiscoverable`. Because Umbraco.AI registers adapters, tools, and context resource types as **singletons**, every Merchello implementation injects `IServiceScopeFactory` and resolves `IMerchelloAIToolAuthorizer` and scoped Merchello services inside a fresh `IServiceScope` per call (preventing captive `DbContext` bugs).
 
 ---
 
@@ -5660,6 +5670,8 @@ Entity adapters let Prompts and Contextual Copilot inspect the open Merchello re
 | **Discounts** | `merchello-discounts` | `MerchelloDiscountEntityAdapter` | Rules, method (`Code`/`Automatic`), schedule, usage limits, status | Yes (`name`, `description`, `code`, `value`, `feedAutoDiscountName`) | — |
 | **Emails** | `merchello-emails` | `MerchelloEmailEntityAdapter` | Topic, template path, enabled state, delivery stats | Yes (`name`, `subjectExpression`, `description`) | — |
 | **Upsells** | `merchello-upsells` | `MerchelloUpsellEntityAdapter` | Trigger rules, placements, status, analytics summary | Yes (`name`, `heading`, `message`, `description`) | — |
+| **Returns** | `merchello-returns` | `MerchelloReturnEntityAdapter` | RMA number, status, line items, refund totals, carrier tracking | Read-only | — |
+| **Subscriptions** | `merchello-subscriptions` | `MerchelloSubscriptionEntityAdapter` | Plan, status, cadence, gateway, dunning failures, renewal invoices *(zero secrets)* | Read-only | — |
 
 **Recommended Prompt Recipes:**
 
@@ -5685,19 +5697,19 @@ Ground Prompts and Copilot agents with live Merchello commerce data by adding Me
 
 ## Copilot Tools, Scopes & Knowledge Set
 
-All **25 tools** (22 read-only + 3 guarded staging) across **7 scopes** work from **any** Umbraco workspace (e.g., querying products/discounts while authoring a CMS campaign page). Every store-scoped tool (all 24 tools outside `merchello_list_stores`) accepts an optional `storeKey` parameter (accepting either a store slug such as `"uk-flagship"` or a store GUID), switches `IStoreContext.BeginScope(...)` after verifying per-store User Group access, and enforces live Backoffice RBAC via `IMerchelloAIToolAuthorizer` + `IMerchelloPermissionEvaluator`:
+All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work from **any** Umbraco workspace (e.g., querying products/discounts while authoring a CMS campaign page). Every store-scoped tool (all 27 tools outside `merchello_list_stores`) accepts an optional `storeKey` parameter (accepting either a store slug such as `"uk-flagship"` or a store GUID), switches `IStoreContext.BeginScope(...)` after verifying per-store User Group access, and enforces live Backoffice RBAC via `IMerchelloAIToolAuthorizer` + `IMerchelloPermissionEvaluator`:
 
 1. Verifies `Merchello.Section` access and per-store User Group access.
 2. Verifies the exact required `Merchello.*` capability verb.
 3. Prunes cross-entity fields when secondary permissions are absent (e.g., `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`).
 
-### Read-Only Commerce Scopes (6 Scopes / 22 Tools)
+### Read-Only Commerce Scopes (6 Scopes / 25 Tools)
 
 | Scope ID | Required Permission | Tools |
 | --- | --- | --- |
 | `merchello-analytics-read` | `Reports.Read` *(or `Settings.Read` for overview)* | `merchello_get_store_overview` (KPIs, currency, today's orders, outstanding/overdue), `merchello_get_sales_analytics` (gross sales, returning rate, fulfilled/total over window) |
 | `merchello-catalog-read` | `Merchello.Catalog.Read` | `merchello_search_products`, `merchello_get_product`, `merchello_get_stock_alerts`, `merchello_get_datasync_overview`, `merchello_list_markets` (regional Markets, currencies, rounding) |
-| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts`, `merchello_get_draft_order`, `merchello_search_draft_orders`, `merchello_search_subscriptions` |
+| `merchello-orders-read` | `Merchello.Orders.Read` | `merchello_search_orders`, `merchello_get_order`, `merchello_get_abandoned_checkouts`, `merchello_get_draft_order`, `merchello_search_draft_orders`, `merchello_search_returns`, `merchello_get_return`, `merchello_search_subscriptions`, `merchello_get_subscription` |
 | `merchello-customers-read` | `Merchello.Customers.Read` *(+ `Orders.Read` for orders)* | `merchello_search_customers` (non-anonymized), `merchello_get_customer` (profile, tags, flags, lifetime spend, segments, optional `recentOrders`) |
 | `merchello-discounts-read` | `Merchello.Discounts.Read` | `merchello_get_discounts`, `merchello_get_gift_card` (balance, status, ledger), `merchello_search_gift_cards` |
 | `merchello-setup-read` | `Settings.Read` *(or `Providers.Manage` for providers)* | `merchello_get_setup_status`, `merchello_get_health_checks`, `merchello_get_providers_overview` *(secrets masked)*, `merchello_list_stores` (Multi-Store) |
@@ -7387,7 +7399,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
 | Area | Route prefix(es) under `/umbraco/api/v1` | Capabilities |
 | --- | --- | --- |
 | **Orders, Drafts, Statuses & Shipments** | `/orders/*`, `/shipments/*`, `/draft-orders*`, `/custom-order-statuses*`, `/document-templates*` | Query, create manual/draft orders (`POST /draft-orders`, payment links, quote PDFs, convert/cancel), edit/preview invoices, apply discounts, cancel, add notes, batch-mark paid, export CSV rows (`POST /orders/export`, requires `Orders.Read` + `Customers.Export`), custom order statuses (`PUT /orders/{orderId}/custom-status`), PDF/document templates, shipments, explicit-release fulfilment (`POST /orders/{orderId}/fulfillment/release`) |
-| **Payments, Gift Cards & Subscriptions** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*`, `/gift-cards*`, `/subscriptions*` | Payment status, manual payments, manual capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), refund preview & processing with per-group refund caps, payment link lifecycle, vaulted methods, gift card issue/bulk/activate/suspend/cancel/reload/adjust/transactions, subscription metrics/pause/resume/cancel/quantity |
+| **Payments, Gift Cards & Subscriptions** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*`, `/gift-cards*`, `/subscriptions*` | Payment status, manual payments, manual capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), refund preview & processing with per-group refund caps, payment link lifecycle, vaulted methods, gift card issue/bulk/activate/suspend/cancel/reload/adjust/transactions, subscription metrics/pause/resume/cancel/quantity/sync (`POST /subscriptions/{id}/sync`) |
 | **Multi-Store, Markets & Localization** | `/stores*`, `/products/{id}/stores`, `/markets*`, `/price-lists*`, `/localization/*` | Storefront CRUD, domain/catalog/warehouse assignments, per-store provider override inspection/removal, markets, fixed price lists & entries, multi-language translations (products, collections, filters, shipping options, emails) |
 | **Products, Bundles, Filters &amp; Search** | `/products*`, `/products/{id}/bundle-components`, `/products/types*`, `/products/collections*`, `/filter-groups*`, `/filters*`, `/search-providers*` | Product root &amp; variant CRUD, bundle components (`ProductBundleConfigDto`), options/add-ons, types, collections, filter groups, shipping exclusions, pluggable search provider activation/settings/index rebuild &amp; stats |
 | **Product Feeds & Sync** | `/product-feeds*`, `/product-sync/*`, `/data-sync/*` | Multi-channel Google Shopping (XML + Promotions) and OpenAI (JSONL/JSON/CSV/TSV) product feed configuration, validation, metadata, Shopify-format CSV import/export runs, and multi-entity data sync |
