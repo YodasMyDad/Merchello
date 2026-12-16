@@ -268,6 +268,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.TryAddSingleton<IInvoiceNumberGenerator, SequentialInvoiceNumberGenerator>();
         builder.Services.AddScoped<ICustomOrderStatusService, CustomOrderStatusService>();
         builder.Services.AddScoped<IDocumentTemplateService, DocumentTemplateService>();
+        builder.Services.AddScoped<IDocumentHtmlToPdfRenderer, DocumentHtmlToPdfRenderer>();
         builder.Services.AddScoped<IOrderDocumentRenderer, PdfOrderDocumentRenderer>();
         builder.Services.AddScoped<IOrderExportRenderer, DefaultOrderExportRenderer>();
         builder.Services.AddScoped<IInvoiceEditService, InvoiceEditService>();
@@ -474,6 +475,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<ICompiledEmailTemplateProvider, RazorCompiledEmailTemplateProvider>();
         builder.Services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
         builder.Services.AddSingleton<IMjmlCompiler, MjmlCompiler>();
+        builder.Services.AddSingleton<IEmailContentSanitizer, EmailContentSanitizer>();
+        builder.Services.AddScoped<ICustomEmailCopyRenderer, CustomEmailCopyRenderer>();
         builder.Services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         builder.Services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         builder.Services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();

@@ -59,7 +59,8 @@ public class EmailService(
     IStoreContext? storeContext = null,
     IMjmlCompiler? mjmlCompiler = null,
     IDataProtectionProvider? dataProtectionProvider = null,
-    IReviewProviderManager? reviewProviderManager = null) : IEmailService
+    IReviewProviderManager? reviewProviderManager = null,
+    ICustomEmailCopyRenderer? customEmailCopyRenderer = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
@@ -842,7 +843,14 @@ public class EmailService(
             BccExpression = parameters.BccExpression,
             FromExpression = parameters.FromExpression,
             ReplyToExpression = parameters.ReplyToExpression,
-            AttachmentAliases = parameters.AttachmentAliases ?? []
+            AttachmentAliases = parameters.AttachmentAliases ?? [],
+            UseCustomCopy = parameters.UseCustomCopy,
+            HeadingExpression = parameters.HeadingExpression,
+            BodyContent = parameters.BodyContent,
+            CtaLabelExpression = parameters.CtaLabelExpression,
+            CtaUrlExpression = parameters.CtaUrlExpression,
+            FooterCopyExpression = parameters.FooterCopyExpression,
+            IncludeOrderSummary = parameters.IncludeOrderSummary
         };
 
         var context = await CreateRuntimeEmailContextAsync(draftConfig, sampleNotification, ct);
@@ -1195,11 +1203,13 @@ public class EmailService(
 
             try
             {
-                var (html, renderWarnings) = await RenderTemplateWithWarningsRuntimeAsync(config, context, ct);
+                var (html, renderWarnings) = await RenderTemplateWithWarningsRuntimeAsync(config, context, resolved.Subject, ct);
                 result.Body = html;
                 foreach (var warning in renderWarnings)
                 {
-                    result.Warnings.Add($"MJML: {warning}");
+                    result.Warnings.Add(warning.StartsWith("MJML:", StringComparison.OrdinalIgnoreCase)
+                        ? warning
+                        : warning);
                 }
             }
             catch (FileNotFoundException)
@@ -1233,7 +1243,7 @@ public class EmailService(
             try
             {
                 var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-                return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride);
+                return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
             }
             catch (Exception ex)
             {
@@ -1242,27 +1252,46 @@ public class EmailService(
             }
         }
 
-        return BuildStoreContext(merchelloSettings.Value, returnAddressOverride: null);
+        return BuildStoreContext(merchelloSettings.Value, returnAddressOverride: null, emailConfig: _settings);
     }
 
-    private EmailStoreContext BuildStoreContext(MerchelloSettings merchello, string? returnAddressOverride = null)
+    private EmailStoreContext BuildStoreContext(
+        MerchelloSettings merchello,
+        string? returnAddressOverride = null,
+        EmailSettings? emailConfig = null)
     {
         var store = merchello.Store ?? _store;
+        var effectiveEmail = emailConfig ?? _settings;
         var resolvedReturnAddress = !string.IsNullOrWhiteSpace(returnAddressOverride)
             ? returnAddressOverride.Trim()
             : (!string.IsNullOrWhiteSpace(store.Address) ? store.Address.Trim() : null);
+
+        var effectiveLogoUrl = !string.IsNullOrWhiteSpace(effectiveEmail.HeaderLogoUrl)
+            ? effectiveEmail.HeaderLogoUrl
+            : store.LogoUrl;
 
         return new EmailStoreContext
         {
             Name = store.Name ?? string.Empty,
             Email = store.Email ?? string.Empty,
-            LogoUrl = store.LogoUrl,
+            LogoUrl = effectiveLogoUrl,
             WebsiteUrl = store.WebsiteUrl,
             Phone = store.Phone,
             Address = ParseStoreAddress(store.Address),
             ReturnAddress = resolvedReturnAddress,
             CurrencyCode = merchello.StoreCurrencyCode,
-            CurrencySymbol = merchello.CurrencySymbol
+            CurrencySymbol = merchello.CurrencySymbol,
+            HeaderBackgroundColor = effectiveEmail.HeaderBackgroundColor,
+            LogoMaxWidth = effectiveEmail.LogoMaxWidth > 0 ? effectiveEmail.LogoMaxWidth : 150,
+            FooterText = effectiveEmail.DefaultFooterText,
+            SocialLinks = effectiveEmail.SocialLinks is { Count: > 0 }
+                ? effectiveEmail.SocialLinks.Select(s => new EmailSocialLink
+                {
+                    Platform = s.Platform,
+                    Label = s.Label,
+                    Url = s.Url
+                }).ToList()
+                : []
         };
     }
 
@@ -1627,10 +1656,17 @@ public class EmailService(
         RuntimeEmailContext context,
         CancellationToken ct)
     {
-        var (inlineBody, effectiveTemplatePath) = await ResolveLocalizedTemplateAsync(config, context, ct);
+        var (inlineBody, effectiveTemplatePath, hasLocalizedTemplateOverride) =
+            await ResolveLocalizedTemplateAsync(config, context, ct);
         if (inlineBody != null)
         {
             return inlineBody;
+        }
+
+        if (config.UseCustomCopy && !hasLocalizedTemplateOverride)
+        {
+            var (html, _) = await RenderCustomCopyAsync(config, context, resolvedSubject: null, ct);
+            return html;
         }
 
         return await templateRenderer.RenderAsync(effectiveTemplatePath, context.EmailModel, ct);
@@ -1639,18 +1675,56 @@ public class EmailService(
     private async Task<(string Html, IReadOnlyList<string> Warnings)> RenderTemplateWithWarningsRuntimeAsync(
         EmailConfiguration config,
         RuntimeEmailContext context,
+        string? resolvedSubject,
         CancellationToken ct)
     {
-        var (inlineBody, effectiveTemplatePath) = await ResolveLocalizedTemplateAsync(config, context, ct);
+        var (inlineBody, effectiveTemplatePath, hasLocalizedTemplateOverride) =
+            await ResolveLocalizedTemplateAsync(config, context, ct);
         if (inlineBody != null)
         {
             return (inlineBody, []);
         }
 
+        if (config.UseCustomCopy && !hasLocalizedTemplateOverride)
+        {
+            return await RenderCustomCopyAsync(config, context, resolvedSubject, ct);
+        }
+
         return await templateRenderer.RenderWithWarningsAsync(effectiveTemplatePath, context.EmailModel, ct);
     }
 
-    private async Task<(string? InlineBody, string EffectiveTemplatePath)> ResolveLocalizedTemplateAsync(
+    private async Task<(string Html, IReadOnlyList<string> Warnings)> RenderCustomCopyAsync(
+        EmailConfiguration config,
+        RuntimeEmailContext context,
+        string? resolvedSubject,
+        CancellationToken ct)
+    {
+        var effectiveEmail = await GetEffectiveEmailSettingsAsync(ct);
+        var renderer = customEmailCopyRenderer
+            ?? (mjmlCompiler != null
+                ? new CustomEmailCopyRenderer(tokenResolver, new EmailContentSanitizer(), mjmlCompiler)
+                : null);
+        if (renderer == null)
+        {
+            throw new InvalidOperationException("Custom email copy renderer is unavailable because IMjmlCompiler is not registered.");
+        }
+
+        var notification = context.EmailModel.GetType()
+            .GetProperty(nameof(EmailModel.Notification))?
+            .GetValue(context.EmailModel) as MerchelloNotification;
+        var unsubscribeUrl = notification != null ? GetNotificationUnsubscribeLink(notification) : null;
+
+        return renderer.Render(
+            config,
+            context.EmailModel,
+            context.NotificationType,
+            context.StoreContext,
+            effectiveEmail.Theme ?? new EmailThemeSettings(),
+            resolvedSubject,
+            unsubscribeUrl);
+    }
+
+    private async Task<(string? InlineBody, string EffectiveTemplatePath, bool HasLocalizedTemplateOverride)> ResolveLocalizedTemplateAsync(
         EmailConfiguration config,
         RuntimeEmailContext context,
         CancellationToken ct)
@@ -1678,20 +1752,21 @@ public class EmailService(
                                 $"Localized MJML email template failed to compile: {string.Join("; ", compileResult.Errors)}");
                         }
 
-                        return (compileResult.Html, effectiveTemplatePath);
+                        return (compileResult.Html, effectiveTemplatePath, true);
                     }
 
-                    return (renderedInline, effectiveTemplatePath);
+                    return (renderedInline, effectiveTemplatePath, true);
                 }
 
                 if (!string.IsNullOrWhiteSpace(emailTranslation?.TemplatePath))
                 {
                     effectiveTemplatePath = emailTranslation.TemplatePath;
+                    return (null, effectiveTemplatePath, true);
                 }
             }
         }
 
-        return (null, effectiveTemplatePath);
+        return (null, effectiveTemplatePath, false);
     }
 
     private static string? ExtractNotificationCulture(object? emailModel)

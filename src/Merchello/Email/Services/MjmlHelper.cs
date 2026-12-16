@@ -126,14 +126,19 @@ public class MjmlHelper : IMjmlHelper
 
     public IHtmlContent Header(EmailStoreContext store)
     {
+        var headerBg = !string.IsNullOrWhiteSpace(store.HeaderBackgroundColor)
+            ? store.HeaderBackgroundColor
+            : _theme.PrimaryColor;
+        var logoWidth = Math.Clamp(store.LogoMaxWidth > 0 ? store.LogoMaxWidth : 150, 40, 400);
+
         var sb = new StringBuilder();
-        sb.AppendLine($"<mj-section background-color=\"{HtmlEncode(_theme.PrimaryColor)}\" padding=\"20px\">");
+        sb.AppendLine($"<mj-section background-color=\"{HtmlEncode(headerBg)}\" padding=\"20px\">");
         sb.AppendLine("  <mj-column>");
 
         var resolvedLogoUrl = ResolveSafeEmailUrl(store.LogoUrl, store.WebsiteUrl);
         if (!string.IsNullOrEmpty(resolvedLogoUrl))
         {
-            sb.AppendLine($"    <mj-image src=\"{HtmlEncode(resolvedLogoUrl)}\" alt=\"{HtmlEncode(store.Name)}\" width=\"150px\" />");
+            sb.AppendLine($"    <mj-image src=\"{HtmlEncode(resolvedLogoUrl)}\" alt=\"{HtmlEncode(store.Name)}\" width=\"{logoWidth}px\" />");
         }
         else
         {
@@ -154,6 +159,37 @@ public class MjmlHelper : IMjmlHelper
         sb.AppendLine($"<mj-section background-color=\"{HtmlEncode(_theme.BackgroundColor)}\" padding=\"20px\">");
         sb.AppendLine("  <mj-column>");
         sb.AppendLine($"    <mj-divider border-color=\"#dddddd\" />");
+
+        // Store-wide default email footer copy
+        if (!string.IsNullOrWhiteSpace(store.FooterText))
+        {
+            var footerLines = store.FooterText
+                .Replace("\r\n", "\n")
+                .Replace('\r', '\n')
+                .Split('\n')
+                .Select(HtmlEncode);
+            sb.AppendLine($"    <mj-text align=\"center\" color=\"{HtmlEncode(_theme.SecondaryTextColor)}\" font-size=\"12px\">");
+            sb.AppendLine($"      {string.Join("<br/>", footerLines)}");
+            sb.AppendLine("    </mj-text>");
+        }
+
+        // Social links
+        var validSocialLinks = (store.SocialLinks ?? [])
+            .Select(link => (
+                Label: !string.IsNullOrWhiteSpace(link.Label) ? link.Label.Trim() : FormatSocialPlatformLabel(link.Platform),
+                SafeUrl: ResolveSafeEmailUrl(link.Url, store.WebsiteUrl)))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Label) && !string.IsNullOrWhiteSpace(x.SafeUrl))
+            .ToList();
+        if (validSocialLinks.Count > 0)
+        {
+            var linksHtml = string.Join(
+                " &nbsp;&middot;&nbsp; ",
+                validSocialLinks.Select(x =>
+                    $"<a href=\"{HtmlEncode(x.SafeUrl!)}\" style=\"color: {HtmlEncode(_theme.PrimaryColor)}; text-decoration: none; font-weight: 500;\">{HtmlEncode(x.Label)}</a>"));
+            sb.AppendLine($"    <mj-text align=\"center\" color=\"{HtmlEncode(_theme.SecondaryTextColor)}\" font-size=\"12px\" padding-bottom=\"6px\">");
+            sb.AppendLine($"      {linksHtml}");
+            sb.AppendLine("    </mj-text>");
+        }
 
         // Store info
         sb.AppendLine($"    <mj-text align=\"center\" color=\"{HtmlEncode(_theme.SecondaryTextColor)}\" font-size=\"12px\">");
@@ -777,6 +813,21 @@ public class MjmlHelper : IMjmlHelper
 
         return attributes.Count == 0 ? string.Empty : $" {string.Join(" ", attributes)}";
     }
+
+    private static string FormatSocialPlatformLabel(string? platform) =>
+        (platform ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "website" => "Website",
+            "instagram" => "Instagram",
+            "facebook" => "Facebook",
+            "x" or "twitter" => "X",
+            "linkedin" => "LinkedIn",
+            "youtube" => "YouTube",
+            "tiktok" => "TikTok",
+            "pinterest" => "Pinterest",
+            var other when other.Length > 0 => char.ToUpperInvariant(other[0]) + other[1..],
+            _ => string.Empty
+        };
 
     private static string? BuildBorderValue(UpsellElementStyle? style)
     {

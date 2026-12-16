@@ -16,7 +16,9 @@ public class DocumentTemplateDto
     public DocumentOutputFormat OutputFormat { get; set; }
     public string? ViewPath { get; set; }
     public string? TemplateContent { get; set; }
+    public DocumentTemplatePdfSettingsDto? PdfSettings { get; set; }
     public bool IsBuiltIn { get; set; }
+    public bool IsCustomized { get; set; }
     public bool IsDefault { get; set; }
     public bool IsEnabled { get; set; }
     public int SortOrder { get; set; }

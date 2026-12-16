@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Services.Models;
 using PdfSharp.Drawing;
@@ -14,6 +16,8 @@ public class PdfService : IPdfService
 {
     // Liberation Sans is metrically compatible with Arial and embedded in the assembly
     private const string FontFamily = "Liberation Sans";
+
+    private static readonly ConditionalWeakTable<PdfDocument, StrongBox<PdfPageSize>> DocumentPageSizes = new();
 
     static PdfService()
     {
@@ -43,13 +47,25 @@ public class PdfService : IPdfService
         document.Info.Title = title;
         document.Info.Author = "Merchello";
         document.Info.Creator = "Merchello PDF Service";
+        DocumentPageSizes.AddOrUpdate(document, new StrongBox<PdfPageSize>(pageSize));
         return document;
     }
 
     public (PdfPage Page, XGraphics Graphics) AddPage(PdfDocument document)
     {
+        var pageSize = DocumentPageSizes.TryGetValue(document, out var box) ? box.Value : PdfPageSize.A4;
+        return AddPage(document, pageSize);
+    }
+
+    public (PdfPage Page, XGraphics Graphics) AddPage(PdfDocument document, PdfPageSize pageSize)
+    {
         var page = document.AddPage();
-        page.Size = PdfSharp.PageSize.A4;
+        page.Size = pageSize switch
+        {
+            PdfPageSize.Letter => PdfSharp.PageSize.Letter,
+            PdfPageSize.Legal => PdfSharp.PageSize.Legal,
+            _ => PdfSharp.PageSize.A4
+        };
         var graphics = XGraphics.FromPdfPage(page);
         return (page, graphics);
     }
@@ -221,7 +237,16 @@ public class PdfService : IPdfService
         double startY,
         IReadOnlyList<PdfTableColumn> columns,
         IReadOnlyList<string[]> rows,
-        double leftMargin = 40)
+        double leftMargin = 40) =>
+        DrawTable(graphics, startY, columns, rows, leftMargin, accentColorHex: null);
+
+    public double DrawTable(
+        XGraphics graphics,
+        double startY,
+        IReadOnlyList<PdfTableColumn> columns,
+        IReadOnlyList<string[]> rows,
+        double leftMargin,
+        string? accentColorHex)
     {
         if (columns.Count == 0)
         {
@@ -234,10 +259,14 @@ public class PdfService : IPdfService
         var cellPadding = 4.0;
         var lineHeight = Math.Max(11.0, graphics.MeasureString("Ag", Fonts.TableBody).Height);
 
-        // Draw header background
+        // Draw header background (subtle accent tint + crisp accent bottom rule when accentColorHex is configured)
         var totalWidth = columns.Sum(c => c.Width);
+        var hasAccent = TryParseHexColor(accentColorHex, out var accentColor);
+        var headerFill = hasAccent
+            ? BlendWithWhite(accentColor, 0.88)
+            : XColor.FromGrayScale(0.9);
         graphics.DrawRectangle(
-            new XSolidBrush(XColor.FromGrayScale(0.9)),
+            new XSolidBrush(headerFill),
             leftMargin,
             y,
             totalWidth,
@@ -250,6 +279,11 @@ public class PdfService : IPdfService
             var headerX = GetAlignedX(x, column.Width, column.Header, Fonts.TableHeader, column.Alignment, graphics, cellPadding);
             graphics.DrawString(column.Header, Fonts.TableHeader, XBrushes.Black, headerX, y + 15);
             x += column.Width;
+        }
+
+        if (hasAccent)
+        {
+            graphics.DrawLine(new XPen(accentColor, 1.0), leftMargin, y + headerHeight, leftMargin + totalWidth, y + headerHeight);
         }
 
         y += headerHeight;
@@ -503,6 +537,46 @@ public class PdfService : IPdfService
         using var stream = new MemoryStream();
         document.Save(stream, false);
         return stream.ToArray();
+    }
+
+    internal static bool TryParseHexColor(string? hex, out XColor color)
+    {
+        color = default;
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return false;
+        }
+
+        var trimmed = hex.Trim();
+        if (!trimmed.StartsWith('#'))
+        {
+            return false;
+        }
+
+        var digits = trimmed[1..];
+        if (digits.Length == 3)
+        {
+            digits = $"{digits[0]}{digits[0]}{digits[1]}{digits[1]}{digits[2]}{digits[2]}";
+        }
+
+        if (digits.Length != 6 ||
+            !byte.TryParse(digits[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) ||
+            !byte.TryParse(digits[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) ||
+            !byte.TryParse(digits[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+        {
+            return false;
+        }
+
+        color = XColor.FromArgb(r, g, b);
+        return true;
+    }
+
+    private static XColor BlendWithWhite(XColor color, double whiteRatio)
+    {
+        var r = (byte)Math.Clamp(Math.Round(color.R + ((255 - color.R) * whiteRatio)), 0, 255);
+        var g = (byte)Math.Clamp(Math.Round(color.G + ((255 - color.G) * whiteRatio)), 0, 255);
+        var b = (byte)Math.Clamp(Math.Round(color.B + ((255 - color.B) * whiteRatio)), 0, 255);
+        return XColor.FromArgb(r, g, b);
     }
 
     private double GetAlignedX(

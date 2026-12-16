@@ -26,6 +26,12 @@ public interface IPdfService
     (PdfPage Page, XGraphics Graphics) AddPage(PdfDocument document);
 
     /// <summary>
+    /// Adds a new page with an explicit paper size to the document.
+    /// </summary>
+    (PdfPage Page, XGraphics Graphics) AddPage(PdfDocument document, PdfPageSize pageSize) =>
+        AddPage(document);
+
+    /// <summary>
     /// Draws a standard document header with company branding.
     /// </summary>
     /// <param name="graphics">Graphics context.</param>
@@ -85,6 +91,18 @@ public interface IPdfService
         IReadOnlyList<PdfTableColumn> columns,
         IReadOnlyList<string[]> rows,
         double leftMargin = 40);
+
+    /// <summary>
+    /// Draws a table with an optional hex brand accent color for the header band.
+    /// </summary>
+    double DrawTable(
+        XGraphics graphics,
+        double startY,
+        IReadOnlyList<PdfTableColumn> columns,
+        IReadOnlyList<string[]> rows,
+        double leftMargin,
+        string? accentColorHex) =>
+        DrawTable(graphics, startY, columns, rows, leftMargin);
 
     /// <summary>
     /// Draws text at the specified position.

@@ -102,6 +102,7 @@ public class BackofficeControllerAuthorizationCoverageTests
     {
         "ConfigSyncApiController.PreviewImport",
         "CustomerSegmentsApiController.ValidateCriteria",
+        "DocumentTemplatesApiController.PreviewDocumentTemplate",
         "EmailConfigurationApiController.PreviewDraft",
         "HealthChecksApiController.RunCheck",
         "McpAdminApiController.RunSelfTest",

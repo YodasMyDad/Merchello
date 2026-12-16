@@ -382,6 +382,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IOrderStatusHandler, DefaultOrderStatusHandler>();
         services.AddScoped<ICustomOrderStatusService, CustomOrderStatusService>();
         services.AddScoped<IDocumentTemplateService, DocumentTemplateService>();
+        services.AddScoped<IDocumentHtmlToPdfRenderer, DocumentHtmlToPdfRenderer>();
         services.AddScoped<IOrderDocumentRenderer, PdfOrderDocumentRenderer>();
         services.AddScoped<IOrderExportRenderer, DefaultOrderExportRenderer>();
         services.AddScoped<IPriceFreezerService, PriceFreezerService>();
@@ -516,6 +517,9 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         services.AddScoped<IEmailTokenResolver, EmailTokenResolver>();
+        services.AddSingleton<IMjmlCompiler, MjmlCompiler>();
+        services.AddSingleton<IEmailContentSanitizer, EmailContentSanitizer>();
+        services.AddScoped<ICustomEmailCopyRenderer, CustomEmailCopyRenderer>();
         services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
         services.AddScoped<IEmailStarterPresetsService, EmailStarterPresetsService>();
         services.AddSingleton<IEmailTemplateRenderer, StubEmailTemplateRenderer>();

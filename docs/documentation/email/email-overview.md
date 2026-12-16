@@ -34,6 +34,8 @@ Manage configurations under **Merchello > Emails**:
 | `ReplyToExpression` | Optional Reply-To (falls back to Backoffice `DefaultReplyToAddress` under **Merchello > Store Settings > Email**) |
 | `FromExpression` | Optional sender (precedence: `FromExpression` → Backoffice `DefaultFromAddress` + `DefaultFromName` → `Store.Email` → `null` / Umbraco SMTP `From`) |
 | `SubjectExpression` | Subject line with `{{token}}` and `{{token | fallback}}` |
+| `UseCustomCopy` | Toggle no-code Backoffice copy customization (`false` = render `.cshtml` Razor template; `true` = render sanitized Backoffice copy through store theme MJML) |
+| `HeadingExpression` / `BodyContent` / `CtaLabelExpression` / `CtaUrlExpression` / `FooterCopyExpression` / `IncludeOrderSummary` | Editable no-code email copy fields with `{{token}}` resolution, strict HTML allowlist sanitization, optional primary CTA button, and automatic Order/Shipment/AbandonedCart/Return summary blocks |
 | `AttachmentAliases` | Attachment aliases to include (e.g., `["invoice-saved-pdf"]`) |
 
 `IEmailTokenResolver` resolves `{{path.to.property}}` (depth up to 4, e.g., `{{shipment.order.invoice.billingAddress.email}}`) and `{{path | fallback}}` against the triggering notification and `EmailStoreContext` (`store.*`):
@@ -71,6 +73,15 @@ Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/bl
 | **Reviews** | `review.request`, `review.reminder` *(from `ReviewInvitationEmailNotification`)* |
 | **Returns** | `return.requested`, `return.approved`, `return.rejected`, `return.received`, `return.refunded`, `return.cancelled` |
 | **Subscriptions** | `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.paused`, `subscription.resumed`, `subscription.cancelled`, `subscription.ended` |
+
+## No-Code Email Copy &amp; Store Branding
+
+Non-developer merchants can customize transactional email copy and branding directly in Backoffice without touching `.cshtml` files:
+
+- **Store-wide Email Branding (**Merchello > Store Settings > Email**):** Configure **Header Logo** (falls back to Store Logo), **Email Header Background Colour**, **Logo Max Width** (`40–400 px`), **Default Footer Copy**, and up to 10 **Social Links** alongside the Email Theme colours/font. These branding settings apply automatically to *both* no-code custom copy emails and all 37 built-in MJML Razor templates (via `@Html.Mjml().Header()` and `@Html.Mjml().Footer()`).
+- **Per-Email Content &amp; Preview (**Merchello > Emails > [Email] > Content &amp; Preview**):** Toggle **Use Custom No-Code Copy** on to edit **Subject**, **Heading**, **Body Content** (formatting toolbar + clickable `{{token}}` cursor insertion + one-click **Load Starter Copy**), **Include Dynamic Order / Activity Summary**, **Call-to-Action Label &amp; URL**, and **Per-Email Footer Copy** alongside a debounced Desktop/Mobile sandboxed **Live Preview**.
+- **Seamless Host Override Coexistence:** Leaving **Use Custom No-Code Copy** off keeps rendering built-in or host `/Views/Emails/*.cshtml` overrides with zero changes; when a host override exists, Backoffice shows an advisory notice before switching.
+- **Security &amp; Sanitization:** `IEmailContentSanitizer` strips scripts, event handlers, `<mj-*>` injection tags, and unsafe URL schemes (allowing only `http://`, `https://`, and `mailto:` in links), HTML-encodes resolved customer/order tokens, and compiles via `IMjmlCompiler` (failing closed on compilation errors).
 
 ## Built-In MJML Templates & Rendering
 
@@ -121,7 +132,7 @@ Requires `MerchelloAuthorizationPolicies.SectionAccessMerchello`. Source: [Email
 | `GET` | `/umbraco/api/v1/emails/deliveries`, `/{id}/deliveries`, `/deliveries/{deliveryId}` | List deliveries (`configurationId`, `topic`, `status`, `statuses`) or inspect body/headers/error |
 | `POST` | `/umbraco/api/v1/emails/deliveries/{deliveryId}/retry` | Retry failed/abandoned delivery (blocked for redacted bodies) |
 | `GET` / `POST` | `/umbraco/api/v1/emails/smtp-status`, `/starter-configs` | Check SMTP status / idempotently create 23 disabled starter configs |
-| `GET` | `/umbraco/api/v1/emails/topics`, `/topics/categories`, `/topics/{topic}/tokens`, `/topics/{topic}/attachments` | Topic catalog, tokens, and compatible attachments |
+| `GET` | `/umbraco/api/v1/emails/topics`, `/topics/categories`, `/topics/{topic}/tokens`, `/topics/{topic}/attachments`, `/topics/{topic}/starter-copy` | Topic catalog, tokens, compatible attachments, and suggested starter copy |
 | `GET` | `/umbraco/api/v1/emails/templates`, `/templates/exists?path=...`, `/attachments` | Discover `.cshtml` templates (`source`, `isHostOverride`, `modelTypeName`, `compatibleTopics`) and attachment aliases |
 
 ## Related Topics

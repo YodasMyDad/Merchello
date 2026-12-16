@@ -51,4 +51,24 @@ public class EmailStoreContext
     /// Currency symbol (e.g., "£", "$").
     /// </summary>
     public string? CurrencySymbol { get; set; }
+
+    /// <summary>
+    /// Optional header background color hex override for email headers (falls back to theme primary color).
+    /// </summary>
+    public string? HeaderBackgroundColor { get; set; }
+
+    /// <summary>
+    /// Maximum logo width in pixels for email headers (default 150).
+    /// </summary>
+    public int LogoMaxWidth { get; set; } = 150;
+
+    /// <summary>
+    /// Optional store-wide default footer copy rendered in email footers.
+    /// </summary>
+    public string? FooterText { get; set; }
+
+    /// <summary>
+    /// Optional store social links rendered in email footers.
+    /// </summary>
+    public List<EmailSocialLink> SocialLinks { get; set; } = [];
 }

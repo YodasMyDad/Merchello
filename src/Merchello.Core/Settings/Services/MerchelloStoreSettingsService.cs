@@ -8,6 +8,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email;
+using Merchello.Core.Email.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols.Models;
@@ -73,6 +74,12 @@ public class MerchelloStoreSettingsService(
     private const int MaxTaxRegistrationNumberLength = 100;
     private const int MaxDocumentFooterNotesLength = 1000;
     private const int MaxEmailFromNameLength = 200;
+    private const int MaxEmailFooterTextLength = 1000;
+    private const int MaxEmailSocialLinks = 10;
+    private const int MaxSocialLabelLength = 60;
+    private const int MaxSocialUrlLength = 500;
+    private const int MinEmailLogoMaxWidth = 40;
+    private const int MaxEmailLogoMaxWidth = 400;
     private const int MaxFontFamilyLength = 200;
     private const int MinWebhookTimeoutSeconds = 1;
     private const int MaxWebhookTimeoutSeconds = 300;
@@ -208,6 +215,23 @@ public class MerchelloStoreSettingsService(
         email.DefaultFromAddress = emailSection.DefaultFromAddress;
         email.DefaultFromName = emailSection.DefaultFromName;
         email.DefaultReplyToAddress = emailSection.DefaultReplyToAddress;
+        email.HeaderLogoMediaKey = emailSection.HeaderLogoMediaKey;
+        email.HeaderLogoUrl = mediaUrlResolver.ResolveMediaUrl(emailSection.HeaderLogoMediaKey)
+            ?? (!existsInDb ? NullIfWhiteSpace(email.HeaderLogoUrl) : null);
+        email.HeaderBackgroundColor = NullIfWhiteSpace(emailSection.HeaderBackgroundColor);
+        email.LogoMaxWidth = emailSection.LogoMaxWidth > 0
+            ? Math.Clamp(emailSection.LogoMaxWidth, MinEmailLogoMaxWidth, MaxEmailLogoMaxWidth)
+            : 150;
+        email.DefaultFooterText = NullIfWhiteSpace(emailSection.DefaultFooterText);
+        email.SocialLinks = (emailSection.SocialLinks ?? [])
+            .Where(s => !string.IsNullOrWhiteSpace(s.Url))
+            .Select(s => new EmailSocialLink
+            {
+                Platform = s.Platform?.Trim() ?? string.Empty,
+                Label = NullIfWhiteSpace(s.Label),
+                Url = s.Url.Trim()
+            })
+            .ToList();
         email.Theme.PrimaryColor = emailThemeSection.PrimaryColor;
         email.Theme.TextColor = emailThemeSection.TextColor;
         email.Theme.BackgroundColor = emailThemeSection.BackgroundColor;
@@ -1153,6 +1177,18 @@ public class MerchelloStoreSettingsService(
                 DefaultFromAddress = email.DefaultFromAddress,
                 DefaultFromName = email.DefaultFromName,
                 DefaultReplyToAddress = email.DefaultReplyToAddress,
+                HeaderLogoMediaKey = email.HeaderLogoMediaKey,
+                HeaderBackgroundColor = email.HeaderBackgroundColor,
+                LogoMaxWidth = email.LogoMaxWidth > 0 ? email.LogoMaxWidth : 150,
+                DefaultFooterText = email.DefaultFooterText,
+                SocialLinks = (email.SocialLinks ?? [])
+                    .Select(s => new StoreConfigurationEmailSocialLinkDto
+                    {
+                        Platform = s.Platform,
+                        Label = s.Label,
+                        Url = s.Url
+                    })
+                    .ToList(),
                 Theme = new StoreConfigurationEmailThemeDto
                 {
                     PrimaryColor = theme.PrimaryColor,
@@ -1421,6 +1457,50 @@ public class MerchelloStoreSettingsService(
                 else if (!IsValidEmailAddress(defaultReplyToAddress))
                 {
                     result.AddErrorMessage("Default reply-to address must be a valid email address.");
+                }
+            }
+
+            var headerBgColor = NullIfWhiteSpace(email.HeaderBackgroundColor);
+            if (headerBgColor != null)
+            {
+                ValidateHexColor(headerBgColor, "Email header background color", result);
+            }
+
+            if (email.LogoMaxWidth != 0 && (email.LogoMaxWidth < MinEmailLogoMaxWidth || email.LogoMaxWidth > MaxEmailLogoMaxWidth))
+            {
+                result.AddErrorMessage($"Email logo max width must be between {MinEmailLogoMaxWidth} and {MaxEmailLogoMaxWidth} pixels.");
+            }
+
+            var defaultFooterText = NullIfWhiteSpace(email.DefaultFooterText);
+            if (defaultFooterText != null && defaultFooterText.Length > MaxEmailFooterTextLength)
+            {
+                result.AddErrorMessage($"Email default footer text must be {MaxEmailFooterTextLength} characters or fewer.");
+            }
+
+            if (email.SocialLinks is { Count: > 0 })
+            {
+                if (email.SocialLinks.Count > MaxEmailSocialLinks)
+                {
+                    result.AddErrorMessage($"At most {MaxEmailSocialLinks} email social links are allowed.");
+                }
+
+                foreach (var link in email.SocialLinks)
+                {
+                    var linkUrl = NullIfWhiteSpace(link?.Url);
+                    if (linkUrl == null)
+                    {
+                        continue;
+                    }
+
+                    if (linkUrl.Length > MaxSocialUrlLength || !IsValidAbsoluteHttpUrl(linkUrl))
+                    {
+                        result.AddErrorMessage($"Social link URL '{linkUrl}' must be a valid HTTP or HTTPS URL.");
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(link?.Label) && link.Label.Trim().Length > MaxSocialLabelLength)
+                    {
+                        result.AddErrorMessage($"Social link label must be {MaxSocialLabelLength} characters or fewer.");
+                    }
                 }
             }
 
@@ -1937,6 +2017,22 @@ public class MerchelloStoreSettingsService(
             DefaultFromAddress = NullIfWhiteSpace(email.DefaultFromAddress),
             DefaultFromName = NullIfWhiteSpace(email.DefaultFromName),
             DefaultReplyToAddress = NullIfWhiteSpace(email.DefaultReplyToAddress),
+            HeaderLogoMediaKey = email.HeaderLogoMediaKey,
+            HeaderBackgroundColor = NullIfWhiteSpace(email.HeaderBackgroundColor),
+            LogoMaxWidth = email.LogoMaxWidth > 0
+                ? Math.Clamp(email.LogoMaxWidth, MinEmailLogoMaxWidth, MaxEmailLogoMaxWidth)
+                : 150,
+            DefaultFooterText = NullIfWhiteSpace(email.DefaultFooterText),
+            SocialLinks = (email.SocialLinks ?? [])
+                .Where(s => !string.IsNullOrWhiteSpace(s?.Url))
+                .Take(MaxEmailSocialLinks)
+                .Select(s => new EmailSocialLink
+                {
+                    Platform = NullIfWhiteSpace(s.Platform)?.ToLowerInvariant() ?? "website",
+                    Label = NullIfWhiteSpace(s.Label),
+                    Url = s.Url.Trim()
+                })
+                .ToList(),
             Theme = new MerchelloStoreEmailThemeSettings
             {
                 PrimaryColor = string.IsNullOrWhiteSpace(theme.PrimaryColor) ? "#007bff" : theme.PrimaryColor.Trim(),
@@ -2168,6 +2264,19 @@ public class MerchelloStoreSettingsService(
             DefaultFromAddress = source.DefaultFromAddress,
             DefaultFromName = source.DefaultFromName,
             DefaultReplyToAddress = source.DefaultReplyToAddress,
+            HeaderLogoMediaKey = source.HeaderLogoMediaKey,
+            HeaderLogoUrl = source.HeaderLogoUrl,
+            HeaderBackgroundColor = source.HeaderBackgroundColor,
+            LogoMaxWidth = source.LogoMaxWidth > 0 ? source.LogoMaxWidth : 150,
+            DefaultFooterText = source.DefaultFooterText,
+            SocialLinks = source.SocialLinks is { Count: > 0 }
+                ? source.SocialLinks.Select(s => new EmailSocialLink
+                {
+                    Platform = s.Platform,
+                    Label = s.Label,
+                    Url = s.Url
+                }).ToList()
+                : [],
             MaxRetries = source.MaxRetries,
             RetryDelaysSeconds = source.RetryDelaysSeconds != null ? [.. source.RetryDelaysSeconds] : [],
             DeliveryRetentionDays = source.DeliveryRetentionDays,
@@ -2572,6 +2681,18 @@ public class MerchelloStoreSettingsService(
             DefaultFromAddress = NullIfWhiteSpace(baseEmail.DefaultFromAddress),
             DefaultFromName = NullIfWhiteSpace(baseEmail.DefaultFromName),
             DefaultReplyToAddress = NullIfWhiteSpace(baseEmail.DefaultReplyToAddress),
+            HeaderLogoMediaKey = baseEmail.HeaderLogoMediaKey,
+            HeaderBackgroundColor = NullIfWhiteSpace(baseEmail.HeaderBackgroundColor),
+            LogoMaxWidth = baseEmail.LogoMaxWidth > 0 ? baseEmail.LogoMaxWidth : 150,
+            DefaultFooterText = NullIfWhiteSpace(baseEmail.DefaultFooterText),
+            SocialLinks = baseEmail.SocialLinks is { Count: > 0 }
+                ? baseEmail.SocialLinks.Select(s => new EmailSocialLink
+                {
+                    Platform = s.Platform,
+                    Label = s.Label,
+                    Url = s.Url
+                }).ToList()
+                : [],
             Theme = new MerchelloStoreEmailThemeSettings
             {
                 PrimaryColor = string.IsNullOrWhiteSpace(baseEmailTheme.PrimaryColor) ? "#007bff" : baseEmailTheme.PrimaryColor,

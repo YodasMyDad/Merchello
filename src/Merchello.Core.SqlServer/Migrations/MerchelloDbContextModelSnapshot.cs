@@ -142,6 +142,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("PdfSettings")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("PdfSettingsJson");
+
                     b.Property<int>("SortOrder")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -2422,7 +2426,18 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<string>("BodyContent")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("CcExpression")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("CtaLabelExpression")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("CtaUrlExpression")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
@@ -2443,9 +2458,21 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("FooterCopyExpression")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
                     b.Property<string>("FromExpression")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("HeadingExpression")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IncludeOrderSummary")
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
 
                     b.Property<DateTime?>("LastSentUtc")
                         .HasColumnType("datetime2");
@@ -2487,6 +2514,11 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<int>("TotalSent")
                         .HasColumnType("int");
+
+                    b.Property<bool>("UseCustomCopy")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.HasKey("Id");
 

@@ -19,7 +19,12 @@ import type {
   UmbPropertyEditorConfig,
   UmbPropertyEditorConfigCollection as UmbPropertyEditorConfigCollectionType,
 } from "@umbraco-cms/backoffice/property-editor";
-import { MerchelloApi, type CountryDto, type InvoiceNumberPreviewDto } from "@api/merchello-api.js";
+import {
+  MerchelloApi,
+  type CountryDto,
+  type InvoiceNumberPreviewDto,
+  type StoreConfigurationEmailSocialLinkDto,
+} from "@api/merchello-api.js";
 import type { EmailSmtpStatusDto } from "@email/types/email.types.js";
 import { getEmailsListHref, getStoresListHref } from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
@@ -852,6 +857,92 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
   }
 
+  private _handleEmailHeaderBackgroundColorChange(e: Event): void {
+    if (!this._configuration) return;
+    const value = this._getColorValueFromEvent(e);
+    this._isDirty = true;
+    this._configuration = {
+      ...this._configuration,
+      email: {
+        ...this._configuration.email,
+        headerBackgroundColor: value || null,
+      },
+    };
+  }
+
+  private _handleClearEmailHeaderBackgroundColor(): void {
+    if (!this._configuration) return;
+    this._isDirty = true;
+    this._configuration = {
+      ...this._configuration,
+      email: {
+        ...this._configuration.email,
+        headerBackgroundColor: null,
+      },
+    };
+  }
+
+  private _handleEmailLogoMaxWidthChange(e: Event): void {
+    if (!this._configuration) return;
+    const raw = (e.target as HTMLInputElement).value.trim();
+    if (!raw) return;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return;
+    this._isDirty = true;
+    this._configuration = {
+      ...this._configuration,
+      email: {
+        ...this._configuration.email,
+        logoMaxWidth: Math.min(400, Math.max(40, parsed)),
+      },
+    };
+  }
+
+  private _handleAddEmailSocialLink(): void {
+    if (!this._configuration) return;
+    const existing = this._configuration.email.socialLinks ?? [];
+    if (existing.length >= 10) return;
+    this._isDirty = true;
+    this._configuration = {
+      ...this._configuration,
+      email: {
+        ...this._configuration.email,
+        socialLinks: [...existing, { platform: "Website", label: "", url: "" }],
+      },
+    };
+  }
+
+  private _handleUpdateEmailSocialLink(
+    index: number,
+    patch: Partial<StoreConfigurationEmailSocialLinkDto>,
+  ): void {
+    if (!this._configuration) return;
+    const existing = this._configuration.email.socialLinks ?? [];
+    if (index < 0 || index >= existing.length) return;
+    const updated = existing.map((link, idx) => (idx === index ? { ...link, ...patch } : link));
+    this._isDirty = true;
+    this._configuration = {
+      ...this._configuration,
+      email: {
+        ...this._configuration.email,
+        socialLinks: updated,
+      },
+    };
+  }
+
+  private _handleRemoveEmailSocialLink(index: number): void {
+    if (!this._configuration) return;
+    const existing = this._configuration.email.socialLinks ?? [];
+    this._isDirty = true;
+    this._configuration = {
+      ...this._configuration,
+      email: {
+        ...this._configuration.email,
+        socialLinks: existing.filter((_, idx) => idx !== index),
+      },
+    };
+  }
+
   private _handleEmailThemeColorChange(field: EmailThemeColorField, e: Event): void {
     if (!this._configuration) return;
     const value = this._getColorValueFromEvent(e);
@@ -1251,6 +1342,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "defaultFromAddress", value: configuration.email.defaultFromAddress ?? "" },
       { alias: "defaultFromName", value: configuration.email.defaultFromName ?? "" },
       { alias: "defaultReplyToAddress", value: configuration.email.defaultReplyToAddress ?? "" },
+      {
+        alias: "headerLogoMediaKey",
+        value: configuration.email.headerLogoMediaKey
+          ? this._createMediaPickerValue([configuration.email.headerLogoMediaKey])
+          : [],
+      },
+      { alias: "defaultFooterText", value: configuration.email.defaultFooterText ?? "" },
       { alias: "themeFontFamily", value: [configuration.email.theme.fontFamily] },
     ];
   }
@@ -1270,6 +1368,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         defaultFromAddress: this._getStringOrNullFromPropertyValue(values.defaultFromAddress),
         defaultFromName: this._getStringOrNullFromPropertyValue(values.defaultFromName),
         defaultReplyToAddress: this._getStringOrNullFromPropertyValue(values.defaultReplyToAddress),
+        headerLogoMediaKey: this._getSingleMediaPickerValue(values.headerLogoMediaKey),
+        defaultFooterText: this._getStringOrNullFromPropertyValue(values.defaultFooterText),
         theme: {
           ...this._configuration.email.theme,
           fontFamily,
@@ -2976,7 +3076,154 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Background colour of the main content area within emails.",
             ),
           )}
+          <umb-property
+            alias="headerLogoMediaKey"
+            label=${localizeTerm(this, "merchelloSettings_emailHeaderLogoLabel", "Header Logo")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_emailHeaderLogoDescription",
+              "Optional logo shown in email headers. Falls back to the Store Logo when empty.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
+            ?readonly=${!canWriteSettings}
+            .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
+          </umb-property>
+          ${this._renderColorProperty(
+            localizeTerm(
+              this,
+              "merchelloSettings_emailHeaderBgColorLabel",
+              "Email Header Background Colour",
+            ),
+            configuration.email.headerBackgroundColor ?? "",
+            (e: Event) => this._handleEmailHeaderBackgroundColorChange(e),
+            localizeTerm(
+              this,
+              "merchelloSettings_emailHeaderBgColorDescription",
+              "Optional background colour behind the email header logo/title. Leave empty for transparent.",
+            ),
+            true,
+            () => this._handleClearEmailHeaderBackgroundColor(),
+          )}
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloSettings_emailLogoMaxWidthLabel", "Logo Max Width (px)")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_emailLogoMaxWidthDescription",
+              "Maximum width of the header logo in pixels (40–400).",
+            )}>
+            <div slot="editor">
+              <uui-input
+                type="number"
+                min="40"
+                max="400"
+                label=${localizeTerm(this, "merchelloSettings_emailLogoMaxWidthLabel", "Logo Max Width (px)")}
+                .value=${String(configuration.email.logoMaxWidth ?? 150)}
+                ?disabled=${!canWriteSettings}
+                @input=${this._handleEmailLogoMaxWidthChange}>
+              </uui-input>
+            </div>
+          </umb-property-layout>
+          <umb-property
+            alias="defaultFooterText"
+            label=${localizeTerm(this, "merchelloSettings_emailDefaultFooterLabel", "Default Footer Copy")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_emailDefaultFooterDescription",
+              "Optional footer text (such as company registration, support hours, or legal notice) appended to store emails.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
         </umb-property-dataset>
+
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_emailSocialLinksLabel", "Social Links")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_emailSocialLinksDescription",
+            "Optional social and website links rendered in the footer of outgoing store emails (up to 10 links).",
+          )}>
+          <div slot="editor" class="social-links-editor">
+            ${(configuration.email.socialLinks ?? []).map(
+              (link, index) => html`
+                <div class="social-link-row">
+                  <uui-select
+                    label=${localizeTerm(this, "merchelloSettings_socialPlatformLabel", "Platform")}
+                    ?disabled=${!canWriteSettings}
+                    .options=${[
+                      "Website",
+                      "Instagram",
+                      "Facebook",
+                      "X",
+                      "LinkedIn",
+                      "TikTok",
+                      "YouTube",
+                      "Pinterest",
+                      "Custom",
+                    ].map((platform) => ({
+                      name: platform,
+                      value: platform,
+                      selected: (link.platform || "Website").toLowerCase() === platform.toLowerCase(),
+                    }))}
+                    @change=${(e: Event) =>
+                      this._handleUpdateEmailSocialLink(index, {
+                        platform: (e.target as HTMLSelectElement).value,
+                      })}>
+                  </uui-select>
+                  <uui-input
+                    type="text"
+                    label=${localizeTerm(this, "merchelloSettings_socialLinkLabel", "Display Label")}
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloSettings_socialLinkLabelPlaceholder",
+                      "Label (optional)",
+                    )}
+                    .value=${link.label ?? ""}
+                    ?disabled=${!canWriteSettings}
+                    @input=${(e: Event) =>
+                      this._handleUpdateEmailSocialLink(index, {
+                        label: (e.target as HTMLInputElement).value,
+                      })}>
+                  </uui-input>
+                  <uui-input
+                    type="url"
+                    label=${localizeTerm(this, "merchelloSettings_socialLinkUrl", "URL")}
+                    placeholder="https://..."
+                    .value=${link.url ?? ""}
+                    ?disabled=${!canWriteSettings}
+                    @input=${(e: Event) =>
+                      this._handleUpdateEmailSocialLink(index, {
+                        url: (e.target as HTMLInputElement).value,
+                      })}>
+                  </uui-input>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    color="danger"
+                    label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                    ?disabled=${!canWriteSettings}
+                    @click=${() => this._handleRemoveEmailSocialLink(index)}>
+                    <uui-icon name="icon-trash"></uui-icon>
+                  </uui-button>
+                </div>
+              `,
+            )}
+            ${(configuration.email.socialLinks ?? []).length < 10
+              ? html`
+                  <div>
+                    <uui-button
+                      look="secondary"
+                      label=${localizeTerm(this, "merchelloSettings_addSocialLink", "Add Social Link")}
+                      ?disabled=${!canWriteSettings}
+                      @click=${this._handleAddEmailSocialLink}>
+                      <uui-icon name="icon-add"></uui-icon>
+                      ${localizeTerm(this, "merchelloSettings_addSocialLink", "Add Social Link")}
+                    </uui-button>
+                  </div>
+                `
+              : nothing}
+          </div>
+        </umb-property-layout>
       </uui-box>
 
       <uui-box
@@ -2988,7 +3235,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         <div
           class="email-theme-preview"
           style=${`background:${theme.backgroundColor};font-family:${theme.fontFamily};`}>
-          <div class="preview-header" style=${`background:${theme.primaryColor};`}>
+          <div
+            class="preview-header"
+            style=${`background:${configuration.email.headerBackgroundColor || theme.primaryColor};`}>
             ${configuration.store.name || storeNameFallback}
           </div>
           <div
@@ -3011,7 +3260,27 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             </span>
           </div>
           <div class="preview-footer" style=${`color:${theme.secondaryTextColor};`}>
-            ${configuration.store.name || storeNameFallback} · ${configuration.store.email || "support@example.com"}
+            <div>
+              ${configuration.store.name || storeNameFallback} · ${configuration.store.email || "support@example.com"}
+            </div>
+            ${configuration.email.defaultFooterText
+              ? html`<div class="preview-footer-copy">${configuration.email.defaultFooterText}</div>`
+              : nothing}
+            ${(configuration.email.socialLinks ?? []).filter((l) => l.url?.trim()).length > 0
+              ? html`
+                  <div class="preview-social-links">
+                    ${(configuration.email.socialLinks ?? [])
+                      .filter((l) => l.url?.trim())
+                      .map(
+                        (l) => html`
+                          <span style=${`color:${theme.primaryColor};`}>
+                            ${l.label?.trim() || l.platform || l.url}
+                          </span>
+                        `,
+                      )}
+                  </div>
+                `
+              : nothing}
           </div>
         </div>
       </uui-box>
@@ -5026,6 +5295,39 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       padding: 12px 16px;
       text-align: center;
       font-size: 0.75rem;
+    }
+
+    .preview-footer-copy {
+      margin-top: 6px;
+      white-space: pre-wrap;
+    }
+
+    .preview-social-links {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+      font-weight: 600;
+    }
+
+    .social-links-editor {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+    }
+
+    .social-link-row {
+      display: grid;
+      grid-template-columns: 140px 1fr 1.6fr auto;
+      gap: var(--uui-size-space-2);
+      align-items: center;
+    }
+
+    @media (max-width: 767px) {
+      .social-link-row {
+        grid-template-columns: 1fr;
+      }
     }
 
     .vat-preview-box {

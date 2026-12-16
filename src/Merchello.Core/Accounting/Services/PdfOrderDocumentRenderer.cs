@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -15,6 +18,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Services.Models;
 using Microsoft.EntityFrameworkCore;
@@ -27,9 +31,10 @@ namespace Merchello.Core.Accounting.Services;
 
 /// <summary>
 /// Default PDFsharp 6.2.4 implementation of <see cref="IOrderDocumentRenderer"/>
-/// for invoices, packing slips, consolidated warehouse pick lists, and optional Razor print views.
+/// for invoices, packing slips, consolidated warehouse pick lists, editable template layouts,
+/// and optional Razor print views (including HTML-to-PDF conversion).
 /// </summary>
-public class PdfOrderDocumentRenderer(
+public partial class PdfOrderDocumentRenderer(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IPdfService pdfService,
     ICurrencyService currencyService,
@@ -41,11 +46,17 @@ public class PdfOrderDocumentRenderer(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IMediaContentResolver? mediaContentResolver = null,
-    IPaymentService? paymentService = null) : IOrderDocumentRenderer
+    IPaymentService? paymentService = null,
+    IDocumentHtmlToPdfRenderer? htmlToPdfRenderer = null) : IOrderDocumentRenderer
 {
     private const string HtmlDocumentSeparator = "\n<div style=\"page-break-after: always;\"></div>\n";
 
+    [GeneratedRegex(@"\{\{([a-zA-Z0-9_.:-]+)\}\}", RegexOptions.Compiled)]
+    private static partial Regex DocumentTokenRegex();
+
     private readonly MerchelloSettings _settings = settings.Value;
+    private readonly IDocumentHtmlToPdfRenderer _htmlToPdfRenderer = htmlToPdfRenderer ?? new DocumentHtmlToPdfRenderer(pdfService);
+    private readonly SampleDocumentFactory _sampleDocumentFactory = new();
 
     /// <summary>
     /// Print template and legal branding resolved inside a document's owning store scope.
@@ -55,6 +66,9 @@ public class PdfOrderDocumentRenderer(
         DocumentTemplate? Template,
         string StoreName,
         string? StoreAddress,
+        string? StoreEmail,
+        string? StorePhone,
+        string? StoreWebsiteUrl,
         byte[]? StoreLogoBytes,
         string? TaxRegistrationNumber,
         string? DocumentFooterNotes);
@@ -133,9 +147,10 @@ public class PdfOrderDocumentRenderer(
             invoice.StoreId,
             () => ResolveTemplateAsync(null, effectiveTemplateAlias, ct),
             ct);
-        if (TryGetRazorHtmlViewPath(documentContext.Template) is { } viewPath)
+
+        if (TryGetRazorHtmlViewPath(documentContext.Template) is { } htmlViewPath)
         {
-            var html = await RenderViewInStoreScopeAsync(documentContext, viewPath, invoice, ct);
+            var html = await RenderViewInStoreScopeAsync(documentContext, htmlViewPath, invoice, ct);
             return new RenderedDocumentResult
             {
                 Content = Encoding.UTF8.GetBytes(html),
@@ -145,7 +160,48 @@ public class PdfOrderDocumentRenderer(
         }
 
         var bundleLookup = await BuildBundleExplosionLookupAsync([invoice], ct);
-        using var document = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}");
+
+        if (TryGetRazorPdfViewPath(documentContext.Template) is { } pdfViewPath)
+        {
+            var html = await RenderViewInStoreScopeAsync(documentContext, pdfViewPath, invoice, ct);
+            var pdfSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+            using var razorPdfDoc = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}", pdfSettings.PaperSize);
+            AppendCustomHtmlPdfPage(razorPdfDoc, html, invoice, order, warehouseNames, documentContext, hidePrices, defaultTitle: "PACKING SLIP", includeStatusStamp: false, bundleLookup);
+            return new RenderedDocumentResult
+            {
+                Content = pdfService.SaveToBytes(razorPdfDoc),
+                ContentType = "application/pdf",
+                FileName = $"PackingSlip-{SanitizeFileName(invoice.InvoiceNumber)}.pdf"
+            };
+        }
+
+        if (HasEditableTemplateContent(documentContext.Template))
+        {
+            if (documentContext.Template!.OutputFormat == DocumentOutputFormat.Html)
+            {
+                var html = BuildSanitizedHtmlDocument(documentContext.Template.TemplateContent!, invoice, order, warehouseNames, documentContext, hidePrices);
+                return new RenderedDocumentResult
+                {
+                    Content = Encoding.UTF8.GetBytes(html),
+                    ContentType = "text/html; charset=utf-8",
+                    FileName = $"PackingSlip-{SanitizeFileName(invoice.InvoiceNumber)}.html"
+                };
+            }
+
+            var pdfSettings = documentContext.Template.PdfSettings ?? new DocumentTemplatePdfSettings();
+            using var customDoc = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}", pdfSettings.PaperSize);
+            var resolvedContent = ResolveTemplateTokens(documentContext.Template.TemplateContent!, invoice, order, warehouseNames, documentContext, htmlEncodeValues: true);
+            AppendCustomHtmlPdfPage(customDoc, resolvedContent, invoice, order, warehouseNames, documentContext, hidePrices, defaultTitle: "PACKING SLIP", includeStatusStamp: false, bundleLookup);
+            return new RenderedDocumentResult
+            {
+                Content = pdfService.SaveToBytes(customDoc),
+                ContentType = "application/pdf",
+                FileName = $"PackingSlip-{SanitizeFileName(invoice.InvoiceNumber)}.pdf"
+            };
+        }
+
+        var slipSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+        using var document = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}", slipSettings.PaperSize);
         DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext, hidePrices, pageNumber: 1, totalPages: 1, bundleLookup);
 
         return new RenderedDocumentResult
@@ -222,14 +278,12 @@ public class PdfOrderDocumentRenderer(
 
         StoreDocumentContext ContextFor(Invoice invoice) => documentContexts[invoice.StoreId ?? Guid.Empty];
 
-        // One output file means one document kind and format: the first requested invoice's store decides it.
         var template = ContextFor(orderedInvoices[0]).Template;
         var effectiveAlias = template?.Alias ?? DocumentTemplateService.InvoicePdfAlias;
 
-        // Optional Razor HTML print view override
+        // 1. Optional Razor HTML print view override (OutputFormat == Html keeps raw text/html for compatibility)
         if (TryGetRazorHtmlViewPath(template) is { } batchViewPath)
         {
-            // Each store's invoices render with that store's own view (falling back to the batch view), inside its scope.
             var viewGroups = orderedInvoices
                 .Select(invoice => (Invoice: invoice, Context: ContextFor(invoice)))
                 .GroupBy(x => (
@@ -260,11 +314,117 @@ public class PdfOrderDocumentRenderer(
 
         var bundleLookup = await BuildBundleExplosionLookupAsync(orderedInvoices, ct);
 
+        // 2. Optional Razor print view rendered cleanly to PDF (OutputFormat == Pdf)
+        if (TryGetRazorPdfViewPath(template) is { } batchPdfViewPath)
+        {
+            var defaultPaperSize = template?.PdfSettings?.PaperSize ?? PdfPageSize.A4;
+            using var razorPdfDoc = pdfService.CreateDocument(
+                orderedInvoices.Count == 1
+                    ? $"{template?.Name ?? "Document"} - {orderedInvoices[0].InvoiceNumber}"
+                    : $"{template?.Name ?? "Documents"} ({orderedInvoices.Count})",
+                defaultPaperSize);
+
+            foreach (var invoice in orderedInvoices)
+            {
+                var ctx = ContextFor(invoice);
+                var viewPath = TryGetRazorPdfViewPath(ctx.Template) ?? batchPdfViewPath;
+                var html = await RenderViewInStoreScopeAsync(ctx, viewPath, invoice, ct);
+                AppendCustomHtmlPdfPage(
+                    razorPdfDoc,
+                    html,
+                    invoice,
+                    invoice.Orders?.FirstOrDefault(),
+                    warehouseNames,
+                    ctx,
+                    parameters.HidePrices,
+                    defaultTitle: ResolveDefaultDocumentTitle(ctx.Template),
+                    includeStatusStamp: ctx.Template?.EntityType == DocumentEntityType.Invoice,
+                    bundleLookup);
+            }
+
+            var pdfFileName = orderedInvoices.Count == 1
+                ? $"{SanitizeFileName(effectiveAlias)}-{SanitizeFileName(orderedInvoices[0].InvoiceNumber)}.pdf"
+                : $"{SanitizeFileName(effectiveAlias)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.pdf";
+
+            return new RenderedDocumentResult
+            {
+                Content = pdfService.SaveToBytes(razorPdfDoc),
+                ContentType = "application/pdf",
+                FileName = pdfFileName
+            };
+        }
+
+        // 3. Editable TemplateContent layout (rendered to real PDF or sanitized HTML)
+        if (HasEditableTemplateContent(template))
+        {
+            if (template!.OutputFormat == DocumentOutputFormat.Html)
+            {
+                var parts = orderedInvoices.Select(inv =>
+                {
+                    var ctx = ContextFor(inv);
+                    var content = ctx.Template?.TemplateContent ?? template.TemplateContent!;
+                    return BuildSanitizedHtmlFragment(content, inv, inv.Orders?.FirstOrDefault(), warehouseNames, ctx, parameters.HidePrices);
+                });
+                var combinedHtml = WrapPrintableHtmlDocument(
+                    template.Name,
+                    string.Join(HtmlDocumentSeparator, parts));
+                var htmlName = orderedInvoices.Count == 1
+                    ? $"{SanitizeFileName(effectiveAlias)}-{SanitizeFileName(orderedInvoices[0].InvoiceNumber)}.html"
+                    : $"{SanitizeFileName(effectiveAlias)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.html";
+
+                return new RenderedDocumentResult
+                {
+                    Content = Encoding.UTF8.GetBytes(combinedHtml),
+                    ContentType = "text/html; charset=utf-8",
+                    FileName = htmlName
+                };
+            }
+
+            var customPaperSize = template.PdfSettings?.PaperSize ?? PdfPageSize.A4;
+            using var customDoc = pdfService.CreateDocument(
+                orderedInvoices.Count == 1
+                    ? $"{template.Name} - {orderedInvoices[0].InvoiceNumber}"
+                    : $"{template.Name} ({orderedInvoices.Count})",
+                customPaperSize);
+
+            foreach (var invoice in orderedInvoices)
+            {
+                var ctx = ContextFor(invoice);
+                var rawContent = ctx.Template?.TemplateContent ?? template.TemplateContent!;
+                var primaryOrder = invoice.Orders?.FirstOrDefault();
+                var resolvedHtml = ResolveTemplateTokens(rawContent, invoice, primaryOrder, warehouseNames, ctx, htmlEncodeValues: true);
+                AppendCustomHtmlPdfPage(
+                    customDoc,
+                    resolvedHtml,
+                    invoice,
+                    primaryOrder,
+                    warehouseNames,
+                    ctx,
+                    parameters.HidePrices,
+                    defaultTitle: ResolveDefaultDocumentTitle(ctx.Template ?? template),
+                    includeStatusStamp: (ctx.Template ?? template).EntityType == DocumentEntityType.Invoice,
+                    bundleLookup);
+            }
+
+            var customPdfName = orderedInvoices.Count == 1
+                ? $"{SanitizeFileName(effectiveAlias)}-{SanitizeFileName(orderedInvoices[0].InvoiceNumber)}.pdf"
+                : $"{SanitizeFileName(effectiveAlias)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.pdf";
+
+            return new RenderedDocumentResult
+            {
+                Content = pdfService.SaveToBytes(customDoc),
+                ContentType = "application/pdf",
+                FileName = customPdfName
+            };
+        }
+
+        // 4. Built-in Pick List PDF
         if (string.Equals(effectiveAlias, DocumentTemplateService.PickListPdfAlias, StringComparison.OrdinalIgnoreCase))
         {
             return RenderPickListPdf(orderedInvoices, warehouseNames, ContextFor, bundleLookup);
         }
 
+        // 5. Built-in Packing Slip PDF
         if (string.Equals(effectiveAlias, DocumentTemplateService.PackingSlipPdfAlias, StringComparison.OrdinalIgnoreCase))
         {
             var slipPairs = orderedInvoices
@@ -276,7 +436,8 @@ public class PdfOrderDocumentRenderer(
                 return null;
             }
 
-            using var slipDoc = pdfService.CreateDocument("Packing Slips");
+            var firstSlipPaperSize = ContextFor(slipPairs[0].Invoice).Template?.PdfSettings?.PaperSize ?? PdfPageSize.A4;
+            using var slipDoc = pdfService.CreateDocument("Packing Slips", firstSlipPaperSize);
             for (var i = 0; i < slipPairs.Count; i++)
             {
                 var slipContext = ContextFor(slipPairs[i].Invoice);
@@ -304,11 +465,13 @@ public class PdfOrderDocumentRenderer(
             };
         }
 
-        // Default: Invoice PDF (single or multi-page batch)
+        // 6. Default: Built-in Invoice PDF (single or multi-page batch)
+        var firstInvoicePaperSize = ContextFor(orderedInvoices[0]).Template?.PdfSettings?.PaperSize ?? PdfPageSize.A4;
         using var document = pdfService.CreateDocument(
             orderedInvoices.Count == 1
                 ? $"Invoice {orderedInvoices[0].InvoiceNumber}"
-                : $"Invoices ({orderedInvoices.Count})");
+                : $"Invoices ({orderedInvoices.Count})",
+            firstInvoicePaperSize);
 
         for (var i = 0; i < orderedInvoices.Count; i++)
         {
@@ -328,6 +491,232 @@ public class PdfOrderDocumentRenderer(
         };
     }
 
+    /// <inheritdoc />
+    public async Task<RenderedDocumentResult?> RenderSamplePreviewAsync(
+        DocumentTemplate template,
+        bool hidePrices = false,
+        CancellationToken ct = default)
+    {
+        var branding = await GetStoreBrandingAsync(ct);
+        var pdfSettings = template.PdfSettings ?? new DocumentTemplatePdfSettings();
+        var effectiveLogoKey = pdfSettings.ShowLogo
+            ? (pdfSettings.LogoMediaKey ?? branding.LogoMediaKey)
+            : null;
+        var logoBytes = mediaContentResolver != null && effectiveLogoKey.HasValue
+            ? await mediaContentResolver.ReadMediaBytesAsync(effectiveLogoKey, ct)
+            : null;
+
+        var currencyCode = branding.CurrencyCode;
+        var symbol = currencyService.GetCurrency(currencyCode).Symbol;
+        var (sampleInvoice, sampleOrder, warehouseNames) = _sampleDocumentFactory.CreateSampleInvoice(currencyCode, symbol);
+
+        var ctx = new StoreDocumentContext(
+            ScopeTarget: null,
+            Template: template,
+            StoreName: branding.StoreName,
+            StoreAddress: branding.StoreAddress,
+            StoreEmail: branding.StoreEmail,
+            StorePhone: branding.StorePhone,
+            StoreWebsiteUrl: branding.StoreWebsiteUrl,
+            StoreLogoBytes: logoBytes,
+            TaxRegistrationNumber: ResolveEffectiveTaxRegistrationNumber(pdfSettings, branding.TaxRegistrationNumber),
+            DocumentFooterNotes: branding.DocumentFooterNotes);
+
+        if (TryGetRazorHtmlViewPath(template) is { } htmlViewPath)
+        {
+            var html = await razorViewRenderer!.RenderAsync(htmlViewPath, sampleInvoice, ct);
+            return new RenderedDocumentResult
+            {
+                Content = Encoding.UTF8.GetBytes(html),
+                ContentType = "text/html; charset=utf-8",
+                FileName = $"Preview-{SanitizeFileName(template.Alias)}.html"
+            };
+        }
+
+        if (TryGetRazorPdfViewPath(template) is { } pdfViewPath)
+        {
+            var html = await razorViewRenderer!.RenderAsync(pdfViewPath, sampleInvoice, ct);
+            using var razorPdfDoc = pdfService.CreateDocument($"Preview - {template.Name}", pdfSettings.PaperSize);
+            AppendCustomHtmlPdfPage(razorPdfDoc, html, sampleInvoice, sampleOrder, warehouseNames, ctx, hidePrices, ResolveDefaultDocumentTitle(template), template.EntityType == DocumentEntityType.Invoice);
+            return new RenderedDocumentResult
+            {
+                Content = pdfService.SaveToBytes(razorPdfDoc),
+                ContentType = "application/pdf",
+                FileName = $"Preview-{SanitizeFileName(template.Alias)}.pdf"
+            };
+        }
+
+        if (HasEditableTemplateContent(template))
+        {
+            if (template.OutputFormat == DocumentOutputFormat.Html)
+            {
+                var html = BuildSanitizedHtmlDocument(template.TemplateContent!, sampleInvoice, sampleOrder, warehouseNames, ctx, hidePrices);
+                return new RenderedDocumentResult
+                {
+                    Content = Encoding.UTF8.GetBytes(html),
+                    ContentType = "text/html; charset=utf-8",
+                    FileName = $"Preview-{SanitizeFileName(template.Alias)}.html"
+                };
+            }
+
+            using var customDoc = pdfService.CreateDocument($"Preview - {template.Name}", pdfSettings.PaperSize);
+            var resolvedHtml = ResolveTemplateTokens(template.TemplateContent!, sampleInvoice, sampleOrder, warehouseNames, ctx, htmlEncodeValues: true);
+            AppendCustomHtmlPdfPage(customDoc, resolvedHtml, sampleInvoice, sampleOrder, warehouseNames, ctx, hidePrices, ResolveDefaultDocumentTitle(template), template.EntityType == DocumentEntityType.Invoice);
+            return new RenderedDocumentResult
+            {
+                Content = pdfService.SaveToBytes(customDoc),
+                ContentType = "application/pdf",
+                FileName = $"Preview-{SanitizeFileName(template.Alias)}.pdf"
+            };
+        }
+
+        if (string.Equals(template.Alias, DocumentTemplateService.PickListPdfAlias, StringComparison.OrdinalIgnoreCase))
+        {
+            return RenderPickListPdf([sampleInvoice], warehouseNames, _ => ctx);
+        }
+
+        if (string.Equals(template.Alias, DocumentTemplateService.PackingSlipPdfAlias, StringComparison.OrdinalIgnoreCase))
+        {
+            using var slipDoc = pdfService.CreateDocument($"Preview - {template.Name}", pdfSettings.PaperSize);
+            DrawPackingSlipPage(slipDoc, sampleInvoice, sampleOrder, warehouseNames, ctx, hidePrices, pageNumber: 1, totalPages: 1);
+            return new RenderedDocumentResult
+            {
+                Content = pdfService.SaveToBytes(slipDoc),
+                ContentType = "application/pdf",
+                FileName = $"Preview-{SanitizeFileName(template.Alias)}.pdf"
+            };
+        }
+
+        using var invoiceDoc = pdfService.CreateDocument($"Preview - {template.Name}", pdfSettings.PaperSize);
+        DrawInvoicePage(invoiceDoc, sampleInvoice, ctx, pageNumber: 1, totalPages: 1);
+        return new RenderedDocumentResult
+        {
+            Content = pdfService.SaveToBytes(invoiceDoc),
+            ContentType = "application/pdf",
+            FileName = $"Preview-{SanitizeFileName(template.Alias)}.pdf"
+        };
+    }
+
+    private void AppendCustomHtmlPdfPage(
+        PdfDocument document,
+        string htmlContent,
+        Invoice invoice,
+        Order? order,
+        Dictionary<Guid, string> warehouseNames,
+        StoreDocumentContext documentContext,
+        bool hidePrices,
+        string defaultTitle,
+        bool includeStatusStamp,
+        Dictionary<Guid, List<BundleExplosionLine>>? bundleLookup = null)
+    {
+        var pdfSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+        var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
+        var headerTitle = !string.IsNullOrWhiteSpace(pdfSettings.DocumentTitle)
+            ? ResolveTemplateTokens(pdfSettings.DocumentTitle, invoice, order, warehouseNames, documentContext, htmlEncodeValues: false)
+            : defaultTitle;
+        var customHeader = !string.IsNullOrWhiteSpace(pdfSettings.CustomHeaderText)
+            ? ResolveTemplateTokens(pdfSettings.CustomHeaderText, invoice, order, warehouseNames, documentContext, htmlEncodeValues: false)
+            : null;
+        var footerNotes = ResolveEffectiveFooterNotes(pdfSettings, documentContext, invoice, order, warehouseNames);
+
+        var statusStamp = includeStatusStamp && pdfSettings.ShowStatusStamp
+            ? ResolveInvoiceStatusStamp(invoice, currencyCode)
+            : null;
+        var headerBranding = new PdfHeaderBranding(
+            LogoBytes: pdfSettings.ShowLogo ? documentContext.StoreLogoBytes : null,
+            TaxRegistrationNumber: documentContext.TaxRegistrationNumber,
+            StatusStamp: statusStamp);
+
+        _htmlToPdfRenderer.AppendHtmlPages(document, new DocumentHtmlToPdfRequest
+        {
+            DocumentTitle = headerTitle,
+            HeaderTitle = headerTitle,
+            CompanyName = documentContext.StoreName,
+            CompanyAddress = documentContext.StoreAddress,
+            HeaderBranding = headerBranding,
+            CustomHeaderText = customHeader,
+            FooterNotes = footerNotes,
+            PaperSize = pdfSettings.PaperSize,
+            AccentColorHex = pdfSettings.AccentColorHex,
+            HtmlContent = htmlContent,
+            RenderNativeBlock = (blockKey, doc, page, graphics, currentY) =>
+                RenderNativeBlockForCustomPdf(blockKey, doc, page, graphics, currentY, invoice, order, documentContext, pdfSettings, hidePrices, bundleLookup)
+        });
+    }
+
+    private (PdfPage Page, XGraphics Graphics, double NextY) RenderNativeBlockForCustomPdf(
+        string blockKey,
+        PdfDocument document,
+        PdfPage page,
+        XGraphics graphics,
+        double currentY,
+        Invoice invoice,
+        Order? order,
+        StoreDocumentContext documentContext,
+        DocumentTemplatePdfSettings pdfSettings,
+        bool hidePrices,
+        Dictionary<Guid, List<BundleExplosionLine>>? bundleLookup)
+    {
+        var leftX = pdfService.Margins.Left;
+        var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
+        var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
+        var symbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
+            ? invoice.CurrencySymbol
+            : currencyService.GetCurrency(currencyCode).Symbol;
+
+        switch (blockKey)
+        {
+            case "addresses":
+            {
+                if (!pdfSettings.ShowAddresses)
+                {
+                    return (page, graphics, currentY);
+                }
+
+                var halfWidth = printableWidth / 2.0;
+                var billEndY = DrawAddressBlock(graphics, "Bill To:", invoice.BillingAddress, leftX, currentY);
+                var shipEndY = DrawAddressBlock(graphics, "Ship To:", invoice.ShippingAddress, leftX + halfWidth, currentY);
+                return (page, graphics, Math.Max(billEndY, shipEndY) + 14);
+            }
+
+            case "lineitems":
+            {
+                var (columns, rows) = BuildInvoiceLineItemsTable(invoice, pdfSettings, currencyCode, symbol, printableWidth, hidePrices);
+                var nextY = pdfService.DrawTable(graphics, currentY, columns, rows, leftX, pdfSettings.AccentColorHex);
+                return (page, graphics, nextY + 10);
+            }
+
+            case "totals":
+            {
+                if (!pdfSettings.ShowTotals || hidePrices)
+                {
+                    return (page, graphics, currentY);
+                }
+
+                var nextY = DrawInvoiceTotalsBlock(graphics, page, invoice, currencyCode, symbol, currentY);
+                return (page, graphics, nextY + 10);
+            }
+
+            case "bankdetails":
+            {
+                if (string.IsNullOrWhiteSpace(pdfSettings.BankDetails))
+                {
+                    return (page, graphics, currentY);
+                }
+
+                var nextY = DrawBankDetailsBlock(graphics, page, pdfSettings.BankDetails, leftX, currentY, pdfSettings.AccentColorHex);
+                return (page, graphics, nextY + 10);
+            }
+
+            default:
+                _ = document;
+                _ = order;
+                _ = documentContext;
+                _ = bundleLookup;
+                return (page, graphics, currentY);
+        }
+    }
+
     private void DrawInvoicePage(
         PdfDocument document,
         Invoice invoice,
@@ -335,147 +724,277 @@ public class PdfOrderDocumentRenderer(
         int pageNumber,
         int totalPages)
     {
-        var (page, graphics) = pdfService.AddPage(document);
+        var pdfSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+        var (page, graphics) = pdfService.AddPage(document, pdfSettings.PaperSize);
         using (graphics)
         {
             var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
-            var statusStamp = ResolveInvoiceStatusStamp(invoice, currencyCode);
+            var primaryOrder = invoice.Orders?.FirstOrDefault();
+            var statusStamp = pdfSettings.ShowStatusStamp ? ResolveInvoiceStatusStamp(invoice, currencyCode) : null;
             var headerBranding = new PdfHeaderBranding(
-                LogoBytes: documentContext.StoreLogoBytes,
+                LogoBytes: pdfSettings.ShowLogo ? documentContext.StoreLogoBytes : null,
                 TaxRegistrationNumber: documentContext.TaxRegistrationNumber,
                 StatusStamp: statusStamp);
+
+            var title = !string.IsNullOrWhiteSpace(pdfSettings.DocumentTitle)
+                ? ResolveTemplateTokens(pdfSettings.DocumentTitle, invoice, primaryOrder, new Dictionary<Guid, string>(), documentContext, htmlEncodeValues: false)
+                : "INVOICE";
 
             var y = pdfService.DrawHeader(
                 graphics,
                 page,
-                "INVOICE",
+                title,
                 documentContext.StoreName,
                 documentContext.StoreAddress,
                 headerBranding);
-            y += 16;
+            y += 14;
 
             var leftX = pdfService.Margins.Left;
+            var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
             var rightColX = page.Width.Point - pdfService.Margins.Right - 180;
 
-            pdfService.DrawText(graphics, $"Invoice #: {invoice.InvoiceNumber}", leftX, y, pdfService.Fonts.BodyBold);
-            pdfService.DrawText(graphics, $"Date: {invoice.DateCreated.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", rightColX, y);
-            y += 16;
-
-            if (!string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
+            if (!string.IsNullOrWhiteSpace(pdfSettings.CustomHeaderText))
             {
-                pdfService.DrawText(graphics, $"PO #: {invoice.PurchaseOrder}", leftX, y);
+                var headerText = ResolveTemplateTokens(pdfSettings.CustomHeaderText, invoice, primaryOrder, new Dictionary<Guid, string>(), documentContext, htmlEncodeValues: false);
+                y = DrawSimpleWrappedText(graphics, headerText, leftX, y, printableWidth, pdfService.Fonts.Body, XBrushes.DimGray) + 10;
             }
-            if (invoice.DueDate.HasValue)
-            {
-                pdfService.DrawText(graphics, $"Due Date: {invoice.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", rightColX, y);
-            }
-            y += 22;
 
-            // Addresses side by side
-            var billEndY = DrawAddressBlock(graphics, "Bill To:", invoice.BillingAddress, leftX, y);
-            var shipEndY = DrawAddressBlock(graphics, "Ship To:", invoice.ShippingAddress, leftX + 250, y);
-            y = Math.Max(billEndY, shipEndY) + 18;
+            if (pdfSettings.ShowOrderMeta)
+            {
+                pdfService.DrawText(graphics, $"Invoice #: {invoice.InvoiceNumber}", leftX, y, pdfService.Fonts.BodyBold);
+                pdfService.DrawText(graphics, $"Date: {invoice.DateCreated.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", rightColX, y);
+                y += 16;
+
+                if (!string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
+                {
+                    pdfService.DrawText(graphics, $"PO #: {invoice.PurchaseOrder}", leftX, y);
+                }
+                if (invoice.DueDate.HasValue)
+                {
+                    pdfService.DrawText(graphics, $"Due Date: {invoice.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", rightColX, y);
+                }
+                y += 20;
+            }
+
+            if (pdfSettings.ShowAddresses)
+            {
+                var halfWidth = printableWidth / 2.0;
+                var billEndY = DrawAddressBlock(graphics, "Bill To:", invoice.BillingAddress, leftX, y);
+                var shipEndY = DrawAddressBlock(graphics, "Ship To:", invoice.ShippingAddress, leftX + halfWidth, y);
+                y = Math.Max(billEndY, shipEndY) + 16;
+            }
 
             var symbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
                 ? invoice.CurrencySymbol
                 : currencyService.GetCurrency(currencyCode).Symbol;
 
-            var columns = new List<PdfTableColumn>
-            {
-                new("Item", 210, PdfTextAlignment.Left),
-                new("SKU", 110, PdfTextAlignment.Left),
-                new("Qty", 40, PdfTextAlignment.Right),
-                new("Unit", 75, PdfTextAlignment.Right),
-                new("Total", 80, PdfTextAlignment.Right)
-            };
-
-            var rows = new List<string[]>();
-            foreach (var order in invoice.Orders ?? [])
-            {
-                foreach (var item in (order.LineItems ?? []).Where(li => li.LineItemType != LineItemType.Discount))
-                {
-                    rows.Add(
-                    [
-                        Truncate(item.Name ?? "Item", 42),
-                        Truncate(item.Sku ?? string.Empty, 20),
-                        item.Quantity.ToString(CultureInfo.InvariantCulture),
-                        FormatMoney(item.Amount, symbol, currencyCode),
-                        FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode)
-                    ]);
-                }
-            }
-
-            y = pdfService.DrawTable(graphics, y, columns, rows, leftX);
-            y += 18;
-
-            var totalsX = page.Width.Point - pdfService.Margins.Right - 180;
-            var valuesX = totalsX + 95;
-
-            var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
-            var effectiveSubTotal = invoice.SubTotal;
-            var effectiveDiscount = invoice.Discount;
-            if (InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice) &&
-                invoice.PricesIncludeTax &&
-                invoice.AdjustedSubTotal < invoice.SubTotal)
-            {
-                var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
-                var rawShippingDiscount = allInvoiceLines
-                    .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
-                    .Sum(li => Math.Abs(li.Amount));
-                var rawPaymentFeeDiscount = allInvoiceLines
-                    .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
-                    .Sum(li => Math.Abs(li.Amount));
-                var nonProductDiscount = Math.Min(rawPaymentFeeDiscount, invoice.Discount) +
-                    (shippingTotal > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoice.Discount - Math.Min(rawPaymentFeeDiscount, invoice.Discount))) : 0m);
-                (effectiveSubTotal, effectiveDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
-                    invoice.SubTotal,
-                    invoice.Discount,
-                    invoice.AdjustedSubTotal,
-                    nonProductDiscount,
-                    currencyCode,
-                    currencyService);
-            }
-
-            pdfService.DrawText(graphics, "Subtotal:", totalsX, y);
-            pdfService.DrawText(graphics, FormatMoney(effectiveSubTotal, symbol, currencyCode), valuesX, y);
+            var (columns, rows) = BuildInvoiceLineItemsTable(invoice, pdfSettings, currencyCode, symbol, printableWidth, hidePrices: false);
+            y = pdfService.DrawTable(graphics, y, columns, rows, leftX, pdfSettings.AccentColorHex);
             y += 16;
 
-            if (effectiveDiscount > 0m)
+            var bankStartY = y;
+            var totalsEndY = y;
+            if (pdfSettings.ShowTotals)
             {
-                pdfService.DrawText(graphics, "Discount:", totalsX, y);
-                pdfService.DrawText(graphics, $"-{FormatMoney(effectiveDiscount, symbol, currencyCode)}", valuesX, y);
-                y += 16;
+                totalsEndY = DrawInvoiceTotalsBlock(graphics, page, invoice, currencyCode, symbol, y);
             }
 
-            if (shippingTotal > 0m)
+            if (!string.IsNullOrWhiteSpace(pdfSettings.BankDetails))
             {
-                pdfService.DrawText(graphics, "Shipping:", totalsX, y);
-                pdfService.DrawText(graphics, FormatMoney(shippingTotal, symbol, currencyCode), valuesX, y);
-                y += 16;
+                var bankWidth = pdfSettings.ShowTotals ? Math.Max(180.0, printableWidth - 205.0) : printableWidth;
+                _ = DrawBankDetailsBlock(graphics, page, pdfSettings.BankDetails, leftX, bankStartY, pdfSettings.AccentColorHex, bankWidth);
             }
 
-            if (invoice.PaymentFee is > 0m)
-            {
-                pdfService.DrawText(graphics, "Payment Fee:", totalsX, y);
-                pdfService.DrawText(graphics, FormatMoney(invoice.PaymentFee.Value, symbol, currencyCode), valuesX, y);
-                y += 16;
-            }
-
-            if (invoice.Tax > 0m)
-            {
-                pdfService.DrawText(graphics, "Tax:", totalsX, y);
-                pdfService.DrawText(graphics, FormatMoney(invoice.Tax, symbol, currencyCode), valuesX, y);
-                y += 16;
-            }
-
-            pdfService.DrawLine(graphics, y, totalsX, pdfService.Margins.Right, page);
-            y += 10;
-
-            pdfService.DrawText(graphics, "Total:", totalsX, y, pdfService.Fonts.BodyBold);
-            pdfService.DrawText(graphics, $"{FormatMoney(invoice.Total, symbol, currencyCode)} {currencyCode}", valuesX, y, pdfService.Fonts.BodyBold);
-
-            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, documentContext.DocumentFooterNotes);
+            _ = totalsEndY;
+            var footerNotes = ResolveEffectiveFooterNotes(pdfSettings, documentContext, invoice, primaryOrder, new Dictionary<Guid, string>());
+            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, footerNotes);
         }
+    }
+
+    private double DrawInvoiceTotalsBlock(
+        XGraphics graphics,
+        PdfPage page,
+        Invoice invoice,
+        string currencyCode,
+        string symbol,
+        double startY)
+    {
+        var y = startY;
+        var totalsX = page.Width.Point - pdfService.Margins.Right - 180;
+        var valuesX = totalsX + 95;
+
+        var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
+        var effectiveSubTotal = invoice.SubTotal;
+        var effectiveDiscount = invoice.Discount;
+        if (InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice) &&
+            invoice.PricesIncludeTax &&
+            invoice.AdjustedSubTotal < invoice.SubTotal)
+        {
+            var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
+            var rawShippingDiscount = allInvoiceLines
+                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
+                .Sum(li => Math.Abs(li.Amount));
+            var rawPaymentFeeDiscount = allInvoiceLines
+                .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
+                .Sum(li => Math.Abs(li.Amount));
+            var nonProductDiscount = Math.Min(rawPaymentFeeDiscount, invoice.Discount) +
+                (shippingTotal > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoice.Discount - Math.Min(rawPaymentFeeDiscount, invoice.Discount))) : 0m);
+            (effectiveSubTotal, effectiveDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
+                invoice.SubTotal,
+                invoice.Discount,
+                invoice.AdjustedSubTotal,
+                nonProductDiscount,
+                currencyCode,
+                currencyService);
+        }
+
+        pdfService.DrawText(graphics, "Subtotal:", totalsX, y);
+        pdfService.DrawText(graphics, FormatMoney(effectiveSubTotal, symbol, currencyCode), valuesX, y);
+        y += 16;
+
+        if (effectiveDiscount > 0m)
+        {
+            pdfService.DrawText(graphics, "Discount:", totalsX, y);
+            pdfService.DrawText(graphics, $"-{FormatMoney(effectiveDiscount, symbol, currencyCode)}", valuesX, y);
+            y += 16;
+        }
+
+        if (shippingTotal > 0m)
+        {
+            pdfService.DrawText(graphics, "Shipping:", totalsX, y);
+            pdfService.DrawText(graphics, FormatMoney(shippingTotal, symbol, currencyCode), valuesX, y);
+            y += 16;
+        }
+
+        if (invoice.PaymentFee is > 0m)
+        {
+            pdfService.DrawText(graphics, "Payment Fee:", totalsX, y);
+            pdfService.DrawText(graphics, FormatMoney(invoice.PaymentFee.Value, symbol, currencyCode), valuesX, y);
+            y += 16;
+        }
+
+        if (invoice.Tax > 0m)
+        {
+            pdfService.DrawText(graphics, "Tax:", totalsX, y);
+            pdfService.DrawText(graphics, FormatMoney(invoice.Tax, symbol, currencyCode), valuesX, y);
+            y += 16;
+        }
+
+        pdfService.DrawLine(graphics, y, totalsX, pdfService.Margins.Right, page);
+        y += 10;
+
+        pdfService.DrawText(graphics, "Total:", totalsX, y, pdfService.Fonts.BodyBold);
+        pdfService.DrawText(graphics, $"{FormatMoney(invoice.Total, symbol, currencyCode)} {currencyCode}", valuesX, y, pdfService.Fonts.BodyBold);
+        return y + 16;
+    }
+
+    private double DrawBankDetailsBlock(
+        XGraphics graphics,
+        PdfPage page,
+        string bankDetails,
+        double leftX,
+        double startY,
+        string? accentColorHex,
+        double? maxWidthOverride = null)
+    {
+        var maxWidth = maxWidthOverride ?? Math.Max(140.0, page.Width.Point - leftX - pdfService.Margins.Right);
+        var lines = bankDetails
+            .Replace("\r\n", "\n")
+            .Replace('\r', '\n')
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0)
+            .Take(8)
+            .ToList();
+
+        if (lines.Count == 0)
+        {
+            return startY;
+        }
+
+        const double padding = 8.0;
+        const double lineHeight = 12.0;
+        var boxHeight = padding + 14.0 + (lines.Count * lineHeight) + padding;
+
+        var borderColor = PdfService.TryParseHexColor(accentColorHex, out var accent)
+            ? accent
+            : XColors.LightGray;
+        graphics.DrawRoundedRectangle(
+            new XPen(borderColor, 0.7),
+            new XSolidBrush(XColor.FromGrayScale(0.98)),
+            leftX,
+            startY - 6,
+            maxWidth,
+            boxHeight,
+            3,
+            3);
+
+        var y = startY + 8;
+        pdfService.DrawText(graphics, "Payment / Bank Details", leftX + padding, y, pdfService.Fonts.TableHeader);
+        y += 14;
+
+        foreach (var line in lines)
+        {
+            pdfService.DrawText(graphics, Truncate(line, 64), leftX + padding, y, pdfService.Fonts.Small, XBrushes.DimGray);
+            y += lineHeight;
+        }
+
+        return startY - 6 + boxHeight + 4;
+    }
+
+    private (List<PdfTableColumn> Columns, List<string[]> Rows) BuildInvoiceLineItemsTable(
+        Invoice invoice,
+        DocumentTemplatePdfSettings pdfSettings,
+        string currencyCode,
+        string symbol,
+        double printableWidth,
+        bool hidePrices)
+    {
+        var specs = new List<(string Header, double Weight, PdfTextAlignment Align, Func<LineItem, string> Value)>
+        {
+            ("Item", 210, PdfTextAlignment.Left, li => Truncate(li.Name ?? "Item", 42))
+        };
+
+        if (pdfSettings.ShowSkuColumn)
+        {
+            specs.Add(("SKU", 105, PdfTextAlignment.Left, li => Truncate(li.Sku ?? string.Empty, 20)));
+        }
+
+        if (pdfSettings.ShowQuantityColumn)
+        {
+            specs.Add(("Qty", 40, PdfTextAlignment.Right, li => li.Quantity.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (!hidePrices && pdfSettings.ShowUnitPriceColumn)
+        {
+            specs.Add(("Unit", 75, PdfTextAlignment.Right, li => FormatMoney(li.Amount, symbol, currencyCode)));
+        }
+
+        if (!hidePrices && pdfSettings.ShowTaxColumn)
+        {
+            specs.Add(("Tax %", 50, PdfTextAlignment.Right, li => li.IsTaxable ? $"{li.TaxRate:0.##}%" : "0%"));
+        }
+
+        if (!hidePrices && pdfSettings.ShowLineTotalColumn)
+        {
+            specs.Add(("Total", 85, PdfTextAlignment.Right, li => FormatMoney(currencyService.Round(li.Amount * li.Quantity, currencyCode), symbol, currencyCode)));
+        }
+
+        var totalWeight = specs.Sum(s => s.Weight);
+        var columns = specs
+            .Select(s => new PdfTableColumn(s.Header, Math.Round((s.Weight / totalWeight) * printableWidth, 2), s.Align))
+            .ToList();
+
+        var rows = new List<string[]>();
+        foreach (var order in invoice.Orders ?? [])
+        {
+            foreach (var item in (order.LineItems ?? []).Where(li => li.LineItemType != LineItemType.Discount))
+            {
+                rows.Add(specs.Select(s => s.Value(item)).ToArray());
+            }
+        }
+
+        return (columns, rows);
     }
 
     private void DrawPackingSlipPage(
@@ -489,46 +1008,65 @@ public class PdfOrderDocumentRenderer(
         int totalPages,
         Dictionary<Guid, List<BundleExplosionLine>>? bundleLookup = null)
     {
-        var (page, graphics) = pdfService.AddPage(document);
+        var pdfSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+        var (page, graphics) = pdfService.AddPage(document, pdfSettings.PaperSize);
         using (graphics)
         {
             var headerBranding = new PdfHeaderBranding(
-                LogoBytes: documentContext.StoreLogoBytes,
+                LogoBytes: pdfSettings.ShowLogo ? documentContext.StoreLogoBytes : null,
                 TaxRegistrationNumber: documentContext.TaxRegistrationNumber);
+            var title = !string.IsNullOrWhiteSpace(pdfSettings.DocumentTitle)
+                ? ResolveTemplateTokens(pdfSettings.DocumentTitle, invoice, order, warehouseNames, documentContext, htmlEncodeValues: false)
+                : "PACKING SLIP";
+
             var y = pdfService.DrawHeader(
                 graphics,
                 page,
-                "PACKING SLIP",
+                title,
                 documentContext.StoreName,
                 documentContext.StoreAddress,
                 headerBranding);
-            y += 16;
+            y += 14;
 
             var leftX = pdfService.Margins.Left;
+            var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
             var rightColX = page.Width.Point - pdfService.Margins.Right - 200;
 
-            pdfService.DrawText(graphics, $"Order / Invoice #: {invoice.InvoiceNumber}", leftX, y, pdfService.Fonts.BodyBold);
-            pdfService.DrawText(graphics, $"Date: {order.DateCreated.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", rightColX, y);
-            y += 16;
-
-            if (warehouseNames.TryGetValue(order.WarehouseId, out var warehouseName))
+            if (!string.IsNullOrWhiteSpace(pdfSettings.CustomHeaderText))
             {
-                pdfService.DrawText(graphics, $"Warehouse: {warehouseName}", leftX, y);
+                var headerText = ResolveTemplateTokens(pdfSettings.CustomHeaderText, invoice, order, warehouseNames, documentContext, htmlEncodeValues: false);
+                y = DrawSimpleWrappedText(graphics, headerText, leftX, y, printableWidth, pdfService.Fonts.Body, XBrushes.DimGray) + 10;
             }
-            if (!string.IsNullOrWhiteSpace(order.ShippingServiceName))
-            {
-                pdfService.DrawText(graphics, $"Method: {order.ShippingServiceName}", rightColX, y);
-            }
-            y += 16;
 
-            if (order.CustomOrderStatus != null)
+            if (pdfSettings.ShowOrderMeta)
             {
-                pdfService.DrawText(graphics, $"Stage: {order.CustomOrderStatus.Name}", leftX, y);
+                pdfService.DrawText(graphics, $"Order / Invoice #: {invoice.InvoiceNumber}", leftX, y, pdfService.Fonts.BodyBold);
+                pdfService.DrawText(graphics, $"Date: {order.DateCreated.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", rightColX, y);
                 y += 16;
+
+                if (warehouseNames.TryGetValue(order.WarehouseId, out var warehouseName))
+                {
+                    pdfService.DrawText(graphics, $"Warehouse: {warehouseName}", leftX, y);
+                }
+                if (!string.IsNullOrWhiteSpace(order.ShippingServiceName))
+                {
+                    pdfService.DrawText(graphics, $"Method: {order.ShippingServiceName}", rightColX, y);
+                }
+                y += 16;
+
+                if (order.CustomOrderStatus != null)
+                {
+                    pdfService.DrawText(graphics, $"Stage: {order.CustomOrderStatus.Name}", leftX, y);
+                    y += 16;
+                }
+
+                y += 6;
             }
 
-            y += 8;
-            y = DrawAddressBlock(graphics, "Ship To:", invoice.ShippingAddress, leftX, y) + 18;
+            if (pdfSettings.ShowAddresses)
+            {
+                y = DrawAddressBlock(graphics, "Ship To:", invoice.ShippingAddress, leftX, y) + 16;
+            }
 
             var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
                 ? invoice.CurrencyCode
@@ -541,85 +1079,48 @@ public class PdfOrderDocumentRenderer(
                 .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
                 .ToList();
 
-            if (hidePrices)
+            var includePrices = !hidePrices && pdfSettings.ShowLineTotalColumn;
+            var colSpecs = new List<(string Header, double Weight, PdfTextAlignment Align)>
             {
-                var columns = new List<PdfTableColumn>
-                {
-                    new("[ ]", 35, PdfTextAlignment.Left),
-                    new("SKU", 130, PdfTextAlignment.Left),
-                    new("Item", 290, PdfTextAlignment.Left),
-                    new("Qty", 60, PdfTextAlignment.Right)
-                };
+                ("[ ]", 32, PdfTextAlignment.Left)
+            };
+            if (pdfSettings.ShowSkuColumn) colSpecs.Add(("SKU", 115, PdfTextAlignment.Left));
+            colSpecs.Add(("Item", 250, PdfTextAlignment.Left));
+            if (pdfSettings.ShowQuantityColumn) colSpecs.Add(("Qty", 50, PdfTextAlignment.Right));
+            if (includePrices) colSpecs.Add(("Total", 90, PdfTextAlignment.Right));
 
-                var rows = new List<string[]>();
-                foreach (var item in itemList)
-                {
-                    rows.Add([
-                        "[ ]",
-                        Truncate(item.Sku ?? string.Empty, 24),
-                        Truncate(item.Name ?? "Item", 55),
-                        item.Quantity.ToString(CultureInfo.InvariantCulture)
-                    ]);
+            var totalWeight = colSpecs.Sum(c => c.Weight);
+            var columns = colSpecs
+                .Select(c => new PdfTableColumn(c.Header, Math.Round((c.Weight / totalWeight) * printableWidth, 2), c.Align))
+                .ToList();
 
-                    if (item.ProductId.HasValue &&
-                        bundleLookup != null &&
-                        bundleLookup.TryGetValue(item.ProductId.Value, out var comps))
+            var rows = new List<string[]>();
+            foreach (var item in itemList)
+            {
+                var row = new List<string> { "[ ]" };
+                if (pdfSettings.ShowSkuColumn) row.Add(Truncate(item.Sku ?? string.Empty, 24));
+                row.Add(Truncate(item.Name ?? "Item", 55));
+                if (pdfSettings.ShowQuantityColumn) row.Add(item.Quantity.ToString(CultureInfo.InvariantCulture));
+                if (includePrices) row.Add(FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode));
+                rows.Add(row.ToArray());
+
+                if (item.ProductId.HasValue &&
+                    bundleLookup != null &&
+                    bundleLookup.TryGetValue(item.ProductId.Value, out var comps))
+                {
+                    foreach (var comp in comps)
                     {
-                        foreach (var comp in comps)
-                        {
-                            rows.Add([
-                                "[ ]",
-                                Truncate($"  > {comp.ComponentSku}", 24),
-                                Truncate($"  Component: {comp.ComponentName}", 55),
-                                (comp.ComponentQuantityPerBundle * item.Quantity).ToString(CultureInfo.InvariantCulture)
-                            ]);
-                        }
+                        var compRow = new List<string> { "[ ]" };
+                        if (pdfSettings.ShowSkuColumn) compRow.Add(Truncate($"  > {comp.ComponentSku}", 24));
+                        compRow.Add(Truncate($"  Component: {comp.ComponentName}", 55));
+                        if (pdfSettings.ShowQuantityColumn) compRow.Add((comp.ComponentQuantityPerBundle * item.Quantity).ToString(CultureInfo.InvariantCulture));
+                        if (includePrices) compRow.Add("-");
+                        rows.Add(compRow.ToArray());
                     }
                 }
-
-                y = pdfService.DrawTable(graphics, y, columns, rows, leftX);
             }
-            else
-            {
-                var columns = new List<PdfTableColumn>
-                {
-                    new("[ ]", 30, PdfTextAlignment.Left),
-                    new("SKU", 110, PdfTextAlignment.Left),
-                    new("Item", 230, PdfTextAlignment.Left),
-                    new("Qty", 45, PdfTextAlignment.Right),
-                    new("Total", 100, PdfTextAlignment.Right)
-                };
 
-                var rows = new List<string[]>();
-                foreach (var item in itemList)
-                {
-                    rows.Add([
-                        "[ ]",
-                        Truncate(item.Sku ?? string.Empty, 20),
-                        Truncate(item.Name ?? "Item", 45),
-                        item.Quantity.ToString(CultureInfo.InvariantCulture),
-                        FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode)
-                    ]);
-
-                    if (item.ProductId.HasValue &&
-                        bundleLookup != null &&
-                        bundleLookup.TryGetValue(item.ProductId.Value, out var comps))
-                    {
-                        foreach (var comp in comps)
-                        {
-                            rows.Add([
-                                "[ ]",
-                                Truncate($"  > {comp.ComponentSku}", 20),
-                                Truncate($"  Component: {comp.ComponentName}", 45),
-                                (comp.ComponentQuantityPerBundle * item.Quantity).ToString(CultureInfo.InvariantCulture),
-                                "-"
-                            ]);
-                        }
-                    }
-                }
-
-                y = pdfService.DrawTable(graphics, y, columns, rows, leftX);
-            }
+            y = pdfService.DrawTable(graphics, y, columns, rows, leftX, pdfSettings.AccentColorHex);
 
             y += 18;
             var totalUnits = itemList.Sum(li =>
@@ -628,7 +1129,8 @@ public class PdfOrderDocumentRenderer(
                     : li.Quantity);
             pdfService.DrawText(graphics, $"Total Units to Pack: {totalUnits}", leftX, y, pdfService.Fonts.BodyBold);
 
-            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, documentContext.DocumentFooterNotes);
+            var footerNotes = ResolveEffectiveFooterNotes(pdfSettings, documentContext, invoice, order, warehouseNames);
+            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, footerNotes);
         }
     }
 
@@ -644,24 +1146,32 @@ public class PdfOrderDocumentRenderer(
             .OrderBy(g => warehouseNames.GetValueOrDefault(g.Key, "Warehouse"))
             .ToList();
 
-        using var document = pdfService.CreateDocument($"Warehouse Pick List ({invoices.Count} orders)");
+        var firstSettings = contextFor(invoices[0]).Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+        using var document = pdfService.CreateDocument($"Warehouse Pick List ({invoices.Count} orders)", firstSettings.PaperSize);
         var totalPages = Math.Max(1, warehouseGroups.Count);
 
         for (var i = 0; i < warehouseGroups.Count; i++)
         {
             var group = warehouseGroups[i];
             var warehouseName = warehouseNames.GetValueOrDefault(group.Key, "Default Warehouse");
-            var (storeName, storeAddress, storeLogoBytes, taxRegNumber, footerNotes) = ResolveSharedBranding(group.Select(x => contextFor(x.Invoice)));
-            var (page, graphics) = pdfService.AddPage(document);
+            var groupContexts = group.Select(x => contextFor(x.Invoice)).ToList();
+            var pageSettings = groupContexts[0].Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+            var (storeName, storeAddress, storeLogoBytes, taxRegNumber, footerNotes) = ResolveSharedBranding(groupContexts);
+            var (page, graphics) = pdfService.AddPage(document, pageSettings.PaperSize);
             using (graphics)
             {
                 var headerBranding = new PdfHeaderBranding(
-                    LogoBytes: storeLogoBytes,
+                    LogoBytes: pageSettings.ShowLogo ? storeLogoBytes : null,
                     TaxRegistrationNumber: taxRegNumber);
-                var y = pdfService.DrawHeader(graphics, page, $"PICK LIST - {warehouseName.ToUpperInvariant()}", storeName, storeAddress, headerBranding);
+                var headerTitle = !string.IsNullOrWhiteSpace(pageSettings.DocumentTitle)
+                    ? $"{pageSettings.DocumentTitle} - {warehouseName.ToUpperInvariant()}"
+                    : $"PICK LIST - {warehouseName.ToUpperInvariant()}";
+
+                var y = pdfService.DrawHeader(graphics, page, headerTitle, storeName, storeAddress, headerBranding);
                 y += 14;
 
                 var leftX = pdfService.Margins.Left;
+                var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
                 var invoiceNumbers = group.Select(x => x.Invoice.InvoiceNumber).Distinct().ToList();
                 pdfService.DrawText(graphics, $"Orders Included ({invoiceNumbers.Count}): {Truncate(string.Join(", ", invoiceNumbers), 85)}", leftX, y);
                 y += 22;
@@ -683,36 +1193,45 @@ public class PdfOrderDocumentRenderer(
                         }))
                     .ToList();
 
+                var colSpecs = new List<(string Header, double Weight, PdfTextAlignment Align)>
+                {
+                    ("[ ]", 30, PdfTextAlignment.Left)
+                };
+                if (pageSettings.ShowSkuColumn) colSpecs.Add(("SKU", 110, PdfTextAlignment.Left));
+                colSpecs.Add(("Product", 215, PdfTextAlignment.Left));
+                if (pageSettings.ShowQuantityColumn) colSpecs.Add(("Qty", 45, PdfTextAlignment.Right));
+                colSpecs.Add(("Invoices", 115, PdfTextAlignment.Left));
+
+                var totalWeight = colSpecs.Sum(c => c.Weight);
+                var columns = colSpecs
+                    .Select(c => new PdfTableColumn(c.Header, Math.Round((c.Weight / totalWeight) * printableWidth, 2), c.Align))
+                    .ToList();
+
                 var pickRows = explodedPickItems
                     .GroupBy(x => new { x.Sku, x.Name })
                     .OrderBy(g => g.Key.Sku, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(g => g.Key.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => new[]
+                    .Select(g =>
                     {
-                        "[ ]",
-                        Truncate(g.Key.Sku, 22),
-                        Truncate(g.Key.Name, 44),
-                        g.Sum(x => x.Quantity).ToString(CultureInfo.InvariantCulture),
-                        Truncate(string.Join(", ", g.Select(x => x.InvoiceNumber).Distinct()), 24)
+                        var row = new List<string> { "[ ]" };
+                        if (pageSettings.ShowSkuColumn) row.Add(Truncate(g.Key.Sku, 22));
+                        row.Add(Truncate(g.Key.Name, 44));
+                        if (pageSettings.ShowQuantityColumn) row.Add(g.Sum(x => x.Quantity).ToString(CultureInfo.InvariantCulture));
+                        row.Add(Truncate(string.Join(", ", g.Select(x => x.InvoiceNumber).Distinct()), 24));
+                        return row.ToArray();
                     })
                     .ToList();
 
-                var columns = new List<PdfTableColumn>
-                {
-                    new("[ ]", 30, PdfTextAlignment.Left),
-                    new("SKU", 110, PdfTextAlignment.Left),
-                    new("Product", 215, PdfTextAlignment.Left),
-                    new("Qty", 45, PdfTextAlignment.Right),
-                    new("Invoices", 115, PdfTextAlignment.Left)
-                };
-
-                y = pdfService.DrawTable(graphics, y, columns, pickRows, leftX);
+                y = pdfService.DrawTable(graphics, y, columns, pickRows, leftX, pageSettings.AccentColorHex);
                 y += 16;
 
                 var totalPickUnits = explodedPickItems.Sum(x => x.Quantity);
                 pdfService.DrawText(graphics, $"Total Units to Pick: {totalPickUnits}", leftX, y, pdfService.Fonts.BodyBold);
 
-                pdfService.DrawFooter(graphics, page, i + 1, totalPages, DateTime.UtcNow, footerNotes);
+                var effectiveFooter = !string.IsNullOrWhiteSpace(pageSettings.CustomFooterText)
+                    ? pageSettings.CustomFooterText
+                    : footerNotes;
+                pdfService.DrawFooter(graphics, page, i + 1, totalPages, DateTime.UtcNow, effectiveFooter);
             }
         }
 
@@ -722,6 +1241,56 @@ public class PdfOrderDocumentRenderer(
             ContentType = "application/pdf",
             FileName = $"PickList-{DateTime.UtcNow:yyyyMMdd-HHmm}.pdf"
         };
+    }
+
+    private double DrawSimpleWrappedText(
+        XGraphics graphics,
+        string text,
+        double leftX,
+        double startY,
+        double maxWidth,
+        XFont font,
+        XBrush brush)
+    {
+        var y = startY;
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        foreach (var rawLine in lines)
+        {
+            var remaining = rawLine.Trim();
+            if (remaining.Length == 0)
+            {
+                y += 10;
+                continue;
+            }
+
+            while (remaining.Length > 0)
+            {
+                if (graphics.MeasureString(remaining, font).Width <= maxWidth)
+                {
+                    pdfService.DrawText(graphics, remaining, leftX, y, font, brush);
+                    y += 14;
+                    break;
+                }
+
+                var cut = remaining.Length;
+                while (cut > 1 && graphics.MeasureString(remaining[..cut], font).Width > maxWidth)
+                {
+                    cut--;
+                }
+
+                var spaceIdx = remaining.LastIndexOf(' ', Math.Min(cut, remaining.Length - 1));
+                if (spaceIdx > 0)
+                {
+                    cut = spaceIdx;
+                }
+
+                pdfService.DrawText(graphics, remaining[..cut].TrimEnd(), leftX, y, font, brush);
+                y += 14;
+                remaining = remaining[cut..].TrimStart();
+            }
+        }
+
+        return y;
     }
 
     private double DrawAddressBlock(XGraphics graphics, string heading, Address? address, double x, double startY)
@@ -760,6 +1329,247 @@ public class PdfOrderDocumentRenderer(
         if (!string.IsNullOrWhiteSpace(country)) yield return country;
     }
 
+    private string BuildSanitizedHtmlDocument(
+        string templateContent,
+        Invoice invoice,
+        Order? order,
+        Dictionary<Guid, string> warehouseNames,
+        StoreDocumentContext documentContext,
+        bool hidePrices)
+    {
+        var fragment = BuildSanitizedHtmlFragment(templateContent, invoice, order, warehouseNames, documentContext, hidePrices);
+        return WrapPrintableHtmlDocument(ResolveDefaultDocumentTitle(documentContext.Template), fragment);
+    }
+
+    private string BuildSanitizedHtmlFragment(
+        string templateContent,
+        Invoice invoice,
+        Order? order,
+        Dictionary<Guid, string> warehouseNames,
+        StoreDocumentContext documentContext,
+        bool hidePrices)
+    {
+        var pdfSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
+        var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
+        var symbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
+            ? invoice.CurrencySymbol
+            : currencyService.GetCurrency(currencyCode).Symbol;
+
+        var resolved = ResolveTemplateTokens(templateContent, invoice, order, warehouseNames, documentContext, htmlEncodeValues: true);
+        var sanitized = _htmlToPdfRenderer.SanitizePrintHtml(resolved);
+
+        // Expand {{block:...}} placeholders into clean sanitized HTML fragments
+        sanitized = sanitized
+            .Replace("{{block:addresses}}", BuildAddressesHtmlBlock(invoice, pdfSettings), StringComparison.OrdinalIgnoreCase)
+            .Replace("{{block:lineItems}}", BuildLineItemsHtmlBlock(invoice, pdfSettings, currencyCode, symbol, hidePrices), StringComparison.OrdinalIgnoreCase)
+            .Replace("{{block:totals}}", BuildTotalsHtmlBlock(invoice, pdfSettings, currencyCode, symbol, hidePrices), StringComparison.OrdinalIgnoreCase)
+            .Replace("{{block:bankDetails}}", BuildBankDetailsHtmlBlock(pdfSettings), StringComparison.OrdinalIgnoreCase);
+
+        return sanitized;
+    }
+
+    private static string WrapPrintableHtmlDocument(string title, string bodyFragment)
+    {
+        var safeTitle = WebUtility.HtmlEncode(title);
+        return $"<!DOCTYPE html><html><head><meta charset=\"utf-8\"/><title>{safeTitle}</title><style>body{{font-family:system-ui,-apple-system,sans-serif;color:#111;margin:24px;line-height:1.5;}}table{{width:100%;border-collapse:collapse;margin:12px 0;}}th,td{{padding:8px;border-bottom:1px solid #e5e7eb;text-align:left;}}th{{background:#f3f4f6;font-weight:600;}}.num{{text-align:right;}}.cols{{display:flex;gap:32px;margin:12px 0;}}.col{{flex:1;}}.bank-box{{border:1px solid #d1d5db;border-radius:4px;padding:12px;background:#f9fafb;margin:12px 0;}}</style></head><body>{bodyFragment}</body></html>";
+    }
+
+    private static string BuildAddressesHtmlBlock(Invoice invoice, DocumentTemplatePdfSettings pdfSettings)
+    {
+        if (!pdfSettings.ShowAddresses) return string.Empty;
+
+        static string FormatBlock(string heading, Address? addr)
+        {
+            if (addr == null) return $"<div class=\"col\"><strong>{WebUtility.HtmlEncode(heading)}</strong></div>";
+            var lines = string.Join("<br/>", FormatAddressLines(addr).Select(WebUtility.HtmlEncode));
+            return $"<div class=\"col\"><strong>{WebUtility.HtmlEncode(heading)}</strong><p>{lines}</p></div>";
+        }
+
+        return $"<div class=\"cols\">{FormatBlock("Bill To", invoice.BillingAddress)}{FormatBlock("Ship To", invoice.ShippingAddress)}</div>";
+    }
+
+    private string BuildLineItemsHtmlBlock(
+        Invoice invoice,
+        DocumentTemplatePdfSettings pdfSettings,
+        string currencyCode,
+        string symbol,
+        bool hidePrices)
+    {
+        var sb = new StringBuilder();
+        sb.Append("<table><thead><tr><th>Item</th>");
+        if (pdfSettings.ShowSkuColumn) sb.Append("<th>SKU</th>");
+        if (pdfSettings.ShowQuantityColumn) sb.Append("<th class=\"num\">Qty</th>");
+        if (!hidePrices && pdfSettings.ShowUnitPriceColumn) sb.Append("<th class=\"num\">Unit</th>");
+        if (!hidePrices && pdfSettings.ShowTaxColumn) sb.Append("<th class=\"num\">Tax %</th>");
+        if (!hidePrices && pdfSettings.ShowLineTotalColumn) sb.Append("<th class=\"num\">Total</th>");
+        sb.Append("</tr></thead><tbody>");
+
+        foreach (var order in invoice.Orders ?? [])
+        {
+            foreach (var item in (order.LineItems ?? []).Where(li => li.LineItemType != LineItemType.Discount))
+            {
+                sb.Append($"<tr><td>{WebUtility.HtmlEncode(item.Name ?? "Item")}</td>");
+                if (pdfSettings.ShowSkuColumn) sb.Append($"<td>{WebUtility.HtmlEncode(item.Sku ?? string.Empty)}</td>");
+                if (pdfSettings.ShowQuantityColumn) sb.Append($"<td class=\"num\">{item.Quantity}</td>");
+                if (!hidePrices && pdfSettings.ShowUnitPriceColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(item.Amount, symbol, currencyCode))}</td>");
+                if (!hidePrices && pdfSettings.ShowTaxColumn) sb.Append($"<td class=\"num\">{(item.IsTaxable ? $"{item.TaxRate:0.##}%" : "0%")}</td>");
+                if (!hidePrices && pdfSettings.ShowLineTotalColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode))}</td>");
+                sb.Append("</tr>");
+            }
+        }
+
+        sb.Append("</tbody></table>");
+        return sb.ToString();
+    }
+
+    private string BuildTotalsHtmlBlock(
+        Invoice invoice,
+        DocumentTemplatePdfSettings pdfSettings,
+        string currencyCode,
+        string symbol,
+        bool hidePrices)
+    {
+        if (!pdfSettings.ShowTotals || hidePrices) return string.Empty;
+        var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
+        var sb = new StringBuilder();
+        sb.Append("<table><tbody>");
+        sb.Append($"<tr><td>Subtotal</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(invoice.SubTotal, symbol, currencyCode))}</td></tr>");
+        if (invoice.Discount > 0m) sb.Append($"<tr><td>Discount</td><td class=\"num\">-{WebUtility.HtmlEncode(FormatMoney(invoice.Discount, symbol, currencyCode))}</td></tr>");
+        if (shippingTotal > 0m) sb.Append($"<tr><td>Shipping</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(shippingTotal, symbol, currencyCode))}</td></tr>");
+        if (invoice.PaymentFee is > 0m) sb.Append($"<tr><td>Payment Fee</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(invoice.PaymentFee.Value, symbol, currencyCode))}</td></tr>");
+        if (invoice.Tax > 0m) sb.Append($"<tr><td>Tax</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(invoice.Tax, symbol, currencyCode))}</td></tr>");
+        sb.Append($"<tr><td><strong>Total</strong></td><td class=\"num\"><strong>{WebUtility.HtmlEncode(FormatMoney(invoice.Total, symbol, currencyCode))} {WebUtility.HtmlEncode(currencyCode)}</strong></td></tr>");
+        sb.Append("</tbody></table>");
+        return sb.ToString();
+    }
+
+    private static string BuildBankDetailsHtmlBlock(DocumentTemplatePdfSettings pdfSettings)
+    {
+        if (string.IsNullOrWhiteSpace(pdfSettings.BankDetails)) return string.Empty;
+        var lines = string.Join("<br/>", pdfSettings.BankDetails.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(WebUtility.HtmlEncode));
+        return $"<div class=\"bank-box\"><strong>Payment / Bank Details</strong><p>{lines}</p></div>";
+    }
+
+    private string ResolveTemplateTokens(
+        string template,
+        Invoice invoice,
+        Order? order,
+        Dictionary<Guid, string> warehouseNames,
+        StoreDocumentContext documentContext,
+        bool htmlEncodeValues)
+    {
+        if (string.IsNullOrEmpty(template))
+        {
+            return string.Empty;
+        }
+
+        var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
+        var symbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
+            ? invoice.CurrencySymbol
+            : currencyService.GetCurrency(currencyCode).Symbol;
+        var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
+        var primaryOrder = order ?? invoice.Orders?.FirstOrDefault();
+        var totalUnits = (primaryOrder?.LineItems ?? (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []))
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .Sum(li => li.Quantity);
+        var warehouseName = primaryOrder != null && warehouseNames.TryGetValue(primaryOrder.WarehouseId, out var wh)
+            ? wh
+            : string.Empty;
+        var statusLabel = ResolveInvoiceStatusStamp(invoice, currencyCode).Label;
+        var pdfSettings = documentContext.Template?.PdfSettings;
+
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["store.name"] = documentContext.StoreName,
+            ["store.address"] = documentContext.StoreAddress ?? string.Empty,
+            ["store.email"] = documentContext.StoreEmail ?? string.Empty,
+            ["store.phone"] = documentContext.StorePhone ?? string.Empty,
+            ["store.websiteUrl"] = documentContext.StoreWebsiteUrl ?? string.Empty,
+            ["store.taxRegistrationNumber"] = documentContext.TaxRegistrationNumber ?? string.Empty,
+            ["invoice.invoiceNumber"] = invoice.InvoiceNumber,
+            ["invoice.dateCreated"] = invoice.DateCreated.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["invoice.dueDate"] = invoice.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty,
+            ["invoice.purchaseOrder"] = invoice.PurchaseOrder ?? string.Empty,
+            ["invoice.currencyCode"] = currencyCode,
+            ["invoice.subTotal"] = FormatMoney(invoice.SubTotal, symbol, currencyCode),
+            ["invoice.discount"] = FormatMoney(invoice.Discount, symbol, currencyCode),
+            ["invoice.shipping"] = FormatMoney(shippingTotal, symbol, currencyCode),
+            ["invoice.paymentFee"] = FormatMoney(invoice.PaymentFee ?? 0m, symbol, currencyCode),
+            ["invoice.tax"] = FormatMoney(invoice.Tax, symbol, currencyCode),
+            ["invoice.total"] = $"{FormatMoney(invoice.Total, symbol, currencyCode)} {currencyCode}",
+            ["invoice.paymentStatus"] = statusLabel,
+            ["customer.name"] = invoice.BillingAddress?.Name ?? string.Empty,
+            ["customer.email"] = invoice.BillingAddress?.Email ?? string.Empty,
+            ["customer.company"] = invoice.BillingAddress?.Company ?? string.Empty,
+            ["customer.phone"] = invoice.BillingAddress?.Phone ?? string.Empty,
+            ["order.warehouseName"] = warehouseName,
+            ["order.shippingMethod"] = primaryOrder?.ShippingServiceName ?? string.Empty,
+            ["order.status"] = primaryOrder?.Status.ToString() ?? string.Empty,
+            ["order.customStatus"] = primaryOrder?.CustomOrderStatus?.Name ?? string.Empty,
+            ["order.totalUnits"] = totalUnits.ToString(CultureInfo.InvariantCulture),
+            ["template.bankDetails"] = pdfSettings?.BankDetails ?? string.Empty
+        };
+
+        return DocumentTokenRegex().Replace(template, match =>
+        {
+            var key = match.Groups[1].Value;
+            // Preserve {{block:...}} placeholders for native PDF or HTML block rendering
+            if (key.StartsWith("block:", StringComparison.OrdinalIgnoreCase))
+            {
+                return match.Value;
+            }
+
+            if (!values.TryGetValue(key, out var val))
+            {
+                return match.Value;
+            }
+
+            return htmlEncodeValues ? WebUtility.HtmlEncode(val) : val;
+        });
+    }
+
+    private string? ResolveEffectiveFooterNotes(
+        DocumentTemplatePdfSettings pdfSettings,
+        StoreDocumentContext documentContext,
+        Invoice invoice,
+        Order? order,
+        Dictionary<Guid, string> warehouseNames)
+    {
+        var rawFooter = !string.IsNullOrWhiteSpace(pdfSettings.CustomFooterText)
+            ? pdfSettings.CustomFooterText
+            : documentContext.DocumentFooterNotes;
+
+        if (string.IsNullOrWhiteSpace(rawFooter))
+        {
+            return null;
+        }
+
+        return ResolveTemplateTokens(rawFooter, invoice, order, warehouseNames, documentContext, htmlEncodeValues: false);
+    }
+
+    private static string? ResolveEffectiveTaxRegistrationNumber(
+        DocumentTemplatePdfSettings? pdfSettings,
+        string? storeTaxRegistrationNumber)
+    {
+        if (pdfSettings is { ShowTaxRegistrationNumber: false })
+        {
+            return null;
+        }
+
+        return !string.IsNullOrWhiteSpace(pdfSettings?.TaxRegistrationNumber)
+            ? pdfSettings.TaxRegistrationNumber.Trim()
+            : storeTaxRegistrationNumber;
+    }
+
+    private static string ResolveDefaultDocumentTitle(DocumentTemplate? template)
+    {
+        if (template == null) return "INVOICE";
+        if (string.Equals(template.Alias, DocumentTemplateService.PackingSlipPdfAlias, StringComparison.OrdinalIgnoreCase)) return "PACKING SLIP";
+        if (string.Equals(template.Alias, DocumentTemplateService.PickListPdfAlias, StringComparison.OrdinalIgnoreCase)) return "PICK LIST";
+        if (string.Equals(template.Alias, DocumentTemplateService.InvoicePdfAlias, StringComparison.OrdinalIgnoreCase)) return "INVOICE";
+        return string.IsNullOrWhiteSpace(template.Name) ? "DOCUMENT" : template.Name.Trim().ToUpperInvariant();
+    }
+
     private async Task<DocumentTemplate?> ResolveTemplateAsync(Guid? templateId, string? templateAlias, CancellationToken ct)
     {
         if (templateId.HasValue && templateId.Value != Guid.Empty)
@@ -777,11 +1587,6 @@ public class PdfOrderDocumentRenderer(
             ?? all.FirstOrDefault(t => t.IsEnabled);
     }
 
-    /// <summary>
-    /// Resolves the print template and legal branding of a document inside its owning store's scope.
-    /// The scope is entered synchronously in this method (AsyncLocal state does not flow back out of an awaited
-    /// helper) and released before any drawing happens.
-    /// </summary>
     private async Task<StoreDocumentContext> ResolveStoreDocumentContextAsync(
         Guid? entityStoreId,
         Func<Task<DocumentTemplate?>> resolveTemplate,
@@ -791,17 +1596,29 @@ public class PdfOrderDocumentRenderer(
         using var storeScope = storeContext.BeginResolvedStoreScope(scopeTarget);
 
         var template = await resolveTemplate();
-        var (storeName, storeAddress, logoMediaKey, taxRegNumber, footerNotes) = await GetStoreBrandingAsync(ct);
-        var logoBytes = mediaContentResolver != null && logoMediaKey.HasValue
-            ? await mediaContentResolver.ReadMediaBytesAsync(logoMediaKey, ct)
+        var pdfSettings = template?.PdfSettings;
+        var branding = await GetStoreBrandingAsync(ct);
+
+        var effectiveLogoKey = pdfSettings is { ShowLogo: false }
+            ? null
+            : (pdfSettings?.LogoMediaKey ?? branding.LogoMediaKey);
+        var logoBytes = mediaContentResolver != null && effectiveLogoKey.HasValue
+            ? await mediaContentResolver.ReadMediaBytesAsync(effectiveLogoKey, ct)
             : null;
-        return new StoreDocumentContext(scopeTarget, template, storeName, storeAddress, logoBytes, taxRegNumber, footerNotes);
+
+        return new StoreDocumentContext(
+            scopeTarget,
+            template,
+            branding.StoreName,
+            branding.StoreAddress,
+            branding.StoreEmail,
+            branding.StorePhone,
+            branding.StoreWebsiteUrl,
+            logoBytes,
+            ResolveEffectiveTaxRegistrationNumber(pdfSettings, branding.TaxRegistrationNumber),
+            branding.DocumentFooterNotes);
     }
 
-    /// <summary>
-    /// Renders a custom Razor print view inside the document's owning store scope, because custom views can read
-    /// store settings while they render.
-    /// </summary>
     private async Task<string> RenderViewInStoreScopeAsync(
         StoreDocumentContext documentContext,
         string viewPath,
@@ -819,10 +1636,19 @@ public class PdfOrderDocumentRenderer(
             ? template.ViewPath
             : null;
 
-    /// <summary>
-    /// A consolidated pick-list page can span stores that share a warehouse: name every store on it and only
-    /// print single-store address/logo/tax/footer branding when it is unambiguous.
-    /// </summary>
+    private string? TryGetRazorPdfViewPath(DocumentTemplate? template) =>
+        razorViewRenderer != null &&
+        template is { OutputFormat: DocumentOutputFormat.Pdf } &&
+        !string.IsNullOrWhiteSpace(template.ViewPath)
+            ? template.ViewPath
+            : null;
+
+    private static bool HasEditableTemplateContent(DocumentTemplate? template) =>
+        template != null &&
+        template.TemplateType == DocumentTemplateType.Print &&
+        string.IsNullOrWhiteSpace(template.ViewPath) &&
+        !string.IsNullOrWhiteSpace(template.TemplateContent);
+
     private static (string StoreName, string? StoreAddress, byte[]? LogoBytes, string? TaxRegistrationNumber, string? FooterNotes) ResolveSharedBranding(
         IEnumerable<StoreDocumentContext> contexts)
     {
@@ -881,7 +1707,7 @@ public class PdfOrderDocumentRenderer(
         };
     }
 
-    private async Task<(string StoreName, string? StoreAddress, Guid? LogoMediaKey, string? TaxRegistrationNumber, string? DocumentFooterNotes)> GetStoreBrandingAsync(CancellationToken ct)
+    private async Task<(string StoreName, string? StoreAddress, string? StoreEmail, string? StorePhone, string? StoreWebsiteUrl, Guid? LogoMediaKey, string? TaxRegistrationNumber, string? DocumentFooterNotes, string CurrencyCode)> GetStoreBrandingAsync(CancellationToken ct)
     {
         if (storeSettingsService != null)
         {
@@ -890,17 +1716,25 @@ public class PdfOrderDocumentRenderer(
             return (
                 string.IsNullOrWhiteSpace(store.Name) ? "Merchello Store" : store.Name,
                 string.IsNullOrWhiteSpace(store.Address) ? null : store.Address,
+                string.IsNullOrWhiteSpace(store.Email) ? null : store.Email,
+                string.IsNullOrWhiteSpace(store.Phone) ? null : store.Phone,
+                string.IsNullOrWhiteSpace(store.WebsiteUrl) ? null : store.WebsiteUrl,
                 store.LogoMediaKey,
                 string.IsNullOrWhiteSpace(store.TaxRegistrationNumber) ? null : store.TaxRegistrationNumber,
-                string.IsNullOrWhiteSpace(store.DocumentFooterNotes) ? null : store.DocumentFooterNotes);
+                string.IsNullOrWhiteSpace(store.DocumentFooterNotes) ? null : store.DocumentFooterNotes,
+                string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode) ? "USD" : runtime.Merchello.StoreCurrencyCode);
         }
 
         return (
             string.IsNullOrWhiteSpace(_settings.Store.Name) ? "Merchello Store" : _settings.Store.Name,
             string.IsNullOrWhiteSpace(_settings.Store.Address) ? null : _settings.Store.Address,
+            string.IsNullOrWhiteSpace(_settings.Store.Email) ? null : _settings.Store.Email,
+            string.IsNullOrWhiteSpace(_settings.Store.Phone) ? null : _settings.Store.Phone,
+            string.IsNullOrWhiteSpace(_settings.Store.WebsiteUrl) ? null : _settings.Store.WebsiteUrl,
             _settings.Store.LogoMediaKey,
             string.IsNullOrWhiteSpace(_settings.Store.TaxRegistrationNumber) ? null : _settings.Store.TaxRegistrationNumber,
-            string.IsNullOrWhiteSpace(_settings.Store.DocumentFooterNotes) ? null : _settings.Store.DocumentFooterNotes);
+            string.IsNullOrWhiteSpace(_settings.Store.DocumentFooterNotes) ? null : _settings.Store.DocumentFooterNotes,
+            string.IsNullOrWhiteSpace(_settings.StoreCurrencyCode) ? "USD" : _settings.StoreCurrencyCode);
     }
 
     private string FormatMoney(decimal amount, string symbol, string currencyCode)

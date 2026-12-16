@@ -12,6 +12,7 @@ public class CreateDocumentTemplateParameters
     public DocumentOutputFormat OutputFormat { get; init; } = DocumentOutputFormat.Pdf;
     public string? ViewPath { get; init; }
     public string? TemplateContent { get; init; }
+    public DocumentTemplatePdfSettings? PdfSettings { get; init; }
     public bool IsDefault { get; init; }
     public bool IsEnabled { get; init; } = true;
     public int SortOrder { get; init; }

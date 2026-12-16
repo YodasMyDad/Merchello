@@ -137,6 +137,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("PdfSettings")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("PdfSettingsJson");
+
                     b.Property<int>("SortOrder")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -2417,7 +2421,18 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("BodyContent")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CcExpression")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CtaLabelExpression")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CtaUrlExpression")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
@@ -2438,9 +2453,21 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("FooterCopyExpression")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("FromExpression")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("HeadingExpression")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IncludeOrderSummary")
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
 
                     b.Property<DateTime?>("LastSentUtc")
                         .HasColumnType("TEXT");
@@ -2482,6 +2509,11 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<int>("TotalSent")
                         .HasColumnType("INTEGER");
+
+                    b.Property<bool>("UseCustomCopy")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.HasKey("Id");
 

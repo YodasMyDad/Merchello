@@ -535,6 +535,34 @@ export enum DocumentOutputFormat {
   Json = 4,
 }
 
+export enum PdfPageSize {
+  A4 = 0,
+  Letter = 1,
+  Legal = 2,
+}
+
+export interface DocumentTemplatePdfSettingsDto {
+  paperSize: PdfPageSize;
+  showLogo: boolean;
+  logoMediaKey?: string | null;
+  documentTitle?: string | null;
+  customHeaderText?: string | null;
+  taxRegistrationNumber?: string | null;
+  showTaxRegistrationNumber: boolean;
+  showStatusStamp: boolean;
+  bankDetails?: string | null;
+  customFooterText?: string | null;
+  accentColorHex?: string | null;
+  showSkuColumn: boolean;
+  showQuantityColumn: boolean;
+  showUnitPriceColumn: boolean;
+  showLineTotalColumn: boolean;
+  showTaxColumn: boolean;
+  showAddresses: boolean;
+  showOrderMeta: boolean;
+  showTotals: boolean;
+}
+
 export interface DocumentTemplateDto {
   id: string;
   alias: string;
@@ -545,7 +573,9 @@ export interface DocumentTemplateDto {
   outputFormat: DocumentOutputFormat;
   viewPath?: string | null;
   templateContent?: string | null;
+  pdfSettings?: DocumentTemplatePdfSettingsDto | null;
   isBuiltIn: boolean;
+  isCustomized?: boolean;
   isDefault: boolean;
   isEnabled: boolean;
   sortOrder: number;
@@ -562,12 +592,33 @@ export interface CreateDocumentTemplateDto {
   outputFormat: DocumentOutputFormat;
   viewPath?: string | null;
   templateContent?: string | null;
+  pdfSettings?: DocumentTemplatePdfSettingsDto | null;
   isDefault: boolean;
   isEnabled: boolean;
   sortOrder: number;
 }
 
 export type UpdateDocumentTemplateDto = CreateDocumentTemplateDto;
+
+export interface PreviewDocumentTemplateDto {
+  alias?: string | null;
+  name?: string | null;
+  templateType: DocumentTemplateType;
+  entityType: DocumentEntityType;
+  outputFormat: DocumentOutputFormat;
+  viewPath?: string | null;
+  templateContent?: string | null;
+  pdfSettings?: DocumentTemplatePdfSettingsDto | null;
+  hidePrices?: boolean;
+}
+
+export interface DocumentTemplateTokenDto {
+  token: string;
+  label: string;
+  category: string;
+  description: string;
+  isBlock: boolean;
+}
 
 export interface BatchPrintOrdersDto {
   invoiceIds: string[];

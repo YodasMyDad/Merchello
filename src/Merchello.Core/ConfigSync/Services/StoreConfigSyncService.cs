@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -195,6 +196,7 @@ public class StoreConfigSyncService(
                     OutputFormat = d.OutputFormat.ToString(),
                     ViewPath = d.ViewPath,
                     TemplateContent = d.TemplateContent,
+                    PdfSettings = d.PdfSettings,
                     IsDefault = d.IsDefault,
                     IsEnabled = d.IsEnabled,
                     SortOrder = d.SortOrder
@@ -212,7 +214,14 @@ public class StoreConfigSyncService(
                     FromExpression = e.FromExpression,
                     ReplyToExpression = e.ReplyToExpression,
                     SubjectExpression = e.SubjectExpression,
-                    Description = e.Description
+                    Description = e.Description,
+                    UseCustomCopy = e.UseCustomCopy,
+                    HeadingExpression = e.HeadingExpression,
+                    BodyContent = e.BodyContent,
+                    CtaLabelExpression = e.CtaLabelExpression,
+                    CtaUrlExpression = e.CtaUrlExpression,
+                    FooterCopyExpression = e.FooterCopyExpression,
+                    IncludeOrderSummary = e.IncludeOrderSummary
                 }).ToList(),
                 ProviderMetadata = providers.Select(p => new ConfigSyncProviderMetadataDto
                 {
@@ -827,7 +836,8 @@ public class StoreConfigSyncService(
                                     templateContent: dDto.TemplateContent,
                                     isDefault: dDto.IsDefault,
                                     isEnabled: dDto.IsEnabled,
-                                    sortOrder: dDto.SortOrder);
+                                    sortOrder: dDto.SortOrder,
+                                    pdfSettings: dDto.PdfSettings);
                                 created.Id = templateId;
                                 created.StoreId = scopedStoreId;
                                 db.DocumentTemplates.Add(created);
@@ -843,6 +853,7 @@ public class StoreConfigSyncService(
                                           existing.OutputFormat != fmt ||
                                           existing.TemplateContent != dDto.TemplateContent ||
                                           existing.ViewPath != dDto.ViewPath ||
+                                          JsonSerializer.Serialize(existing.PdfSettings) != JsonSerializer.Serialize(dDto.PdfSettings) ||
                                           existing.IsDefault != dDto.IsDefault ||
                                           existing.IsEnabled != dDto.IsEnabled ||
                                           existing.SortOrder != dDto.SortOrder;
@@ -872,6 +883,7 @@ public class StoreConfigSyncService(
                                 existing.OutputFormat = fmt;
                                 existing.ViewPath = dDto.ViewPath;
                                 existing.TemplateContent = dDto.TemplateContent;
+                                existing.PdfSettings = dDto.PdfSettings;
                                 existing.IsDefault = dDto.IsDefault;
                                 existing.IsEnabled = dDto.IsEnabled;
                                 existing.SortOrder = dDto.SortOrder;
@@ -923,7 +935,14 @@ public class StoreConfigSyncService(
                                     FromExpression = eDto.FromExpression,
                                     ReplyToExpression = eDto.ReplyToExpression,
                                     SubjectExpression = eDto.SubjectExpression,
-                                    Description = eDto.Description
+                                    Description = eDto.Description,
+                                    UseCustomCopy = eDto.UseCustomCopy,
+                                    HeadingExpression = eDto.HeadingExpression,
+                                    BodyContent = eDto.BodyContent,
+                                    CtaLabelExpression = eDto.CtaLabelExpression,
+                                    CtaUrlExpression = eDto.CtaUrlExpression,
+                                    FooterCopyExpression = eDto.FooterCopyExpression,
+                                    IncludeOrderSummary = eDto.IncludeOrderSummary
                                 };
                                 db.EmailConfigurations.Add(created);
                                 existingEmails.Add(created);
@@ -941,7 +960,14 @@ public class StoreConfigSyncService(
                                           existing.BccExpression != eDto.BccExpression ||
                                           existing.FromExpression != eDto.FromExpression ||
                                           existing.ReplyToExpression != eDto.ReplyToExpression ||
-                                          existing.Description != eDto.Description;
+                                          existing.Description != eDto.Description ||
+                                          existing.UseCustomCopy != eDto.UseCustomCopy ||
+                                          existing.HeadingExpression != eDto.HeadingExpression ||
+                                          existing.BodyContent != eDto.BodyContent ||
+                                          existing.CtaLabelExpression != eDto.CtaLabelExpression ||
+                                          existing.CtaUrlExpression != eDto.CtaUrlExpression ||
+                                          existing.FooterCopyExpression != eDto.FooterCopyExpression ||
+                                          existing.IncludeOrderSummary != eDto.IncludeOrderSummary;
                             report.Items.Add(new ConfigSyncDiffItemDto
                             {
                                 EntityType = "EmailTemplate",
@@ -963,6 +989,13 @@ public class StoreConfigSyncService(
                                 existing.ReplyToExpression = eDto.ReplyToExpression;
                                 existing.SubjectExpression = eDto.SubjectExpression;
                                 existing.Description = eDto.Description;
+                                existing.UseCustomCopy = eDto.UseCustomCopy;
+                                existing.HeadingExpression = eDto.HeadingExpression;
+                                existing.BodyContent = eDto.BodyContent;
+                                existing.CtaLabelExpression = eDto.CtaLabelExpression;
+                                existing.CtaUrlExpression = eDto.CtaUrlExpression;
+                                existing.FooterCopyExpression = eDto.FooterCopyExpression;
+                                existing.IncludeOrderSummary = eDto.IncludeOrderSummary;
                                 existing.DateModified = DateTime.UtcNow;
                             }
                         }

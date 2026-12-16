@@ -28,6 +28,12 @@ public class EmailConfigurationService(
     IEmailAttachmentStorageService? attachmentStorageService = null,
     IStoreContext? storeContext = null) : IEmailConfigurationService
 {
+    private const int MaxHeadingLength = 500;
+    private const int MaxBodyContentLength = 65536;
+    private const int MaxCtaLabelLength = 200;
+    private const int MaxCtaUrlLength = 1000;
+    private const int MaxFooterCopyLength = 2000;
+
     public async Task<EmailConfiguration?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
@@ -175,14 +181,29 @@ public class EmailConfigurationService(
             return result;
         }
 
-        // Validate template exists and check model compatibility
-        if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+        // Validate custom copy field lengths
+        if (!ValidateCustomCopyFields(
+                parameters.HeadingExpression,
+                parameters.BodyContent,
+                parameters.CtaLabelExpression,
+                parameters.CtaUrlExpression,
+                parameters.FooterCopyExpression,
+                result))
         {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            return result;
         }
-        else
+
+        // Validate template exists and check model compatibility
+        if (!parameters.UseCustomCopy)
         {
-            AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            }
+            else
+            {
+                AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            }
         }
 
         // Validate attachment aliases
@@ -248,6 +269,13 @@ public class EmailConfigurationService(
             ReplyToExpression = parameters.ReplyToExpression,
             Description = parameters.Description,
             AttachmentAliases = attachmentAliases,
+            UseCustomCopy = parameters.UseCustomCopy,
+            HeadingExpression = NormalizeNullable(parameters.HeadingExpression),
+            BodyContent = NormalizeNullable(parameters.BodyContent),
+            CtaLabelExpression = NormalizeNullable(parameters.CtaLabelExpression),
+            CtaUrlExpression = NormalizeNullable(parameters.CtaUrlExpression),
+            FooterCopyExpression = NormalizeNullable(parameters.FooterCopyExpression),
+            IncludeOrderSummary = parameters.IncludeOrderSummary,
             DateCreated = DateTime.UtcNow,
             DateModified = DateTime.UtcNow,
             StoreId = targetStoreId
@@ -313,14 +341,29 @@ public class EmailConfigurationService(
             return result;
         }
 
-        // Validate template exists and check model compatibility
-        if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+        // Validate custom copy field lengths
+        if (!ValidateCustomCopyFields(
+                parameters.HeadingExpression,
+                parameters.BodyContent,
+                parameters.CtaLabelExpression,
+                parameters.CtaUrlExpression,
+                parameters.FooterCopyExpression,
+                result))
         {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            return result;
         }
-        else
+
+        // Validate template exists and check model compatibility
+        if (!parameters.UseCustomCopy)
         {
-            AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            }
+            else
+            {
+                AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            }
         }
 
         // Validate attachment aliases
@@ -363,6 +406,13 @@ public class EmailConfigurationService(
             existing.ReplyToExpression = parameters.ReplyToExpression;
             existing.Description = parameters.Description;
             existing.AttachmentAliases = attachmentAliases;
+            existing.UseCustomCopy = parameters.UseCustomCopy;
+            existing.HeadingExpression = NormalizeNullable(parameters.HeadingExpression);
+            existing.BodyContent = NormalizeNullable(parameters.BodyContent);
+            existing.CtaLabelExpression = NormalizeNullable(parameters.CtaLabelExpression);
+            existing.CtaUrlExpression = NormalizeNullable(parameters.CtaUrlExpression);
+            existing.FooterCopyExpression = NormalizeNullable(parameters.FooterCopyExpression);
+            existing.IncludeOrderSummary = parameters.IncludeOrderSummary;
             existing.DateModified = DateTime.UtcNow;
 
             await db.SaveChangesAsync(ct);
@@ -587,4 +637,48 @@ public class EmailConfigurationService(
             });
         }
     }
+
+    private static bool ValidateCustomCopyFields(
+        string? heading,
+        string? body,
+        string? ctaLabel,
+        string? ctaUrl,
+        string? footerCopy,
+        CrudResult<EmailConfiguration> result)
+    {
+        if (heading != null && heading.Length > MaxHeadingLength)
+        {
+            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"Heading expression must be {MaxHeadingLength} characters or fewer." });
+            return false;
+        }
+
+        if (body != null && body.Length > MaxBodyContentLength)
+        {
+            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"Body content must be {MaxBodyContentLength} characters or fewer." });
+            return false;
+        }
+
+        if (ctaLabel != null && ctaLabel.Length > MaxCtaLabelLength)
+        {
+            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"CTA label must be {MaxCtaLabelLength} characters or fewer." });
+            return false;
+        }
+
+        if (ctaUrl != null && ctaUrl.Length > MaxCtaUrlLength)
+        {
+            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"CTA URL must be {MaxCtaUrlLength} characters or fewer." });
+            return false;
+        }
+
+        if (footerCopy != null && footerCopy.Length > MaxFooterCopyLength)
+        {
+            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"Footer copy must be {MaxFooterCopyLength} characters or fewer." });
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string? NormalizeNullable(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

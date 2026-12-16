@@ -14,6 +14,12 @@ export const manifests: Array<UmbExtensionManifest> = [
     name: "Merchello Custom Order Status Modal",
     js: () => import("@settings/modals/custom-order-status-modal.element.js"),
   },
+  {
+    type: "modal",
+    alias: "Merchello.DocumentTemplate.Modal",
+    name: "Merchello Document Template Customizer Modal",
+    js: () => import("@settings/modals/document-template-modal.element.js"),
+  },
   // Workspace for root (when clicking "Merchello" in tree)
   {
     type: "workspace",

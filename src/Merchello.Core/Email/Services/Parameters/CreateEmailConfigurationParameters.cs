@@ -71,4 +71,12 @@ public class CreateEmailConfigurationParameters
     /// Optional explicit target store ID (required when creating under All Stores scope).
     /// </summary>
     public Guid? StoreId { get; set; }
+
+    public bool UseCustomCopy { get; set; }
+    public string? HeadingExpression { get; set; }
+    public string? BodyContent { get; set; }
+    public string? CtaLabelExpression { get; set; }
+    public string? CtaUrlExpression { get; set; }
+    public string? FooterCopyExpression { get; set; }
+    public bool IncludeOrderSummary { get; set; } = true;
 }

@@ -528,6 +528,8 @@ import type {
   DocumentTemplateDto,
   CreateDocumentTemplateDto,
   UpdateDocumentTemplateDto,
+  PreviewDocumentTemplateDto,
+  DocumentTemplateTokenDto,
   BatchPrintOrdersDto,
   BatchExportOrdersDto,
 } from '@orders/types/order.types.js';
@@ -922,6 +924,7 @@ import type {
   EmailTemplateDto,
   EmailPreviewDto,
   PreviewEmailDraftDto,
+  EmailStarterCopyDto,
   EmailSendTestResultDto,
   EmailAttachmentDto,
   EmailDeliveryDto,
@@ -1179,10 +1182,21 @@ export interface StoreConfigurationEmailThemeDto {
   contentBackgroundColor: string;
 }
 
+export interface StoreConfigurationEmailSocialLinkDto {
+  platform: string;
+  label?: string | null;
+  url: string;
+}
+
 export interface StoreConfigurationEmailDto {
   defaultFromAddress?: string | null;
   defaultFromName?: string | null;
   defaultReplyToAddress?: string | null;
+  headerLogoMediaKey?: string | null;
+  headerBackgroundColor?: string | null;
+  logoMaxWidth?: number;
+  defaultFooterText?: string | null;
+  socialLinks?: StoreConfigurationEmailSocialLinkDto[];
   theme: StoreConfigurationEmailThemeDto;
 }
 
@@ -1782,10 +1796,16 @@ export const MerchelloApi = {
     const qs = templateType !== undefined ? `?templateType=${templateType}` : '';
     return apiGet<DocumentTemplateDto[]>(`document-templates${qs}`);
   },
+  getDocumentTemplateTokens: () =>
+    apiGet<DocumentTemplateTokenDto[]>('document-templates/tokens'),
   createDocumentTemplate: (data: CreateDocumentTemplateDto) =>
     apiPost<DocumentTemplateDto>('document-templates', data),
   updateDocumentTemplate: (id: string, data: UpdateDocumentTemplateDto) =>
     apiPut<DocumentTemplateDto>(`document-templates/${id}`, data),
+  resetDocumentTemplate: (alias: string) =>
+    apiPost<DocumentTemplateDto>(`document-templates/${encodeURIComponent(alias)}/reset`),
+  previewDocumentTemplate: (data: PreviewDocumentTemplateDto) =>
+    apiDownloadBlob('POST', 'document-templates/preview', 'Document-Preview.pdf', data),
   deleteDocumentTemplate: (id: string) => apiDelete(`document-templates/${id}`),
 
   /** Soft-delete multiple orders/invoices */
@@ -3372,6 +3392,10 @@ export const MerchelloApi = {
   /** Get available tokens for a specific topic */
   getTopicTokens: (topic: string) =>
     apiGet<TokenInfoDto[]>(`emails/topics/${encodeURIComponent(topic)}/tokens`),
+
+  /** Get suggested starter copy for a specific topic in the no-code email customizer */
+  getEmailTopicStarterCopy: (topic: string) =>
+    apiGet<EmailStarterCopyDto>(`emails/topics/${encodeURIComponent(topic)}/starter-copy`),
 
   /** Get all available email templates */
   getEmailTemplates: () =>
