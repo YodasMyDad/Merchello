@@ -564,7 +564,22 @@
     "widthInUnit": "Šířka v %0%",
     "widthWithUnit": "Šířka (%0%)",
     "willGenerateVariantSingle": "Vygeneruje 1 variantu",
-    "willGenerateVariantsPlural": "Vygeneruje %0% variant"
+    "willGenerateVariantsPlural": "Vygeneruje %0% variant",
+    "batchFiltersHeadline": "Správa filtrů napříč variantami",
+    "batchFiltersDescription": "Zaškrtnutím filtru jej použijete na všechny %0% varianty, odškrtnutím jej ze všech variant odeberete. Nedotčené smíšené filtry si zachovají individuální přiřazení variant (jednotlivé varianty upravte na kartě Varianty).",
+    "pendingFilterUpdates": "Při uložení se na všechny varianty použije %0% změn(a) filtrů.",
+    "applyToAllVariants": "Použít na vše",
+    "removeFromAllVariants": "Odebrat ze všech",
+    "variantsAssignedRatio": "%0%/%1% variant",
+    "allStatuses": "Všechny stavy",
+    "sortNameAsc": "Název (A–Z)",
+    "sortNameDesc": "Název (Z–A)",
+    "sortPriceAsc": "Cena (od nejnižší)",
+    "sortPriceDesc": "Cena (od nejvyšší)",
+    "sortNewest": "Nejnovější",
+    "sortRecentlyUpdated": "Nedávno aktualizováno",
+    "sortPopularity": "Nejpopulárnější",
+    "sortBy": "Řadit podle"
   },
   "merchelloCollections": {
     "addCollection": "Přidat kolekci",

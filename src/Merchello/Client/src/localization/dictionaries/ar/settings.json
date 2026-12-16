@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "عند إنشاء الشحنة",
     "tabReviews": "المراجعات",
     "requireMarketingDoubleOptInLabel": "تفعيل التأكيد المزدوج للتسويق",
-    "requireMarketingDoubleOptInDescription": "اختياري. عند التفعيل، يتلقى العملاء المشتركون في الرسائل التسويقية رابط تأكيد عبر البريد الإلكتروني قبل تفعيل اشتراكهم."
+    "requireMarketingDoubleOptInDescription": "اختياري. عند التفعيل، يتلقى العملاء المشتركون في الرسائل التسويقية رابط تأكيد عبر البريد الإلكتروني قبل تفعيل اشتراكهم.",
+    "taxRegistrationNumberLabel": "رقم التسجيل الضريبي / ضريبة القيمة المضافة",
+    "taxRegistrationNumberDescription": "رقم ضريبة القيمة المضافة أو التسجيل الضريبي الاختياري المطبوع على فواتير PDF وقسائم التعبئة وعروض الأسعار.",
+    "documentFooterNotesLabel": "ملاحظات تذييل مستندات PDF",
+    "documentFooterNotesDescription": "ملاحظات اختيارية تُطبع في تذييل فواتير PDF وقسائم التعبئة وعروض الأسعار (مثل تعليمات الدفع أو البيانات البنكية أو النص القانوني)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "إعداد بريد إلكتروني جديد",

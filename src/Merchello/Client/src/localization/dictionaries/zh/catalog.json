@@ -564,7 +564,22 @@
     "widthInUnit": "宽度（单位：%0%）",
     "widthWithUnit": "宽度 (%0%)",
     "willGenerateVariantSingle": "将生成 1 个变体",
-    "willGenerateVariantsPlural": "将生成 %0% 个变体"
+    "willGenerateVariantsPlural": "将生成 %0% 个变体",
+    "batchFiltersHeadline": "跨规格管理筛选条件",
+    "batchFiltersDescription": "勾选筛选条件可将其应用到全部 %0% 个规格，取消勾选可从所有规格中移除。未改动的混合筛选条件将保留各规格原有的独立设置（如需针对单个规格设置，请在“规格”选项卡中编辑）。",
+    "pendingFilterUpdates": "保存时将把 %0% 项筛选更改应用到所有规格。",
+    "applyToAllVariants": "应用到全部",
+    "removeFromAllVariants": "从全部移除",
+    "variantsAssignedRatio": "%0%/%1% 个规格",
+    "allStatuses": "所有状态",
+    "sortNameAsc": "名称 (A–Z)",
+    "sortNameDesc": "名称 (Z–A)",
+    "sortPriceAsc": "价格 (由低到高)",
+    "sortPriceDesc": "价格 (由高到低)",
+    "sortNewest": "最新",
+    "sortRecentlyUpdated": "最近更新",
+    "sortPopularity": "最受欢迎",
+    "sortBy": "排序方式"
   },
   "merchelloCollections": {
     "addCollection": "添加集合",

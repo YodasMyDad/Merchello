@@ -37,6 +37,18 @@ public interface IPdfService
     double DrawHeader(XGraphics graphics, PdfPage page, string title, string companyName, string? companyAddress = null);
 
     /// <summary>
+    /// Draws a branded document header with optional store logo, VAT/tax registration number, and status stamp.
+    /// </summary>
+    double DrawHeader(
+        XGraphics graphics,
+        PdfPage page,
+        string title,
+        string companyName,
+        string? companyAddress,
+        PdfHeaderBranding? branding) =>
+        DrawHeader(graphics, page, title, companyName, companyAddress);
+
+    /// <summary>
     /// Draws a standard document footer with page numbers.
     /// </summary>
     /// <param name="graphics">Graphics context.</param>
@@ -45,6 +57,18 @@ public interface IPdfService
     /// <param name="totalPages">Total number of pages.</param>
     /// <param name="generatedDate">Date the document was generated.</param>
     void DrawFooter(XGraphics graphics, PdfPage page, int pageNumber, int totalPages, DateTime generatedDate);
+
+    /// <summary>
+    /// Draws a document footer with optional wrapped merchant footer notes above the page-number bar.
+    /// </summary>
+    void DrawFooter(
+        XGraphics graphics,
+        PdfPage page,
+        int pageNumber,
+        int totalPages,
+        DateTime generatedDate,
+        string? footerNotes) =>
+        DrawFooter(graphics, page, pageNumber, totalPages, generatedDate);
 
     /// <summary>
     /// Draws a simple table with headers and rows.

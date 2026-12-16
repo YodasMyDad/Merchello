@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Opt-in confirmé",
     "marketingOptInPending": "En attente de confirmation",
     "marketingConsentSource": "Source",
-    "marketingConsentUpdated": "Mis à jour"
+    "marketingConsentUpdated": "Mis à jour",
+    "addressRequiredFieldsError": "Le nom, l’adresse, la ville, le code postal et le pays sont obligatoires.",
+    "deleteAddressHeadline": "Supprimer l’adresse",
+    "deleteAddressConfirmMessage": "Supprimer %0% ? Cette adresse enregistrée sera définitivement supprimée.",
+    "preferredCultureStoreDefault": "Par défaut de la boutique",
+    "selectCountry": "Sélectionner un pays",
+    "selectRegion": "Sélectionner une région / un État",
+    "editAddress": "Modifier l’adresse",
+    "addAddress": "Ajouter une adresse",
+    "addressLabel": "Libellé",
+    "addressLabelPlaceholder": "ex. : Domicile, Siège social",
+    "addressType": "Type d’adresse",
+    "company": "Entreprise",
+    "addressLine1": "Ligne d’adresse 1",
+    "addressLine2": "Ligne d’adresse 2",
+    "postalCode": "Code postal",
+    "setAsDefaultAddress": "Définir comme adresse par défaut",
+    "saveAddress": "Enregistrer l’adresse",
+    "preferredCulture": "Langue / culture préférée",
+    "preferredCultureDescription": "Utilisée pour les e-mails clients et les paramètres par défaut de la boutique lorsque le multilingue est configuré.",
+    "setDefault": "Définir par défaut"
   }
 }

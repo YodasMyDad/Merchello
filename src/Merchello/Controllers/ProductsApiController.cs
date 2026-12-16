@@ -355,6 +355,7 @@ public class ProductsApiController(
             Search = query.Search,
             AvailabilityFilter = MapAvailabilityFilter(query.Availability),
             StockStatusFilter = MapStockStatusFilter(query.StockStatus),
+            Status = MapStatusFilter(query.Status),
             LowStockThreshold = lowStockThreshold,
             OrderBy = MapOrderBy(query.SortBy, query.SortDir),
             // Restrict catalog-filter bypass strictly to verified Umbraco Administrators
@@ -451,6 +452,17 @@ public class ProductsApiController(
             "low-stock" => ProductStockStatusFilter.LowStock,
             "out-of-stock" => ProductStockStatusFilter.OutOfStock,
             _ => ProductStockStatusFilter.All
+        };
+    }
+
+    private static ProductStatus? MapStatusFilter(string? status)
+    {
+        return status?.Trim().ToLowerInvariant() switch
+        {
+            "draft" or "0" => ProductStatus.Draft,
+            "active" or "10" => ProductStatus.Active,
+            "archived" or "20" => ProductStatus.Archived,
+            _ => null
         };
     }
 

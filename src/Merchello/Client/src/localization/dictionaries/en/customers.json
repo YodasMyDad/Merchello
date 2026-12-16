@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Confirmed opt-in",
     "marketingOptInPending": "Pending confirmation",
     "marketingConsentSource": "Source",
-    "marketingConsentUpdated": "Updated"
+    "marketingConsentUpdated": "Updated",
+    "addressRequiredFieldsError": "Name, street address, town/city, postcode, and country are required.",
+    "deleteAddressHeadline": "Delete address",
+    "deleteAddressConfirmMessage": "Delete %0%? This saved address will be permanently removed.",
+    "preferredCultureStoreDefault": "Store default",
+    "selectCountry": "Select country",
+    "selectRegion": "Select county / state",
+    "editAddress": "Edit address",
+    "addAddress": "Add address",
+    "addressLabel": "Label",
+    "addressLabelPlaceholder": "e.g., Home, Head Office",
+    "addressType": "Address type",
+    "company": "Company",
+    "addressLine1": "Address line 1",
+    "addressLine2": "Address line 2",
+    "postalCode": "Postcode / ZIP code",
+    "setAsDefaultAddress": "Set as default address",
+    "saveAddress": "Save address",
+    "preferredCulture": "Preferred language / culture",
+    "preferredCultureDescription": "Used for customer emails and storefront defaults when multi-language is configured.",
+    "setDefault": "Set default"
   }
 }

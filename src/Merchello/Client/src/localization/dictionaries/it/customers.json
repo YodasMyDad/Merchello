@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Opt-in confermato",
     "marketingOptInPending": "In attesa di conferma",
     "marketingConsentSource": "Origine",
-    "marketingConsentUpdated": "Aggiornato"
+    "marketingConsentUpdated": "Aggiornato",
+    "addressRequiredFieldsError": "Nome, indirizzo, città, CAP e paese sono obbligatori.",
+    "deleteAddressHeadline": "Elimina indirizzo",
+    "deleteAddressConfirmMessage": "Eliminare %0%? Questo indirizzo salvato verrà rimosso definitivamente.",
+    "preferredCultureStoreDefault": "Predefinito del negozio",
+    "selectCountry": "Seleziona paese",
+    "selectRegion": "Seleziona provincia / stato",
+    "editAddress": "Modifica indirizzo",
+    "addAddress": "Aggiungi indirizzo",
+    "addressLabel": "Etichetta",
+    "addressLabelPlaceholder": "es. Casa, Sede centrale",
+    "addressType": "Tipo di indirizzo",
+    "company": "Azienda",
+    "addressLine1": "Riga indirizzo 1",
+    "addressLine2": "Riga indirizzo 2",
+    "postalCode": "CAP / Codice postale",
+    "setAsDefaultAddress": "Imposta come indirizzo predefinito",
+    "saveAddress": "Salva indirizzo",
+    "preferredCulture": "Lingua / cultura preferita",
+    "preferredCultureDescription": "Utilizzata per le e-mail al cliente e i valori predefiniti dello storefront quando è configurato il multilingua.",
+    "setDefault": "Imposta predefinito"
   }
 }

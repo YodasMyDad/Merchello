@@ -54,6 +54,7 @@ flowchart LR
 1. Open **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings &rarr; Document Templates** to customize built-in templates or create **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML`) templates bound to `Invoice` or `Order`.
 2. Download single documents from the **Order Detail** action menu, or batch-print/export selected orders from the Orders list.
 3. **Automatic bundle explosion:** Packing Slip and Pick List templates automatically expand `ExplodeComponents` Product Bundles into underlying component SKUs and pick quantities ([Product Bundles](../products/bundles.md)).
+4. **Built-in PDF branding:** Invoices, Packing Slips, Pick Lists, and Draft Order Quotes automatically render the store's **Logo** (`MerchelloStore.StoreLogoMediaKey`), optional **VAT / Tax Registration Number**, **Paid / Partially Paid / Unpaid / Cancelled** status stamp on invoices (calculated from `IPaymentService.CalculatePaymentStatus()`), and configurable **PDF Document Footer Notes** from **Store Settings &rarr; Store**.
 
 ```csharp
 // Render a PDF invoice, packing slip, or batch print pack via IOrderDocumentRenderer
@@ -77,9 +78,9 @@ PDF rendering is split into two layers:
 |--------|-----------------------|
 | `CreateDocument` | `CreateDocument(string title, PdfPageSize pageSize = PdfPageSize.A4)`: sets `PdfDocument` metadata (`Author = "Merchello"`). |
 | `AddPage` | `AddPage(PdfDocument document)`: adds an A4 page and returns `(PdfPage Page, XGraphics Graphics)`. |
-| `DrawHeader` | `DrawHeader(graphics, page, title, companyName, companyAddress?)`: title top-left, company/multi-line address top-right, divider line, returns next `Y`. |
+| `DrawHeader` | `DrawHeader(graphics, page, title, companyName, companyAddress?, branding?)`: title top-left, optional proportionally scaled store logo (`PdfHeaderBranding.LogoBytes`), colored status stamp pill (`PdfStatusStamp`), company/address + optional `VAT / Tax Reg` line top-right, divider line, returns next `Y`. |
 | `DrawTable` | `DrawTable(graphics, startY, columns, rows, leftMargin = 40)`: gray header (`0.9`), alternating row shading (`0.97`), cell alignment (`Left`/`Center`/`Right`), automatic word-wrapping (breaks on spaces, `-`, `_`, `/`, `.`), bottom border, returns `Y + 10`. |
-| `DrawFooter` | `DrawFooter(graphics, page, pageNumber, totalPages, generatedDate)`: `Page X of Y` centered and `Generated: dd MMM yyyy HH:mm` right-aligned. |
+| `DrawFooter` | `DrawFooter(graphics, page, pageNumber, totalPages, generatedDate, footerNotes?)`: optional wrapped multi-line footer notes above a subtle divider, plus `Page X of Y` centered and `Generated: dd MMM yyyy HH:mm` right-aligned. |
 | `DrawText` | `DrawText(graphics, text, x, y, font?, brush?)`: defaults to `Fonts.Body` and `XBrushes.Black`. |
 | `DrawLine` | `DrawLine(graphics, y, leftMargin, rightMargin, page, thickness = 0.5)`: light-gray horizontal rule. |
 | `SaveToBytes` | `SaveToBytes(PdfDocument document)`: serializes to `byte[]`. |

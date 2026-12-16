@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "出荷が作成されたとき",
     "tabReviews": "レビュー",
     "requireMarketingDoubleOptInLabel": "マーケティングのダブルオプトインを必須にする",
-    "requireMarketingDoubleOptInDescription": "任意。有効にすると、マーケティング配信を希望した顧客に確認用メールリンクが送信され、確認後に購読が有効になります。"
+    "requireMarketingDoubleOptInDescription": "任意。有効にすると、マーケティング配信を希望した顧客に確認用メールリンクが送信され、確認後に購読が有効になります。",
+    "taxRegistrationNumberLabel": "VAT / 適格請求書発行事業者登録番号",
+    "taxRegistrationNumberDescription": "PDF請求書、納品書、見積書に印刷される任意のVAT・GSTまたは税務登録番号です。",
+    "documentFooterNotesLabel": "PDFドキュメントのフッター注記",
+    "documentFooterNotesDescription": "PDF請求書、納品書、見積書のフッターに印刷される任意の注記です（支払い案内、振込先、法的記載など）。"
   },
   "merchelloEmail": {
     "newEmailConfiguration": "新しいメール設定",

@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Bestätigtes Opt-in",
     "marketingOptInPending": "Bestätigung ausstehend",
     "marketingConsentSource": "Quelle",
-    "marketingConsentUpdated": "Aktualisiert"
+    "marketingConsentUpdated": "Aktualisiert",
+    "addressRequiredFieldsError": "Name, Straße, Ort, Postleitzahl und Land sind erforderlich.",
+    "deleteAddressHeadline": "Adresse löschen",
+    "deleteAddressConfirmMessage": "%0% löschen? Diese gespeicherte Adresse wird dauerhaft entfernt.",
+    "preferredCultureStoreDefault": "Shop-Standard",
+    "selectCountry": "Land auswählen",
+    "selectRegion": "Bundesland / Region auswählen",
+    "editAddress": "Adresse bearbeiten",
+    "addAddress": "Adresse hinzufügen",
+    "addressLabel": "Bezeichnung",
+    "addressLabelPlaceholder": "z. B. Zuhause, Hauptsitz",
+    "addressType": "Adresstyp",
+    "company": "Unternehmen",
+    "addressLine1": "Adresszeile 1",
+    "addressLine2": "Adresszeile 2",
+    "postalCode": "Postleitzahl",
+    "setAsDefaultAddress": "Als Standardadresse festlegen",
+    "saveAddress": "Adresse speichern",
+    "preferredCulture": "Bevorzugte Sprache / Kultur",
+    "preferredCultureDescription": "Wird für Kunden-E-Mails und Storefront-Standards verwendet, wenn Mehrsprachigkeit konfiguriert ist.",
+    "setDefault": "Als Standard festlegen"
   }
 }

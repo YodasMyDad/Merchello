@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "När leveransen skapas",
     "tabReviews": "Recensioner",
     "requireMarketingDoubleOptInLabel": "Kräv dubbel opt-in för marknadsföring",
-    "requireMarketingDoubleOptInDescription": "Valfritt. När det är aktiverat får kunder som anmäler sig till marknadsföring en bekräftelselänk via e-post innan prenumerationen aktiveras."
+    "requireMarketingDoubleOptInDescription": "Valfritt. När det är aktiverat får kunder som anmäler sig till marknadsföring en bekräftelselänk via e-post innan prenumerationen aktiveras.",
+    "taxRegistrationNumberLabel": "Momsregistreringsnummer / VAT-nummer",
+    "taxRegistrationNumberDescription": "Valfritt moms- eller skatteregistreringsnummer som skrivs ut på PDF-fakturor, följesedlar och offerter.",
+    "documentFooterNotesLabel": "Sidfotsanteckningar på PDF-dokument",
+    "documentFooterNotesDescription": "Valfria anteckningar i sidfoten på PDF-fakturor, följesedlar och offerter (t.ex. betalningsinstruktioner, bankuppgifter eller juridisk text)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Ny e-postkonfiguration",

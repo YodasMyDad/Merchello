@@ -551,6 +551,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IOrdersRequestMapper, OrdersRequestMapper>();
         builder.Services.AddScoped<IDocumentRazorViewRenderer, DocumentRazorViewRenderer>();
         builder.Services.AddScoped<IMediaUrlResolver, MediaUrlResolver>();
+        builder.Services.AddScoped<IMediaContentResolver, UmbracoMediaContentResolver>();
         builder.Services.AddScoped<IStoreConfigSyncService, StoreConfigSyncService>();
 
         // Front-End Rendering

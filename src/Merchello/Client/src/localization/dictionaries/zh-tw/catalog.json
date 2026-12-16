@@ -564,7 +564,22 @@
     "widthInUnit": "寬度（%0%）",
     "widthWithUnit": "寬度 (%0%)",
     "willGenerateVariantSingle": "將產生 1 個規格",
-    "willGenerateVariantsPlural": "將產生 %0% 個規格"
+    "willGenerateVariantsPlural": "將產生 %0% 個規格",
+    "batchFiltersHeadline": "跨規格管理篩選條件",
+    "batchFiltersDescription": "勾選篩選條件可套用至全部 %0% 個規格，取消勾選可從所有規格中移除。未變更的混合篩選條件將保留各規格原本的個別設定（如需單獨設定，請於「規格」分頁編輯個別規格）。",
+    "pendingFilterUpdates": "儲存時將把 %0% 項篩選變更套用至所有規格。",
+    "applyToAllVariants": "套用至全部",
+    "removeFromAllVariants": "從全部移除",
+    "variantsAssignedRatio": "%0%/%1% 個規格",
+    "allStatuses": "所有狀態",
+    "sortNameAsc": "名稱 (A–Z)",
+    "sortNameDesc": "名稱 (Z–A)",
+    "sortPriceAsc": "價格 (由低到高)",
+    "sortPriceDesc": "價格 (由高到低)",
+    "sortNewest": "最新",
+    "sortRecentlyUpdated": "最近更新",
+    "sortPopularity": "最受歡迎",
+    "sortBy": "排序方式"
   },
   "merchelloCollections": {
     "addCollection": "新增商品系列",

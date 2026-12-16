@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Підтверджена згода",
     "marketingOptInPending": "Очікує підтвердження",
     "marketingConsentSource": "Джерело",
-    "marketingConsentUpdated": "Оновлено"
+    "marketingConsentUpdated": "Оновлено",
+    "addressRequiredFieldsError": "Ім’я, вулиця, місто, поштовий індекс і країна є обов’язковими.",
+    "deleteAddressHeadline": "Видалити адресу",
+    "deleteAddressConfirmMessage": "Видалити %0%? Цю збережену адресу буде остаточно вилучено.",
+    "preferredCultureStoreDefault": "За замовчуванням для магазину",
+    "selectCountry": "Оберіть країну",
+    "selectRegion": "Оберіть область / штат",
+    "editAddress": "Редагувати адресу",
+    "addAddress": "Додати адресу",
+    "addressLabel": "Мітка",
+    "addressLabelPlaceholder": "напр., Дім, Головний офіс",
+    "addressType": "Тип адреси",
+    "company": "Компанія",
+    "addressLine1": "Адреса рядок 1",
+    "addressLine2": "Адреса рядок 2",
+    "postalCode": "Поштовий індекс",
+    "setAsDefaultAddress": "Зробити адресою за замовчуванням",
+    "saveAddress": "Зберегти адресу",
+    "preferredCulture": "Бажана мова / культура",
+    "preferredCultureDescription": "Використовується для електронних листів клієнту та налаштувань вітрини за наявності багатомовності.",
+    "setDefault": "За замовчуванням"
   }
 }

@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Bevestigde opt-in",
     "marketingOptInPending": "In afwachting van bevestiging",
     "marketingConsentSource": "Bron",
-    "marketingConsentUpdated": "Bijgewerkt"
+    "marketingConsentUpdated": "Bijgewerkt",
+    "addressRequiredFieldsError": "Naam, straatadres, plaats, postcode en land zijn verplicht.",
+    "deleteAddressHeadline": "Adres verwijderen",
+    "deleteAddressConfirmMessage": "%0% verwijderen? Dit opgeslagen adres wordt definitief verwijderd.",
+    "preferredCultureStoreDefault": "Winkelstandaard",
+    "selectCountry": "Selecteer land",
+    "selectRegion": "Selecteer provincie / staat",
+    "editAddress": "Adres bewerken",
+    "addAddress": "Adres toevoegen",
+    "addressLabel": "Label",
+    "addressLabelPlaceholder": "bijv. Thuis, Hoofdkantoor",
+    "addressType": "Adrestype",
+    "company": "Bedrijf",
+    "addressLine1": "Adresregel 1",
+    "addressLine2": "Adresregel 2",
+    "postalCode": "Postcode",
+    "setAsDefaultAddress": "Instellen als standaardadres",
+    "saveAddress": "Adres opslaan",
+    "preferredCulture": "Voorkeurstaal / cultuur",
+    "preferredCultureDescription": "Gebruikt voor klant-e-mails en standaardinstellingen van de storefront wanneer meertaligheid is geconfigureerd.",
+    "setDefault": "Als standaard instellen"
   }
 }

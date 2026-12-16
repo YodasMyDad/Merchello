@@ -1,3 +1,4 @@
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Shared.Models;
@@ -41,4 +42,18 @@ public interface IProductFilterService
     /// Gets product counts per filter ID using a lightweight database aggregation query.
     /// </summary>
     Task<Dictionary<Guid, int>> GetProductCountsForFiltersAsync(IEnumerable<Guid> filterIds, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets aggregated filter assignment counts across all variants of a product root.
+    /// </summary>
+    Task<ProductRootFiltersSummaryDto?> GetProductRootFilterSummaryAsync(Guid productRootId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ProductRootFiltersSummaryDto?>(null);
+
+    /// <summary>
+    /// Batch-adds and/or removes filters across variants of a product root without overwriting untouched per-variant filters.
+    /// </summary>
+    Task<CrudResult<bool>> BatchUpdateProductRootFiltersAsync(
+        BatchUpdateProductRootFiltersParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CrudResult<bool>());
 }

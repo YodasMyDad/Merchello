@@ -20,6 +20,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private _selectedCustomersById = new Map<string, CustomerListItemDto>();
   #isConnected = false;
 
   private get _isMultiSelect(): boolean {
@@ -57,7 +58,11 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
     this._isLoading = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.getCustomers({ page: 1, pageSize: 25 });
+    const { data, error } = await MerchelloApi.searchCustomersForSegment(
+      "",
+      this.data?.excludeCustomerIds,
+      25
+    );
     if (!this.#isConnected) return;
 
     this._isLoading = false;
@@ -130,16 +135,25 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   }
 
   private _toggleSelection(customerId: string): void {
+    const customer = this._customers.find((c) => c.id === customerId);
     if (this._selectedIds.includes(customerId)) {
       this._selectedIds = this._selectedIds.filter((id) => id !== customerId);
+      this._selectedCustomersById.delete(customerId);
       return;
     }
 
     if (this._isMultiSelect) {
       this._selectedIds = [...this._selectedIds, customerId];
+      if (customer) {
+        this._selectedCustomersById.set(customerId, customer);
+      }
       return;
     }
 
+    this._selectedCustomersById.clear();
+    if (customer) {
+      this._selectedCustomersById.set(customerId, customer);
+    }
     this._selectedIds = [customerId];
   }
 
@@ -150,16 +164,23 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
     if (this._isAllVisibleSelected) {
       this._selectedIds = this._selectedIds.filter((id) => !visibleIds.has(id));
+      visibleIds.forEach((id) => this._selectedCustomersById.delete(id));
       return;
     }
 
     const selectedIds = new Set(this._selectedIds);
-    this._customers.forEach((customer) => selectedIds.add(customer.id));
+    this._customers.forEach((customer) => {
+      selectedIds.add(customer.id);
+      this._selectedCustomersById.set(customer.id, customer);
+    });
     this._selectedIds = [...selectedIds];
   }
 
   private _handleSubmit(): void {
-    this.value = { selectedCustomerIds: this._selectedIds };
+    const selectedCustomers = this._selectedIds
+      .map((id) => this._selectedCustomersById.get(id) ?? this._customers.find((c) => c.id === id))
+      .filter((c): c is CustomerListItemDto => Boolean(c));
+    this.value = { selectedCustomerIds: this._selectedIds, selectedCustomers };
     this.modalContext?.submit();
   }
 

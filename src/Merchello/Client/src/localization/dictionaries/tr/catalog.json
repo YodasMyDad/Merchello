@@ -564,7 +564,22 @@
     "widthInUnit": "%0% cinsinden genişlik",
     "widthWithUnit": "Genişlik (%0%)",
     "willGenerateVariantSingle": "1 varyant oluşturulacak",
-    "willGenerateVariantsPlural": "%0% varyant oluşturulacak"
+    "willGenerateVariantsPlural": "%0% varyant oluşturulacak",
+    "batchFiltersHeadline": "Varyantlar Arasında Filtreleri Yönet",
+    "batchFiltersDescription": "Bir filtreyi tüm %0% varyanta uygulamak için işaretleyin veya tüm varyantlardan kaldırmak için işareti kaldırın. Dokunulmayan karma filtreler bireysel varyant atamalarını korur (varyanta özel filtreler için Varyantlar sekmesinden tekil varyantları düzenleyin).",
+    "pendingFilterUpdates": "Kaydedildiğinde %0% filtre değişikliği tüm varyantlara uygulanacak.",
+    "applyToAllVariants": "Tümüne uygula",
+    "removeFromAllVariants": "Tümünden kaldır",
+    "variantsAssignedRatio": "%0%/%1% varyant",
+    "allStatuses": "Tüm Durumlar",
+    "sortNameAsc": "Ad (A–Z)",
+    "sortNameDesc": "Ad (Z–A)",
+    "sortPriceAsc": "Fiyat (Düşük–Yüksek)",
+    "sortPriceDesc": "Fiyat (Yüksek–Düşük)",
+    "sortNewest": "En Yeni",
+    "sortRecentlyUpdated": "Son Güncellenen",
+    "sortPopularity": "En Popüler",
+    "sortBy": "Sırala"
   },
   "merchelloCollections": {
     "addCollection": "Koleksiyon ekle",

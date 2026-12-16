@@ -309,6 +309,54 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
         return filters.Select(f => MapFilterToDto(f, productCounts)).ToList();
     }
 
+    /// <summary>
+    /// Get aggregated filter assignments across all variants of a product root.
+    /// </summary>
+    [HttpGet("products/{productRootId:guid}/variant-filters")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<ProductRootFiltersSummaryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetProductRootFilterSummary(Guid productRootId, CancellationToken ct)
+    {
+        var summary = await productFilterService.GetProductRootFilterSummaryAsync(productRootId, ct);
+        return summary == null ? NotFound() : Ok(summary);
+    }
+
+    /// <summary>
+    /// Batch-apply or remove filters across variants of a product root without clobbering untouched per-variant filters.
+    /// </summary>
+    [HttpPut("products/{productRootId:guid}/variant-filters")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<ProductRootFiltersSummaryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> BatchUpdateProductRootFilters(
+        Guid productRootId,
+        [FromBody] BatchUpdateProductRootFiltersDto dto,
+        CancellationToken ct)
+    {
+        var result = await productFilterService.BatchUpdateProductRootFiltersAsync(
+            new BatchUpdateProductRootFiltersParameters
+            {
+                ProductRootId = productRootId,
+                AddFilterIds = dto.AddFilterIds ?? [],
+                RemoveFilterIds = dto.RemoveFilterIds ?? [],
+                VariantIds = dto.VariantIds
+            },
+            ct);
+
+        if (!result.Success)
+        {
+            var message = result.Messages.FirstOrDefault()?.Message ?? "Failed to update filters.";
+            return message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? NotFound(message)
+                : BadRequest(message);
+        }
+
+        var summary = await productFilterService.GetProductRootFilterSummaryAsync(productRootId, ct);
+        return Ok(summary);
+    }
+
     private static ProductFilterGroupDto MapGroupToDto(
         Core.Products.Models.ProductFilterGroup group,
         IReadOnlyDictionary<Guid, int>? productCounts = null)

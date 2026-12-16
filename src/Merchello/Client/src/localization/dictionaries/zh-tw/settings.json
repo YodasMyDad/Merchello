@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "建立出貨時",
     "tabReviews": "評論",
     "requireMarketingDoubleOptInLabel": "要求行銷雙重確認 (Double Opt-In)",
-    "requireMarketingDoubleOptInDescription": "選用。啟用後，選擇接收行銷電子郵件的客戶將在訂閱生效前收到一封確認連結郵件。"
+    "requireMarketingDoubleOptInDescription": "選用。啟用後，選擇接收行銷電子郵件的客戶將在訂閱生效前收到一封確認連結郵件。",
+    "taxRegistrationNumberLabel": "統一編號 / 稅務登記號碼",
+    "taxRegistrationNumberDescription": "選填的 VAT、GST 或稅務登記號碼，將列印於 PDF 發票、裝箱單與報價單上。",
+    "documentFooterNotesLabel": "PDF 文件頁尾備註",
+    "documentFooterNotesDescription": "選填的備註文字，列印於 PDF 發票、裝箱單與報價單頁尾（例如付款說明、銀行帳號或法律聲明）。"
   },
   "merchelloEmail": {
     "newEmailConfiguration": "新增電子郵件設定",

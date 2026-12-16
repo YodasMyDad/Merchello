@@ -564,7 +564,22 @@
     "widthInUnit": "幅 (%0%単位)",
     "widthWithUnit": "幅 (%0%)",
     "willGenerateVariantSingle": "1件のバリエーションが生成されます",
-    "willGenerateVariantsPlural": "%0%件のバリエーションが生成されます"
+    "willGenerateVariantsPlural": "%0%件のバリエーションが生成されます",
+    "batchFiltersHeadline": "バリエーション全体のフィルター管理",
+    "batchFiltersDescription": "フィルターをオンにすると全 %0% 件のバリエーションに適用され、オフにするとすべてのバリエーションから削除されます。未変更の混在フィルターは各バリエーションの割り当てを保持します（個別の設定は「バリエーション」タブで編集できます）。",
+    "pendingFilterUpdates": "保存時に %0% 件のフィルター変更がすべてのバリエーションに適用されます。",
+    "applyToAllVariants": "すべてに適用",
+    "removeFromAllVariants": "すべてから削除",
+    "variantsAssignedRatio": "%0%/%1% バリエーション",
+    "allStatuses": "すべてのステータス",
+    "sortNameAsc": "名前 (昇順)",
+    "sortNameDesc": "名前 (降順)",
+    "sortPriceAsc": "価格 (安い順)",
+    "sortPriceDesc": "価格 (高い順)",
+    "sortNewest": "新着順",
+    "sortRecentlyUpdated": "最近更新された順",
+    "sortPopularity": "人気順",
+    "sortBy": "並び替え"
   },
   "merchelloCollections": {
     "addCollection": "コレクションを追加",

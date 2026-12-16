@@ -48,8 +48,9 @@ flowchart LR
 ## Backoffice Workflow
 
 1. Open **Merchello &rarr; Sales &rarr; Draft Orders** and click **Create Draft Order**.
-2. Pick an existing **Customer** (or enter contact/billing/shipping details), add catalog variants or custom lines, enter a **PO Number**, toggle **Tax Exempt** for B2B buyers, and optionally enable **Reserve Inventory**.
-3. Click **Download Quote PDF** to send a formal printable quote, **Generate Payment Link** (with custom expiry hours) to email a self-service checkout URL, or **Convert to Unpaid Invoice** / **Convert &amp; Mark Paid** directly.
+2. Click **Pick Customer** to select an existing customer (automatically populating contact details, `TaxExempt` status, and saved billing/shipping addresses with quick-apply dropdowns) or enter guest contact details and full Billing/Shipping addresses with Country &amp; Region dropdowns.
+3. Click **Pick Products** to add catalog products (automatically hydrating `TaxGroupId`, SKU, and cost of goods for taxable items) or **+ Add Custom Item** for bespoke lines, toggle per-line **Taxable**, enter a **PO Number**, toggle **Tax Exempt**, and optionally enable **Reserve Inventory**.
+4. Click **Download Quote PDF** to send a formal branded quote (including store logo, VAT/tax registration number, and footer notes), **Generate Payment Link** (with custom expiry hours) to email a self-service checkout URL, or **Convert to Unpaid Invoice** / **Convert &amp; Mark Paid** directly.
 
 ## Developer Usage (`IDraftOrderService`)
 

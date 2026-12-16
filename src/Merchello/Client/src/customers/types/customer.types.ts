@@ -21,6 +21,40 @@ export interface CustomerAddressDto {
   dateUpdated: string;
 }
 
+export interface CreateCustomerAddressDto {
+  label?: string | null;
+  addressType: number;
+  isDefault: boolean;
+  name: string;
+  company?: string | null;
+  addressOne: string;
+  addressTwo?: string | null;
+  townCity: string;
+  countyState?: string | null;
+  regionCode?: string | null;
+  postalCode: string;
+  country: string;
+  countryCode: string;
+  phone?: string | null;
+}
+
+export interface UpdateCustomerAddressDto {
+  label?: string | null;
+  addressType?: number | null;
+  isDefault?: boolean | null;
+  name?: string | null;
+  company?: string | null;
+  addressOne?: string | null;
+  addressTwo?: string | null;
+  townCity?: string | null;
+  countyState?: string | null;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+  phone?: string | null;
+}
+
 export enum MarketingOptInLevel {
   Unknown = 0,
   SingleOptIn = 10,
@@ -38,6 +72,7 @@ export interface CustomerListItemDto {
   notes: string | null;
   taxExempt: boolean;
   taxExemptionNumber: string | null;
+  preferredCulture?: string | null;
   memberKey: string | null;
   dateCreated: string;
   orderCount: number;
@@ -88,6 +123,7 @@ export interface CreateCustomerDto {
   notes?: string | null;
   taxExempt?: boolean;
   taxExemptionNumber?: string | null;
+  preferredCulture?: string | null;
   memberKey?: string | null;
   tags?: string[];
   isFlagged?: boolean;
@@ -107,6 +143,8 @@ export interface UpdateCustomerDto {
   taxExempt?: boolean;
   taxExemptionNumber?: string | null;
   clearTaxExemptionNumber?: boolean;
+  preferredCulture?: string | null;
+  clearPreferredCulture?: boolean;
   memberKey?: string | null;
   clearMemberKey?: boolean;
   tags?: string[];

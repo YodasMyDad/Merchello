@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Pan gaiff y llwyth ei greu",
     "tabReviews": "Adolygiadau",
     "requireMarketingDoubleOptInLabel": "Gofyn am Gadarnhad Dwbl Marchnata",
-    "requireMarketingDoubleOptInDescription": "Dewisol. Pan fydd wedi'i alluogi, mae cwsmeriaid sy'n dewis derbyn marchnata yn cael dolen gadarnhau drwy e-bost cyn i'w tanysgrifiad gael ei actifadu."
+    "requireMarketingDoubleOptInDescription": "Dewisol. Pan fydd wedi'i alluogi, mae cwsmeriaid sy'n dewis derbyn marchnata yn cael dolen gadarnhau drwy e-bost cyn i'w tanysgrifiad gael ei actifadu.",
+    "taxRegistrationNumberLabel": "Rhif Cofrestru TAW / Treth",
+    "taxRegistrationNumberDescription": "Rhif TAW, GST neu gofrestru treth dewisol sy’n cael ei argraffu ar anfonebau PDF, slipiau pacio a dyfynbrisiau.",
+    "documentFooterNotesLabel": "Nodiadau Troedyn Dogfennau PDF",
+    "documentFooterNotesDescription": "Nodiadau dewisol sy’n cael eu hargraffu yn nhroedyn anfonebau PDF, slipiau pacio a dyfynbrisiau (e.e., cyfarwyddiadau talu, manylion banc neu droedyn cyfreithiol)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Ffurfweddiad E-bost Newydd",

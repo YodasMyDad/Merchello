@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Când expedierea este creată",
     "tabReviews": "Recenzii",
     "requireMarketingDoubleOptInLabel": "Solicită confirmare dublă pentru marketing",
-    "requireMarketingDoubleOptInDescription": "Opțional. Când este activată, clienții care se abonează la marketing primesc un link de confirmare pe e-mail înainte de activarea abonamentului."
+    "requireMarketingDoubleOptInDescription": "Opțional. Când este activată, clienții care se abonează la marketing primesc un link de confirmare pe e-mail înainte de activarea abonamentului.",
+    "taxRegistrationNumberLabel": "CUI / Cod de înregistrare fiscală (TVA)",
+    "taxRegistrationNumberDescription": "Număr opțional de TVA sau înregistrare fiscală tipărit pe facturi PDF, avize de însoțire și oferte.",
+    "documentFooterNotesLabel": "Note de subsol pentru documente PDF",
+    "documentFooterNotesDescription": "Note opționale tipărite în subsolul facturilor PDF, avizelor și ofertelor (de ex., instrucțiuni de plată, detalii bancare sau mențiuni legale)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Configurare e-mail nouă",

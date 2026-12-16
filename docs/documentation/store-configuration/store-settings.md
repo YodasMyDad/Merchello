@@ -48,6 +48,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | `DefaultShippingCountry` | `null` (`"US"` fallback) | Default destination country before customer selection. |
 | `InvoiceNumberPrefix` / `InvoiceNumberTemplate` | `"INV-"` / `null` | Prefix or customizable format template (e.g. `INV-{YYYY}-{MM}-{SEQ:0000}`) for generated invoice numbers. |
 | `Name`, `Email`, `Phone`, `Logo`, `Address` | Empty / `null` | Store identity for checkout, emails, PDFs, and statements. |
+| `TaxRegistrationNumber` / `DocumentFooterNotes` | `null` | Optional VAT / GST / tax registration number (max 100 chars) and multi-line footer notes (max 1000 chars) printed on PDF invoices, packing slips, pick lists, and draft order quotes. |
 | `WebsiteUrl` | `null` | Canonical storefront URL for emails, download links, and UCP manifests (falls back to active HTTP host when blank). |
 | `MeasurementSystem` | `Metric` (`0`) | Store weight/dimension display units: `Metric` (`0`, kg/cm) or `Imperial` (`10`, lb/in). |
 | `OrderRoundingMode` | `Default` (`0`) | Controls currency rounding granularity during calculation: `Default` (`0`), `Unit` (`10`), `Line` (`20`), or `Total` (`30`). |

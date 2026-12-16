@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Opt-in confirmado",
     "marketingOptInPending": "A aguardar confirmação",
     "marketingConsentSource": "Origem",
-    "marketingConsentUpdated": "Atualizado"
+    "marketingConsentUpdated": "Atualizado",
+    "addressRequiredFieldsError": "O nome, morada, cidade, código postal e país são obrigatórios.",
+    "deleteAddressHeadline": "Eliminar morada",
+    "deleteAddressConfirmMessage": "Eliminar %0%? Esta morada guardada será removida permanentemente.",
+    "preferredCultureStoreDefault": "Predefinição da loja",
+    "selectCountry": "Selecionar país",
+    "selectRegion": "Selecionar distrito / estado",
+    "editAddress": "Editar morada",
+    "addAddress": "Adicionar morada",
+    "addressLabel": "Etiqueta",
+    "addressLabelPlaceholder": "ex., Casa, Sede",
+    "addressType": "Tipo de morada",
+    "company": "Empresa",
+    "addressLine1": "Linha de morada 1",
+    "addressLine2": "Linha de morada 2",
+    "postalCode": "Código postal",
+    "setAsDefaultAddress": "Definir como morada predefinida",
+    "saveAddress": "Guardar morada",
+    "preferredCulture": "Idioma / cultura preferida",
+    "preferredCultureDescription": "Utilizada nos e-mails ao cliente e predefinições da loja quando vários idiomas estão configurados.",
+    "setDefault": "Definir predefinida"
   }
 }

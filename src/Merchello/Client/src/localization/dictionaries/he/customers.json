@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "הסכמה מאומתת",
     "marketingOptInPending": "ממתין לאימות",
     "marketingConsentSource": "מקור",
-    "marketingConsentUpdated": "עודכן"
+    "marketingConsentUpdated": "עודכן",
+    "addressRequiredFieldsError": "שם, כתובת רחוב, עיר, מיקוד ומדינה הם שדות חובה.",
+    "deleteAddressHeadline": "מחיקת כתובת",
+    "deleteAddressConfirmMessage": "למחוק את %0%? כתובת שמורה זו תוסר לצמיתות.",
+    "preferredCultureStoreDefault": "ברירת מחדל של החנות",
+    "selectCountry": "בחר מדינה",
+    "selectRegion": "בחר מחוז / מדינה",
+    "editAddress": "ערוך כתובת",
+    "addAddress": "הוסף כתובת",
+    "addressLabel": "תווית",
+    "addressLabelPlaceholder": "לדוגמה: בית, משרד ראשי",
+    "addressType": "סוג כתובת",
+    "company": "חברה",
+    "addressLine1": "שורת כתובת 1",
+    "addressLine2": "שורת כתובת 2",
+    "postalCode": "מיקוד",
+    "setAsDefaultAddress": "הגדר ככתובת ברירת מחדל",
+    "saveAddress": "שמור כתובת",
+    "preferredCulture": "שפה / תרבות מועדפת",
+    "preferredCultureDescription": "משמשת לדוא\"ל ללקוח ולברירות המחדל של החנות כאשר מוגדרת ריבוי שפות.",
+    "setDefault": "הגדר כברירת מחדל"
   }
 }

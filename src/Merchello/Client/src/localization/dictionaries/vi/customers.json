@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Đã xác nhận đăng ký",
     "marketingOptInPending": "Đang chờ xác nhận",
     "marketingConsentSource": "Nguồn",
-    "marketingConsentUpdated": "Đã cập nhật"
+    "marketingConsentUpdated": "Đã cập nhật",
+    "addressRequiredFieldsError": "Tên, địa chỉ đường phố, thành phố, mã bưu chính và quốc gia là bắt buộc.",
+    "deleteAddressHeadline": "Xóa địa chỉ",
+    "deleteAddressConfirmMessage": "Xóa %0%? Địa chỉ đã lưu này sẽ bị xóa vĩnh viễn.",
+    "preferredCultureStoreDefault": "Mặc định của cửa hàng",
+    "selectCountry": "Chọn quốc gia",
+    "selectRegion": "Chọn tỉnh / bang",
+    "editAddress": "Chỉnh sửa địa chỉ",
+    "addAddress": "Thêm địa chỉ",
+    "addressLabel": "Nhãn",
+    "addressLabelPlaceholder": "vd: Nhà riêng, Trụ sở chính",
+    "addressType": "Loại địa chỉ",
+    "company": "Công ty",
+    "addressLine1": "Địa chỉ dòng 1",
+    "addressLine2": "Địa chỉ dòng 2",
+    "postalCode": "Mã bưu chính",
+    "setAsDefaultAddress": "Đặt làm địa chỉ mặc định",
+    "saveAddress": "Lưu địa chỉ",
+    "preferredCulture": "Ngôn ngữ / văn hóa ưa thích",
+    "preferredCultureDescription": "Được dùng cho email khách hàng và mặc định cửa hàng khi đã cấu hình đa ngôn ngữ.",
+    "setDefault": "Đặt mặc định"
   }
 }

@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Подтверждённое согласие",
     "marketingOptInPending": "Ожидает подтверждения",
     "marketingConsentSource": "Источник",
-    "marketingConsentUpdated": "Обновлено"
+    "marketingConsentUpdated": "Обновлено",
+    "addressRequiredFieldsError": "Необходимо указать имя, улицу, город, почтовый индекс и страну.",
+    "deleteAddressHeadline": "Удалить адрес",
+    "deleteAddressConfirmMessage": "Удалить %0%? Этот сохранённый адрес будет удалён безвозвратно.",
+    "preferredCultureStoreDefault": "По умолчанию для магазина",
+    "selectCountry": "Выберите страну",
+    "selectRegion": "Выберите регион / область",
+    "editAddress": "Изменить адрес",
+    "addAddress": "Добавить адрес",
+    "addressLabel": "Метка",
+    "addressLabelPlaceholder": "напр., Дом, Главный офис",
+    "addressType": "Тип адреса",
+    "company": "Компания",
+    "addressLine1": "Адрес (строка 1)",
+    "addressLine2": "Адрес (строка 2)",
+    "postalCode": "Почтовый индекс",
+    "setAsDefaultAddress": "Сделать адресом по умолчанию",
+    "saveAddress": "Сохранить адрес",
+    "preferredCulture": "Предпочитаемый язык / культура",
+    "preferredCultureDescription": "Используется для писем клиенту и настроек витрины при настроенной мультиязычности.",
+    "setDefault": "По умолчанию"
   }
 }

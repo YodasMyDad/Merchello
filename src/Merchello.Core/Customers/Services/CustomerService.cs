@@ -748,6 +748,17 @@ public class CustomerService(
                 ? null
                 : parameters.TaxExemptionNumber.Trim();
         }
+        if (parameters.ClearPreferredCulture)
+        {
+            existing.PreferredCulture = null;
+        }
+        else if (parameters.PreferredCulture != null)
+        {
+            var trimmedCulture = parameters.PreferredCulture.Trim();
+            existing.PreferredCulture = trimmedCulture.Length == 0
+                ? null
+                : (trimmedCulture.Length > 20 ? trimmedCulture[..20] : trimmedCulture);
+        }
         if (parameters.IsFlagged.HasValue) existing.IsFlagged = parameters.IsFlagged.Value;
         if (parameters.AcceptsMarketing.HasValue)
         {
@@ -892,6 +903,7 @@ public class CustomerService(
                 toUpdate.Notes = existing.Notes;
                 toUpdate.TaxExempt = existing.TaxExempt;
                 toUpdate.TaxExemptionNumber = existing.TaxExemptionNumber;
+                toUpdate.PreferredCulture = existing.PreferredCulture;
                 toUpdate.IsFlagged = existing.IsFlagged;
                 toUpdate.AcceptsMarketing = existing.AcceptsMarketing;
                 toUpdate.AcceptsMarketingUpdatedAtUtc = existing.AcceptsMarketingUpdatedAtUtc;
@@ -2069,6 +2081,7 @@ public class CustomerService(
             Notes = customer.Notes,
             TaxExempt = customer.TaxExempt,
             TaxExemptionNumber = customer.TaxExemptionNumber,
+            PreferredCulture = customer.PreferredCulture,
             MemberKey = customer.MemberKey,
             DateCreated = customer.DateCreated,
             OrderCount = orderCount,

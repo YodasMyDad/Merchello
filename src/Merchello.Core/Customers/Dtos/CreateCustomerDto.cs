@@ -29,6 +29,9 @@ public class CreateCustomerDto
     [MaxLength(100)]
     public string? TaxExemptionNumber { get; set; }
 
+    [MaxLength(20)]
+    public string? PreferredCulture { get; set; }
+
     public Guid? MemberKey { get; set; }
 
     public List<string>? Tags { get; set; }

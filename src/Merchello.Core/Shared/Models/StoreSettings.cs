@@ -22,6 +22,11 @@ public class StoreSettings
     public string? Phone { get; set; }
 
     /// <summary>
+    /// Optional Umbraco media key for the store logo (used for server-side PDF branding).
+    /// </summary>
+    public Guid? LogoMediaKey { get; set; }
+
+    /// <summary>
     /// URL to the store logo displayed in checkout header and emails.
     /// </summary>
     public string? LogoUrl { get; set; }
@@ -37,6 +42,16 @@ public class StoreSettings
     /// Can include multiple lines separated by newlines.
     /// </summary>
     public string? Address { get; set; }
+
+    /// <summary>
+    /// Optional VAT / GST / Tax registration number displayed on PDF invoices and quotes.
+    /// </summary>
+    public string? TaxRegistrationNumber { get; set; }
+
+    /// <summary>
+    /// Optional configurable footer notes displayed on PDF invoices, packing slips, and quotes.
+    /// </summary>
+    public string? DocumentFooterNotes { get; set; }
 
     /// <summary>
     /// URL to the terms and conditions page.

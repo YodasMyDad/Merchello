@@ -126,6 +126,16 @@ export interface ProductListItemDto {
   isDigitalProduct: boolean;
   /** Priority order for warehouse-specific product lists. Only populated when querying by WarehouseId. */
   priorityOrder: number | null;
+  /** Publishing lifecycle status (Draft=0, Active=10, Archived=20) */
+  status?: ProductStatus | string;
+  /** Display label for publishing lifecycle status (backend source of truth) */
+  statusLabel?: string;
+  /** CSS class for publishing lifecycle status badge (backend source of truth) */
+  statusCssClass?: string;
+  /** Whether this product is a recurring subscription product */
+  isSubscriptionProduct?: boolean;
+  /** Whether this variant is configured as a product bundle */
+  isBundle?: boolean;
 }
 
 // Full product root for editing
@@ -524,6 +534,7 @@ export interface ProductListParams {
   filterValueIds?: string[];
   availability?: "all" | "available" | "unavailable";
   stockStatus?: "all" | "in-stock" | "low-stock" | "out-of-stock";
+  status?: "all" | "draft" | "active" | "archived";
   sortBy?: string;
   sortDir?: string;
   ignoreStoreCatalogFilter?: boolean;
@@ -555,11 +566,12 @@ export type ProductColumnKey =
   | "productType"
   | "sku"
   | "price"
+  | "status"
   | "purchaseable"
   | "variants"
   | "warnings";
 
-export type ProductSortBy = "name" | "price";
+export type ProductSortBy = "name" | "price" | "datecreated" | "dateupdated" | "popularity";
 export type ProductSortDir = "asc" | "desc";
 
 export const PRODUCT_COLUMN_LABELS: Record<ProductColumnKey, string> = {
@@ -568,7 +580,8 @@ export const PRODUCT_COLUMN_LABELS: Record<ProductColumnKey, string> = {
   productType: "Type",
   sku: "SKU",
   price: "Price",
-  purchaseable: "Status",
+  status: "Status",
+  purchaseable: "Availability",
   variants: "Variants",
   warnings: "",
 };

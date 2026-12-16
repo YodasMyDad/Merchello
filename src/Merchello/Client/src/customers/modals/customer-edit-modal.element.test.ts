@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getCustomerAddressesMock = vi.fn();
+const createCustomerAddressMock = vi.fn();
+const updateCustomerAddressMock = vi.fn();
+const deleteCustomerAddressMock = vi.fn();
+const updateCustomerMock = vi.fn();
+const getConfiguredLanguagesMock = vi.fn();
+const getLocalityCountriesMock = vi.fn();
+const getLocalityRegionsMock = vi.fn();
 const getSubscriptionsMock = vi.fn();
 const getGiftCardsMock = vi.fn();
 
@@ -37,6 +44,13 @@ vi.mock("@umbraco-cms/backoffice/notification", () => ({
 vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: {
     getCustomerAddresses: (...args: unknown[]) => getCustomerAddressesMock(...args),
+    createCustomerAddress: (...args: unknown[]) => createCustomerAddressMock(...args),
+    updateCustomerAddress: (...args: unknown[]) => updateCustomerAddressMock(...args),
+    deleteCustomerAddress: (...args: unknown[]) => deleteCustomerAddressMock(...args),
+    updateCustomer: (...args: unknown[]) => updateCustomerMock(...args),
+    getConfiguredLanguages: (...args: unknown[]) => getConfiguredLanguagesMock(...args),
+    getLocalityCountries: (...args: unknown[]) => getLocalityCountriesMock(...args),
+    getLocalityRegions: (...args: unknown[]) => getLocalityRegionsMock(...args),
     getSubscriptions: (...args: unknown[]) => getSubscriptionsMock(...args),
     getGiftCards: (...args: unknown[]) => getGiftCardsMock(...args),
     getAllCustomerTags: vi.fn().mockResolvedValue({ data: [] }),
@@ -78,8 +92,28 @@ import { MerchelloCustomerEditModalElement } from "@customers/modals/customer-ed
 describe("customer edit modal", () => {
   beforeEach(() => {
     getCustomerAddressesMock.mockReset();
+    createCustomerAddressMock.mockReset();
+    updateCustomerAddressMock.mockReset();
+    deleteCustomerAddressMock.mockReset();
+    updateCustomerMock.mockReset();
+    getConfiguredLanguagesMock.mockReset();
+    getLocalityCountriesMock.mockReset();
+    getLocalityRegionsMock.mockReset();
     getSubscriptionsMock.mockReset();
     getGiftCardsMock.mockReset();
+    getConfiguredLanguagesMock.mockResolvedValue({
+      data: [
+        { isoCode: "en-GB", cultureName: "English (United Kingdom)", isDefault: true },
+        { isoCode: "fr-FR", cultureName: "French (France)", isDefault: false },
+      ],
+    });
+    getLocalityCountriesMock.mockResolvedValue({
+      data: [
+        { code: "GB", name: "United Kingdom" },
+        { code: "US", name: "United States" },
+      ],
+    });
+    getLocalityRegionsMock.mockResolvedValue({ data: [] });
     getSubscriptionsMock.mockResolvedValue({ data: { items: [], totalItems: 0 } });
     getGiftCardsMock.mockResolvedValue({ data: { items: [], totalItems: 0 } });
   });
@@ -240,5 +274,186 @@ describe("customer edit modal", () => {
     await elLegacy.updateComplete;
 
     expect(elLegacy.shadowRoot?.querySelector(".marketing-audit-meta")).toBeNull();
+  });
+
+  it("Phase 3: loads preferredCulture, submits updates, and sends clearPreferredCulture when reset to store default", async () => {
+    getCustomerAddressesMock.mockResolvedValue({ data: [] });
+    updateCustomerMock.mockResolvedValue({
+      data: { id: "cust-culture", email: "culture@example.com", preferredCulture: "fr-FR" },
+    });
+
+    const el = new MerchelloCustomerEditModalElement();
+    el.modalContext = { submit: vi.fn(), reject: vi.fn() } as unknown as typeof el.modalContext;
+    el.data = {
+      customer: {
+        id: "cust-culture",
+        email: "culture@example.com",
+        firstName: "Marie",
+        lastName: "Curie",
+        phone: null,
+        notes: null,
+        preferredCulture: "fr-FR",
+        taxExempt: false,
+        taxExemptionNumber: null,
+        memberKey: null,
+        dateCreated: "2026-01-01T00:00:00Z",
+        orderCount: 0,
+        tags: [],
+        isFlagged: false,
+        acceptsMarketing: false,
+        hasAccountTerms: false,
+        paymentTermsDays: null,
+        creditLimit: null,
+      },
+    };
+
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const access = el as unknown as {
+      _preferredCulture: string;
+      _handleSave(): Promise<void>;
+    };
+    expect(access._preferredCulture).toBe("fr-FR");
+
+    // Clear preferred culture back to store default
+    access._preferredCulture = "";
+    await access._handleSave();
+
+    expect(updateCustomerMock).toHaveBeenCalledWith(
+      "cust-culture",
+      expect.objectContaining({
+        clearPreferredCulture: true,
+      }),
+    );
+  });
+
+  it("Phase 3: creates, edits, sets default, and deletes saved customer addresses", async () => {
+    const initialAddress = {
+      id: "addr-1",
+      customerId: "cust-addr",
+      label: "Home",
+      addressType: 3,
+      addressTypeLabel: "Both",
+      isDefault: false,
+      name: "Sam Buyer",
+      company: null,
+      addressOne: "10 Baker St",
+      addressTwo: null,
+      townCity: "London",
+      countyState: null,
+      regionCode: null,
+      postalCode: "NW1 6XE",
+      country: "United Kingdom",
+      countryCode: "GB",
+      phone: null,
+      dateCreated: "2026-01-01T00:00:00Z",
+      dateUpdated: "2026-01-01T00:00:00Z",
+    };
+
+    getCustomerAddressesMock
+      .mockResolvedValueOnce({ data: [initialAddress] })
+      .mockResolvedValueOnce({
+        data: [
+          initialAddress,
+          { ...initialAddress, id: "addr-2", label: "Office", addressOne: "20 Fleet St", isDefault: true },
+        ],
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { ...initialAddress, isDefault: true },
+          { ...initialAddress, id: "addr-2", label: "Office", addressOne: "20 Fleet St", isDefault: false },
+        ],
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { ...initialAddress, id: "addr-2", label: "Office", addressOne: "20 Fleet St", isDefault: false },
+        ],
+      });
+
+    createCustomerAddressMock.mockResolvedValue({
+      data: { ...initialAddress, id: "addr-2", label: "Office", addressOne: "20 Fleet St", isDefault: true },
+    });
+    updateCustomerAddressMock.mockResolvedValue({
+      data: { ...initialAddress, isDefault: true },
+    });
+    deleteCustomerAddressMock.mockResolvedValue({ data: undefined });
+
+    const el = new MerchelloCustomerEditModalElement();
+    el.data = {
+      customer: {
+        id: "cust-addr",
+        email: "sam@example.com",
+        firstName: "Sam",
+        lastName: "Buyer",
+        phone: null,
+        notes: null,
+        preferredCulture: null,
+        taxExempt: false,
+        taxExemptionNumber: null,
+        memberKey: null,
+        dateCreated: "2026-01-01T00:00:00Z",
+        orderCount: 0,
+        tags: [],
+        isFlagged: false,
+        acceptsMarketing: false,
+        hasAccountTerms: false,
+        paymentTermsDays: null,
+        creditLimit: null,
+      },
+    };
+
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const access = el as unknown as {
+      _addresses: typeof initialAddress[];
+      _openAddAddressForm(): void;
+      _handleAddressCountryChange(code: string): void;
+      _updateAddressForm(patch: Record<string, unknown>): void;
+      _handleSaveAddress(): Promise<void>;
+      _handleSetDefaultAddress(addr: typeof initialAddress): Promise<void>;
+      _handleDeleteAddress(addr: typeof initialAddress): Promise<void>;
+    };
+
+    access._openAddAddressForm();
+    await new Promise((r) => setTimeout(r, 0));
+    access._handleAddressCountryChange("GB");
+    access._updateAddressForm({
+      label: "Office",
+      addressType: 1,
+      isDefault: true,
+      name: "Sam Buyer",
+      addressOne: "20 Fleet St",
+      townCity: "London",
+      postalCode: "EC4Y 1AA",
+    });
+    await access._handleSaveAddress();
+
+    expect(createCustomerAddressMock).toHaveBeenCalledWith(
+      "cust-addr",
+      expect.objectContaining({
+        label: "Office",
+        addressType: 1,
+        isDefault: true,
+        addressOne: "20 Fleet St",
+        countryCode: "GB",
+        country: "United Kingdom",
+      }),
+    );
+    expect(access._addresses).toHaveLength(2);
+
+    await access._handleSetDefaultAddress(initialAddress);
+    expect(updateCustomerAddressMock).toHaveBeenCalledWith(
+      "cust-addr",
+      "addr-1",
+      expect.objectContaining({ isDefault: true }),
+    );
+
+    // Confirm modal is absent in test environment, so delete falls through directly
+    await access._handleDeleteAddress(initialAddress);
+    expect(deleteCustomerAddressMock).toHaveBeenCalledWith("cust-addr", "addr-1");
   });
 });

@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Kada je pošiljka kreirana",
     "tabReviews": "Recenzije",
     "requireMarketingDoubleOptInLabel": "Zahtijevaj dvostruku potvrdu za marketing",
-    "requireMarketingDoubleOptInDescription": "Opcionalno. Kada je omogućeno, kupci koji se prijave za marketing dobijaju link za potvrdu putem e-pošte prije aktivacije pretplate."
+    "requireMarketingDoubleOptInDescription": "Opcionalno. Kada je omogućeno, kupci koji se prijave za marketing dobijaju link za potvrdu putem e-pošte prije aktivacije pretplate.",
+    "taxRegistrationNumberLabel": "PDV / Porezni registracijski broj",
+    "taxRegistrationNumberDescription": "Opcionalni PDV ili porezni broj koji se ispisuje na PDF fakturama, otpremnicama i ponudama.",
+    "documentFooterNotesLabel": "Napomene u podnožju PDF dokumenata",
+    "documentFooterNotesDescription": "Opcionalne napomene koje se ispisuju u podnožju PDF faktura, otpremnica i ponuda (npr. upute za plaćanje, bankovni podaci ili pravna napomena)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nova konfiguracija e-maila",

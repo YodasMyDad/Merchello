@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Cuando se crea el envío",
     "tabReviews": "Reseñas",
     "requireMarketingDoubleOptInLabel": "Requerir doble confirmación para marketing",
-    "requireMarketingDoubleOptInDescription": "Opcional. Si está activado, los clientes que se suscriban a marketing recibirán un enlace de confirmación por correo antes de activar su suscripción."
+    "requireMarketingDoubleOptInDescription": "Opcional. Si está activado, los clientes que se suscriban a marketing recibirán un enlace de confirmación por correo antes de activar su suscripción.",
+    "taxRegistrationNumberLabel": "NIF / Número de registro fiscal (IVA)",
+    "taxRegistrationNumberDescription": "Número de IVA o registro fiscal opcional impreso en facturas PDF, albaranes y presupuestos.",
+    "documentFooterNotesLabel": "Notas de pie de página en documentos PDF",
+    "documentFooterNotesDescription": "Notas opcionales impresas en el pie de página de facturas PDF, albaranes y presupuestos (p. ej., instrucciones de pago, datos bancarios o aviso legal)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nueva configuración de correo",

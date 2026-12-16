@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Когда создано отправление",
     "tabReviews": "Отзывы",
     "requireMarketingDoubleOptInLabel": "Требовать двойное подтверждение рассылки",
-    "requireMarketingDoubleOptInDescription": "Необязательно. При включении клиенты, подписавшиеся на рассылку, получают письмо со ссылкой подтверждения до активации подписки."
+    "requireMarketingDoubleOptInDescription": "Необязательно. При включении клиенты, подписавшиеся на рассылку, получают письмо со ссылкой подтверждения до активации подписки.",
+    "taxRegistrationNumberLabel": "ИНН / Номер плательщика НДС",
+    "taxRegistrationNumberDescription": "Необязательный ИНН или номер НДС, печатаемый на PDF-счетах, упаковочных листах и коммерческих предложениях.",
+    "documentFooterNotesLabel": "Примечания в нижнем колонтитуле PDF",
+    "documentFooterNotesDescription": "Необязательный текст в нижнем колонтитуле PDF-счетов, упаковочных листов и предложений (например, реквизиты, инструкции по оплате или юридический текст)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Новая конфигурация письма",

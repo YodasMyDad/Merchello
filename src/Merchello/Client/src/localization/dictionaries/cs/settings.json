@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Po vytvoření zásilky",
     "tabReviews": "Recenze",
     "requireMarketingDoubleOptInLabel": "Vyžadovat dvojité potvrzení marketingu",
-    "requireMarketingDoubleOptInDescription": "Volitelné. Pokud je povoleno, zákazníci přihlašující se k marketingu obdrží e-mail s potvrzovacím odkazem před aktivací odběru."
+    "requireMarketingDoubleOptInDescription": "Volitelné. Pokud je povoleno, zákazníci přihlašující se k marketingu obdrží e-mail s potvrzovacím odkazem před aktivací odběru.",
+    "taxRegistrationNumberLabel": "DIČ / Daňové registrační číslo",
+    "taxRegistrationNumberDescription": "Volitelné DIČ nebo daňové registrační číslo tištěné na PDF fakturách, dodacích listech a nabídkách.",
+    "documentFooterNotesLabel": "Poznámky v zápatí PDF dokumentů",
+    "documentFooterNotesDescription": "Volitelné poznámky tištěné v zápatí PDF faktur, dodacích listů a nabídek (např. platební údaje, bankovní spojení nebo právní text)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nová konfigurace e-mailu",

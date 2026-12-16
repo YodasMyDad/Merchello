@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "확인된 수신 동의",
     "marketingOptInPending": "확인 대기 중",
     "marketingConsentSource": "출처",
-    "marketingConsentUpdated": "업데이트됨"
+    "marketingConsentUpdated": "업데이트됨",
+    "addressRequiredFieldsError": "이름, 도로명 주소, 도시, 우편번호 및 국가는 필수입니다.",
+    "deleteAddressHeadline": "주소 삭제",
+    "deleteAddressConfirmMessage": "%0%을(를) 삭제하시겠습니까? 저장된 이 주소는 영구적으로 제거됩니다.",
+    "preferredCultureStoreDefault": "스토어 기본값",
+    "selectCountry": "국가 선택",
+    "selectRegion": "시/도 또는 주 선택",
+    "editAddress": "주소 편집",
+    "addAddress": "주소 추가",
+    "addressLabel": "라벨",
+    "addressLabelPlaceholder": "예: 집, 본사",
+    "addressType": "주소 유형",
+    "company": "회사",
+    "addressLine1": "주소 1",
+    "addressLine2": "주소 2",
+    "postalCode": "우편번호",
+    "setAsDefaultAddress": "기본 주소로 설정",
+    "saveAddress": "주소 저장",
+    "preferredCulture": "기본 언어 / 문화권",
+    "preferredCultureDescription": "다국어가 구성된 경우 고객 이메일 및 스토어프론트 기본값에 사용됩니다.",
+    "setDefault": "기본값으로 설정"
   }
 }

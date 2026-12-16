@@ -87,6 +87,7 @@ public class CustomerFactory
             TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
                 ? null
                 : parameters.TaxExemptionNumber.Trim(),
+            PreferredCulture = NormalizePreferredCulture(parameters.PreferredCulture),
             IsFlagged = parameters.IsFlagged,
             AcceptsMarketing = parameters.AcceptsMarketing,
             AcceptsMarketingUpdatedAtUtc = hasConsentMetadata ? now : null,
@@ -140,6 +141,7 @@ public class CustomerFactory
             TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
                 ? null
                 : parameters.TaxExemptionNumber.Trim(),
+            PreferredCulture = NormalizePreferredCulture(parameters.PreferredCulture),
             AcceptsMarketing = parameters.AcceptsMarketing,
             AcceptsMarketingUpdatedAtUtc = hasConsentMetadata
                 ? parameters.AcceptsMarketingUpdatedAtUtc ?? createdAtUtc
@@ -173,6 +175,17 @@ public class CustomerFactory
 
         var trimmed = source.Trim();
         return trimmed.Length > 100 ? trimmed[..100] : trimmed;
+    }
+
+    private static string? NormalizePreferredCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return null;
+        }
+
+        var trimmed = culture.Trim();
+        return trimmed.Length > 20 ? trimmed[..20] : trimmed;
     }
 
     private static string? ExtractFirstName(string? fullName)

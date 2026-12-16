@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Potvrzené přihlášení",
     "marketingOptInPending": "Čeká na potvrzení",
     "marketingConsentSource": "Zdroj",
-    "marketingConsentUpdated": "Aktualizováno"
+    "marketingConsentUpdated": "Aktualizováno",
+    "addressRequiredFieldsError": "Jméno, ulice, město, PSČ a země jsou povinné.",
+    "deleteAddressHeadline": "Smazat adresu",
+    "deleteAddressConfirmMessage": "Smazat %0%? Tato uložená adresa bude trvale odstraněna.",
+    "preferredCultureStoreDefault": "Výchozí pro obchod",
+    "selectCountry": "Vyberte zemi",
+    "selectRegion": "Vyberte kraj / stát",
+    "editAddress": "Upravit adresu",
+    "addAddress": "Přidat adresu",
+    "addressLabel": "Štítek",
+    "addressLabelPlaceholder": "např. Domů, Sídlo firmy",
+    "addressType": "Typ adresy",
+    "company": "Společnost",
+    "addressLine1": "Adresa řádek 1",
+    "addressLine2": "Adresa řádek 2",
+    "postalCode": "PSČ",
+    "setAsDefaultAddress": "Nastavit jako výchozí adresu",
+    "saveAddress": "Uložit adresu",
+    "preferredCulture": "Preferovaný jazyk / kultura",
+    "preferredCultureDescription": "Používá se pro e-maily zákazníkovi a výchozí jazyk obchodu při vícejazyčném nastavení.",
+    "setDefault": "Nastavit jako výchozí"
   }
 }

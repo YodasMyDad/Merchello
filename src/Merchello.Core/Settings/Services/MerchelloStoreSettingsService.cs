@@ -70,6 +70,8 @@ public class MerchelloStoreSettingsService(
     private const int MaxStorePhoneLength = 50;
     private const int MaxStoreWebsiteUrlLength = 500;
     private const int MaxStoreAddressLength = 2000;
+    private const int MaxTaxRegistrationNumberLength = 100;
+    private const int MaxDocumentFooterNotesLength = 1000;
     private const int MaxEmailFromNameLength = 200;
     private const int MaxFontFamilyLength = 200;
     private const int MinWebhookTimeoutSeconds = 1;
@@ -148,12 +150,17 @@ public class MerchelloStoreSettingsService(
         merchello.Store.Name = store.StoreName;
         merchello.Store.Email = store.StoreEmail;
         merchello.Store.Phone = store.StorePhone;
+        merchello.Store.LogoMediaKey = store.StoreLogoMediaKey;
         merchello.Store.LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
             ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.LogoUrl) : null);
         merchello.Store.WebsiteUrl = ResolveRuntimeWebsiteUrl(
             store.StoreWebsiteUrl,
             !existsInDb ? merchello.Store.WebsiteUrl : null);
         merchello.Store.Address = store.StoreAddress;
+        merchello.Store.TaxRegistrationNumber = NullIfWhiteSpace(policiesSection.TaxRegistrationNumber)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.TaxRegistrationNumber) : null);
+        merchello.Store.DocumentFooterNotes = NullIfWhiteSpace(policiesSection.DocumentFooterNotes)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.DocumentFooterNotes) : null);
         merchello.Store.TermsUrl = effectiveTermsUrl;
         merchello.Store.PrivacyUrl = effectivePrivacyUrl;
 
@@ -1065,6 +1072,10 @@ public class MerchelloStoreSettingsService(
                 Phone = store.StorePhone,
                 WebsiteUrl = configuredWebsiteUrl,
                 Address = store.StoreAddress,
+                TaxRegistrationNumber = NullIfWhiteSpace(policies.TaxRegistrationNumber)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.TaxRegistrationNumber) : null),
+                DocumentFooterNotes = NullIfWhiteSpace(policies.DocumentFooterNotes)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.DocumentFooterNotes) : null),
                 LogoMediaKey = store.StoreLogoMediaKey,
                 LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
                     ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.LogoUrl) : null),
@@ -1330,6 +1341,17 @@ public class MerchelloStoreSettingsService(
             if (storePanel.Address != null && storePanel.Address.Length > MaxStoreAddressLength)
             {
                 result.AddErrorMessage($"Store address must be {MaxStoreAddressLength} characters or fewer.");
+            }
+
+            var taxRegistrationNumber = NullIfWhiteSpace(storePanel.TaxRegistrationNumber);
+            if (taxRegistrationNumber != null && taxRegistrationNumber.Length > MaxTaxRegistrationNumberLength)
+            {
+                result.AddErrorMessage($"VAT / Tax registration number must be {MaxTaxRegistrationNumberLength} characters or fewer.");
+            }
+
+            if (storePanel.DocumentFooterNotes != null && storePanel.DocumentFooterNotes.Length > MaxDocumentFooterNotesLength)
+            {
+                result.AddErrorMessage($"PDF document footer notes must be {MaxDocumentFooterNotesLength} characters or fewer.");
             }
 
             if (!string.IsNullOrWhiteSpace(storePanel.StoreCurrencyCode) &&
@@ -1823,7 +1845,9 @@ public class MerchelloStoreSettingsService(
             TermsContent = policies.TermsContent,
             PrivacyContent = policies.PrivacyContent,
             TermsUrl = resolvedTermsUrl,
-            PrivacyUrl = resolvedPrivacyUrl
+            PrivacyUrl = resolvedPrivacyUrl,
+            TaxRegistrationNumber = NullIfWhiteSpace(storePanel.TaxRegistrationNumber),
+            DocumentFooterNotes = NullIfWhiteSpace(storePanel.DocumentFooterNotes)
         };
 
         store.Checkout = new MerchelloStoreCheckoutSettings
@@ -1952,9 +1976,12 @@ public class MerchelloStoreSettingsService(
                     Name = source.Store.Name,
                     Email = source.Store.Email,
                     Phone = source.Store.Phone,
+                    LogoMediaKey = source.Store.LogoMediaKey,
                     LogoUrl = source.Store.LogoUrl,
                     WebsiteUrl = source.Store.WebsiteUrl,
                     Address = source.Store.Address,
+                    TaxRegistrationNumber = source.Store.TaxRegistrationNumber,
+                    DocumentFooterNotes = source.Store.DocumentFooterNotes,
                     TermsUrl = source.Store.TermsUrl,
                     PrivacyUrl = source.Store.PrivacyUrl
                 },
@@ -2116,7 +2143,9 @@ public class MerchelloStoreSettingsService(
             TermsContent = source.TermsContent,
             PrivacyContent = source.PrivacyContent,
             TermsUrl = source.TermsUrl,
-            PrivacyUrl = source.PrivacyUrl
+            PrivacyUrl = source.PrivacyUrl,
+            TaxRegistrationNumber = source.TaxRegistrationNumber,
+            DocumentFooterNotes = source.DocumentFooterNotes
         };
     }
 

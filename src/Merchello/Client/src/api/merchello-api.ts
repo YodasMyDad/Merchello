@@ -674,6 +674,7 @@ import type { CurrentUserPermissionsDto } from '@permissions/types/permissions.t
 
 // Import customer types
 import type {
+  CreateCustomerAddressDto,
   CreateCustomerDto,
   CustomerAddressDto,
   CustomerErasureResultDto,
@@ -686,6 +687,7 @@ import type {
   EraseCustomerDto,
   MergeCustomersDto,
   MergeCustomersPreviewRequestDto,
+  UpdateCustomerAddressDto,
   UpdateCustomerDto,
 } from '@customers/types/customer.types.js';
 
@@ -824,6 +826,8 @@ import type {
   CreateFilterDto,
   UpdateFilterDto,
   AssignFiltersDto,
+  ProductRootFiltersSummaryDto,
+  BatchUpdateProductRootFiltersDto,
 } from '@filters/types/filters.types.js';
 
 // Import discount types
@@ -1080,6 +1084,8 @@ export interface StoreConfigurationStorePanelDto {
   phone?: string | null;
   websiteUrl?: string | null;
   address: string;
+  taxRegistrationNumber?: string | null;
+  documentFooterNotes?: string | null;
   logoMediaKey?: string | null;
   logoUrl?: string | null;
   displayPricesIncTax: boolean;
@@ -2872,6 +2878,18 @@ export const MerchelloApi = {
   getCustomerAddresses: (id: string) =>
     apiGet<CustomerAddressDto[]>(`customers/${id}/addresses`),
 
+  /** Create a saved address for a customer */
+  createCustomerAddress: (id: string, data: CreateCustomerAddressDto) =>
+    apiPost<CustomerAddressDto>(`customers/${id}/addresses`, data),
+
+  /** Update a saved address for a customer */
+  updateCustomerAddress: (id: string, addressId: string, data: UpdateCustomerAddressDto) =>
+    apiPut<CustomerAddressDto>(`customers/${id}/addresses/${addressId}`, data),
+
+  /** Delete a saved address for a customer */
+  deleteCustomerAddress: (id: string, addressId: string) =>
+    apiDelete(`customers/${id}/addresses/${addressId}`),
+
   /** Get segments that a customer belongs to (by email) */
   getCustomerSegmentBadges: (email: string) =>
     apiGet<CustomerSegmentBadgeDto[]>(`customers/segments?email=${encodeURIComponent(email)}`),
@@ -3112,6 +3130,14 @@ export const MerchelloApi = {
   /** Get filters assigned to a product */
   getFiltersForProduct: (productId: string) =>
     apiGet<ProductFilterDto[]>(`products/${productId}/filters`),
+
+  /** Get aggregated filter assignment counts across all variants of a product root */
+  getProductRootFiltersSummary: (productRootId: string) =>
+    apiGet<ProductRootFiltersSummaryDto>(`products/${productRootId}/variant-filters`),
+
+  /** Batch-apply or remove filters across variants of a product root */
+  batchUpdateProductRootFilters: (productRootId: string, data: BatchUpdateProductRootFiltersDto) =>
+    apiPut<ProductRootFiltersSummaryDto>(`products/${productRootId}/variant-filters`, data),
 
   // ============================================
   // Discounts API

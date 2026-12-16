@@ -27,6 +27,11 @@ public class CustomerListItemDto
     public string? TaxExemptionNumber { get; set; }
 
     /// <summary>
+    /// Optional preferred customer culture code (e.g., "en-GB", "da-DK") used for localized emails and storefront defaults.
+    /// </summary>
+    public string? PreferredCulture { get; set; }
+
+    /// <summary>
     /// Optional linked Umbraco Member key
     /// </summary>
     public Guid? MemberKey { get; set; }

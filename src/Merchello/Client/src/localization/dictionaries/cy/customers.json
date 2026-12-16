@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Dewis i mewn wedi'i gadarnhau",
     "marketingOptInPending": "Yn disgwyl cadarnhad",
     "marketingConsentSource": "Ffynhonnell",
-    "marketingConsentUpdated": "Diweddarwyd"
+    "marketingConsentUpdated": "Diweddarwyd",
+    "addressRequiredFieldsError": "Mae enw, cyfeiriad stryd, tref/dinas, cod post a gwlad yn ofynnol.",
+    "deleteAddressHeadline": "Dileu cyfeiriad",
+    "deleteAddressConfirmMessage": "Dileu %0%? Bydd y cyfeiriad hwn sydd wedi’i gadw yn cael ei dynnu’n barhaol.",
+    "preferredCultureStoreDefault": "Rhagosodiad y siop",
+    "selectCountry": "Dewis gwlad",
+    "selectRegion": "Dewis sir / talaith",
+    "editAddress": "Golygu cyfeiriad",
+    "addAddress": "Ychwanegu cyfeiriad",
+    "addressLabel": "Label",
+    "addressLabelPlaceholder": "e.e., Cartref, Prif Swyddfa",
+    "addressType": "Math o gyfeiriad",
+    "company": "Cwmni",
+    "addressLine1": "Llinell cyfeiriad 1",
+    "addressLine2": "Llinell cyfeiriad 2",
+    "postalCode": "Cod post",
+    "setAsDefaultAddress": "Gosod fel y cyfeiriad rhagosodedig",
+    "saveAddress": "Cadw cyfeiriad",
+    "preferredCulture": "Iaith / diwylliant dewisol",
+    "preferredCultureDescription": "Defnyddir ar gyfer e-byst cwsmeriaid a rhagosodiadau blaen y siop pan ffurfweddir aml-iaith.",
+    "setDefault": "Gosod yn rhagosodedig"
   }
 }

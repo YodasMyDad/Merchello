@@ -564,7 +564,22 @@
     "widthInUnit": "Ширина в %0%",
     "widthWithUnit": "Ширина (%0%)",
     "willGenerateVariantSingle": "Буде згенеровано 1 варіант",
-    "willGenerateVariantsPlural": "Буде згенеровано варіантів: %0%"
+    "willGenerateVariantsPlural": "Буде згенеровано варіантів: %0%",
+    "batchFiltersHeadline": "Керування фільтрами для всіх варіантів",
+    "batchFiltersDescription": "Позначте фільтр, щоб застосувати його до всіх %0% варіантів, або зніміть позначку, щоб видалити з усіх варіантів. Незмінені змішані фільтри зберігають індивідуальні призначення (редагуйте окремі варіанти на вкладці «Варіанти»).",
+    "pendingFilterUpdates": "%0% змін(и) фільтрів буде застосовано до всіх варіантів після збереження.",
+    "applyToAllVariants": "Застосувати до всіх",
+    "removeFromAllVariants": "Видалити з усіх",
+    "variantsAssignedRatio": "%0%/%1% варіантів",
+    "allStatuses": "Усі статуси",
+    "sortNameAsc": "Назва (А–Я)",
+    "sortNameDesc": "Назва (Я–А)",
+    "sortPriceAsc": "Ціна (за зростанням)",
+    "sortPriceDesc": "Ціна (за спаданням)",
+    "sortNewest": "Найновіші",
+    "sortRecentlyUpdated": "Нещодавно оновлені",
+    "sortPopularity": "Найпопулярніші",
+    "sortBy": "Сортувати за"
   },
   "merchelloCollections": {
     "addCollection": "Додати колекцію",

@@ -21,6 +21,9 @@
     "openOrdersWarning": "Invoices: %0%. Scrubbing shipping details before fulfillment completes may prevent delivery.",
     "acknowledgeOpenOrdersText": "I understand open orders are in flight and explicitly authorize erasing PII now",
     "anonymiseAndErasePii": "Anonymize & erase PII",
-    "anonymising": "Anonymizing..."
+    "anonymising": "Anonymizing...",
+    "addressRequiredFieldsError": "Name, street address, city, ZIP / postal code, and country are required.",
+    "selectRegion": "Select state / province",
+    "postalCode": "ZIP / Postal code"
   }
 }

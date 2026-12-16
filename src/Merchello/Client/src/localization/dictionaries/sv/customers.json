@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Bekräftad anmälan",
     "marketingOptInPending": "Väntar på bekräftelse",
     "marketingConsentSource": "Källa",
-    "marketingConsentUpdated": "Uppdaterad"
+    "marketingConsentUpdated": "Uppdaterad",
+    "addressRequiredFieldsError": "Namn, gatuadress, ort, postnummer och land krävs.",
+    "deleteAddressHeadline": "Ta bort adress",
+    "deleteAddressConfirmMessage": "Ta bort %0%? Den här sparade adressen tas bort permanent.",
+    "preferredCultureStoreDefault": "Butiksstandard",
+    "selectCountry": "Välj land",
+    "selectRegion": "Välj län / delstat",
+    "editAddress": "Redigera adress",
+    "addAddress": "Lägg till adress",
+    "addressLabel": "Etikett",
+    "addressLabelPlaceholder": "t.ex. Hem, Huvudkontor",
+    "addressType": "Adresstyp",
+    "company": "Företag",
+    "addressLine1": "Adressrad 1",
+    "addressLine2": "Adressrad 2",
+    "postalCode": "Postnummer",
+    "setAsDefaultAddress": "Ange som standardadress",
+    "saveAddress": "Spara adress",
+    "preferredCulture": "Föredraget språk / kultur",
+    "preferredCultureDescription": "Används för kundmejl och butiksstandarder när flera språk är konfigurerade.",
+    "setDefault": "Ange som standard"
   }
 }

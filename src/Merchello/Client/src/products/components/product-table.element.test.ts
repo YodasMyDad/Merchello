@@ -172,4 +172,45 @@ describe("product table sorting and inline indicators", () => {
     expect(cellMarkup).toContain("Digital");
     expect(cellMarkup).not.toContain("merchello-warning-popover");
   });
+
+  it("Phase 3: renders Draft, Active, and Archived badges in the status column and labels purchaseable as Availability", () => {
+    const element = new MerchelloProductTableElement();
+    element.columns = ["rootName", "sku", "status", "purchaseable"];
+
+    const statusHeader = (
+      element as unknown as { _renderHeaderCell(column: "status"): string }
+    )._renderHeaderCell("status");
+    const purchaseableHeader = (
+      element as unknown as { _renderHeaderCell(column: "purchaseable"): string }
+    )._renderHeaderCell("purchaseable");
+
+    expect(statusHeader).toContain("Status");
+    expect(purchaseableHeader).toContain("Availability");
+
+    const draftCell = (
+      element as unknown as { _renderCell(product: ProductListItemDto, column: "status"): string }
+    )._renderCell(
+      { ...createProduct(), status: "Draft", statusLabel: "Draft", statusCssClass: "badge-warning" } as ProductListItemDto,
+      "status",
+    );
+    const archivedCell = (
+      element as unknown as { _renderCell(product: ProductListItemDto, column: "status"): string }
+    )._renderCell(
+      { ...createProduct(), status: "Archived", statusLabel: "Archived", statusCssClass: "badge-default" } as ProductListItemDto,
+      "status",
+    );
+    const activeCell = (
+      element as unknown as { _renderCell(product: ProductListItemDto, column: "status"): string }
+    )._renderCell(
+      { ...createProduct(), status: "Active", statusLabel: "Active", statusCssClass: "badge-positive" } as ProductListItemDto,
+      "status",
+    );
+
+    expect(draftCell).toContain("badge-warning");
+    expect(draftCell).toContain("Draft");
+    expect(archivedCell).toContain("badge-default");
+    expect(archivedCell).toContain("Archived");
+    expect(activeCell).toContain("badge-positive");
+    expect(activeCell).toContain("Active");
+  });
 });

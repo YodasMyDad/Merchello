@@ -1,9 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DraftOrderListItemDto, DraftOrderPageDto } from "@draft-orders/types/draft-order.types.js";
 
-const { getDraftOrders, getDraftOrder } = vi.hoisted(() => ({
+const {
+  getDraftOrders,
+  getDraftOrder,
+  createDraftOrder,
+  updateDraftOrder,
+  getCustomerAddresses,
+  getLocalityCountries,
+  getLocalityRegions,
+  modalOpenMock,
+} = vi.hoisted(() => ({
   getDraftOrders: vi.fn(),
   getDraftOrder: vi.fn(),
+  createDraftOrder: vi.fn(),
+  updateDraftOrder: vi.fn(),
+  getCustomerAddresses: vi.fn(),
+  getLocalityCountries: vi.fn(),
+  getLocalityRegions: vi.fn(),
+  modalOpenMock: vi.fn(),
 }));
 
 vi.mock("@umbraco-cms/backoffice/external/lit", () => {
@@ -31,7 +46,11 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
 vi.mock("@umbraco-cms/backoffice/element-api", () => ({
   UmbElementMixin: (base: typeof HTMLElement) =>
     class extends base {
-      consumeContext(): void {}
+      consumeContext(token: unknown, callback: (ctx: unknown) => void): void {
+        if (String(token) === "Symbol(UMB_MODAL_MANAGER_CONTEXT)") {
+          callback({ open: modalOpenMock, peek: vi.fn() });
+        }
+      }
       observe(): void {}
     },
 }));
@@ -39,6 +58,9 @@ vi.mock("@umbraco-cms/backoffice/element-api", () => ({
 vi.mock("@umbraco-cms/backoffice/modal", () => ({
   UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
   UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  UmbModalToken: class {
+    constructor(public alias: string) {}
+  },
 }));
 
 vi.mock("@umbraco-cms/backoffice/notification", () => ({
@@ -49,6 +71,11 @@ vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: {
     getDraftOrders,
     getDraftOrder,
+    createDraftOrder,
+    updateDraftOrder,
+    getCustomerAddresses,
+    getLocalityCountries,
+    getLocalityRegions,
   },
 }));
 
@@ -125,6 +152,16 @@ describe("MerchelloDraftOrdersListElement concurrency and search debounce", () =
   beforeEach(() => {
     vi.clearAllMocks();
     getDraftOrders.mockResolvedValue(createPage([]));
+    getLocalityCountries.mockResolvedValue({
+      data: [
+        { code: "US", name: "United States" },
+        { code: "GB", name: "United Kingdom" },
+      ],
+    });
+    getLocalityRegions.mockResolvedValue({
+      data: [{ regionCode: "NY", name: "New York" }],
+    });
+    getCustomerAddresses.mockResolvedValue({ data: [] });
   });
 
   afterEach(() => {
@@ -247,5 +284,212 @@ describe("MerchelloDraftOrdersListElement concurrency and search debounce", () =
     vi.advanceTimersByTime(500);
 
     expect(getDraftOrders).not.toHaveBeenCalled();
+  });
+});
+
+describe("Phase 3: MerchelloDraftOrdersListElement pickers and addresses", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getDraftOrders.mockResolvedValue(createPage([]));
+    getLocalityCountries.mockResolvedValue({
+      data: [
+        { code: "US", name: "United States" },
+        { code: "GB", name: "United Kingdom" },
+      ],
+    });
+    getLocalityRegions.mockResolvedValue({
+      data: [{ regionCode: "NY", name: "New York" }],
+    });
+    getCustomerAddresses.mockResolvedValue({ data: [] });
+    createDraftOrder.mockResolvedValue({ data: createDraft("draft-new", "DRAFT-NEW") });
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("picks a customer, loads saved addresses, and populates billing and shipping forms", async () => {
+    getCustomerAddresses.mockResolvedValue({
+      data: [
+        {
+          id: "addr-bill",
+          customerId: "cust-1",
+          label: "HQ Billing",
+          addressType: 1,
+          isDefault: true,
+          name: "Acme Billing",
+          company: "Acme Corp",
+          addressOne: "100 Main St",
+          addressTwo: "Suite 5",
+          townCity: "New York",
+          countyState: "New York",
+          regionCode: "NY",
+          postalCode: "10001",
+          country: "United States",
+          countryCode: "US",
+          phone: "+1 212-555-0100",
+        },
+        {
+          id: "addr-ship",
+          customerId: "cust-1",
+          label: "Warehouse",
+          addressType: 2,
+          isDefault: true,
+          name: "Acme Receiving",
+          company: "Acme Corp",
+          addressOne: "200 Dock Rd",
+          addressTwo: null,
+          townCity: "London",
+          countyState: null,
+          regionCode: null,
+          postalCode: "SW1A 1AA",
+          country: "United Kingdom",
+          countryCode: "GB",
+          phone: "+44 20 7946 0958",
+        },
+      ],
+    });
+
+    modalOpenMock.mockReturnValue({
+      onSubmit: () =>
+        Promise.resolve({
+          selectedCustomerIds: ["cust-1"],
+          selectedCustomers: [
+            {
+              id: "cust-1",
+              firstName: "Jane",
+              lastName: "Doe",
+              email: "jane@acme.example",
+              taxExempt: true,
+            },
+          ],
+        }),
+    });
+
+    const target = new MerchelloDraftOrdersListElement();
+    document.body.appendChild(target);
+    const t = target as unknown as {
+      _selectedCustomerId: string | null;
+      _customerName: string;
+      _customerEmail: string;
+      _taxExempt: boolean;
+      _billingAddress: { addressOne: string; countryCode: string; regionCode: string };
+      _shippingAddress: { addressOne: string; countryCode: string };
+      _shippingSameAsBilling: boolean;
+      _openCustomerPicker(): Promise<void>;
+    };
+
+    await t._openCustomerPicker();
+
+    expect(t._selectedCustomerId).toBe("cust-1");
+    expect(t._customerName).toBe("Jane Doe");
+    expect(t._customerEmail).toBe("jane@acme.example");
+    expect(t._taxExempt).toBe(true);
+    expect(getCustomerAddresses).toHaveBeenCalledWith("cust-1");
+    expect(t._billingAddress.addressOne).toBe("100 Main St");
+    expect(t._billingAddress.countryCode).toBe("US");
+    expect(t._billingAddress.regionCode).toBe("NY");
+    expect(t._shippingSameAsBilling).toBe(false);
+    expect(t._shippingAddress.addressOne).toBe("200 Dock Rd");
+    expect(t._shippingAddress.countryCode).toBe("GB");
+  });
+
+  it("picks catalog products and submits full billing and shipping addresses on createDraftOrder", async () => {
+    modalOpenMock.mockReturnValue({
+      onSubmit: () =>
+        Promise.resolve({
+          selections: [
+            {
+              productId: "prod-1",
+              productRootId: "root-1",
+              name: "Enterprise Mug",
+              sku: "MUG-01",
+              price: 24.5,
+              isTaxable: true,
+            },
+          ],
+        }),
+    });
+
+    const target = new MerchelloDraftOrdersListElement();
+    document.body.appendChild(target);
+    const t = target as unknown as {
+      _openCreateForm(): void;
+      _openProductPicker(): Promise<void>;
+      _handleSaveDraft(): Promise<void>;
+      _lineItems: Array<{ productId?: string | null; sku?: string; name: string; quantity: number; unitPrice: number }>;
+      _billingAddress: {
+        name: string;
+        company: string;
+        addressOne: string;
+        addressTwo: string;
+        townCity: string;
+        countyState: string;
+        regionCode: string;
+        postalCode: string;
+        country: string;
+        countryCode: string;
+        phone: string;
+      };
+      _shippingSameAsBilling: boolean;
+    };
+
+    t._openCreateForm();
+    await flushMicrotasks();
+    expect(getLocalityRegions).toHaveBeenCalledWith("US");
+
+    await t._openProductPicker();
+    // Picking the same product again should increment quantity instead of duplicating
+    await t._openProductPicker();
+
+    expect(t._lineItems).toHaveLength(1);
+    expect(t._lineItems[0]).toMatchObject({
+      productId: "prod-1",
+      sku: "MUG-01",
+      name: "Enterprise Mug",
+      quantity: 2,
+      unitPrice: 24.5,
+    });
+
+    t._billingAddress = {
+      name: "Alice Buyer",
+      company: "Buyer Ltd",
+      addressOne: "10 High St",
+      addressTwo: "Floor 2",
+      townCity: "London",
+      countyState: "Greater London",
+      regionCode: "",
+      postalCode: "EC1A 1BB",
+      country: "United Kingdom",
+      countryCode: "GB",
+      phone: "+44 20 1234 5678",
+    };
+    t._shippingSameAsBilling = true;
+
+    await t._handleSaveDraft();
+
+    expect(createDraftOrder).toHaveBeenCalledTimes(1);
+    const payload = createDraftOrder.mock.calls[0][0];
+    expect(payload.lineItems).toEqual([
+      expect.objectContaining({
+        productId: "prod-1",
+        sku: "MUG-01",
+        name: "Enterprise Mug",
+        quantity: 2,
+        unitPrice: 24.5,
+        isTaxable: true,
+      }),
+    ]);
+    expect(payload.billingAddress).toMatchObject({
+      name: "Alice Buyer",
+      company: "Buyer Ltd",
+      addressOne: "10 High St",
+      addressTwo: "Floor 2",
+      townCity: "London",
+      postalCode: "EC1A 1BB",
+      countryCode: "GB",
+    });
+    expect(payload.shippingSameAsBilling).toBe(true);
+    expect(payload.shippingAddress).toBeUndefined();
   });
 });

@@ -57,7 +57,10 @@ import "@products/components/product-stores-panel.element.js";
 import "@products/components/product-translations-panel.element.js";
 import type { StockSettingsChangeDetail } from "@products/components/variant-stock-display.element.js";
 import type { PackagesChangeDetail } from "@products/components/product-packages.element.js";
-import type { FiltersChangeDetail } from "@products/components/product-filters.element.js";
+import type {
+  BatchFiltersChangeDetail,
+  FiltersChangeDetail,
+} from "@products/components/product-filters.element.js";
 import type { ShippingExclusionsChangeDetail } from "@products/components/product-shipping-exclusions.element.js";
 import type { WarehouseSelectionChangeDetail } from "@products/components/product-warehouse-selector.element.js";
 
@@ -167,6 +170,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   @state() private _filterGroups: ProductFilterGroupDto[] = [];
   @state() private _assignedFilterIds: string[] = [];
   @state() private _originalAssignedFilterIds: string[] = [];
+  @state() private _filterVariantCounts: Record<string, number> = {};
+  @state() private _pendingAddFilterIds: string[] = [];
+  @state() private _pendingRemoveFilterIds: string[] = [];
 
   // Shipping exclusions state
   @state() private _shippingOptions: ShippingOptionExclusionDto[] = [];
@@ -247,12 +253,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             this._shippingOptions = product.availableShippingOptions ?? [];
             // Reset batch-selection state when product reloads
             this._selectedVariantIds = [];
-            // For single-variant products, populate variant form data and load filters
+            // For single-variant products, populate variant form data
             if (product.variants.length === 1) {
               this._variantFormData = { ...product.variants[0] };
-              // Load filters when product data arrives (for single-variant products)
-              this._loadAssignedFilters();
             }
+            // Load filters for both single-variant and multi-variant products
+            this._loadAssignedFilters();
             // Load element property values from product
             if (product.elementProperties) {
               this._elementPropertyValues = { ...product.elementProperties };
@@ -478,25 +484,41 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   /**
-   * Loads filters assigned to the current product variant
-   * Note: Filters are assigned to Products (variants), not ProductRoots
-   * Only applicable for single-variant products
+   * Loads filters assigned to the current product (single-variant direct list
+   * or multi-variant aggregated assignment counts).
    */
   private async _loadAssignedFilters(): Promise<void> {
-    // Only load filters for single-variant products
-    if (!this._isSingleVariant()) return;
+    if (!this._product || this.#workspaceContext?.isNew) return;
 
-    // Use the variant ID since filters are associated with Products, not ProductRoots
-    const variantId = this._product?.variants[0]?.id;
-    if (!variantId || this.#workspaceContext?.isNew) return;
+    if (this._isSingleVariant()) {
+      const variantId = this._product.variants[0]?.id;
+      if (!variantId) return;
 
-    const { data } = await MerchelloApi.getFiltersForProduct(variantId);
+      const { data } = await MerchelloApi.getFiltersForProduct(variantId);
+      if (!this.#isConnected) return;
+
+      if (data) {
+        const filterIds = data.map((f) => f.id);
+        this._assignedFilterIds = filterIds;
+        this._originalAssignedFilterIds = [...filterIds];
+        this._filterVariantCounts = {};
+        this._pendingAddFilterIds = [];
+        this._pendingRemoveFilterIds = [];
+      }
+      return;
+    }
+
+    const { data } = await MerchelloApi.getProductRootFiltersSummary(this._product.id);
     if (!this.#isConnected) return;
 
     if (data) {
-      const filterIds = data.map((f) => f.id);
-      this._assignedFilterIds = filterIds;
-      this._originalAssignedFilterIds = [...filterIds];
+      const counts: Record<string, number> = {};
+      for (const assignment of data.filterAssignments) {
+        counts[assignment.filterId] = assignment.assignedVariantCount;
+      }
+      this._filterVariantCounts = counts;
+      this._pendingAddFilterIds = [];
+      this._pendingRemoveFilterIds = [];
     }
   }
 
@@ -1386,10 +1408,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       }
     }
 
-    // Save filter assignments if changed (only for single-variant products)
-    if (this._isSingleVariant()) {
-      await this._saveFilterAssignments();
-    }
+    // Save filter assignments if changed (single-variant direct or multi-variant batch delta)
+    await this._saveFilterAssignments();
 
     // Save shipping exclusions (bulk mode - applies to all variants)
     await this._saveShippingExclusions();
@@ -1676,24 +1696,19 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
         <uui-tab
           label=${optionsLabel}
-          class=${isSingleVariant ? "" : "merchello-tab--last"}
           href="${this._routerPath}/tab/options"
           ?active=${activeTab === "options"}>
           ${localizeTerm(this, "merchelloProducts_tabOptionsCount", "Options (%0%)", optionCount)}
           ${optionsHint ? html`<uui-badge slot="extra" class="tab-warning-badge" color="warning">!</uui-badge>` : nothing}
         </uui-tab>
 
-        ${isSingleVariant
-          ? html`
-              <uui-tab
-                label=${filtersLabel}
-                class="merchello-tab--last"
-                href="${this._routerPath}/tab/filters"
-                ?active=${activeTab === "filters"}>
-                ${filtersLabel}
-              </uui-tab>
-            `
-          : nothing}
+        <uui-tab
+          label=${filtersLabel}
+          class="merchello-tab--last"
+          href="${this._routerPath}/tab/filters"
+          ?active=${activeTab === "filters"}>
+          ${filtersLabel}
+        </uui-tab>
 
         ${this._renderElementTypeTabs(activeTab)}
       </uui-tab-group>
@@ -3595,33 +3610,47 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   /**
    * Renders the Filters tab for assigning filters to the product.
-   * Uses the shared product-filters component.
-   * Note: Only shown for single-variant products.
+   * Uses the shared product-filters component for both single-variant and multi-variant products.
    */
   private _renderFiltersTab(): unknown {
     const isNew = this.#workspaceContext?.isNew ?? true;
+    const variantCount = this._product?.variants.length ?? 1;
 
     return html`
       <div class="tab-content">
         <merchello-product-filters
           .filterGroups=${this._filterGroups}
           .assignedFilterIds=${this._assignedFilterIds}
+          .variantCount=${variantCount}
+          .filterVariantCounts=${this._filterVariantCounts}
+          .pendingAddFilterIds=${this._pendingAddFilterIds}
+          .pendingRemoveFilterIds=${this._pendingRemoveFilterIds}
           .isNewProduct=${isNew}
-          @filters-change=${this._handleFiltersChange}>
+          @filters-change=${this._handleFiltersChange}
+          @batch-filters-change=${this._handleBatchFiltersChange}>
         </merchello-product-filters>
       </div>
     `;
   }
 
-  /** Handles filter selection changes from the shared component */
+  /** Handles filter selection changes from the shared component (single-variant mode) */
   private _handleFiltersChange(e: CustomEvent<FiltersChangeDetail>): void {
     this._assignedFilterIds = e.detail.filterIds;
+  }
+
+  /** Handles batch filter delta changes from the shared component (multi-variant mode) */
+  private _handleBatchFiltersChange(e: CustomEvent<BatchFiltersChangeDetail>): void {
+    this._pendingAddFilterIds = e.detail.addFilterIds;
+    this._pendingRemoveFilterIds = e.detail.removeFilterIds;
   }
 
   /**
    * Checks if filter assignments have changed
    */
   private _hasFilterChanges(): boolean {
+    if (!this._isSingleVariant()) {
+      return this._pendingAddFilterIds.length > 0 || this._pendingRemoveFilterIds.length > 0;
+    }
     if (this._assignedFilterIds.length !== this._originalAssignedFilterIds.length) return true;
     const sortedCurrent = [...this._assignedFilterIds].sort();
     const sortedOriginal = [...this._originalAssignedFilterIds].sort();
@@ -3629,19 +3658,35 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   /**
-   * Saves filter assignments for the product variant
-   * Note: Filters are assigned to Products (variants), not ProductRoots
-   * Only applicable for single-variant products
+   * Saves filter assignments for single-variant products or batch-applies deltas across all variants.
    */
   private async _saveFilterAssignments(): Promise<void> {
-    // Only save filters for single-variant products
-    if (!this._isSingleVariant()) return;
+    if (!this._product || !this._hasFilterChanges()) return;
 
-    // Use the variant ID since filters are associated with Products, not ProductRoots
-    const variantId = this._product?.variants[0]?.id;
-    if (!variantId || !this._hasFilterChanges()) return;
+    if (this._isSingleVariant()) {
+      const variantId = this._product.variants[0]?.id;
+      if (!variantId) return;
 
-    const { error } = await MerchelloApi.assignFiltersToProduct(variantId, this._assignedFilterIds);
+      const { error } = await MerchelloApi.assignFiltersToProduct(variantId, this._assignedFilterIds);
+
+      if (error) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloProducts_failedToSaveFilters", "Failed to save filters"),
+            message: error.message,
+          },
+        });
+        return;
+      }
+
+      this._originalAssignedFilterIds = [...this._assignedFilterIds];
+      return;
+    }
+
+    const { data, error } = await MerchelloApi.batchUpdateProductRootFilters(this._product.id, {
+      addFilterIds: this._pendingAddFilterIds,
+      removeFilterIds: this._pendingRemoveFilterIds,
+    });
 
     if (error) {
       this.#notificationContext?.peek("danger", {
@@ -3653,8 +3698,15 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    // Update original to match current after successful save
-    this._originalAssignedFilterIds = [...this._assignedFilterIds];
+    if (data) {
+      const counts: Record<string, number> = {};
+      for (const assignment of data.filterAssignments) {
+        counts[assignment.filterId] = assignment.assignedVariantCount;
+      }
+      this._filterVariantCounts = counts;
+    }
+    this._pendingAddFilterIds = [];
+    this._pendingRemoveFilterIds = [];
   }
 
   /**
@@ -3765,7 +3817,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           ${activeTab === "stock" && this._isSingleVariant() && !this._formData.isDigitalProduct ? this._renderStockTab() : nothing}
           ${activeTab === "variants" ? this._renderVariantsTab() : nothing}
           ${activeTab === "options" ? this._renderOptionsTab() : nothing}
-          ${activeTab === "filters" && this._isSingleVariant() ? this._renderFiltersTab() : nothing}
+          ${activeTab === "filters" ? this._renderFiltersTab() : nothing}
           ${this._isContentTab(activeTab) ? this._renderContentTab(activeTab) : nothing}
         </umb-body-layout>
 

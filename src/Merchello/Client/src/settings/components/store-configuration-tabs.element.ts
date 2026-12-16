@@ -938,6 +938,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       },
       { alias: "websiteUrl", value: configuration.store.websiteUrl ?? "" },
       { alias: "address", value: configuration.store.address ?? "" },
+      { alias: "taxRegistrationNumber", value: configuration.store.taxRegistrationNumber ?? "" },
+      { alias: "documentFooterNotes", value: configuration.store.documentFooterNotes ?? "" },
       { alias: "displayPricesIncTax", value: configuration.store.displayPricesIncTax },
       { alias: "showStockLevels", value: configuration.store.showStockLevels },
       { alias: "lowStockThreshold", value: configuration.store.lowStockThreshold },
@@ -961,6 +963,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         logoMediaKey: this._getSingleMediaPickerValue(values.logoMediaKey),
         websiteUrl: this._getStringOrNullFromPropertyValue(values.websiteUrl),
         address: this._getStringFromPropertyValue(values.address),
+        taxRegistrationNumber: this._getStringOrNullFromPropertyValue(values.taxRegistrationNumber),
+        documentFooterNotes: this._getStringOrNullFromPropertyValue(values.documentFooterNotes),
         displayPricesIncTax: this._getBooleanFromPropertyValue(
           values.displayPricesIncTax,
           this._configuration.store.displayPricesIncTax,
@@ -1691,6 +1695,34 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               this,
               "merchelloSettings_storeAddressDescription",
               "Store address shown in email footers and customer statement PDFs.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
+          </umb-property>
+          <umb-property
+            alias="taxRegistrationNumber"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_taxRegistrationNumberLabel",
+              "VAT / Tax Registration Number",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_taxRegistrationNumberDescription",
+              "Optional VAT, GST, or tax registration number printed on PDF invoices, packing slips, and quotes.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+          </umb-property>
+          <umb-property
+            alias="documentFooterNotes"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_documentFooterNotesLabel",
+              "PDF Document Footer Notes",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_documentFooterNotesDescription",
+              "Optional notes printed in the footer of PDF invoices, packing slips, and quotes (e.g., payment instructions, bank details, or legal footer).",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
           </umb-property>

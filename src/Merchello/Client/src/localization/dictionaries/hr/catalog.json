@@ -564,7 +564,22 @@
     "widthInUnit": "Širina u %0%",
     "widthWithUnit": "Širina (%0%)",
     "willGenerateVariantSingle": "Generirat će se 1 varijanta",
-    "willGenerateVariantsPlural": "Generirat će se %0% varijanti"
+    "willGenerateVariantsPlural": "Generirat će se %0% varijanti",
+    "batchFiltersHeadline": "Upravljanje filtrima za varijante",
+    "batchFiltersDescription": "Označite filtar kako biste ga primijenili na sve %0% varijante ili odznačite kako biste ga uklonili sa svih varijanti. Nedirnuti mješoviti filtri zadržavaju pojedinačne dodjele varijanti (uredite pojedinačne varijante na kartici Varijante).",
+    "pendingFilterUpdates": "%0% promjena filtara primijenit će se na sve varijante prilikom spremanja.",
+    "applyToAllVariants": "Primijeni na sve",
+    "removeFromAllVariants": "Ukloni sa svih",
+    "variantsAssignedRatio": "%0%/%1% varijanti",
+    "allStatuses": "Svi statusi",
+    "sortNameAsc": "Naziv (A–Z)",
+    "sortNameDesc": "Naziv (Z–A)",
+    "sortPriceAsc": "Cijena (niža–viša)",
+    "sortPriceDesc": "Cijena (viša–niža)",
+    "sortNewest": "Najnovije",
+    "sortRecentlyUpdated": "Nedavno ažurirano",
+    "sortPopularity": "Najpopularnije",
+    "sortBy": "Sortiraj po"
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekciju",

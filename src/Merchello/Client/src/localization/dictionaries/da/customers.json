@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Bekræftet tilmelding",
     "marketingOptInPending": "Afventer bekræftelse",
     "marketingConsentSource": "Kilde",
-    "marketingConsentUpdated": "Opdateret"
+    "marketingConsentUpdated": "Opdateret",
+    "addressRequiredFieldsError": "Navn, gadeadresse, by, postnummer og land er påkrævet.",
+    "deleteAddressHeadline": "Slet adresse",
+    "deleteAddressConfirmMessage": "Slet %0%? Denne gemte adresse fjernes permanent.",
+    "preferredCultureStoreDefault": "Butiksstandard",
+    "selectCountry": "Vælg land",
+    "selectRegion": "Vælg region / stat",
+    "editAddress": "Rediger adresse",
+    "addAddress": "Tilføj adresse",
+    "addressLabel": "Etiket",
+    "addressLabelPlaceholder": "f.eks. Hjem, Hovedkontor",
+    "addressType": "Adressetype",
+    "company": "Virksomhed",
+    "addressLine1": "Adresselinje 1",
+    "addressLine2": "Adresselinje 2",
+    "postalCode": "Postnummer",
+    "setAsDefaultAddress": "Angiv som standardadresse",
+    "saveAddress": "Gem adresse",
+    "preferredCulture": "Foretrukket sprog / kultur",
+    "preferredCultureDescription": "Bruges til kunde-e-mails og standardindstillinger i butikken, når flere sprog er konfigureret.",
+    "setDefault": "Angiv som standard"
   }
 }

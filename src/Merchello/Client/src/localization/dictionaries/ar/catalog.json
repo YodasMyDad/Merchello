@@ -564,7 +564,22 @@
     "widthInUnit": "العرض بوحدة %0%",
     "widthWithUnit": "العرض (%0%)",
     "willGenerateVariantSingle": "سيتم إنشاء متغير واحد",
-    "willGenerateVariantsPlural": "سيتم إنشاء %0% متغيرات"
+    "willGenerateVariantsPlural": "سيتم إنشاء %0% متغيرات",
+    "batchFiltersHeadline": "إدارة الفلاتر عبر المتغيرات",
+    "batchFiltersDescription": "حدد فلتراً لتطبيقه على جميع المتغيرات (%0%)، أو ألغِ تحديده لإزالته من جميع المتغيرات. تحتفظ الفلاتر المختلطة غير المعدّلة بتعيينات كل متغير على حدة (عدّل المتغيرات الفردية في علامة تبويب المتغيرات للفلاتر الخاصة بكل متغير).",
+    "pendingFilterUpdates": "سيتم تطبيق %0% تغيير(ات) في الفلاتر على جميع المتغيرات عند الحفظ.",
+    "applyToAllVariants": "تطبيق على الكل",
+    "removeFromAllVariants": "إزالة من الكل",
+    "variantsAssignedRatio": "%0%/%1% متغيرات",
+    "allStatuses": "جميع الحالات",
+    "sortNameAsc": "الاسم (أ–ي)",
+    "sortNameDesc": "الاسم (ي–أ)",
+    "sortPriceAsc": "السعر (من الأقل إلى الأعلى)",
+    "sortPriceDesc": "السعر (من الأعلى إلى الأقل)",
+    "sortNewest": "الأحدث",
+    "sortRecentlyUpdated": "المحدّث مؤخراً",
+    "sortPopularity": "الأكثر شيوعاً",
+    "sortBy": "ترتيب حسب"
   },
   "merchelloCollections": {
     "addCollection": "إضافة مجموعة",

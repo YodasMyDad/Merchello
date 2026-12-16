@@ -27,6 +27,16 @@ public class UpdateCustomerDto
     public bool ClearTaxExemptionNumber { get; set; }
 
     /// <summary>
+    /// Optional preferred customer culture code (e.g., "en-GB", "da-DK"). Null = unchanged; empty string or ClearPreferredCulture clears it.
+    /// </summary>
+    public string? PreferredCulture { get; set; }
+
+    /// <summary>
+    /// When true, explicitly clears the PreferredCulture (sets to null).
+    /// </summary>
+    public bool ClearPreferredCulture { get; set; }
+
+    /// <summary>
     /// Optional Umbraco Member key to link to this customer.
     /// Pass null to clear the link, or omit to leave unchanged.
     /// </summary>

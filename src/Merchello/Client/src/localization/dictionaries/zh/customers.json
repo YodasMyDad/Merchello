@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "已确认同意",
     "marketingOptInPending": "等待确认",
     "marketingConsentSource": "来源",
-    "marketingConsentUpdated": "更新时间"
+    "marketingConsentUpdated": "更新时间",
+    "addressRequiredFieldsError": "姓名、街道地址、城市、邮政编码和国家/地区为必填项。",
+    "deleteAddressHeadline": "删除地址",
+    "deleteAddressConfirmMessage": "要删除 %0% 吗？此已保存地址将被永久移除。",
+    "preferredCultureStoreDefault": "商店默认",
+    "selectCountry": "选择国家/地区",
+    "selectRegion": "选择省 / 州",
+    "editAddress": "编辑地址",
+    "addAddress": "添加地址",
+    "addressLabel": "标签",
+    "addressLabelPlaceholder": "例如：家庭、总部",
+    "addressType": "地址类型",
+    "company": "公司",
+    "addressLine1": "地址第 1 行",
+    "addressLine2": "地址第 2 行",
+    "postalCode": "邮政编码",
+    "setAsDefaultAddress": "设为默认地址",
+    "saveAddress": "保存地址",
+    "preferredCulture": "首选语言 / 区域",
+    "preferredCultureDescription": "在配置多语言时用于客户电子邮件和店面默认设置。",
+    "setDefault": "设为默认"
   }
 }

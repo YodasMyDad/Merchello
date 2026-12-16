@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Lorsque l'expédition est créée",
     "tabReviews": "Avis",
     "requireMarketingDoubleOptInLabel": "Exiger le double opt-in marketing",
-    "requireMarketingDoubleOptInDescription": "Facultatif. Lorsqu'il est activé, les clients s'inscrivant au marketing reçoivent un lien de confirmation par e-mail avant l'activation de leur abonnement."
+    "requireMarketingDoubleOptInDescription": "Facultatif. Lorsqu'il est activé, les clients s'inscrivant au marketing reçoivent un lien de confirmation par e-mail avant l'activation de leur abonnement.",
+    "taxRegistrationNumberLabel": "Numéro de TVA / d’immatriculation fiscale",
+    "taxRegistrationNumberDescription": "Numéro de TVA ou d’immatriculation fiscale facultatif imprimé sur les factures PDF, bons de livraison et devis.",
+    "documentFooterNotesLabel": "Notes de pied de page des documents PDF",
+    "documentFooterNotesDescription": "Notes facultatives imprimées en pied de page des factures PDF, bons de livraison et devis (ex. : modalités de paiement, coordonnées bancaires ou mentions légales)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nouvelle configuration d'e-mail",

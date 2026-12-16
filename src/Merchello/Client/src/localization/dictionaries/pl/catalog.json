@@ -564,7 +564,22 @@
     "widthInUnit": "Szerokość w %0%",
     "widthWithUnit": "Szerokość (%0%)",
     "willGenerateVariantSingle": "Zostanie wygenerowany 1 wariant",
-    "willGenerateVariantsPlural": "Liczba wariantów do wygenerowania: %0%"
+    "willGenerateVariantsPlural": "Liczba wariantów do wygenerowania: %0%",
+    "batchFiltersHeadline": "Zarządzaj filtrami dla wszystkich wariantów",
+    "batchFiltersDescription": "Zaznacz filtr, aby zastosować go do wszystkich %0% wariantów, lub odznacz, aby usunąć go ze wszystkich wariantów. Niezmienione filtry mieszane zachowują indywidualne przypisania wariantów (edytuj pojedyncze warianty na karcie Warianty).",
+    "pendingFilterUpdates": "%0% zmian(a) filtrów zostanie zastosowana do wszystkich wariantów po zapisaniu.",
+    "applyToAllVariants": "Zastosuj do wszystkich",
+    "removeFromAllVariants": "Usuń ze wszystkich",
+    "variantsAssignedRatio": "%0%/%1% wariantów",
+    "allStatuses": "Wszystkie statusy",
+    "sortNameAsc": "Nazwa (A–Z)",
+    "sortNameDesc": "Nazwa (Z–A)",
+    "sortPriceAsc": "Cena (rosnąco)",
+    "sortPriceDesc": "Cena (malejąco)",
+    "sortNewest": "Najnowsze",
+    "sortRecentlyUpdated": "Ostatnio zaktualizowane",
+    "sortPopularity": "Najpopularniejsze",
+    "sortBy": "Sortuj według"
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekcję",

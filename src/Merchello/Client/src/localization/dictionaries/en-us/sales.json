@@ -45,7 +45,10 @@
   },
   "merchelloDraftOrders": {
     "draftCancelled": "Draft canceled",
-    "draftCancelledMessage": "The draft order has been canceled."
+    "draftCancelledMessage": "The draft order has been canceled.",
+    "selectRegion": "Select state / province",
+    "postalCode": "ZIP / Postal Code",
+    "catalogProductTag": "Catalog"
   },
   "merchelloSubscriptions": {
     "cancelledHeadline": "Subscription canceled",

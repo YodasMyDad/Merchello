@@ -167,8 +167,12 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
         return localizeTerm(this, "merchelloCommon_sku", "SKU");
       case "price":
         return localizeTerm(this, "merchelloCommon_price", "Price");
-      case "purchaseable":
+      case "status":
         return localizeTerm(this, "merchelloCommon_status", "Status");
+      case "purchaseable":
+        return this.columns.includes("status")
+          ? localizeTerm(this, "merchelloProducts_availability", "Availability")
+          : localizeTerm(this, "merchelloCommon_status", "Status");
       case "variants":
         return localizeTerm(this, "merchelloProducts_columnVariants", "Variants");
       default:
@@ -191,6 +195,30 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       default:
         return localizeStatusLabel(this, trimmed, cssClass);
     }
+  }
+
+  private _resolveLifecycleStatus(product: ProductListItemDto): { label: string; cssClass: string } {
+    const rawLabel = (product.statusLabel ?? "").trim().toLowerCase();
+    const rawStatus = product.status;
+
+    if (rawLabel === "draft" || rawStatus === 0 || String(rawStatus).toLowerCase() === "draft") {
+      return {
+        label: localizeTerm(this, "merchelloStatus_draft", "Draft"),
+        cssClass: product.statusCssClass || "badge-warning",
+      };
+    }
+
+    if (rawLabel === "archived" || rawStatus === 20 || String(rawStatus).toLowerCase() === "archived") {
+      return {
+        label: localizeTerm(this, "merchelloStatus_archived", "Archived"),
+        cssClass: product.statusCssClass || "badge-default",
+      };
+    }
+
+    return {
+      label: localizeTerm(this, "merchelloStatus_active", "Active"),
+      cssClass: product.statusCssClass || "badge-positive",
+    };
   }
 
   private _renderHeaderCell(column: ProductColumnKey): unknown {
@@ -300,6 +328,10 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
         return html`<uui-table-cell class="sku-cell">${product.sku ?? "-"}</uui-table-cell>`;
       case "price":
         return html`<uui-table-cell class="price-cell">${this._formatPriceRange(product)}</uui-table-cell>`;
+      case "status": {
+        const lifecycle = this._resolveLifecycleStatus(product);
+        return html`<uui-table-cell><span class="badge ${lifecycle.cssClass}">${lifecycle.label}</span></uui-table-cell>`;
+      }
       case "purchaseable":
         return html`<uui-table-cell><span class="badge ${product.purchaseStatusCssClass}">${this._localizePurchaseStatusLabel(product.purchaseStatusLabel, product.purchaseStatusCssClass)}</span></uui-table-cell>`;
       case "variants":

@@ -564,7 +564,22 @@
     "widthInUnit": "רוחב ב-%0%",
     "widthWithUnit": "רוחב (%0%)",
     "willGenerateVariantSingle": "ייווצר וריאנט 1",
-    "willGenerateVariantsPlural": "ייווצרו %0% וריאנטים"
+    "willGenerateVariantsPlural": "ייווצרו %0% וריאנטים",
+    "batchFiltersHeadline": "ניהול מסננים בכל הווריאנטים",
+    "batchFiltersDescription": "סמן מסנן כדי להחיל אותו על כל %0% הווריאנטים, או בטל את הסימון כדי להסיר אותו מכולם. מסננים מעורבים שלא שונו שומרים על השיוך האישי של כל וריאנט (ערוך וריאנטים בודדים בלשונית וריאנטים).",
+    "pendingFilterUpdates": "%0% שינויי מסננים יוחלו על כל הווריאנטים בעת השמירה.",
+    "applyToAllVariants": "החל על הכל",
+    "removeFromAllVariants": "הסר מהכל",
+    "variantsAssignedRatio": "%0%/%1% וריאנטים",
+    "allStatuses": "כל הסטטוסים",
+    "sortNameAsc": "שם (א–ת)",
+    "sortNameDesc": "שם (ת–א)",
+    "sortPriceAsc": "מחיר (נמוך–גבוה)",
+    "sortPriceDesc": "מחיר (גבוה–נמוך)",
+    "sortNewest": "החדשים ביותר",
+    "sortRecentlyUpdated": "עודכנו לאחרונה",
+    "sortPopularity": "הפופולריים ביותר",
+    "sortBy": "מיין לפי"
   },
   "merchelloCollections": {
     "addCollection": "הוסף אוסף",

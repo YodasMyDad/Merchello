@@ -564,7 +564,22 @@
     "widthInUnit": "Chiều rộng theo %0%",
     "widthWithUnit": "Chiều rộng (%0%)",
     "willGenerateVariantSingle": "Sẽ tạo 1 biến thể",
-    "willGenerateVariantsPlural": "Sẽ tạo %0% biến thể"
+    "willGenerateVariantsPlural": "Sẽ tạo %0% biến thể",
+    "batchFiltersHeadline": "Quản lý bộ lọc cho các biến thể",
+    "batchFiltersDescription": "Chọn một bộ lọc để áp dụng cho tất cả %0% biến thể, hoặc bỏ chọn để gỡ khỏi tất cả biến thể. Các bộ lọc hỗn hợp không thay đổi sẽ giữ nguyên cài đặt riêng của từng biến thể (chỉnh sửa từng biến thể trong tab Biến thể).",
+    "pendingFilterUpdates": "%0% thay đổi bộ lọc sẽ được áp dụng cho tất cả biến thể khi lưu.",
+    "applyToAllVariants": "Áp dụng cho tất cả",
+    "removeFromAllVariants": "Gỡ khỏi tất cả",
+    "variantsAssignedRatio": "%0%/%1% biến thể",
+    "allStatuses": "Tất cả trạng thái",
+    "sortNameAsc": "Tên (A–Z)",
+    "sortNameDesc": "Tên (Z–A)",
+    "sortPriceAsc": "Giá (Thấp–Cao)",
+    "sortPriceDesc": "Giá (Cao–Thấp)",
+    "sortNewest": "Mới nhất",
+    "sortRecentlyUpdated": "Cập nhật gần đây",
+    "sortPopularity": "Phổ biến nhất",
+    "sortBy": "Sắp xếp theo"
   },
   "merchelloCollections": {
     "addCollection": "Thêm bộ sưu tập",

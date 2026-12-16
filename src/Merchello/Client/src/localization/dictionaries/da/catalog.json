@@ -564,7 +564,22 @@
     "widthInUnit": "Bredde i %0%",
     "widthWithUnit": "Bredde (%0%)",
     "willGenerateVariantSingle": "Vil generere 1 variant",
-    "willGenerateVariantsPlural": "Vil generere %0% varianter"
+    "willGenerateVariantsPlural": "Vil generere %0% varianter",
+    "batchFiltersHeadline": "Administrer filtre på tværs af varianter",
+    "batchFiltersDescription": "Markér et filter for at anvende det på alle %0% varianter, eller fjern markeringen for at fjerne det fra alle varianter. Urørte blandede filtre bevarer deres individuelle varianttildelinger (rediger enkelte varianter under fanen Varianter).",
+    "pendingFilterUpdates": "%0% filterændring(er) anvendes på alle varianter ved gem.",
+    "applyToAllVariants": "Anvend på alle",
+    "removeFromAllVariants": "Fjern fra alle",
+    "variantsAssignedRatio": "%0%/%1% varianter",
+    "allStatuses": "Alle statusser",
+    "sortNameAsc": "Navn (A–Å)",
+    "sortNameDesc": "Navn (Å–A)",
+    "sortPriceAsc": "Pris (lav–høj)",
+    "sortPriceDesc": "Pris (høj–lav)",
+    "sortNewest": "Nyeste",
+    "sortRecentlyUpdated": "Senest opdateret",
+    "sortPopularity": "Mest populære",
+    "sortBy": "Sortér efter"
   },
   "merchelloCollections": {
     "addCollection": "Tilføj kollektion",

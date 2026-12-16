@@ -71,6 +71,12 @@ public class ProductListItemDto
     /// <summary>Publishing lifecycle status (Draft, Active, Archived) (P5.3).</summary>
     public ProductStatus Status { get; set; } = ProductStatus.Active;
 
+    /// <summary>Display label for publishing lifecycle status (backend source of truth).</summary>
+    public string StatusLabel { get; set; } = string.Empty;
+
+    /// <summary>CSS class for publishing lifecycle status badge (backend source of truth).</summary>
+    public string StatusCssClass { get; set; } = string.Empty;
+
     /// <summary>Whether this product is a recurring subscription product (P5.1).</summary>
     public bool IsSubscriptionProduct { get; set; }
 

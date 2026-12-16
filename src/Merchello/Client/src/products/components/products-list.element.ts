@@ -50,6 +50,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   @state() private _pendingSearchTerm: string = "";
   @state() private _productTypeId: string = "";
   @state() private _collectionId: string = "";
+  @state() private _statusFilter: string = "all";
   @state() private _availability: string = "all";
   @state() private _stockStatus: string = "all";
   @state() private _sortBy: ProductSortBy = "name";
@@ -94,6 +95,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     const search = params.get("search") ?? "";
     const type = params.get("type") ?? "";
     const collection = params.get("collection") ?? "";
+    const status = params.get("status") ?? "all";
     const availability = params.get("availability") ?? "all";
     const stock = params.get("stock") ?? "all";
     const sortBy = params.get("sortBy");
@@ -104,10 +106,19 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     this._pendingSearchTerm = search;
     this._productTypeId = type;
     this._collectionId = collection;
+    this._statusFilter = ["all", "active", "draft", "archived"].includes(status) ? status : "all";
     this._availability = ["all", "available", "unavailable"].includes(availability) ? availability : "all";
     this._stockStatus = ["all", "in-stock", "low-stock", "out-of-stock"].includes(stock) ? stock : "all";
-    this._sortBy = sortBy === "price" ? "price" : "name";
-    this._sortDir = sortDir === "desc" ? "desc" : "asc";
+    this._sortBy =
+      sortBy === "price" || sortBy === "datecreated" || sortBy === "dateupdated" || sortBy === "popularity"
+        ? sortBy
+        : "name";
+    this._sortDir =
+      this._sortBy === "datecreated" || this._sortBy === "dateupdated" || this._sortBy === "popularity"
+        ? "desc"
+        : sortDir === "desc"
+          ? "desc"
+          : "asc";
     this._page = Number.isFinite(page) && page >= 1 ? page : 1;
   }
 
@@ -125,6 +136,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     setOrDelete("search", this._searchTerm.trim());
     setOrDelete("type", this._productTypeId);
     setOrDelete("collection", this._collectionId);
+    setOrDelete("status", this._statusFilter, "all");
     setOrDelete("availability", this._availability, "all");
     setOrDelete("stock", this._stockStatus, "all");
     setOrDelete("sortBy", this._sortBy, "name");
@@ -180,6 +192,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     if (this._searchTerm.trim()) params.search = this._searchTerm.trim();
     if (this._productTypeId) params.productTypeId = this._productTypeId;
     if (this._collectionId) params.collectionId = this._collectionId;
+    if (this._statusFilter !== "all") params.status = this._statusFilter as ProductListParams["status"];
     if (this._availability !== "all") params.availability = this._availability as ProductListParams["availability"];
     if (this._stockStatus !== "all") params.stockStatus = this._stockStatus as ProductListParams["stockStatus"];
 
@@ -231,6 +244,24 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   private _handleSortChange(e: CustomEvent<ProductSortChangeEventDetail>): void {
     this._sortBy = e.detail.sortBy;
     this._sortDir = e.detail.sortDir;
+    this._page = 1;
+    this._loadProducts();
+  }
+
+  private _handleSortSelectChange(e: Event): void {
+    const value = (e.target as HTMLSelectElement).value;
+    const [rawBy, rawDir] = value.split(":");
+    this._sortBy =
+      rawBy === "price" || rawBy === "datecreated" || rawBy === "dateupdated" || rawBy === "popularity"
+        ? rawBy
+        : "name";
+    this._sortDir = rawDir === "desc" ? "desc" : "asc";
+    this._page = 1;
+    this._loadProducts();
+  }
+
+  private _handleStatusFilterChange(e: Event): void {
+    this._statusFilter = (e.target as HTMLSelectElement).value;
     this._page = 1;
     this._loadProducts();
   }
@@ -290,6 +321,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       this._searchTerm.trim() ||
       this._productTypeId ||
       this._collectionId ||
+      this._statusFilter !== "all" ||
       this._availability !== "all" ||
       this._stockStatus !== "all"
     );
@@ -304,6 +336,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     this._searchTerm = "";
     this._productTypeId = "";
     this._collectionId = "";
+    this._statusFilter = "all";
     this._availability = "all";
     this._stockStatus = "all";
     this._page = 1;
@@ -423,7 +456,76 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private _tableColumns: ProductColumnKey[] = ["select", "rootName", "productType", "sku", "price", "purchaseable", "variants"];
+  private _tableColumns: ProductColumnKey[] = ["select", "rootName", "productType", "sku", "price", "status", "purchaseable", "variants"];
+
+  private _getStatusFilterOptions(): SelectOption[] {
+    return [
+      {
+        name: localizeTerm(this, "merchelloProducts_allStatuses", "All Statuses"),
+        value: "all",
+        selected: this._statusFilter === "all",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_active", "Active"),
+        value: "active",
+        selected: this._statusFilter === "active",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_draft", "Draft"),
+        value: "draft",
+        selected: this._statusFilter === "draft",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_archived", "Archived"),
+        value: "archived",
+        selected: this._statusFilter === "archived",
+      },
+    ];
+  }
+
+  private _getSortOptions(): SelectOption[] {
+    const currentKey =
+      this._sortBy === "datecreated" || this._sortBy === "dateupdated" || this._sortBy === "popularity"
+        ? `${this._sortBy}:desc`
+        : `${this._sortBy}:${this._sortDir}`;
+    return [
+      {
+        name: localizeTerm(this, "merchelloProducts_sortNameAsc", "Name (A–Z)"),
+        value: "name:asc",
+        selected: currentKey === "name:asc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortNameDesc", "Name (Z–A)"),
+        value: "name:desc",
+        selected: currentKey === "name:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortPriceAsc", "Price (Low–High)"),
+        value: "price:asc",
+        selected: currentKey === "price:asc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortPriceDesc", "Price (High–Low)"),
+        value: "price:desc",
+        selected: currentKey === "price:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortNewest", "Newest"),
+        value: "datecreated:desc",
+        selected: currentKey === "datecreated:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortRecentlyUpdated", "Recently Updated"),
+        value: "dateupdated:desc",
+        selected: currentKey === "dateupdated:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortPopularity", "Most Popular"),
+        value: "popularity:desc",
+        selected: currentKey === "popularity:desc",
+      },
+    ];
+  }
 
   private _getProductTypeOptions(): SelectOption[] {
     return [
@@ -608,6 +710,10 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   .options=${this._getCollectionOptions()}
                   @change=${this._handleCollectionChange}></uui-select>
                 <uui-select
+                  label=${localizeTerm(this, "merchelloCommon_status", "Status")}
+                  .options=${this._getStatusFilterOptions()}
+                  @change=${this._handleStatusFilterChange}></uui-select>
+                <uui-select
                   label=${localizeTerm(this, "merchelloProducts_availability", "Availability")}
                   .options=${this._getAvailabilityOptions()}
                   @change=${this._handleAvailabilityChange}></uui-select>
@@ -615,6 +721,10 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   label=${localizeTerm(this, "merchelloProducts_stockStatus", "Stock Status")}
                   .options=${this._getStockStatusOptions()}
                   @change=${this._handleStockStatusChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_sortBy", "Sort By")}
+                  .options=${this._getSortOptions()}
+                  @change=${this._handleSortSelectChange}></uui-select>
                 ${this._hasActiveFilters()
                   ? html`
                       <uui-button

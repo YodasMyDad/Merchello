@@ -28,6 +28,10 @@ public class StoreConfigurationStorePanelDto
 
     public string Address { get; set; } = string.Empty;
 
+    public string? TaxRegistrationNumber { get; set; }
+
+    public string? DocumentFooterNotes { get; set; }
+
     public Guid? LogoMediaKey { get; set; }
 
     public string? LogoUrl { get; set; }

@@ -564,7 +564,22 @@
     "widthInUnit": "Ширина в %0%",
     "widthWithUnit": "Ширина (%0%)",
     "willGenerateVariantSingle": "Будет создан 1 вариант",
-    "willGenerateVariantsPlural": "Будет создано вариантов: %0%"
+    "willGenerateVariantsPlural": "Будет создано вариантов: %0%",
+    "batchFiltersHeadline": "Управление фильтрами по всем вариантам",
+    "batchFiltersDescription": "Отметьте фильтр, чтобы применить его ко всем %0% вариантам, или снимите отметку, чтобы удалить со всех вариантов. Незатронутые смешанные фильтры сохраняют индивидуальные назначения (отдельные варианты редактируйте на вкладке «Варианты»).",
+    "pendingFilterUpdates": "%0% изм. фильтров будут применены ко всем вариантам при сохранении.",
+    "applyToAllVariants": "Применить ко всем",
+    "removeFromAllVariants": "Удалить у всех",
+    "variantsAssignedRatio": "%0%/%1% вариантов",
+    "allStatuses": "Все статусы",
+    "sortNameAsc": "Название (А–Я)",
+    "sortNameDesc": "Название (Я–А)",
+    "sortPriceAsc": "Цена (по возрастанию)",
+    "sortPriceDesc": "Цена (по убыванию)",
+    "sortNewest": "Новинки",
+    "sortRecentlyUpdated": "Недавно обновлённые",
+    "sortPopularity": "По популярности",
+    "sortBy": "Сортировка"
   },
   "merchelloCollections": {
     "addCollection": "Добавить коллекцию",

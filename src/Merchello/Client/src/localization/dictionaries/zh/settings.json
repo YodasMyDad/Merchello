@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "创建发货单时",
     "tabReviews": "评价",
     "requireMarketingDoubleOptInLabel": "要求营销双重确认 (Double Opt-In)",
-    "requireMarketingDoubleOptInDescription": "可选。启用后，选择接收营销邮件的客户将在订阅生效前收到一封确认链接邮件。"
+    "requireMarketingDoubleOptInDescription": "可选。启用后，选择接收营销邮件的客户将在订阅生效前收到一封确认链接邮件。",
+    "taxRegistrationNumberLabel": "增值税 / 税务登记号",
+    "taxRegistrationNumberDescription": "可选的 VAT、GST 或税务登记号，将打印在 PDF 发票、装箱单和报价单上。",
+    "documentFooterNotesLabel": "PDF 文档页脚备注",
+    "documentFooterNotesDescription": "可选的备注内容，打印在 PDF 发票、装箱单和报价单页脚（例如付款说明、银行信息或法律声明）。"
   },
   "merchelloEmail": {
     "newEmailConfiguration": "新建邮件配置",

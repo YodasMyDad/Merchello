@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Potvrđena prijava",
     "marketingOptInPending": "Čeka potvrdu",
     "marketingConsentSource": "Izvor",
-    "marketingConsentUpdated": "Ažurirano"
+    "marketingConsentUpdated": "Ažurirano",
+    "addressRequiredFieldsError": "Ime, ulica, grad, poštanski broj i država su obavezni.",
+    "deleteAddressHeadline": "Obriši adresu",
+    "deleteAddressConfirmMessage": "Obrisati %0%? Ova sačuvana adresa će biti trajno uklonjena.",
+    "preferredCultureStoreDefault": "Zadano za trgovinu",
+    "selectCountry": "Odaberi državu",
+    "selectRegion": "Odaberi regiju / pokrajinu",
+    "editAddress": "Uredi adresu",
+    "addAddress": "Dodaj adresu",
+    "addressLabel": "Oznaka",
+    "addressLabelPlaceholder": "npr. Kuća, Sjedište",
+    "addressType": "Tip adrese",
+    "company": "Kompanija",
+    "addressLine1": "Adresa red 1",
+    "addressLine2": "Adresa red 2",
+    "postalCode": "Poštanski broj",
+    "setAsDefaultAddress": "Postavi kao zadanu adresu",
+    "saveAddress": "Sačuvaj adresu",
+    "preferredCulture": "Željeni jezik / kultura",
+    "preferredCultureDescription": "Koristi se za e-poštu kupca i zadane postavke trgovine kada je podešeno više jezika.",
+    "setDefault": "Postavi kao zadano"
   }
 }

@@ -564,7 +564,22 @@
     "widthInUnit": "Bredd i %0%",
     "widthWithUnit": "Bredd (%0%)",
     "willGenerateVariantSingle": "Kommer att generera 1 variant",
-    "willGenerateVariantsPlural": "Kommer att generera %0% varianter"
+    "willGenerateVariantsPlural": "Kommer att generera %0% varianter",
+    "batchFiltersHeadline": "Hantera filter över alla varianter",
+    "batchFiltersDescription": "Markera ett filter för att tillämpa det på alla %0% varianter, eller avmarkera för att ta bort det från alla varianter. Orörda blandade filter behåller sina individuella varianttilldelningar (redigera enskilda varianter på fliken Varianter).",
+    "pendingFilterUpdates": "%0% filterändring(ar) tillämpas på alla varianter när du sparar.",
+    "applyToAllVariants": "Tillämpa på alla",
+    "removeFromAllVariants": "Ta bort från alla",
+    "variantsAssignedRatio": "%0%/%1% varianter",
+    "allStatuses": "Alla statusar",
+    "sortNameAsc": "Namn (A–Ö)",
+    "sortNameDesc": "Namn (Ö–A)",
+    "sortPriceAsc": "Pris (lågt–högt)",
+    "sortPriceDesc": "Pris (högt–lågt)",
+    "sortNewest": "Nyast",
+    "sortRecentlyUpdated": "Senast uppdaterad",
+    "sortPopularity": "Mest populära",
+    "sortBy": "Sortera efter"
   },
   "merchelloCollections": {
     "addCollection": "Lägg till samling",

@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Înscriere confirmată",
     "marketingOptInPending": "În așteptarea confirmării",
     "marketingConsentSource": "Sursă",
-    "marketingConsentUpdated": "Actualizat"
+    "marketingConsentUpdated": "Actualizat",
+    "addressRequiredFieldsError": "Numele, strada, orașul, codul poștal și țara sunt obligatorii.",
+    "deleteAddressHeadline": "Șterge adresa",
+    "deleteAddressConfirmMessage": "Ștergeți %0%? Această adresă salvată va fi eliminată definitiv.",
+    "preferredCultureStoreDefault": "Implicit al magazinului",
+    "selectCountry": "Selectați țara",
+    "selectRegion": "Selectați județul / statul",
+    "editAddress": "Editează adresa",
+    "addAddress": "Adaugă adresă",
+    "addressLabel": "Etichetă",
+    "addressLabelPlaceholder": "de ex., Acasă, Sediu central",
+    "addressType": "Tip adresă",
+    "company": "Companie",
+    "addressLine1": "Linia de adresă 1",
+    "addressLine2": "Linia de adresă 2",
+    "postalCode": "Cod poștal",
+    "setAsDefaultAddress": "Setează ca adresă implicită",
+    "saveAddress": "Salvează adresa",
+    "preferredCulture": "Limbă / cultură preferată",
+    "preferredCultureDescription": "Folosită pentru e-mailurile către client și setările implicite ale magazinului când sunt configurate mai multe limbi.",
+    "setDefault": "Setează implicită"
   }
 }

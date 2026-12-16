@@ -11,6 +11,7 @@ public class ImportCustomerCreationParameters
     public string? Notes { get; set; }
     public bool TaxExempt { get; set; }
     public string? TaxExemptionNumber { get; set; }
+    public string? PreferredCulture { get; set; }
     public bool AcceptsMarketing { get; set; }
     public DateTime? AcceptsMarketingUpdatedAtUtc { get; set; }
     public string? MarketingConsentSource { get; set; }

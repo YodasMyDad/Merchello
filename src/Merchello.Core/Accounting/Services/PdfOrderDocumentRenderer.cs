@@ -7,6 +7,9 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -36,7 +39,9 @@ public class PdfOrderDocumentRenderer(
     IDocumentRazorViewRenderer? razorViewRenderer = null,
     IProductBundleService? productBundleService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IOrderDocumentRenderer
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMediaContentResolver? mediaContentResolver = null,
+    IPaymentService? paymentService = null) : IOrderDocumentRenderer
 {
     private const string HtmlDocumentSeparator = "\n<div style=\"page-break-after: always;\"></div>\n";
 
@@ -49,7 +54,10 @@ public class PdfOrderDocumentRenderer(
         (Guid StoreId, string? StoreKey, bool IsDefault)? ScopeTarget,
         DocumentTemplate? Template,
         string StoreName,
-        string? StoreAddress);
+        string? StoreAddress,
+        byte[]? StoreLogoBytes,
+        string? TaxRegistrationNumber,
+        string? DocumentFooterNotes);
 
     /// <inheritdoc />
     public async Task<RenderedDocumentResult?> RenderInvoicePdfAsync(
@@ -138,7 +146,7 @@ public class PdfOrderDocumentRenderer(
 
         var bundleLookup = await BuildBundleExplosionLookupAsync([invoice], ct);
         using var document = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}");
-        DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext.StoreName, documentContext.StoreAddress, hidePrices, pageNumber: 1, totalPages: 1, bundleLookup);
+        DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext, hidePrices, pageNumber: 1, totalPages: 1, bundleLookup);
 
         return new RenderedDocumentResult
         {
@@ -277,8 +285,7 @@ public class PdfOrderDocumentRenderer(
                     slipPairs[i].Invoice,
                     slipPairs[i].Order,
                     warehouseNames,
-                    slipContext.StoreName,
-                    slipContext.StoreAddress,
+                    slipContext,
                     hidePrices: parameters.HidePrices,
                     pageNumber: i + 1,
                     totalPages: slipPairs.Count,
@@ -306,7 +313,7 @@ public class PdfOrderDocumentRenderer(
         for (var i = 0; i < orderedInvoices.Count; i++)
         {
             var invoiceContext = ContextFor(orderedInvoices[i]);
-            DrawInvoicePage(document, orderedInvoices[i], invoiceContext.StoreName, invoiceContext.StoreAddress, pageNumber: i + 1, totalPages: orderedInvoices.Count);
+            DrawInvoicePage(document, orderedInvoices[i], invoiceContext, pageNumber: i + 1, totalPages: orderedInvoices.Count);
         }
 
         var fileName = orderedInvoices.Count == 1
@@ -324,15 +331,27 @@ public class PdfOrderDocumentRenderer(
     private void DrawInvoicePage(
         PdfDocument document,
         Invoice invoice,
-        string storeName,
-        string? storeAddress,
+        StoreDocumentContext documentContext,
         int pageNumber,
         int totalPages)
     {
         var (page, graphics) = pdfService.AddPage(document);
         using (graphics)
         {
-            var y = pdfService.DrawHeader(graphics, page, "INVOICE", storeName, storeAddress);
+            var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
+            var statusStamp = ResolveInvoiceStatusStamp(invoice, currencyCode);
+            var headerBranding = new PdfHeaderBranding(
+                LogoBytes: documentContext.StoreLogoBytes,
+                TaxRegistrationNumber: documentContext.TaxRegistrationNumber,
+                StatusStamp: statusStamp);
+
+            var y = pdfService.DrawHeader(
+                graphics,
+                page,
+                "INVOICE",
+                documentContext.StoreName,
+                documentContext.StoreAddress,
+                headerBranding);
             y += 16;
 
             var leftX = pdfService.Margins.Left;
@@ -357,7 +376,6 @@ public class PdfOrderDocumentRenderer(
             var shipEndY = DrawAddressBlock(graphics, "Ship To:", invoice.ShippingAddress, leftX + 250, y);
             y = Math.Max(billEndY, shipEndY) + 18;
 
-            var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
             var symbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
                 ? invoice.CurrencySymbol
                 : currencyService.GetCurrency(currencyCode).Symbol;
@@ -456,7 +474,7 @@ public class PdfOrderDocumentRenderer(
             pdfService.DrawText(graphics, "Total:", totalsX, y, pdfService.Fonts.BodyBold);
             pdfService.DrawText(graphics, $"{FormatMoney(invoice.Total, symbol, currencyCode)} {currencyCode}", valuesX, y, pdfService.Fonts.BodyBold);
 
-            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow);
+            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, documentContext.DocumentFooterNotes);
         }
     }
 
@@ -465,8 +483,7 @@ public class PdfOrderDocumentRenderer(
         Invoice invoice,
         Order order,
         Dictionary<Guid, string> warehouseNames,
-        string storeName,
-        string? storeAddress,
+        StoreDocumentContext documentContext,
         bool hidePrices,
         int pageNumber,
         int totalPages,
@@ -475,7 +492,16 @@ public class PdfOrderDocumentRenderer(
         var (page, graphics) = pdfService.AddPage(document);
         using (graphics)
         {
-            var y = pdfService.DrawHeader(graphics, page, "PACKING SLIP", storeName, storeAddress);
+            var headerBranding = new PdfHeaderBranding(
+                LogoBytes: documentContext.StoreLogoBytes,
+                TaxRegistrationNumber: documentContext.TaxRegistrationNumber);
+            var y = pdfService.DrawHeader(
+                graphics,
+                page,
+                "PACKING SLIP",
+                documentContext.StoreName,
+                documentContext.StoreAddress,
+                headerBranding);
             y += 16;
 
             var leftX = pdfService.Margins.Left;
@@ -504,7 +530,9 @@ public class PdfOrderDocumentRenderer(
             y += 8;
             y = DrawAddressBlock(graphics, "Ship To:", invoice.ShippingAddress, leftX, y) + 18;
 
-            var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
+            var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
+                ? invoice.CurrencyCode
+                : _settings.StoreCurrencyCode;
             var symbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
                 ? invoice.CurrencySymbol
                 : currencyService.GetCurrency(currencyCode).Symbol;
@@ -600,7 +628,7 @@ public class PdfOrderDocumentRenderer(
                     : li.Quantity);
             pdfService.DrawText(graphics, $"Total Units to Pack: {totalUnits}", leftX, y, pdfService.Fonts.BodyBold);
 
-            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow);
+            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, documentContext.DocumentFooterNotes);
         }
     }
 
@@ -623,11 +651,14 @@ public class PdfOrderDocumentRenderer(
         {
             var group = warehouseGroups[i];
             var warehouseName = warehouseNames.GetValueOrDefault(group.Key, "Default Warehouse");
-            var (storeName, storeAddress) = ResolveSharedBranding(group.Select(x => contextFor(x.Invoice)));
+            var (storeName, storeAddress, storeLogoBytes, taxRegNumber, footerNotes) = ResolveSharedBranding(group.Select(x => contextFor(x.Invoice)));
             var (page, graphics) = pdfService.AddPage(document);
             using (graphics)
             {
-                var y = pdfService.DrawHeader(graphics, page, $"PICK LIST - {warehouseName.ToUpperInvariant()}", storeName, storeAddress);
+                var headerBranding = new PdfHeaderBranding(
+                    LogoBytes: storeLogoBytes,
+                    TaxRegistrationNumber: taxRegNumber);
+                var y = pdfService.DrawHeader(graphics, page, $"PICK LIST - {warehouseName.ToUpperInvariant()}", storeName, storeAddress, headerBranding);
                 y += 14;
 
                 var leftX = pdfService.Margins.Left;
@@ -681,7 +712,7 @@ public class PdfOrderDocumentRenderer(
                 var totalPickUnits = explodedPickItems.Sum(x => x.Quantity);
                 pdfService.DrawText(graphics, $"Total Units to Pick: {totalPickUnits}", leftX, y, pdfService.Fonts.BodyBold);
 
-                pdfService.DrawFooter(graphics, page, i + 1, totalPages, DateTime.UtcNow);
+                pdfService.DrawFooter(graphics, page, i + 1, totalPages, DateTime.UtcNow, footerNotes);
             }
         }
 
@@ -760,8 +791,11 @@ public class PdfOrderDocumentRenderer(
         using var storeScope = storeContext.BeginResolvedStoreScope(scopeTarget);
 
         var template = await resolveTemplate();
-        var (storeName, storeAddress) = await GetStoreBrandingAsync(ct);
-        return new StoreDocumentContext(scopeTarget, template, storeName, storeAddress);
+        var (storeName, storeAddress, logoMediaKey, taxRegNumber, footerNotes) = await GetStoreBrandingAsync(ct);
+        var logoBytes = mediaContentResolver != null && logoMediaKey.HasValue
+            ? await mediaContentResolver.ReadMediaBytesAsync(logoMediaKey, ct)
+            : null;
+        return new StoreDocumentContext(scopeTarget, template, storeName, storeAddress, logoBytes, taxRegNumber, footerNotes);
     }
 
     /// <summary>
@@ -787,17 +821,67 @@ public class PdfOrderDocumentRenderer(
 
     /// <summary>
     /// A consolidated pick-list page can span stores that share a warehouse: name every store on it and only
-    /// print an address when it is unambiguous.
+    /// print single-store address/logo/tax/footer branding when it is unambiguous.
     /// </summary>
-    private static (string StoreName, string? StoreAddress) ResolveSharedBranding(IEnumerable<StoreDocumentContext> contexts)
+    private static (string StoreName, string? StoreAddress, byte[]? LogoBytes, string? TaxRegistrationNumber, string? FooterNotes) ResolveSharedBranding(
+        IEnumerable<StoreDocumentContext> contexts)
     {
-        var brandings = contexts.Select(c => (c.StoreName, c.StoreAddress)).Distinct().ToList();
-        return brandings.Count == 1
-            ? brandings[0]
-            : (string.Join(" / ", brandings.Select(b => b.StoreName).Distinct()), null);
+        var contextList = contexts.ToList();
+        var distinctStores = contextList
+            .Select(c => (c.StoreName, c.StoreAddress, c.TaxRegistrationNumber, c.DocumentFooterNotes))
+            .Distinct()
+            .ToList();
+        if (distinctStores.Count == 1)
+        {
+            var first = contextList[0];
+            return (first.StoreName, first.StoreAddress, first.StoreLogoBytes, first.TaxRegistrationNumber, first.DocumentFooterNotes);
+        }
+
+        return (string.Join(" / ", distinctStores.Select(b => b.StoreName).Distinct()), null, null, null, null);
     }
 
-    private async Task<(string StoreName, string? StoreAddress)> GetStoreBrandingAsync(CancellationToken ct)
+    private PdfStatusStamp ResolveInvoiceStatusStamp(Invoice invoice, string currencyCode)
+    {
+        if (invoice.IsCancelled)
+        {
+            return new PdfStatusStamp("CANCELLED", PdfStatusStampTone.Neutral);
+        }
+
+        InvoicePaymentStatus status;
+        if (paymentService != null)
+        {
+            status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = invoice.Payments ?? [],
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = currencyCode
+            }).Status;
+        }
+        else
+        {
+            var netPaid = (invoice.Payments ?? [])
+                .Where(p => p.PaymentSuccess)
+                .Sum(p => p.PaymentType == PaymentType.Payment ? p.Amount : -Math.Abs(p.Amount));
+            status = netPaid >= invoice.Total && invoice.Total > 0m
+                ? InvoicePaymentStatus.Paid
+                : netPaid > 0m
+                    ? InvoicePaymentStatus.PartiallyPaid
+                    : InvoicePaymentStatus.Unpaid;
+        }
+
+        return status switch
+        {
+            InvoicePaymentStatus.Paid => new PdfStatusStamp("PAID", PdfStatusStampTone.Positive),
+            InvoicePaymentStatus.PartiallyPaid => new PdfStatusStamp("PARTIALLY PAID", PdfStatusStampTone.Warning),
+            InvoicePaymentStatus.AwaitingPayment => new PdfStatusStamp("AWAITING PAYMENT", PdfStatusStampTone.Warning),
+            InvoicePaymentStatus.Refunded => new PdfStatusStamp("REFUNDED", PdfStatusStampTone.Neutral),
+            InvoicePaymentStatus.PartiallyRefunded => new PdfStatusStamp("PARTIALLY REFUNDED", PdfStatusStampTone.Warning),
+            InvoicePaymentStatus.ChargedBack => new PdfStatusStamp("CHARGED BACK", PdfStatusStampTone.Danger),
+            _ => new PdfStatusStamp("UNPAID", PdfStatusStampTone.Danger)
+        };
+    }
+
+    private async Task<(string StoreName, string? StoreAddress, Guid? LogoMediaKey, string? TaxRegistrationNumber, string? DocumentFooterNotes)> GetStoreBrandingAsync(CancellationToken ct)
     {
         if (storeSettingsService != null)
         {
@@ -805,12 +889,18 @@ public class PdfOrderDocumentRenderer(
             var store = runtime.Merchello.Store;
             return (
                 string.IsNullOrWhiteSpace(store.Name) ? "Merchello Store" : store.Name,
-                string.IsNullOrWhiteSpace(store.Address) ? null : store.Address);
+                string.IsNullOrWhiteSpace(store.Address) ? null : store.Address,
+                store.LogoMediaKey,
+                string.IsNullOrWhiteSpace(store.TaxRegistrationNumber) ? null : store.TaxRegistrationNumber,
+                string.IsNullOrWhiteSpace(store.DocumentFooterNotes) ? null : store.DocumentFooterNotes);
         }
 
         return (
             string.IsNullOrWhiteSpace(_settings.Store.Name) ? "Merchello Store" : _settings.Store.Name,
-            string.IsNullOrWhiteSpace(_settings.Store.Address) ? null : _settings.Store.Address);
+            string.IsNullOrWhiteSpace(_settings.Store.Address) ? null : _settings.Store.Address,
+            _settings.Store.LogoMediaKey,
+            string.IsNullOrWhiteSpace(_settings.Store.TaxRegistrationNumber) ? null : _settings.Store.TaxRegistrationNumber,
+            string.IsNullOrWhiteSpace(_settings.Store.DocumentFooterNotes) ? null : _settings.Store.DocumentFooterNotes);
     }
 
     private string FormatMoney(decimal amount, string symbol, string currencyCode)

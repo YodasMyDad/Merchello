@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Wanneer zending is aangemaakt",
     "tabReviews": "Beoordelingen",
     "requireMarketingDoubleOptInLabel": "Dubbele opt-in voor marketing vereisen",
-    "requireMarketingDoubleOptInDescription": "Optioneel. Indien ingeschakeld ontvangen klanten die zich aanmelden voor marketing een bevestigingslink per e-mail voordat hun abonnement wordt geactiveerd."
+    "requireMarketingDoubleOptInDescription": "Optioneel. Indien ingeschakeld ontvangen klanten die zich aanmelden voor marketing een bevestigingslink per e-mail voordat hun abonnement wordt geactiveerd.",
+    "taxRegistrationNumberLabel": "Btw- / belastingregistratienummer",
+    "taxRegistrationNumberDescription": "Optioneel btw- of belastingregistratienummer dat op PDF-facturen, pakbonnen en offertes wordt afgedrukt.",
+    "documentFooterNotesLabel": "Voettekstnotities voor PDF-documenten",
+    "documentFooterNotesDescription": "Optionele notities in de voettekst van PDF-facturen, pakbonnen en offertes (bijv. betaalinstructies, bankgegevens of juridische tekst)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nieuwe e-mailconfiguratie",

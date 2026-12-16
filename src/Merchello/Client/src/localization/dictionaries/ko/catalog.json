@@ -564,7 +564,22 @@
     "widthInUnit": "너비 (%0% 단위)",
     "widthWithUnit": "너비 (%0%)",
     "willGenerateVariantSingle": "옵션 조합 1개 생성 예정",
-    "willGenerateVariantsPlural": "옵션 조합 %0%개 생성 예정"
+    "willGenerateVariantsPlural": "옵션 조합 %0%개 생성 예정",
+    "batchFiltersHeadline": "옵션 전체 필터 관리",
+    "batchFiltersDescription": "필터를 선택하면 전체 %0%개 옵션에 적용되고, 선택 해제하면 모든 옵션에서 제거됩니다. 변경하지 않은 혼합 필터는 각 옵션의 개별 설정을 유지합니다(개별 옵션 필터는 옵션 탭에서 편집하세요).",
+    "pendingFilterUpdates": "저장 시 %0%개의 필터 변경 사항이 모든 옵션에 적용됩니다.",
+    "applyToAllVariants": "모두 적용",
+    "removeFromAllVariants": "모두 제거",
+    "variantsAssignedRatio": "%0%/%1% 옵션",
+    "allStatuses": "모든 상태",
+    "sortNameAsc": "이름 (오름차순)",
+    "sortNameDesc": "이름 (내림차순)",
+    "sortPriceAsc": "가격 (낮은순)",
+    "sortPriceDesc": "가격 (높은순)",
+    "sortNewest": "최신순",
+    "sortRecentlyUpdated": "최근 수정순",
+    "sortPopularity": "인기순",
+    "sortBy": "정렬 기준"
   },
   "merchelloCollections": {
     "addCollection": "컬렉션 추가",

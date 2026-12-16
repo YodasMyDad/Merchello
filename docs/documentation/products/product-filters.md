@@ -9,7 +9,7 @@ Product filters enable faceted browsing on category pages (such as Colour, Size,
 - **`ProductFilterGroup`:** facet heading (`Id`, `Name`, `SortOrder`, `Filters`).
 - **`ProductFilter`:** selectable value (`Id`, `Name`, `SortOrder`, `HexColour`, `Image`, `ProductFilterGroupId`).
 
-Filters are **many-to-many** with `Product` (variants).
+Filters are **many-to-many** with `Product` (variants). In the Backoffice, both single-variant and multi-variant products expose the **Filters** tab on the product editor: for multi-variant products, Merchello displays per-filter variant counts (with `Mixed` badges for partial assignments) and batch-applies only your staged add/remove changes across variants (`GET`/`PUT /umbraco/api/v1/products/{productRootId}/variant-filters`) without clobbering untouched per-variant filters.
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">

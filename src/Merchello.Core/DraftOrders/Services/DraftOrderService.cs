@@ -67,7 +67,8 @@ public class DraftOrderService(
     IPdfService? pdfService = null,
     IStoreContext? storeContext = null,
     IExchangeRateCache? exchangeRateCache = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDraftOrderService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMediaContentResolver? mediaContentResolver = null) : IDraftOrderService
 {
     private readonly IInvoiceNumberGenerator _invoiceNumberGenerator = invoiceNumberGenerator ?? new SequentialInvoiceNumberGenerator();
     private static readonly SemaphoreSlim DraftNumberLock = new(1, 1);
@@ -1549,12 +1550,21 @@ public class DraftOrderService(
             ? runtime!.Merchello.Store.Name
             : settings.Value.Store.Name;
         var storeAddress = runtime?.Merchello.Store.Address ?? settings.Value.Store.Address;
+        var logoMediaKey = runtime?.Merchello.Store.LogoMediaKey ?? settings.Value.Store.LogoMediaKey;
+        var taxRegNumber = runtime?.Merchello.Store.TaxRegistrationNumber ?? settings.Value.Store.TaxRegistrationNumber;
+        var footerNotes = runtime?.Merchello.Store.DocumentFooterNotes ?? settings.Value.Store.DocumentFooterNotes;
+        var logoBytes = mediaContentResolver != null && logoMediaKey.HasValue
+            ? await mediaContentResolver.ReadMediaBytesAsync(logoMediaKey, ct)
+            : null;
 
         using var document = pdfService.CreateDocument($"Quote {draft.DraftNumber}");
         var (page, gfx) = pdfService.AddPage(document);
         using (gfx)
         {
-            var y = pdfService.DrawHeader(gfx, page, $"QUOTE / PROFORMA — {draft.DraftNumber}", string.IsNullOrWhiteSpace(storeName) ? "Merchello Store" : storeName, storeAddress);
+            var headerBranding = new PdfHeaderBranding(
+                LogoBytes: logoBytes,
+                TaxRegistrationNumber: taxRegNumber);
+            var y = pdfService.DrawHeader(gfx, page, $"QUOTE / PROFORMA — {draft.DraftNumber}", string.IsNullOrWhiteSpace(storeName) ? "Merchello Store" : storeName, storeAddress, headerBranding);
 
             y += 10;
             pdfService.DrawText(gfx, $"Quote Number: {draft.DraftNumber}", pdfService.Margins.Left, y, pdfService.Fonts.BodyBold);
@@ -1618,7 +1628,7 @@ public class DraftOrderService(
                 pdfService.DrawText(gfx, $"Pay online: {draft.PaymentLinkUrl}", pdfService.Margins.Left, y, pdfService.Fonts.Small);
             }
 
-            pdfService.DrawFooter(gfx, page, 1, 1, DateTime.UtcNow);
+            pdfService.DrawFooter(gfx, page, 1, 1, DateTime.UtcNow, footerNotes);
         }
 
         return new RenderedDocumentResult
@@ -1653,10 +1663,47 @@ public class DraftOrderService(
             ? runtime!.Merchello.HomeTaxCountryCode!
             : defaultCountry;
 
+        // Hydrate product tax groups, costs, and SKUs in a single read scope for any catalog-backed line items.
+        var catalogProductIds = incomingItems
+            .Where(i => i.ProductId.HasValue && i.ProductId.Value != Guid.Empty)
+            .Select(i => i.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        Dictionary<Guid, (Guid? TaxGroupId, decimal CostOfGoods, string? Sku)> productLookup = [];
+        if (catalogProductIds.Count > 0)
+        {
+            using var productScope = efCoreScopeProvider.CreateScope();
+            var rows = await productScope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .AsNoTracking()
+                    .Where(p => catalogProductIds.Contains(p.Id))
+                    .Select(p => new
+                    {
+                        p.Id,
+                        TaxGroupId = (Guid?)p.ProductRoot.TaxGroupId,
+                        p.CostOfGoods,
+                        p.Sku
+                    })
+                    .ToListAsync(ct));
+            productScope.Complete();
+
+            productLookup = rows.ToDictionary(
+                r => r.Id,
+                r => (r.TaxGroupId == Guid.Empty ? null : r.TaxGroupId, r.CostOfGoods, r.Sku));
+        }
+
         var calcItems = new List<LineItem>();
         for (var i = 0; i < incomingItems.Count; i++)
         {
             var dtoItem = incomingItems[i];
+            (Guid? TaxGroupId, decimal CostOfGoods, string? Sku) productMeta = default;
+            var hasProductMeta = dtoItem.ProductId.HasValue &&
+                productLookup.TryGetValue(dtoItem.ProductId.Value, out productMeta);
+            var effectiveTaxGroupId = dtoItem.TaxGroupId ?? (dtoItem.IsTaxable && hasProductMeta ? productMeta.TaxGroupId : null);
+            var effectiveCost = dtoItem.Cost != 0m ? dtoItem.Cost : (hasProductMeta ? productMeta.CostOfGoods : 0m);
+            var effectiveSku = !string.IsNullOrWhiteSpace(dtoItem.Sku) ? dtoItem.Sku : (hasProductMeta ? productMeta.Sku : null);
+
             decimal taxRate = 0m;
             if (dtoItem.IsTaxable)
             {
@@ -1666,12 +1713,12 @@ public class DraftOrderService(
                     {
                         taxRate = dtoItem.TaxRate.Value;
                     }
-                    else if (dtoItem.TaxGroupId.HasValue)
+                    else if (effectiveTaxGroupId.HasValue)
                     {
-                        taxRate = await taxService.GetApplicableRateAsync(dtoItem.TaxGroupId.Value, countryCode, regionCode, ct);
+                        taxRate = await taxService.GetApplicableRateAsync(effectiveTaxGroupId.Value, countryCode, regionCode, ct);
                     }
                 }
-                else if (pricesIncludeTax && !dtoItem.TaxGroupId.HasValue && dtoItem.TaxRate.HasValue)
+                else if (pricesIncludeTax && !effectiveTaxGroupId.HasValue && dtoItem.TaxRate.HasValue)
                 {
                     // Preserve embedded home VAT rate on custom gross-priced taxable items so
                     // TaxCalculationService (and draft checkout) can strip embedded home VAT while charging 0 tax.
@@ -1684,13 +1731,13 @@ public class DraftOrderService(
                 dtoItem.Name,
                 dtoItem.Quantity,
                 currencyService.Round(dtoItem.UnitPrice, draft.CurrencyCode),
-                currencyService.Round(dtoItem.Cost, draft.CurrencyCode),
+                currencyService.Round(effectiveCost, draft.CurrencyCode),
                 dtoItem.IsTaxable,
-                dtoItem.TaxGroupId,
+                effectiveTaxGroupId,
                 taxRate,
                 dtoItem.ProductId,
                 dtoItem.WarehouseId,
-                dtoItem.Sku,
+                effectiveSku,
                 dtoItem.LineItemType,
                 i);
             draft.LineItems.Add(entity);

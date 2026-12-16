@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Gönderi oluşturulduğunda",
     "tabReviews": "Yorumlar",
     "requireMarketingDoubleOptInLabel": "Pazarlama İçin Çift Onay (Double Opt-In) İste",
-    "requireMarketingDoubleOptInDescription": "İsteğe bağlı. Etkinleştirildiğinde, pazarlama iletişimi seçen müşterilere abonelikleri etkinleştirilmeden önce e-posta ile doğrulama bağlantısı gönderilir."
+    "requireMarketingDoubleOptInDescription": "İsteğe bağlı. Etkinleştirildiğinde, pazarlama iletişimi seçen müşterilere abonelikleri etkinleştirilmeden önce e-posta ile doğrulama bağlantısı gönderilir.",
+    "taxRegistrationNumberLabel": "KDV / Vergi Kayıt Numarası",
+    "taxRegistrationNumberDescription": "PDF faturalar, paketleme fişleri ve fiyat teklifleri üzerine basılan isteğe bağlı KDV veya vergi kayıt numarası.",
+    "documentFooterNotesLabel": "PDF Belge Altbilgi Notları",
+    "documentFooterNotesDescription": "PDF faturalar, paketleme fişleri ve tekliflerin altbilgisine basılan isteğe bağlı notlar (örn. ödeme talimatları, banka bilgileri veya yasal metin)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Yeni E-posta Yapılandırması",

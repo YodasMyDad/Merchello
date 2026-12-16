@@ -59,9 +59,18 @@ public class PdfService : IPdfService
         PdfPage page,
         string title,
         string companyName,
-        string? companyAddress = null)
+        string? companyAddress = null) =>
+        DrawHeader(graphics, page, title, companyName, companyAddress, branding: null);
+
+    public double DrawHeader(
+        XGraphics graphics,
+        PdfPage page,
+        string title,
+        string companyName,
+        string? companyAddress,
+        PdfHeaderBranding? branding)
     {
-        var y = Margins.Top;
+        var rightY = Margins.Top;
 
         // Company name (top right)
         var companyNameWidth = graphics.MeasureString(companyName, Fonts.Subtitle).Width;
@@ -70,31 +79,70 @@ public class PdfService : IPdfService
             Fonts.Subtitle,
             XBrushes.Black,
             page.Width.Point - Margins.Right - companyNameWidth,
-            y);
+            rightY);
 
         // Company address (if provided)
         if (!string.IsNullOrWhiteSpace(companyAddress))
         {
-            y += 18;
-            var addressLines = companyAddress.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            rightY += 18;
+            var addressLines = companyAddress.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
             foreach (var line in addressLines)
             {
-                var lineWidth = graphics.MeasureString(line.Trim(), Fonts.Small).Width;
+                var trimmed = line.Trim();
+                if (trimmed.Length == 0) continue;
+                var lineWidth = graphics.MeasureString(trimmed, Fonts.Small).Width;
                 graphics.DrawString(
-                    line.Trim(),
+                    trimmed,
                     Fonts.Small,
                     XBrushes.DarkGray,
                     page.Width.Point - Margins.Right - lineWidth,
-                    y);
-                y += 12;
+                    rightY);
+                rightY += 12;
             }
         }
 
-        // Document title (top left)
-        graphics.DrawString(title, Fonts.Title, XBrushes.Black, Margins.Left, Margins.Top);
+        // Optional VAT / Tax registration number (right aligned under address)
+        if (!string.IsNullOrWhiteSpace(branding?.TaxRegistrationNumber))
+        {
+            if (string.IsNullOrWhiteSpace(companyAddress))
+            {
+                rightY += 18;
+            }
 
-        // Ensure we return a position below both the title and address
-        y = Math.Max(y, Margins.Top + 30);
+            var taxText = $"VAT / Tax Reg: {branding.TaxRegistrationNumber.Trim()}";
+            var taxWidth = graphics.MeasureString(taxText, Fonts.Small).Width;
+            graphics.DrawString(
+                taxText,
+                Fonts.Small,
+                XBrushes.DimGray,
+                page.Width.Point - Margins.Right - taxWidth,
+                rightY);
+            rightY += 12;
+        }
+
+        // Left column: optional store logo + document title + optional status stamp
+        var leftY = Margins.Top;
+        var drewLogo = false;
+        if (branding?.LogoBytes is { Length: > 0 })
+        {
+            drewLogo = TryDrawLogo(graphics, branding.LogoBytes, Margins.Left, leftY - 12, maxWidth: 140, maxHeight: 40, out var drawnHeight);
+            if (drewLogo)
+            {
+                leftY = (leftY - 12) + drawnHeight + 20;
+            }
+        }
+
+        graphics.DrawString(title, Fonts.Title, XBrushes.Black, Margins.Left, leftY);
+        var leftBottomY = drewLogo ? leftY + 10 : Math.Max(leftY + 10, Margins.Top + 30);
+
+        if (branding?.StatusStamp is { } stamp && !string.IsNullOrWhiteSpace(stamp.Label))
+        {
+            var stampY = leftY + 10;
+            leftBottomY = DrawStatusStamp(graphics, stamp, Margins.Left, stampY) + 4;
+        }
+
+        // Ensure we return a position below both columns
+        var y = Math.Max(rightY, leftBottomY);
 
         // Draw a line under the header
         y += 10;
@@ -109,9 +157,43 @@ public class PdfService : IPdfService
         PdfPage page,
         int pageNumber,
         int totalPages,
-        DateTime generatedDate)
+        DateTime generatedDate) =>
+        DrawFooter(graphics, page, pageNumber, totalPages, generatedDate, footerNotes: null);
+
+    public void DrawFooter(
+        XGraphics graphics,
+        PdfPage page,
+        int pageNumber,
+        int totalPages,
+        DateTime generatedDate,
+        string? footerNotes)
     {
         var footerY = page.Height.Point - Margins.Bottom + 10;
+
+        if (!string.IsNullOrWhiteSpace(footerNotes))
+        {
+            var maxNotesWidth = Math.Max(100.0, page.Width.Point - Margins.Left - Margins.Right);
+            var wrappedLines = WrapTextToWidth(footerNotes.Trim(), maxNotesWidth, Fonts.Small, graphics)
+                .Where(l => !string.IsNullOrWhiteSpace(l))
+                .Take(4)
+                .ToList();
+
+            if (wrappedLines.Count > 0)
+            {
+                const double noteLineHeight = 11.0;
+                var notesBlockHeight = wrappedLines.Count * noteLineHeight;
+                var dividerY = footerY - notesBlockHeight - 12;
+
+                DrawLine(graphics, dividerY, Margins.Left, Margins.Right, page, thickness: 0.4);
+
+                var noteY = dividerY + 11;
+                foreach (var line in wrappedLines)
+                {
+                    graphics.DrawString(line, Fonts.Small, XBrushes.DimGray, Margins.Left, noteY);
+                    noteY += noteLineHeight;
+                }
+            }
+        }
 
         // Page number (center)
         var pageText = $"Page {pageNumber} of {totalPages}";
@@ -226,6 +308,78 @@ public class PdfService : IPdfService
         graphics.DrawLine(new XPen(XColors.LightGray, 0.5), leftMargin, y, leftMargin + totalWidth, y);
 
         return y + 10;
+    }
+
+    private static bool TryDrawLogo(
+        XGraphics graphics,
+        byte[] logoBytes,
+        double x,
+        double y,
+        double maxWidth,
+        double maxHeight,
+        out double drawnHeight)
+    {
+        drawnHeight = 0;
+        try
+        {
+            using var logoStream = new MemoryStream(logoBytes, writable: false);
+            using var image = XImage.FromStream(logoStream);
+            if (image.PointWidth <= 0 || image.PointHeight <= 0)
+            {
+                return false;
+            }
+
+            var scale = Math.Min(maxWidth / image.PointWidth, maxHeight / image.PointHeight);
+            scale = Math.Min(scale, 1.0);
+            var targetWidth = image.PointWidth * scale;
+            var targetHeight = image.PointHeight * scale;
+
+            graphics.DrawImage(image, x, y, targetWidth, targetHeight);
+            drawnHeight = targetHeight;
+            return true;
+        }
+        catch
+        {
+            // Ignore unsupported/corrupt media (e.g., SVG/WebP) and fall back cleanly to text header
+            return false;
+        }
+    }
+
+    private double DrawStatusStamp(XGraphics graphics, PdfStatusStamp stamp, double x, double y)
+    {
+        var label = stamp.Label.Trim().ToUpperInvariant();
+        var (borderColor, fillColor, textColor) = stamp.Tone switch
+        {
+            PdfStatusStampTone.Positive => (XColor.FromArgb(21, 128, 61), XColor.FromArgb(240, 253, 244), XColor.FromArgb(21, 128, 61)),
+            PdfStatusStampTone.Danger => (XColor.FromArgb(185, 28, 28), XColor.FromArgb(254, 242, 242), XColor.FromArgb(185, 28, 28)),
+            PdfStatusStampTone.Warning => (XColor.FromArgb(146, 64, 14), XColor.FromArgb(255, 251, 235), XColor.FromArgb(146, 64, 14)),
+            _ => (XColor.FromArgb(71, 85, 105), XColor.FromArgb(241, 245, 249), XColor.FromArgb(71, 85, 105))
+        };
+
+        var font = Fonts.TableHeader;
+        var textSize = graphics.MeasureString(label, font);
+        const double padX = 8.0;
+        const double boxHeight = 18.0;
+        var boxWidth = textSize.Width + (padX * 2);
+
+        graphics.DrawRoundedRectangle(
+            new XPen(borderColor, 1.2),
+            new XSolidBrush(fillColor),
+            x,
+            y,
+            boxWidth,
+            boxHeight,
+            3,
+            3);
+
+        graphics.DrawString(
+            label,
+            font,
+            new XSolidBrush(textColor),
+            x + padX,
+            y + 12.5);
+
+        return y + boxHeight;
     }
 
     private static IReadOnlyList<string> WrapTextToWidth(

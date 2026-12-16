@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Når forsendelsen er opprettet",
     "tabReviews": "Anmeldelser",
     "requireMarketingDoubleOptInLabel": "Krev dobbelt samtykke for markedsføring",
-    "requireMarketingDoubleOptInDescription": "Valgfritt. Når aktivert mottar kunder som melder seg på markedsføring en bekreftelseslenke på e-post før abonnementet aktiveres."
+    "requireMarketingDoubleOptInDescription": "Valgfritt. Når aktivert mottar kunder som melder seg på markedsføring en bekreftelseslenke på e-post før abonnementet aktiveres.",
+    "taxRegistrationNumberLabel": "MVA- / organisasjonsnummer",
+    "taxRegistrationNumberDescription": "Valgfritt MVA- eller skatteregistreringsnummer som skrives ut på PDF-fakturaer, pakksedler og tilbud.",
+    "documentFooterNotesLabel": "Bunntekstnotater på PDF-dokumenter",
+    "documentFooterNotesDescription": "Valgfrie notater som skrives ut i bunnteksten på PDF-fakturaer, pakksedler og tilbud (f.eks. betalingsinformasjon, kontonummer eller juridisk tekst)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Ny e-postkonfigurasjon",

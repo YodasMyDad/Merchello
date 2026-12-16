@@ -80,6 +80,7 @@ public class CustomersApiController(
             Notes = dto.Notes,
             TaxExempt = dto.TaxExempt,
             TaxExemptionNumber = dto.TaxExemptionNumber,
+            PreferredCulture = dto.PreferredCulture,
             MemberKey = dto.MemberKey,
             Tags = dto.Tags,
             IsFlagged = dto.IsFlagged,
@@ -144,6 +145,8 @@ public class CustomersApiController(
             TaxExempt = dto.TaxExempt,
             TaxExemptionNumber = dto.TaxExemptionNumber,
             ClearTaxExemptionNumber = dto.ClearTaxExemptionNumber,
+            PreferredCulture = dto.PreferredCulture,
+            ClearPreferredCulture = dto.ClearPreferredCulture,
             MemberKey = dto.MemberKey,
             ClearMemberKey = dto.ClearMemberKey,
             Tags = dto.Tags,
@@ -169,7 +172,7 @@ public class CustomersApiController(
     /// Get saved addresses for a customer
     /// </summary>
     [HttpGet("customers/{id:guid}/addresses")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWriteOrCustomersRead)]
     [ProducesResponseType<List<CustomerAddressDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCustomerAddresses(Guid id, CancellationToken ct)
@@ -187,14 +190,14 @@ public class CustomersApiController(
     }
 
     /// <summary>
-    /// Search customers for segment member picker (supports excluding IDs)
+    /// Search customers for segment member and draft order pickers (supports excluding IDs)
     /// </summary>
     [HttpGet("customers/search")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWriteOrCustomersRead)]
     [ProducesResponseType<CustomerPageDto>(StatusCodes.Status200OK)]
     public async Task<CustomerPageDto> SearchCustomers(
-        [FromQuery] string search,
-        [FromQuery] string? excludeIds,
+        [FromQuery] string? search = null,
+        [FromQuery] string? excludeIds = null,
         [FromQuery] int pageSize = 50,
         CancellationToken ct = default)
     {

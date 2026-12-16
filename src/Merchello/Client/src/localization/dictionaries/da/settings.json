@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Når forsendelsen er oprettet",
     "tabReviews": "Anmeldelser",
     "requireMarketingDoubleOptInLabel": "Kræv dobbelt opt-in til markedsføring",
-    "requireMarketingDoubleOptInDescription": "Valgfrit. Når dette er aktiveret, modtager kunder, der tilmelder sig markedsføring, et bekræftelseslink pr. e-mail, før abonnementet aktiveres."
+    "requireMarketingDoubleOptInDescription": "Valgfrit. Når dette er aktiveret, modtager kunder, der tilmelder sig markedsføring, et bekræftelseslink pr. e-mail, før abonnementet aktiveres.",
+    "taxRegistrationNumberLabel": "CVR / Momsregistreringsnummer",
+    "taxRegistrationNumberDescription": "Valgfrit moms- eller skatteregistreringsnummer, der udskrives på PDF-fakturaer, følgesedler og tilbud.",
+    "documentFooterNotesLabel": "Sidefodsnoter på PDF-dokumenter",
+    "documentFooterNotesDescription": "Valgfrie noter i sidefoden på PDF-fakturaer, følgesedler og tilbud (f.eks. betalingsoplysninger, bankoplysninger eller juridisk tekst)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Ny e-mailkonfiguration",

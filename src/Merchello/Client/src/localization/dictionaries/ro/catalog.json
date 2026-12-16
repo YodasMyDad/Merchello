@@ -564,7 +564,22 @@
     "widthInUnit": "Lățime în %0%",
     "widthWithUnit": "Lățime (%0%)",
     "willGenerateVariantSingle": "Se va genera 1 variantă",
-    "willGenerateVariantsPlural": "Se vor genera %0% variante"
+    "willGenerateVariantsPlural": "Se vor genera %0% variante",
+    "batchFiltersHeadline": "Gestionați filtrele pentru toate variantele",
+    "batchFiltersDescription": "Bifați un filtru pentru a-l aplica tuturor celor %0% variante sau debifați-l pentru a-l elimina de pe toate variantele. Filtrele mixte nemodificate își păstrează atribuirile individuale (editați variantele individuale în fila Variante).",
+    "pendingFilterUpdates": "%0% modificare(ări) de filtru se vor aplica tuturor variantelor la salvare.",
+    "applyToAllVariants": "Aplică tuturor",
+    "removeFromAllVariants": "Elimină din toate",
+    "variantsAssignedRatio": "%0%/%1% variante",
+    "allStatuses": "Toate stările",
+    "sortNameAsc": "Nume (A–Z)",
+    "sortNameDesc": "Nume (Z–A)",
+    "sortPriceAsc": "Preț (crescător)",
+    "sortPriceDesc": "Preț (descrescător)",
+    "sortNewest": "Cele mai noi",
+    "sortRecentlyUpdated": "Actualizate recent",
+    "sortPopularity": "Cele mai populare",
+    "sortBy": "Sortează după"
   },
   "merchelloCollections": {
     "addCollection": "Adaugă colecție",

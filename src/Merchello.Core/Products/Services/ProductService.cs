@@ -1682,58 +1682,154 @@ public class ProductService(
                 return new PaginatedList<ProductListItemDto>([], 0, currentPage, pageSize);
             }
 
-            // Apply ordering - special handling for WarehousePriority
-            IQueryable<Product> orderedQuery;
-            if (parameters.OrderBy == ProductOrderBy.WarehousePriority && parameters.WarehouseId.HasValue)
+            // Apply ordering - special handling for Popularity and WarehousePriority
+            List<ProductListItemDto> items;
+            if (parameters.OrderBy == ProductOrderBy.Popularity)
             {
-                // Order by warehouse priority then by name
-                var warehouseId = parameters.WarehouseId.Value;
-                orderedQuery = resultQuery
-                    .OrderBy(p => p.ProductRoot.ProductRootWarehouses
-                        .Where(prw => prw.WarehouseId == warehouseId)
-                        .Select(prw => prw.PriorityOrder)
-                        .FirstOrDefault())
-                    .ThenBy(p => p.ProductRoot.RootName);
+                var matchingRootIdsQuery = resultQuery.Select(p => p.ProductRootId).Distinct();
+
+                var salesQuery = db.LineItems
+                    .AsNoTracking()
+                    .Where(li => li.LineItemType == LineItemType.Product)
+                    .Where(li => li.ProductId != null)
+                    .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
+
+                if (parameters.PopularityFromDate.HasValue)
+                {
+                    salesQuery = salesQuery.Where(li => li.Order!.DateCreated >= parameters.PopularityFromDate.Value);
+                }
+                if (parameters.PopularityToDate.HasValue)
+                {
+                    salesQuery = salesQuery.Where(li => li.Order!.DateCreated <= parameters.PopularityToDate.Value);
+                }
+
+                var soldByRoot = await salesQuery
+                    .Join(
+                        db.Products.AsNoTracking().Where(p => matchingRootIdsQuery.Contains(p.ProductRootId)),
+                        li => li.ProductId!.Value,
+                        p => p.Id,
+                        (li, p) => new { p.ProductRootId, li.Quantity })
+                    .GroupBy(x => x.ProductRootId)
+                    .Select(g => new { ProductRootId = g.Key, TotalSold = g.Sum(x => x.Quantity) })
+                    .OrderByDescending(x => x.TotalSold)
+                    .ToListAsync(cancellationToken);
+
+                var skip = pageIndex * pageSize;
+                var pageRootIds = soldByRoot
+                    .Skip(skip)
+                    .Take(pageSize)
+                    .Select(x => x.ProductRootId)
+                    .ToList();
+
+                var remainingTake = pageSize - pageRootIds.Count;
+                if (remainingTake > 0)
+                {
+                    var soldRootIdSet = soldByRoot.Select(x => x.ProductRootId).ToHashSet();
+                    var unsoldSkip = Math.Max(0, skip - soldByRoot.Count);
+                    var unsoldRootIds = await resultQuery
+                        .Where(p => !soldRootIdSet.Contains(p.ProductRootId))
+                        .OrderBy(p => p.ProductRoot.RootName)
+                        .Skip(unsoldSkip)
+                        .Take(remainingTake)
+                        .Select(p => p.ProductRootId)
+                        .ToListAsync(cancellationToken);
+                    pageRootIds.AddRange(unsoldRootIds);
+                }
+
+                var pageItems = pageRootIds.Count == 0
+                    ? []
+                    : await resultQuery
+                        .Where(p => pageRootIds.Contains(p.ProductRootId))
+                        .Select(p => new ProductListItemDto
+                        {
+                            Id = p.Id,
+                            ProductRootId = p.ProductRootId,
+                            RootName = p.ProductRoot.RootName ?? p.Name ?? "Unknown",
+                            Sku = db.Products.Count(v => v.ProductRootId == p.ProductRootId) > 1
+                                ? null
+                                : p.Sku,
+                            Price = p.Price,
+                            VariantCount = db.Products.Count(v => v.ProductRootId == p.ProductRootId),
+                            MinPrice = p.Price, // Placeholder - updated below
+                            MaxPrice = p.Price, // Placeholder - updated below
+                            HasWarehouse = db.ProductRootWarehouses
+                                .Any(prw => prw.ProductRootId == p.ProductRootId),
+                            HasShippingOptions = db.ProductRootWarehouses
+                                .Where(prw => prw.ProductRootId == p.ProductRootId)
+                                .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
+                            Purchaseable = p.AvailableForPurchase && p.CanPurchase,
+                            ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
+                            CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
+                            ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
+                            IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
+                            Status = p.ProductRoot.Status,
+                            IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
+                            IsBundle = p.IsBundle
+                        })
+                        .AsNoTracking()
+                        .ToListAsync(cancellationToken);
+
+                var orderLookup = pageRootIds
+                    .Select((rootId, idx) => (rootId, idx))
+                    .ToDictionary(x => x.rootId, x => x.idx);
+                items = pageItems
+                    .OrderBy(x => orderLookup.GetValueOrDefault(x.ProductRootId, int.MaxValue))
+                    .ToList();
             }
             else
             {
-                orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
-            }
-
-            // Project directly to DTO with database-level aggregations
-            // Note: MinPrice/MaxPrice use placeholder - we calculate them in a separate query
-            // to avoid Umbraco SQLite wrapper issues with ef_min/ef_max/EF_DECIMAL
-            var items = await orderedQuery
-                .Skip(pageIndex * pageSize)
-                .Take(pageSize)
-                .Select(p => new ProductListItemDto
+                IQueryable<Product> orderedQuery;
+                if (parameters.OrderBy == ProductOrderBy.WarehousePriority && parameters.WarehouseId.HasValue)
                 {
-                    Id = p.Id,
-                    ProductRootId = p.ProductRootId,
-                    RootName = p.ProductRoot.RootName ?? p.Name ?? "Unknown",
-                    Sku = db.Products.Count(v => v.ProductRootId == p.ProductRootId) > 1
-                        ? null
-                        : p.Sku,
-                    Price = p.Price,
-                    VariantCount = db.Products.Count(v => v.ProductRootId == p.ProductRootId),
-                    MinPrice = p.Price, // Placeholder - updated below
-                    MaxPrice = p.Price, // Placeholder - updated below
-                    HasWarehouse = db.ProductRootWarehouses
-                        .Any(prw => prw.ProductRootId == p.ProductRootId),
-                    HasShippingOptions = db.ProductRootWarehouses
-                        .Where(prw => prw.ProductRootId == p.ProductRootId)
-                        .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
-                    Purchaseable = p.AvailableForPurchase && p.CanPurchase,
-                    ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
-                    CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
-                    ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
-                    IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
-                    Status = p.ProductRoot.Status,
-                    IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
-                    IsBundle = p.IsBundle
-                })
-                .AsNoTracking()
-                .ToListAsync(cancellationToken);
+                    // Order by warehouse priority then by name
+                    var warehouseId = parameters.WarehouseId.Value;
+                    orderedQuery = resultQuery
+                        .OrderBy(p => p.ProductRoot.ProductRootWarehouses
+                            .Where(prw => prw.WarehouseId == warehouseId)
+                            .Select(prw => prw.PriorityOrder)
+                            .FirstOrDefault())
+                        .ThenBy(p => p.ProductRoot.RootName);
+                }
+                else
+                {
+                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
+                }
+
+                // Project directly to DTO with database-level aggregations
+                // Note: MinPrice/MaxPrice use placeholder - we calculate them in a separate query
+                // to avoid Umbraco SQLite wrapper issues with ef_min/ef_max/EF_DECIMAL
+                items = await orderedQuery
+                    .Skip(pageIndex * pageSize)
+                    .Take(pageSize)
+                    .Select(p => new ProductListItemDto
+                    {
+                        Id = p.Id,
+                        ProductRootId = p.ProductRootId,
+                        RootName = p.ProductRoot.RootName ?? p.Name ?? "Unknown",
+                        Sku = db.Products.Count(v => v.ProductRootId == p.ProductRootId) > 1
+                            ? null
+                            : p.Sku,
+                        Price = p.Price,
+                        VariantCount = db.Products.Count(v => v.ProductRootId == p.ProductRootId),
+                        MinPrice = p.Price, // Placeholder - updated below
+                        MaxPrice = p.Price, // Placeholder - updated below
+                        HasWarehouse = db.ProductRootWarehouses
+                            .Any(prw => prw.ProductRootId == p.ProductRootId),
+                        HasShippingOptions = db.ProductRootWarehouses
+                            .Where(prw => prw.ProductRootId == p.ProductRootId)
+                            .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
+                        Purchaseable = p.AvailableForPurchase && p.CanPurchase,
+                        ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
+                        CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
+                        ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
+                        IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
+                        Status = p.ProductRoot.Status,
+                        IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
+                        IsBundle = p.IsBundle
+                    })
+                    .AsNoTracking()
+                    .ToListAsync(cancellationToken);
+            }
 
             // Get min/max prices: load only ProductRootId + Price, aggregate in memory
             // This avoids SQLite's ef_min/ef_max decimal function issues while staying efficient
@@ -1789,6 +1885,12 @@ public class ProductService(
             {
                 item.PurchaseStatusLabel = item.Purchaseable ? "Available" : "Unavailable";
                 item.PurchaseStatusCssClass = item.Purchaseable ? "badge-positive" : "badge-danger";
+                (item.StatusLabel, item.StatusCssClass) = item.Status switch
+                {
+                    ProductStatus.Draft => ("Draft", "badge-warning"),
+                    ProductStatus.Archived => ("Archived", "badge-default"),
+                    _ => ("Active", "badge-positive")
+                };
             }
 
             return new PaginatedList<ProductListItemDto>(items, totalCount, currentPage, pageSize);

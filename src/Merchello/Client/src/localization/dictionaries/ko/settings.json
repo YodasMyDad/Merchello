@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "배송이 생성되었을 때",
     "tabReviews": "리뷰",
     "requireMarketingDoubleOptInLabel": "마케팅 이중 수신 동의(Double Opt-In) 요구",
-    "requireMarketingDoubleOptInDescription": "선택 사항. 활성화하면 마케팅 수신에 동의한 고객에게 구독이 활성화되기 전 이메일 확인 링크가 발송됩니다."
+    "requireMarketingDoubleOptInDescription": "선택 사항. 활성화하면 마케팅 수신에 동의한 고객에게 구독이 활성화되기 전 이메일 확인 링크가 발송됩니다.",
+    "taxRegistrationNumberLabel": "사업자등록번호 / 부가가치세(VAT) 번호",
+    "taxRegistrationNumberDescription": "PDF 송장, 포장 명세서 및 견적서에 인쇄되는 선택적 VAT, GST 또는 세무 등록 번호입니다.",
+    "documentFooterNotesLabel": "PDF 문서 바닥글 메모",
+    "documentFooterNotesDescription": "PDF 송장, 포장 명세서 및 견적서의 바닥글에 인쇄되는 선택적 메모입니다(예: 결제 안내, 계좌 정보 또는 법적 고지)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "새 이메일 설정",

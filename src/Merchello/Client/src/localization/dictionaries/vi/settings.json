@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Khi lô hàng được tạo",
     "tabReviews": "Đánh giá",
     "requireMarketingDoubleOptInLabel": "Yêu cầu xác nhận kép cho tiếp thị",
-    "requireMarketingDoubleOptInDescription": "Tùy chọn. Khi bật, khách hàng đăng ký nhận tin tiếp thị sẽ nhận liên kết xác nhận qua email trước khi đăng ký được kích hoạt."
+    "requireMarketingDoubleOptInDescription": "Tùy chọn. Khi bật, khách hàng đăng ký nhận tin tiếp thị sẽ nhận liên kết xác nhận qua email trước khi đăng ký được kích hoạt.",
+    "taxRegistrationNumberLabel": "Mã số thuế / VAT",
+    "taxRegistrationNumberDescription": "Mã số thuế, VAT hoặc GST tùy chọn được in trên hóa đơn PDF, phiếu đóng gói và báo giá.",
+    "documentFooterNotesLabel": "Ghi chú chân trang tài liệu PDF",
+    "documentFooterNotesDescription": "Ghi chú tùy chọn in ở chân trang hóa đơn PDF, phiếu đóng gói và báo giá (vd: hướng dẫn thanh toán, thông tin ngân hàng hoặc nội dung pháp lý)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Cấu hình email mới",

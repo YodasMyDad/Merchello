@@ -57,7 +57,8 @@ public class AccountController(ICustomerService customerService)
 
 Manage customer records in **Merchello > Customers** or via `/umbraco/api/v1/customers`:
 
-- **Manual creation & editing:** Create customers (`POST /umbraco/api/v1/customers`) or update contact details, `Tags`, `IsFlagged`, `AcceptsMarketing` (with read-only consent audit metadata showing opt-in level, source, and UTC update timestamp), `Notes`, and `MemberKey` links (`PUT /umbraco/api/v1/customers/{id}`).
+- **Manual creation & editing:** Create customers (`POST /umbraco/api/v1/customers`) or update contact details, **Preferred language / culture** (`PreferredCulture`), `Tags`, `IsFlagged`, `AcceptsMarketing` (with read-only consent audit metadata showing opt-in level, source, and UTC update timestamp), `Notes`, and `MemberKey` links (`PUT /umbraco/api/v1/customers/{id}`).
+- **Saved addresses CRUD:** Add, edit, set default, and delete customer billing/shipping addresses directly inside the Backoffice Edit Customer modal (`POST`/`PUT`/`DELETE /umbraco/api/v1/customers/{id}/addresses`) with populated Country and Region/State dropdowns.
 - **B2B account terms & tax exemptions:** Configure `HasAccountTerms`, `PaymentTermsDays`, soft `CreditLimit` warnings (orders still proceed if exceeded), and B2B tax exemption flags (`TaxExempt`, `TaxExemptionNumber` forwarded to tax providers during checkout and invoicing; see [Tax Overview](../tax/tax-overview.md#customer-tax-exemptions)).
 - **Customer merging & GDPR privacy:** Deduplicate guest/member accounts with atomic merging, download GDPR DSAR data packages, delete zero-history customers, or execute Right-to-Erasure PII anonymization while preserving financial/tax records. See [GDPR, Privacy & Customer Merging](gdpr-and-privacy.md).
 

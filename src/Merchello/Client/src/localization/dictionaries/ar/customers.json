@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "موافقة مؤكدة",
     "marketingOptInPending": "بانتظار التأكيد",
     "marketingConsentSource": "المصدر",
-    "marketingConsentUpdated": "آخر تحديث"
+    "marketingConsentUpdated": "آخر تحديث",
+    "addressRequiredFieldsError": "الاسم وعنوان الشارع والمدينة والرمز البريدي والبلد مطلوبة.",
+    "deleteAddressHeadline": "حذف العنوان",
+    "deleteAddressConfirmMessage": "هل تريد حذف %0%؟ سيتم إزالة هذا العنوان المحفوظ نهائياً.",
+    "preferredCultureStoreDefault": "افتراضي المتجر",
+    "selectCountry": "اختر البلد",
+    "selectRegion": "اختر المنطقة / الولاية",
+    "editAddress": "تعديل العنوان",
+    "addAddress": "إضافة عنوان",
+    "addressLabel": "التسمية",
+    "addressLabelPlaceholder": "مثال: المنزل، المقر الرئيسي",
+    "addressType": "نوع العنوان",
+    "company": "الشركة",
+    "addressLine1": "سطر العنوان 1",
+    "addressLine2": "سطر العنوان 2",
+    "postalCode": "الرمز البريدي",
+    "setAsDefaultAddress": "تعيين كعنوان افتراضي",
+    "saveAddress": "حفظ العنوان",
+    "preferredCulture": "اللغة / الثقافة المفضلة",
+    "preferredCultureDescription": "تُستخدم لرسائل البريد الإلكتروني للعميل وإعدادات الواجهة عند تفعيل تعدد اللغات.",
+    "setDefault": "تعيين كافتراضي"
   }
 }

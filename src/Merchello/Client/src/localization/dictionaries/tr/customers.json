@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "Doğrulanmış onay",
     "marketingOptInPending": "Onay bekliyor",
     "marketingConsentSource": "Kaynak",
-    "marketingConsentUpdated": "Güncellendi"
+    "marketingConsentUpdated": "Güncellendi",
+    "addressRequiredFieldsError": "Ad, sokak adresi, şehir, posta kodu ve ülke zorunludur.",
+    "deleteAddressHeadline": "Adresi sil",
+    "deleteAddressConfirmMessage": "%0% silinsin mi? Bu kayıtlı adres kalıcı olarak kaldırılacaktır.",
+    "preferredCultureStoreDefault": "Mağaza varsayılanı",
+    "selectCountry": "Ülke seçin",
+    "selectRegion": "İl / eyalet seçin",
+    "editAddress": "Adresi düzenle",
+    "addAddress": "Adres ekle",
+    "addressLabel": "Etiket",
+    "addressLabelPlaceholder": "örn., Ev, Merkez Ofis",
+    "addressType": "Adres türü",
+    "company": "Şirket",
+    "addressLine1": "Adres satırı 1",
+    "addressLine2": "Adres satırı 2",
+    "postalCode": "Posta kodu",
+    "setAsDefaultAddress": "Varsayılan adres olarak ayarla",
+    "saveAddress": "Adresi kaydet",
+    "preferredCulture": "Tercih edilen dil / kültür",
+    "preferredCultureDescription": "Çoklu dil yapılandırıldığında müşteri e-postaları ve mağaza varsayılanları için kullanılır.",
+    "setDefault": "Varsayılan yap"
   }
 }

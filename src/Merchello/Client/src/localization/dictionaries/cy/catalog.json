@@ -564,7 +564,22 @@
     "widthInUnit": "Lled mewn %0%",
     "widthWithUnit": "Lled (%0%)",
     "willGenerateVariantSingle": "Bydd yn cynhyrchu 1 amrywiad",
-    "willGenerateVariantsPlural": "Bydd yn cynhyrchu %0% o amrywiadau"
+    "willGenerateVariantsPlural": "Bydd yn cynhyrchu %0% o amrywiadau",
+    "batchFiltersHeadline": "Rheoli Hidlau Ar Draws Amrywiadau",
+    "batchFiltersDescription": "Ticiwch hidlydd i’w gymhwyso i bob un o’r %0% amrywiad, neu ddad-dicio i’w dynnu o bob amrywiad. Mae hidlau cymysg heb eu cyffwrdd yn cadw eu neilltuadau amrywiad unigol (golygwch amrywiadau unigol ar y tab Amrywiadau).",
+    "pendingFilterUpdates": "Bydd %0% newid hidlydd yn berthnasol i bob amrywiad wrth gadw.",
+    "applyToAllVariants": "Cymhwyso i bawb",
+    "removeFromAllVariants": "Tynnu o bawb",
+    "variantsAssignedRatio": "%0%/%1% amrywiad",
+    "allStatuses": "Pob Statws",
+    "sortNameAsc": "Enw (A–Z)",
+    "sortNameDesc": "Enw (Z–A)",
+    "sortPriceAsc": "Pris (Isel–Uchel)",
+    "sortPriceDesc": "Pris (Uchel–Isel)",
+    "sortNewest": "Diweddaraf",
+    "sortRecentlyUpdated": "Diweddarwyd yn Ddiweddar",
+    "sortPopularity": "Mwyaf Poblogaidd",
+    "sortBy": "Trefnu yn ôl"
   },
   "merchelloCollections": {
     "addCollection": "Ychwanegu casgliad",

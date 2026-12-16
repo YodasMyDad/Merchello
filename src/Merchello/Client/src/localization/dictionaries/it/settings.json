@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Quando viene creata la spedizione",
     "tabReviews": "Recensioni",
     "requireMarketingDoubleOptInLabel": "Richiedi doppio opt-in marketing",
-    "requireMarketingDoubleOptInDescription": "Opzionale. Se abilitato, i clienti che aderiscono al marketing ricevono un link di conferma via e-mail prima dell'attivazione dell'iscrizione."
+    "requireMarketingDoubleOptInDescription": "Opzionale. Se abilitato, i clienti che aderiscono al marketing ricevono un link di conferma via e-mail prima dell'attivazione dell'iscrizione.",
+    "taxRegistrationNumberLabel": "Partita IVA / Codice fiscale",
+    "taxRegistrationNumberDescription": "Partita IVA o numero di registrazione fiscale facoltativo stampato su fatture PDF, documenti di trasporto e preventivi.",
+    "documentFooterNotesLabel": "Note a piè di pagina dei documenti PDF",
+    "documentFooterNotesDescription": "Note facoltative stampate nel piè di pagina di fatture PDF, documenti di trasporto e preventivi (es. istruzioni di pagamento, coordinate bancarie o note legali)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nuova configurazione email",

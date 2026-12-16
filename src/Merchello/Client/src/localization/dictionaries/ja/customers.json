@@ -362,6 +362,26 @@
     "marketingOptInConfirmed": "確認済みオプトイン",
     "marketingOptInPending": "確認待ち",
     "marketingConsentSource": "取得元",
-    "marketingConsentUpdated": "更新日時"
+    "marketingConsentUpdated": "更新日時",
+    "addressRequiredFieldsError": "氏名、住所、市区町村、郵便番号、国は必須です。",
+    "deleteAddressHeadline": "住所を削除",
+    "deleteAddressConfirmMessage": "%0% を削除しますか？この保存済み住所は完全に削除されます。",
+    "preferredCultureStoreDefault": "ストアのデフォルト",
+    "selectCountry": "国を選択",
+    "selectRegion": "都道府県 / 州を選択",
+    "editAddress": "住所を編集",
+    "addAddress": "住所を追加",
+    "addressLabel": "ラベル",
+    "addressLabelPlaceholder": "例: 自宅、本社",
+    "addressType": "住所の種類",
+    "company": "会社名",
+    "addressLine1": "住所 1",
+    "addressLine2": "住所 2",
+    "postalCode": "郵便番号",
+    "setAsDefaultAddress": "デフォルトの住所に設定",
+    "saveAddress": "住所を保存",
+    "preferredCulture": "優先言語 / カルチャ",
+    "preferredCultureDescription": "多言語が構成されている場合、顧客メールやストアフロントの既定値に使用されます。",
+    "setDefault": "デフォルトに設定"
   }
 }

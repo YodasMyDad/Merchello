@@ -38,6 +38,11 @@ public class CreateCustomerParameters
     public string? TaxExemptionNumber { get; set; }
 
     /// <summary>
+    /// Optional preferred customer culture code (e.g., "en-GB", "da-DK").
+    /// </summary>
+    public string? PreferredCulture { get; set; }
+
+    /// <summary>
     /// Optional primary phone number.
     /// </summary>
     public string? Phone { get; set; }

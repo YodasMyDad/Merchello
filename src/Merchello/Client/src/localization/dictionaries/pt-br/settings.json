@@ -550,7 +550,11 @@
     "reviewsTriggerShipmentCreated": "Quando o envio for criado",
     "tabReviews": "Avaliações",
     "requireMarketingDoubleOptInLabel": "Exigir double opt-in para marketing",
-    "requireMarketingDoubleOptInDescription": "Opcional. Quando ativado, clientes que aceitam marketing recebem um link de confirmação por e-mail antes de a assinatura ser ativada."
+    "requireMarketingDoubleOptInDescription": "Opcional. Quando ativado, clientes que aceitam marketing recebem um link de confirmação por e-mail antes de a assinatura ser ativada.",
+    "taxRegistrationNumberLabel": "CNPJ / Inscrição fiscal (VAT/Tax ID)",
+    "taxRegistrationNumberDescription": "Número opcional de registro fiscal impresso em faturas PDF, romaneios e orçamentos.",
+    "documentFooterNotesLabel": "Notas de rodapé em documentos PDF",
+    "documentFooterNotesDescription": "Notas opcionais impressas no rodapé de faturas PDF, romaneios e orçamentos (ex.: instruções de pagamento, dados bancários ou aviso legal)."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nova configuração de e-mail",
